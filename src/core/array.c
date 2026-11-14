@@ -1145,6 +1145,7 @@ static ULONG DrawCached(struct Core *c, ULONG mode, ULONG n, const UWORD *ix16, 
     ULONG vdw, idw, vbytes, ibytes;
     ULONG vh[2], ih[2];
     ULONG vkey;
+    ULONG ikey;
     ULONG vpos, ipos;           /* cache positions to fill, ~0: none */
     ULONG voff, ioff;           /* heap offsets to write, ~0: nothing */
     ULONG vgpu, igpu;
@@ -1199,8 +1200,17 @@ static ULONG DrawCached(struct Core *c, ULONG mode, ULONG n, const UWORD *ix16, 
         }
     }
 
-    /* the indices: a hit was checked against this same lock already */
-    if (c->static_indices)
+    /* the indices: a hit was checked against this same lock already.
+     * 2026-11-15: under GL_RGL_DYNAMIC_ARRAYS_HINT a short list is streamed
+     * like the vertices -- its key holds the range's first vertex, which
+     * moves with every draw of new vertices, so it never hit, and each
+     * draw paid the hash, the lookup and an insertion that evicted
+     * something that might repeat (Doom 64's sprite quads, 17 indices;
+     * docs/concept-dynamic-small-indices.md) */
+    ikey = !(c->dynamic_arrays && !c->static_indices && n <= CORE_DYN_IDX_MAX);
+    if (!ikey)
+        c->stat_dyn_i++;
+    else if (c->static_indices)
     {
         /* GL_RGL_STATIC_INDICES_HINT: the program promised this list does
          * not change: its address, count and lock are the key, nothing is
@@ -1220,7 +1230,7 @@ static ULONG DrawCached(struct Core *c, ULONG mode, ULONG n, const UWORD *ix16, 
     ipos = 0xffffffffUL;
     ioff = 0xffffffffUL;
     igpu = 0;
-    e = ULook(c, ih[0], ih[1], idw);
+    e = ikey ? ULook(c, ih[0], ih[1], idw) : NULL;
     imiss = (e == NULL);
     if (e != NULL)
     {
@@ -1230,7 +1240,7 @@ static ULONG DrawCached(struct Core *c, ULONG mode, ULONG n, const UWORD *ix16, 
         c->stat_uc_hits++;
         c->stat_uc_saved += idw * 4;
     }
-    else
+    else if (ikey)
     {
         c->stat_uc_misses++;
         if (c->static_indices)
@@ -1246,14 +1256,14 @@ static ULONG DrawCached(struct Core *c, ULONG mode, ULONG n, const UWORD *ix16, 
      * (found in review; test_ucache_live checks the order after every
      * frame). The lookups first also keep a list that hits from being
      * evicted by its own draw's vertices. */
-    want = ((vmiss && vkey) ? vbytes : 0) + (imiss ? ibytes : 0);
+    want = ((vmiss && vkey) ? vbytes : 0) + ((imiss && ikey) ? ibytes : 0);
     k = 0xffffffffUL;
     if (want != 0)
     {
         k = UAlloc(c, want);
         /* misses on keys the cache dropped or refused: it is too small
          * (ucgrow.c, linked behind the hot code) */
-        Core_UMissed(c, (vmiss && vkey) ? vh : NULL, imiss ? ih : NULL, k == 0xffffffffUL);
+        Core_UMissed(c, (vmiss && vkey) ? vh : NULL, (imiss && ikey) ? ih : NULL, k == 0xffffffffUL);
     }
     if (k != 0xffffffffUL)
     {
@@ -1262,7 +1272,7 @@ static ULONG DrawCached(struct Core *c, ULONG mode, ULONG n, const UWORD *ix16, 
             vpos = k;
             k += vbytes;
         }
-        if (imiss)
+        if (imiss && ikey)
             ipos = k;
     }
     if (vmiss)

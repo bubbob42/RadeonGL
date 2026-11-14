@@ -136,9 +136,10 @@ static void PutCache(struct LogOut *f, const struct Core *c)
         Put(f, "; static misses: "); PutU(f, c->stat_uc_smiss_v);
         Put(f, " vertex blocks, "); PutU(f, c->stat_uc_smiss_i); Put(f, " index lists");
     }
-    if (c->stat_dyn_v != 0)
+    if (c->stat_dyn_v != 0 || c->stat_dyn_i != 0)
     {
-        Put(f, "; streamed as dynamic (no key): "); PutU(f, c->stat_dyn_v); Put(f, " vertex blocks");
+        Put(f, "; streamed as dynamic (no key): "); PutU(f, c->stat_dyn_v); Put(f, " vertex blocks, ");
+        PutU(f, c->stat_dyn_i); Put(f, " short index lists");
     }
     /* its size (ucgrow.c, 2026-11-14) */
     Put(f, "; size KB: started "); PutU(f, c->ucache_start >> 10);

@@ -35,6 +35,9 @@
 
 /* Limits */
 #define CORE_UNITS        2       /* texture units (GLQuake needs 2) */
+/* 2026-11-15: index lists this short are streamed, not cached, under
+ * GL_RGL_DYNAMIC_ARRAYS_HINT (array.c; Doom 64's sprite quads: 17) */
+#define CORE_DYN_IDX_MAX  32
 #define CORE_MAX_TEX      4096    /* texture names 0..4095 */
 #define CORE_MAX_LEVELS   12      /* 2048 x 2048 down to 1 x 1 */
 #define CORE_MAX_TEXSIZE  2048
@@ -510,6 +513,10 @@ struct Core
     ULONG ug_why;                   /* the last grow refused: UG_HEAP, UG_FASTRAM */
     ULONG stat_uc_cap;              /* capacity misses: keys the cache had dropped or refused */
     ULONG stat_uc_grows, stat_uc_shrinks, stat_uc_refused;
+    /* 2026-11-15 (docs/concept-dynamic-small-indices.md): short index lists
+     * streamed under GL_RGL_DYNAMIC_ARRAYS_HINT, no key (at the end: the
+     * hot fields above keep their places) */
+    ULONG stat_dyn_i;
 };
 
 struct PmWork;
