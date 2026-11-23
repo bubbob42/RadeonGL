@@ -866,6 +866,94 @@ static ULONG In(struct Core *c, ULONG v)
     return v;
 }
 
+/* 2026-11-24 (DevilutionX: sprite frames as GL_RGBA bytes into a
+ * GL_RGB5_A1 page, thousands of texels a frame, each through Fetch13 and
+ * Encode13): RGBA and BGRA bytes into the 16-bit storages two texels a
+ * dword, and into ARGB8888 one, with no calls -- the same words Encode13
+ * makes (test_tex13 test_fast_rows checks every texel against it). */
+#define ENC1555(r, g, b, a) ((((ULONG) (a) & 0x80UL) << 8) | (((ULONG) (r) & 0xf8UL) << 7) \
+                             | (((ULONG) (g) & 0xf8UL) << 2) | ((ULONG) (b) >> 3))
+#define ENC565(r, g, b, a)  ((((ULONG) (r) & 0xf8UL) << 8) | (((ULONG) (g) & 0xfcUL) << 3) \
+                             | ((ULONG) (b) >> 3))
+#define ENC4444(r, g, b, a) ((((ULONG) (a) & 0xf0UL) << 8) | (((ULONG) (r) & 0xf0UL) << 4) \
+                             | ((ULONG) (g) & 0xf0UL) | ((ULONG) (b) >> 4))
+
+/* first: the row starts in the upper half of a dword (whose lower half
+ * stays); an odd texel at the end keeps the upper half of its dword */
+#define FAST16(ENC)                                                             \
+    {                                                                           \
+        i = 0;                                                                  \
+        if (first)                                                              \
+        {                                                                       \
+            lo = ENC(row[ri], row[1], row[bi], row[3]);                         \
+            *dst = OutS(sw, (OutS(sw, *dst) & 0x0000ffffUL) | (lo << 16));      \
+            dst++;                                                              \
+            row += 4;                                                           \
+            i = 1;                                                              \
+        }                                                                       \
+        for (; i + 2 <= w; i += 2, row += 8)                                    \
+        {                                                                       \
+            lo = ENC(row[ri], row[1], row[bi], row[3]);                         \
+            hi = ENC(row[4 + ri], row[5], row[4 + bi], row[7]);                 \
+            *dst++ = OutS(sw, lo | (hi << 16));                                 \
+        }                                                                       \
+        if (i < w)                                                              \
+        {                                                                       \
+            lo = ENC(row[ri], row[1], row[bi], row[3]);                         \
+            *dst = OutS(sw, (OutS(sw, *dst) & 0xffff0000UL) | lo);              \
+        }                                                                       \
+    }
+
+/* Out() and In() with tex_swap in a register (GCC reloaded it from the
+ * core for every dword); the swap is its own inverse */
+static ULONG OutS(ULONG sw, ULONG g)
+{
+    if (sw)
+        R2_SWAPI(g);
+    return g;
+}
+
+static BOOL FastRow(struct Core *c, const struct CoreTex *t, ULONG byte0, ULONG w,
+                    const struct Src *s, const UBYTE *row, ULONG *dst)
+{
+    ULONG sw;
+    ULONG ri;
+    ULONG bi;
+    ULONG first;
+    ULONG lo;
+    ULONG hi;
+    ULONG aor;
+    ULONG i;
+
+    if (s->kind != K_BYTES || s->comps != 4)
+        return FALSE;
+    sw = c->tex_swap;
+    ri = (s->format == GL_BGRA) ? 2UL : 0UL;
+    bi = 2 - ri;
+    first = (byte0 & 3) ? 1UL : 0UL;
+    switch (t->hwfmt & R_TXFORMAT_FORMAT_MASK)
+    {
+        case R_TXFORMAT_ARGB8888:
+            if (t->cpp != 4)
+                return FALSE;
+            aor = (t->base == GL_RGB) ? 0xff000000UL : 0;
+            for (i = 0; i < w; i++, row += 4)
+                *dst++ = OutS(sw, ((ULONG) row[3] << 24) | ((ULONG) row[ri] << 16)
+                                  | ((ULONG) row[1] << 8) | row[bi] | aor);
+            return TRUE;
+        case R_TXFORMAT_ARGB1555:
+            FAST16(ENC1555)
+            return TRUE;
+        case R_TXFORMAT_RGB565:
+            FAST16(ENC565)
+            return TRUE;
+        case R_TXFORMAT_ARGB4444:
+            FAST16(ENC4444)
+            return TRUE;
+    }
+    return FALSE;
+}
+
 /* w texels of one source row into byte offset byte0 of the heap */
 static void Row13(struct Core *c, const struct CoreTex *t, ULONG byte0, ULONG w, const struct Src *s,
                   ULONG swap, const UBYTE *row)
@@ -884,6 +972,8 @@ static void Row13(struct Core *c, const struct CoreTex *t, ULONG byte0, ULONG w,
 
     cpp = t->cpp;
     dst = c->heap.cpu + (t->gpu - c->heap.gpu + byte0) / 4;
+    if (FastRow(c, t, byte0, w, s, row, dst))
+        return;
     if (cpp == 4 && s->kind == K_P32 && s->type == GL_UNSIGNED_INT_8_8_8_8_REV && s->format == GL_BGRA)
     {
         /* the Amiga's ARGB32: the texel itself (ARGB8888), one a dword */

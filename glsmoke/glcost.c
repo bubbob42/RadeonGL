@@ -23,6 +23,9 @@
  *   lightmap  glTexSubImage2D of a 16 x 16 lightmap in 4_4_4_4
  *             -- about 5,800 texels
  *   frame     mglSwitchDisplay of an empty frame
+ *   sprite    glTexSubImage2D of 63 x 64 GL_RGBA bytes into a GL_RGB5_A1
+ *             texture, every other one from an odd column (2026-11-24:
+ *             DevilutionX's sprite frames, ~5,500 texels a frame)
  *
  *   GLCost SCALE/N,ONLY/K,PROFILE/K
  *
@@ -121,6 +124,7 @@ static float st[100 * 2];
 static UWORD idx[450];
 static UWORD lm[16 * 16];
 static UBYTE tex[64 * 64 * 3];
+static UBYTE spr[64 * 64 * 4];
 
 static void Fan(void)
 {
@@ -179,6 +183,8 @@ static void Setup(void)
         lm[i] = (UWORD) (0xf000 | (i * 13));
     for (i = 0; i < 64 * 64 * 3; i++)
         tex[i] = (UBYTE) (i * 7);
+    for (i = 0; i < 64 * 64 * 4; i++)
+        spr[i] = (UBYTE) (i * 11);
 
     glViewport(0, 0, 320, 240);
     glMatrixMode(GL_PROJECTION);
@@ -194,6 +200,8 @@ static void Setup(void)
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     glBindTexture(GL_TEXTURE_2D, 3);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 16, 16, 0, GL_RGBA, MGL_UNSIGNED_SHORT_4_4_4_4, lm);
+    glBindTexture(GL_TEXTURE_2D, 4);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB5_A1, 64, 64, 0, GL_RGBA, GL_UNSIGNED_BYTE, spr);
     glEnable(GL_TEXTURE_2D);
     glBindTexture(GL_TEXTURE_2D, 1);
 }
@@ -233,7 +241,8 @@ static const struct Test tests[] = {
     { "fpuafter", 40000, 1,   "6 stores streamed + 1 fmove.s store, cached" },
     { "bindonly", 4000, 1,    "glBindTexture, no draw" },
     { "beginend", 4000, 1,    "empty glBegin/glEnd" },
-    { "bindbe",   4000, 1,    "glBindTexture + empty glBegin/glEnd" }
+    { "bindbe",   4000, 1,    "glBindTexture + empty glBegin/glEnd" },
+    { "sprite",   50,   4032, "texel (GL_RGBA bytes into GL_RGB5_A1)" }
 };
 
 static ULONG *membuf;               /* 256 KB for the memory tests, 16-byte aligned */
@@ -388,6 +397,15 @@ static void Run(ULONG t, ULONG reps)
             if (sum == 0x12345678UL)
                 Printf("%ld\n", sum);
         }
+        break;
+    case 27:
+        glBindTexture(GL_TEXTURE_2D, 4);
+        for (r = 0; r < reps; r++)
+        {
+            spr[r & 255] ^= 0x55;
+            glTexSubImage2D(GL_TEXTURE_2D, 0, (GLint) (r & 1), 0, 63, 64, GL_RGBA, GL_UNSIGNED_BYTE, spr);
+        }
+        glBindTexture(GL_TEXTURE_2D, 1);
         break;
     case 24:
         for (r = 0; r < reps; r++)

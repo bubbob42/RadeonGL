@@ -637,6 +637,109 @@ static void test_formats(void)
     CHECK_INT(Core_GetError(&core), GL_INVALID_ENUM);
 }
 
+/* --- The byte fast path (tex13.c FastRow, 2026-11-24) ------------------------------ */
+
+/* Encode13's words, written out again */
+static ULONG RefEnc(ULONG fmt, ULONG base, ULONG r, ULONG g, ULONG b, ULONG a)
+{
+    switch (fmt)
+    {
+        case R_TXFORMAT_ARGB8888:
+            if (base == GL_RGB)
+                a = 255;
+            return (a << 24) | (r << 16) | (g << 8) | b;
+        case R_TXFORMAT_RGB565:
+            return ((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3);
+        case R_TXFORMAT_ARGB1555:
+            return ((a >= 128) ? 0x8000UL : 0) | ((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3);
+    }
+    return ((a >> 4) << 12) | ((r >> 4) << 8) | ((g >> 4) << 4) | (b >> 4);
+}
+
+/* RGBA and BGRA bytes as sub-images into 1555, 565, 4444, ARGB8888 (alpha
+ * and RGB bases): every start column (odd ones begin in the upper half of
+ * a dword), widths 1-9, 1-3 rows; every texel against RefEnc, every texel
+ * around the rectangle unchanged */
+static void test_fast_rows(void)
+{
+    static const LONG internals[5] = { GL_RGB5_A1, GL_RGB4, GL_RGBA4, GL_RGBA12, GL_RGB10 };
+    static const ULONG fmts[5] = { R_TXFORMAT_ARGB1555, R_TXFORMAT_RGB565, R_TXFORMAT_ARGB4444,
+                                   R_TXFORMAT_ARGB8888, R_TXFORMAT_ARGB8888 };
+    static UBYTE fill[16 * 4 * 4];
+    static UBYTE src[9 * 3 * 4];
+    static ULONG before[4][16];
+    ULONG seed;
+    ULONG n, f, x, w, h, i, tx, ty, bad, cases, got, want;
+    const UBYTE *p;
+    struct CoreTex *t;
+    ULONG format;
+
+    Fresh();
+    seed = 12345;
+    bad = 0;
+    cases = 0;
+    for (i = 0; i < sizeof(fill); i++)
+    {
+        seed = seed * 1103515245UL + 12345UL;
+        fill[i] = (UBYTE) (seed >> 16);
+    }
+    for (n = 0; n < 5; n++)
+    {
+        Core_BindTexture(&core, GL_TEXTURE_2D, 1 + n);
+        Core_TexImage2D(&core, GL_TEXTURE_2D, 0, internals[n], 16, 4, 0, GL_RGBA, GL_UNSIGNED_BYTE, fill);
+        CHECK_INT(Core_GetError(&core), GL_NO_ERROR);
+        t = core.tex[1 + n];
+        CHECK(t->x13);
+        CHECK_HEX(t->hwfmt & R_TXFORMAT_FORMAT_MASK, fmts[n]);
+        for (f = 0; f < 2; f++)
+        {
+            format = f ? GL_BGRA : GL_RGBA;
+            for (x = 0; x < 4; x++)
+                for (w = 1; w <= 9; w++)
+                    for (h = 1; h <= 3; h++)
+                    {
+                        for (i = 0; i < w * h * 4; i++)
+                        {
+                            seed = seed * 1103515245UL + 12345UL;
+                            src[i] = (UBYTE) (seed >> 16);
+                        }
+                        for (ty = 0; ty < 4; ty++)
+                            for (tx = 0; tx < 16; tx++)
+                                before[ty][tx] = Texel(t, 0, 0, tx, ty);
+                        Core_TexSubImage2D(&core, GL_TEXTURE_2D, 0, (LONG) x, 1, (LONG) w, (LONG) h,
+                                           format, GL_UNSIGNED_BYTE, src);
+                        cases++;
+                        for (ty = 0; ty < 4; ty++)
+                            for (tx = 0; tx < 16; tx++)
+                            {
+                                got = Texel(t, 0, 0, tx, ty);
+                                if (tx >= x && tx < x + w && ty >= 1 && ty < 1 + h)
+                                {
+                                    p = src + ((ty - 1) * w + (tx - x)) * 4;
+                                    want = f ? RefEnc(fmts[n], t->base, p[2], p[1], p[0], p[3])
+                                             : RefEnc(fmts[n], t->base, p[0], p[1], p[2], p[3]);
+                                }
+                                else
+                                    want = before[ty][tx];
+                                if (got != want)
+                                {
+                                    if (bad < 5)
+                                        printf("fast rows: internal 0x%lx %s x %lu w %lu h %lu texel %lu,%lu: "
+                                               "0x%lx, want 0x%lx\n", (unsigned long) internals[n],
+                                               f ? "BGRA" : "RGBA", (unsigned long) x, (unsigned long) w,
+                                               (unsigned long) h, (unsigned long) tx, (unsigned long) ty,
+                                               (unsigned long) got, (unsigned long) want);
+                                    bad++;
+                                }
+                            }
+                    }
+        }
+    }
+    CHECK_INT(Core_GetError(&core), GL_NO_ERROR);
+    CHECK_INT(cases, 5 * 2 * 4 * 9 * 3);
+    CHECK_INT(bad, 0);
+}
+
 /* --- Sampling ------------------------------------------------------------------------ */
 
 static void test_sampling_regs(void)
@@ -1045,6 +1148,7 @@ int main(void)
     test_cube_regs();
     test_texgen_reflect();
     test_formats();
+    test_fast_rows();
     test_sampling_regs();
     test_min_filters();
     test_filter_after_upload();
