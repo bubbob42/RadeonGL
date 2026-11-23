@@ -656,7 +656,7 @@ glquake glquake-data clean-glquake:
 
 # The GL core's modules (src/core): defined here, before the probe rules
 # that list them as prerequisites (those expand when the Makefile is read).
-CORE_MODULES    := core vram state matrix hwstate vertex texture get frame array light texgen fog arraylit compat polymode texview ucgrow tex13
+CORE_MODULES    := core vram state matrix hwstate vertex texture get frame array light texgen fog arraylit compat polymode texview ucgrow tex13 arrayfast
 CORE_HDRS       := $(wildcard src/core/*.h)
 
 # --- Probes: the day-one tools for the real machine (docs/probes.md) --------
@@ -1151,6 +1151,9 @@ RGL_DEFS   ?=
 # The 2026-11-07 modules (lighting, texgen, fog) likewise go after the hot
 # ones, so that GLQuake's code keeps its places.
 CORE_LATE  := light texgen fog arraylit compat polymode texview ucgrow tex13
+# 2026-11-24, the array fast path (arrayfast.c) is linked after everything:
+# the hooks call it with calls of the same size, so nothing in front moves.
+CORE_LAST  := arrayfast
 # The dispatch object shrinks by a stub for every slot that becomes a hook
 # (the 29.1 calls of 2026-11-08: 708 bytes less), and the core in front of
 # core_vertex.o changed (hwstate.o +24, state.o -12). Its padding keeps
@@ -1188,12 +1191,13 @@ CORE_LATE  := light texgen fog arraylit compat polymode texview ucgrow tex13
 RGL_DISPATCH_PAD := 10616
 RGL_OBJS   := build/rgl/shell.o build/rgl/rgl.o build/rgl/nullcard.o build/rgl/card.o build/rgl/runtime.o \
               build/rgl/rgl_dispatch.o \
-              $(addprefix build/rgl/core_,$(addsuffix .o,$(filter-out $(CORE_LATE),$(CORE_MODULES)))) \
+              $(addprefix build/rgl/core_,$(addsuffix .o,$(filter-out $(CORE_LATE) $(CORE_LAST),$(CORE_MODULES)))) \
               $(addprefix build/rgl/r2_,$(addsuffix .o,$(R200_MODULES))) \
               $(addprefix build/rgl/core_,$(addsuffix .o,$(CORE_LATE))) \
               build/rgl/rgllight.o build/rgl/rglread.o build/rgl/rglcompat.o build/rgl/rgldlist.o build/rgl/rglglut.o \
               build/rgl/rgltable.o build/rgl/cardflip.o build/rgl/rgllog.o build/rgl/rglport.o build/rgl/cardview.o \
-              build/rgl/cardwait.o build/rgl/cardheap.o
+              build/rgl/cardwait.o build/rgl/cardheap.o \
+              $(addprefix build/rgl/core_,$(addsuffix .o,$(CORE_LAST)))
 
 build/rgl/rgl_dispatch.c build/rgl/rgl_dispatch.h: $(MGL_DISPATCH) tools/gen_dispatch.py lib/rgl.c lib/rgllight.c lib/rglread.c lib/rglcompat.c lib/rgldlist.c lib/rglglut.c lib/cardflip.c Makefile
 	@mkdir -p build/rgl

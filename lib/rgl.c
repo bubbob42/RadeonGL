@@ -1140,14 +1140,14 @@ void Hook_GLTexEnvi(GLcontext context, GLenum target, GLenum pname, GLint param)
 void Hook_GLDrawElements(GLcontext context, GLenum mode, GLsizei count, GLenum type, const GLvoid *indices)
 {
     (void) context; GUARD;
-    Core_DrawElements(C, mode, count, type, indices);
+    Core_DrawElementsFast(C, mode, count, type, indices);
     NOTE("glDrawElements", type);
 }
 
 void Hook_GLDrawArrays(GLcontext context, GLenum mode, GLint first, GLsizei count)
 {
     (void) context; GUARD;
-    Core_DrawArrays(C, mode, first, count);
+    Core_DrawArraysFast(C, mode, first, count);    /* arrayfast.c, else array.c */
     NOTE("glDrawArrays", mode);
 }
 

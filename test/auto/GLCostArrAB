@@ -1,0 +1,42 @@
+; GLCostArrAB -- GLCost on the null card, the release library (A, staged
+; as DEV:GLSmoke/LibsA) against the array fast path (B, LibsB), A B A B in
+; one boot: immediate mode (fan, long) against glDrawArrays (arrfan,
+; arrlong) and the unlocked glDrawElements (elems). The figures are the
+; emulator's (JIT), not the A4000D's: relative only.
+; Needs: gmake glsmoke, both libraries staged (see docs/TODO.md).
+; LIMIT 900
+FailAt 1000
+Wait 12
+Echo "=== machine ===" >DEV:Test/auto.log
+CPU >>DEV:Test/auto.log
+List SYS:Libs/minigl#? >>DEV:Test/auto.log
+List DEV:GLSmoke/LibsA/minigl.library DEV:GLSmoke/LibsB/minigl.library >>DEV:Test/auto.log
+SetEnv RadeonGLCheck 0
+Avail >NIL: FLUSH
+Echo "=== A1 ===" >>DEV:Test/auto.log
+Assign LIBS: DEV:GLSmoke/LibsA ADD
+DEV:GLSmoke/GLCost >>DEV:Test/auto.log
+Echo "rc=$RC" >>DEV:Test/auto.log
+Assign LIBS: DEV:GLSmoke/LibsA REMOVE
+Avail >NIL: FLUSH
+Echo "=== B1 ===" >>DEV:Test/auto.log
+Assign LIBS: DEV:GLSmoke/LibsB ADD
+DEV:GLSmoke/GLCost >>DEV:Test/auto.log
+Echo "rc=$RC" >>DEV:Test/auto.log
+Assign LIBS: DEV:GLSmoke/LibsB REMOVE
+Avail >NIL: FLUSH
+Echo "=== A2 ===" >>DEV:Test/auto.log
+Assign LIBS: DEV:GLSmoke/LibsA ADD
+DEV:GLSmoke/GLCost >>DEV:Test/auto.log
+Echo "rc=$RC" >>DEV:Test/auto.log
+Assign LIBS: DEV:GLSmoke/LibsA REMOVE
+Avail >NIL: FLUSH
+Echo "=== B2 ===" >>DEV:Test/auto.log
+Assign LIBS: DEV:GLSmoke/LibsB ADD
+DEV:GLSmoke/GLCost >>DEV:Test/auto.log
+Echo "rc=$RC" >>DEV:Test/auto.log
+Assign LIBS: DEV:GLSmoke/LibsB REMOVE
+Avail >NIL: FLUSH
+UnSetEnv RadeonGLCheck
+Echo "=== done ===" >>DEV:Test/auto.log
+Echo >DEV:Test/AutoDone done

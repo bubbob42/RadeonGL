@@ -23,6 +23,10 @@
  *   lightmap  glTexSubImage2D of a 16 x 16 lightmap in 4_4_4_4
  *             -- about 5,800 texels
  *   frame     mglSwitchDisplay of an empty frame
+ *   arrfan    fan through glDrawArrays: positions and texture coordinates
+ *             from arrays, no colour array (2026-11-24, RadeonGL arrayfast.c)
+ *   arrlong   long through glDrawArrays, the same arrays
+ *   elems     locked's model without the lock: the unlocked glDrawElements
  *
  *   GLCost SCALE/N,ONLY/K,PROFILE/K
  *
@@ -116,6 +120,8 @@ static void Where(const char *what, APTR addr)
 int main(int argc, char **argv);
 
 static float pos[100 * 3];
+static float fanv[250 * 3];         /* arrfan, arrlong: positions, xyz */
+static float fant[250 * 2];         /* and texture coordinates */
 static UBYTE col[100 * 4];
 static float st[100 * 2];
 static UWORD idx[450];
@@ -175,6 +181,14 @@ static void Setup(void)
     }
     for (i = 0; i < 450; i++)
         idx[i] = (UWORD) ((i * 37) % 100);
+    for (i = 0; i < 250; i++)
+    {
+        fanv[i * 3 + 0] = st[(i % 100) * 2];
+        fanv[i * 3 + 1] = st[(i % 100) * 2 + 1];
+        fanv[i * 3 + 2] = 0.0f;
+        fant[i * 2 + 0] = 0.5f;
+        fant[i * 2 + 1] = 0.5f;
+    }
     for (i = 0; i < 16 * 16; i++)
         lm[i] = (UWORD) (0xf000 | (i * 13));
     for (i = 0; i < 64 * 64 * 3; i++)
@@ -233,7 +247,10 @@ static const struct Test tests[] = {
     { "fpuafter", 40000, 1,   "6 stores streamed + 1 fmove.s store, cached" },
     { "bindonly", 4000, 1,    "glBindTexture, no draw" },
     { "beginend", 4000, 1,    "empty glBegin/glEnd" },
-    { "bindbe",   4000, 1,    "glBindTexture + empty glBegin/glEnd" }
+    { "bindbe",   4000, 1,    "glBindTexture + empty glBegin/glEnd" },
+    { "arrfan",   2000, 5,    "vertex of glDrawArrays (fan of 5)" },
+    { "arrlong",  40,   250,  "vertex of glDrawArrays (250-vertex fan)" },
+    { "elems",    40,   450,  "index of an unlocked glDrawElements" }
 };
 
 static ULONG *membuf;               /* 256 KB for the memory tests, 16-byte aligned */
@@ -493,6 +510,34 @@ static void Run(ULONG t, ULONG reps)
             }
             glEnd();
         }
+        break;
+    case 27:
+    case 28:
+        /* 2026-11-24, the array fast path (RadeonGL arrayfast.c): fan and
+         * long through glDrawArrays, positions xyz and texture coordinates
+         * from arrays, no colour array -- the narrow layout */
+        glVertexPointer(3, GL_FLOAT, 0, fanv);
+        glTexCoordPointer(2, GL_FLOAT, 0, fant);
+        glEnableClientState(GL_VERTEX_ARRAY);
+        glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+        for (r = 0; r < reps; r++)
+            glDrawArrays(GL_TRIANGLE_FAN, 0, t == 27 ? 5 : 250);
+        glDisableClientState(GL_VERTEX_ARRAY);
+        glDisableClientState(GL_TEXTURE_COORD_ARRAY);
+        break;
+    case 29:
+        /* locked's model unlocked: the general glDrawElements loop */
+        glVertexPointer(3, GL_FLOAT, 0, pos);
+        glColorPointer(4, GL_UNSIGNED_BYTE, 0, col);
+        glTexCoordPointer(2, GL_FLOAT, 0, st);
+        glEnableClientState(GL_VERTEX_ARRAY);
+        glEnableClientState(GL_COLOR_ARRAY);
+        glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+        for (r = 0; r < reps; r++)
+            glDrawElements(GL_TRIANGLES, 450, GL_UNSIGNED_SHORT, idx);
+        glDisableClientState(GL_VERTEX_ARRAY);
+        glDisableClientState(GL_COLOR_ARRAY);
+        glDisableClientState(GL_TEXTURE_COORD_ARRAY);
         break;
     }
 }

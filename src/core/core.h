@@ -742,6 +742,12 @@ void Core_LockArrays(struct Core *c, LONG first, LONG count);
 void Core_UnlockArrays(struct Core *c);
 void Core_DrawArrays(struct Core *c, ULONG mode, LONG first, LONG count);
 void Core_DrawElements(struct Core *c, ULONG mode, LONG count, ULONG type, const void *idx);
+/* The same two without a call per vertex for the usual narrow layout
+ * (arrayfast.c, linked last); every other draw goes to the two above.
+ * Core_ArraysNarrow: TRUE when the arrays and the state are that layout. */
+void Core_DrawArraysFast(struct Core *c, ULONG mode, LONG first, LONG count);
+void Core_DrawElementsFast(struct Core *c, ULONG mode, LONG count, ULONG type, const void *idx);
+ULONG Core_ArraysNarrow(const struct Core *c);
 
 /* --- Lighting (light.c) --------------------------------------------------------- */
 

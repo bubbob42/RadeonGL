@@ -1,0 +1,63 @@
+; GLCompatArrAB -- the array fast path against the release library on the
+; null card, for what GLCostArrAB leaves open: GLCompat's results with
+; each library (the pixel checks fail by design on the null card, so the
+; two lists must be the same; checker errors 0), and GLCost's locked
+; draws (GLQuake's models, which now pass through Core_DrawElementsFast)
+; A B A B A B at SCALE=10. A = DEV:GLSmoke/LibsA, B = LibsB.
+; Needs: gmake glsmoke, both libraries staged.
+; LIMIT 900
+FailAt 1000
+Wait 12
+Echo "=== machine ===" >DEV:Test/auto.log
+CPU >>DEV:Test/auto.log
+List DEV:GLSmoke/LibsA/minigl.library DEV:GLSmoke/LibsB/minigl.library >>DEV:Test/auto.log
+Avail >NIL: FLUSH
+SetEnv RadeonGLCard n
+Assign LIBS: DEV:GLSmoke/LibsA ADD
+SetEnv RadeonGLLog DEV:Test/compat-A-lib.log
+DEV:GLSmoke/GLCompat DEPTH=32 NOLOOP >DEV:Test/compat-A.log
+Echo "compat A rc=$RC" >>DEV:Test/auto.log
+Assign LIBS: DEV:GLSmoke/LibsA REMOVE
+Avail >NIL: FLUSH
+Assign LIBS: DEV:GLSmoke/LibsB ADD
+SetEnv RadeonGLLog DEV:Test/compat-B-lib.log
+DEV:GLSmoke/GLCompat DEPTH=32 NOLOOP >DEV:Test/compat-B.log
+Echo "compat B rc=$RC" >>DEV:Test/auto.log
+Assign LIBS: DEV:GLSmoke/LibsB REMOVE
+Avail >NIL: FLUSH
+UnSetEnv RadeonGLCard
+UnSetEnv RadeonGLLog
+SetEnv RadeonGLCheck 0
+Assign LIBS: DEV:GLSmoke/LibsA ADD
+Echo "=== locked A1 ===" >>DEV:Test/auto.log
+DEV:GLSmoke/GLCost ONLY=locked SCALE=10 >>DEV:Test/auto.log
+Assign LIBS: DEV:GLSmoke/LibsA REMOVE
+Avail >NIL: FLUSH
+Assign LIBS: DEV:GLSmoke/LibsB ADD
+Echo "=== locked B1 ===" >>DEV:Test/auto.log
+DEV:GLSmoke/GLCost ONLY=locked SCALE=10 >>DEV:Test/auto.log
+Assign LIBS: DEV:GLSmoke/LibsB REMOVE
+Avail >NIL: FLUSH
+Assign LIBS: DEV:GLSmoke/LibsA ADD
+Echo "=== locked A2 ===" >>DEV:Test/auto.log
+DEV:GLSmoke/GLCost ONLY=locked SCALE=10 >>DEV:Test/auto.log
+Assign LIBS: DEV:GLSmoke/LibsA REMOVE
+Avail >NIL: FLUSH
+Assign LIBS: DEV:GLSmoke/LibsB ADD
+Echo "=== locked B2 ===" >>DEV:Test/auto.log
+DEV:GLSmoke/GLCost ONLY=locked SCALE=10 >>DEV:Test/auto.log
+Assign LIBS: DEV:GLSmoke/LibsB REMOVE
+Avail >NIL: FLUSH
+Assign LIBS: DEV:GLSmoke/LibsA ADD
+Echo "=== locked A3 ===" >>DEV:Test/auto.log
+DEV:GLSmoke/GLCost ONLY=locked SCALE=10 >>DEV:Test/auto.log
+Assign LIBS: DEV:GLSmoke/LibsA REMOVE
+Avail >NIL: FLUSH
+Assign LIBS: DEV:GLSmoke/LibsB ADD
+Echo "=== locked B3 ===" >>DEV:Test/auto.log
+DEV:GLSmoke/GLCost ONLY=locked SCALE=10 >>DEV:Test/auto.log
+Assign LIBS: DEV:GLSmoke/LibsB REMOVE
+Avail >NIL: FLUSH
+UnSetEnv RadeonGLCheck
+Echo "=== done ===" >>DEV:Test/auto.log
+Echo >DEV:Test/AutoDone done

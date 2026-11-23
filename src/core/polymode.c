@@ -771,7 +771,7 @@ void Core_DrawElementsX(struct Core *c, ULONG mode, LONG count, ULONG type, cons
 
     if (c->pm_mask == 0 || mode > GL_POLYGON || !((c->pm_mask >> mode) & 1))
     {
-        Core_DrawElements(c, mode, count, type, idx);
+        Core_DrawElementsFast(c, mode, count, type, idx);
         return;
     }
     if (IN_BEGIN(c))
@@ -808,7 +808,7 @@ void Core_DrawArraysX(struct Core *c, ULONG mode, LONG first, LONG count)
 
     if (c->pm_mask == 0 || mode > GL_POLYGON || !((c->pm_mask >> mode) & 1))
     {
-        Core_DrawArrays(c, mode, first, count);
+        Core_DrawArraysFast(c, mode, first, count);
         return;
     }
     if (IN_BEGIN(c))

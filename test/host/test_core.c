@@ -6098,6 +6098,331 @@ static void test_present_bands(void)
     core.sync = 0;
 }
 
+/* --- The array fast path (arrayfast.c) ------------------------------------------- */
+
+/* 2026-11-24: Core_DrawArraysFast and Core_DrawElementsFast put exactly
+ * array.c's dwords into the stream and leave the same current colour and
+ * texture coordinates: every covered layout (positions of two and three,
+ * colours off or bytes, texture coordinate arrays on units 0 and 1 or the
+ * current values, packed and padded strides), every unit combination,
+ * every mode, counts that split (256 a packet), the three index types,
+ * the unswapped stream (never taken), layouts it does not cover, the
+ * errors, locked arrays (DrawLocked's), and a frame dropped at a split. */
+#define AF_MAXV 720
+static float af_pos[AF_MAXV * 8];
+static float af_st0[AF_MAXV * 8];
+static float af_st1[AF_MAXV * 8];
+static short af_short[AF_MAXV * 8];
+static UBYTE af_col[AF_MAXV * 12];
+static float af_colf[AF_MAXV * 4];
+static float af_norm[AF_MAXV * 3];
+static UBYTE af_ix8[AF_MAXV];
+static UWORD af_ix16[AF_MAXV];
+static ULONG af_ix32[AF_MAXV];
+static ULONG af_out[2][8192];
+
+struct AfCur
+{
+    ULONG color;
+    ULONG st[4];
+    ULONG colorf_set;
+    ULONG colorf0;
+    ULONG error;
+};
+
+static void AfCurNow(struct AfCur *a)
+{
+    a->color = core.cur_color;
+    a->st[0] = R2_FBITS(core.cur_st[0][0]);
+    a->st[1] = R2_FBITS(core.cur_st[0][1]);
+    a->st[2] = R2_FBITS(core.cur_st[1][0]);
+    a->st[3] = R2_FBITS(core.cur_st[1][1]);
+    a->colorf_set = core.colorf_set;
+    a->colorf0 = R2_FBITS(core.cur_colorf[0]);
+    a->error = Core_GetError(&core);
+}
+
+static void AfFill(void)
+{
+    ULONG i;
+
+    for (i = 0; i < AF_MAXV * 8; i++)
+    {
+        af_pos[i] = (float) i * 0.25f - 300.0f;
+        af_st0[i] = (float) i * 0.125f + 0.5f;
+        af_st1[i] = 1.0f - (float) i * 0.0625f;
+        af_short[i] = (short) (i * 3 - 900);
+    }
+    for (i = 0; i < AF_MAXV * 12; i++)
+        af_col[i] = (UBYTE) (i * 37 + 11);
+    for (i = 0; i < AF_MAXV * 4; i++)
+        af_colf[i] = (float) (i % 7) * 0.125f;
+    for (i = 0; i < AF_MAXV * 3; i++)
+        af_norm[i] = (i % 3 == 2) ? 1.0f : 0.0f;
+    for (i = 0; i < AF_MAXV; i++)
+    {
+        af_ix32[i] = (i * 37 + 11) % 600;
+        af_ix16[i] = (UWORD) af_ix32[i];
+        af_ix8[i] = (UBYTE) ((i * 7 + 3) % 251);
+    }
+}
+
+static const void *AfIdx(ULONG type)
+{
+    if (type == GL_UNSIGNED_BYTE)
+        return af_ix8;
+    if (type == GL_UNSIGNED_SHORT)
+        return af_ix16;
+    return af_ix32;
+}
+
+/* one draw, its dwords into out; type 0: glDrawArrays from element 2 */
+static ULONG AfDraw(ULONG fast, ULONG type, ULONG mode, ULONG n, ULONG *out)
+{
+    ULONG start;
+    ULONG i;
+    ULONG k;
+
+    start = (ULONG) (cs.ptr - stream);
+    if (type == 0 && fast)
+        Core_DrawArraysFast(&core, mode, 2, (LONG) n);
+    else if (type == 0)
+        Core_DrawArrays(&core, mode, 2, (LONG) n);
+    else if (fast)
+        Core_DrawElementsFast(&core, mode, (LONG) n, type, AfIdx(type));
+    else
+        Core_DrawElements(&core, mode, (LONG) n, type, AfIdx(type));
+    k = (ULONG) (cs.ptr - stream) - start;
+    for (i = 0; i < k && i < 8192; i++)
+        out[i] = stream[start + i];
+    return k;
+}
+
+static void AfUnits(ULONG units)
+{
+    static UBYTE pix[16 * 16 * 3];
+
+    Core_ActiveTexture(&core, GL_TEXTURE1_ARB);
+    Core_BindTexture(&core, GL_TEXTURE_2D, 2);
+    Core_TexImage2D(&core, GL_TEXTURE_2D, 0, GL_RGB, 16, 16, 0, GL_RGB, GL_UNSIGNED_BYTE, pix);
+    Core_Enable(&core, GL_TEXTURE_2D, (units & 2) ? 1 : 0);
+    Core_ActiveTexture(&core, GL_TEXTURE0_ARB);
+    Core_BindTexture(&core, GL_TEXTURE_2D, 1);
+    Core_TexImage2D(&core, GL_TEXTURE_2D, 0, GL_RGB, 16, 16, 0, GL_RGB, GL_UNSIGNED_BYTE, pix);
+    Core_Enable(&core, GL_TEXTURE_2D, (units & 1) ? 1 : 0);
+}
+
+/* A covered layout from its number: positions 2/3, packed/padded; colours
+ * off, packed, padded; unit 0's coordinates off, packed, size 4 padded;
+ * unit 1's off, packed */
+static void AfLayout(ULONG l)
+{
+    ULONG vsize, col, t0, t1;
+
+    vsize = 2 + (l & 1);
+    Core_VertexPointer(&core, (LONG) vsize, GL_FLOAT, (l & 2) ? (LONG) (vsize * 4 + 8) : 0, af_pos);
+    Core_EnableClientState(&core, GL_VERTEX_ARRAY, 1);
+    col = (l >> 2) % 3;
+    t0 = (l / 12) % 3;
+    t1 = (l / 36) % 2;
+    Core_ColorPointer(&core, 4, GL_UNSIGNED_BYTE, col == 2 ? 12 : 0, af_col);
+    Core_EnableClientState(&core, GL_COLOR_ARRAY, col != 0);
+    Core_ClientActiveTexture(&core, GL_TEXTURE0_ARB);
+    Core_TexCoordPointer(&core, t0 == 2 ? 4 : 2, GL_FLOAT, t0 == 2 ? 20 : 0, af_st0);
+    Core_EnableClientState(&core, GL_TEXTURE_COORD_ARRAY, t0 != 0);
+    Core_ClientActiveTexture(&core, GL_TEXTURE1_ARB);
+    Core_TexCoordPointer(&core, 2, GL_FLOAT, 0, af_st1);
+    Core_EnableClientState(&core, GL_TEXTURE_COORD_ARRAY, t1 != 0);
+    Core_ClientActiveTexture(&core, GL_TEXTURE0_ARB);
+}
+
+/* A layout the fast path does not take (the general way, unchanged) */
+static void AfOther(ULONG o)
+{
+    Core_VertexPointer(&core, 3, GL_FLOAT, 0, af_pos);
+    Core_EnableClientState(&core, GL_VERTEX_ARRAY, 1);
+    switch (o)
+    {
+        case 0: Core_ColorPointer(&core, 4, GL_FLOAT, 0, af_colf);
+                Core_EnableClientState(&core, GL_COLOR_ARRAY, 1); break;
+        case 1: Core_ColorPointer(&core, 3, GL_UNSIGNED_BYTE, 0, af_col);
+                Core_EnableClientState(&core, GL_COLOR_ARRAY, 1); break;
+        case 2: Core_ColorPointer(&core, 4, MGL_UBYTE_ARGB, 0, af_col);
+                Core_EnableClientState(&core, GL_COLOR_ARRAY, 1); break;
+        case 3: Core_VertexPointer(&core, 4, GL_FLOAT, 0, af_pos); break;
+        case 4: Core_VertexPointer(&core, 3, GL_SHORT, 0, af_short); break;
+        case 5: Core_TexCoordPointer(&core, 1, GL_FLOAT, 0, af_st0);
+                Core_EnableClientState(&core, GL_TEXTURE_COORD_ARRAY, 1); break;
+        case 6: Core_ClientActiveTexture(&core, GL_TEXTURE1_ARB);
+                Core_TexCoordPointer(&core, 2, GL_SHORT, 0, af_short);
+                Core_EnableClientState(&core, GL_TEXTURE_COORD_ARRAY, 1);
+                Core_ClientActiveTexture(&core, GL_TEXTURE0_ARB); break;
+        default: Core_NormalPointer(&core, GL_FLOAT, 0, af_norm);
+                Core_EnableClientState(&core, GL_NORMAL_ARRAY, 1);
+                Core_Enable(&core, GL_LIGHTING, 1);
+                Core_Enable(&core, GL_LIGHT0, 1); break;
+    }
+}
+
+static void test_array_fast(void)
+{
+    static const ULONG counts[] = { 1, 3, 4, 5, 256, 257, 700 };
+    static const ULONG types[] = { 0, GL_UNSIGNED_BYTE, GL_UNSIGNED_SHORT, GL_UNSIGNED_INT };
+    struct AfCur ca;
+    struct AfCur cb;
+    struct R2ChkState st;
+    ULONG swap, units, l, mode, k, ti, na, nb, bad, narrow, wide, other, before, unchecked;
+    LONG first_bad;
+
+    AfFill();
+    bad = 0;
+    narrow = 0;
+    wide = 0;
+    unchecked = 0;
+    first_bad = -1;
+    for (swap = 0; swap < 2; swap++)
+        for (units = 0; units < 4; units++)
+            for (l = 0; l < 72; l++)
+            {
+                if (!swap && (units != 3 || l % 7 != 0))
+                    continue;           /* the unswapped stream: a sample */
+                for (mode = GL_POINTS; mode <= GL_POLYGON; mode++)
+                {
+                    Fresh(swap);
+                    AfUnits(units);
+                    AfLayout(l);
+                    for (k = 0; k < sizeof(counts) / sizeof(counts[0]); k++)
+                        for (ti = 0; ti < 4; ti++)
+                        {
+                            if (ti != 0 && (ti + l + mode + k) % 3 != 0)
+                                continue;   /* glDrawElements: every type, not every layout */
+                            (void) VfDraw(0, mode, 3, 1000, af_out[0]);   /* the state goes out */
+                            na = AfDraw(0, types[ti], mode, counts[k], af_out[0]);
+                            AfCurNow(&ca);
+                            (void) VfDraw(0, mode, 3, 2000, af_out[1]);
+                            nb = AfDraw(1, types[ti], mode, counts[k], af_out[1]);
+                            AfCurNow(&cb);
+                            if (Core_ArraysNarrow(&core))
+                                narrow++;
+                            else if (swap)
+                                wide++;     /* a covered layout refused */
+                            if (na != nb || na > 8192 || memcmp(af_out[0], af_out[1], na * 4) != 0
+                                || memcmp(&ca, &cb, sizeof(ca)) != 0 || ca.error != GL_NO_ERROR)
+                            {
+                                if (bad < 8)
+                                    printf("  array fast: swap %lu units %lu layout %lu mode %lu n %lu"
+                                           " type 0x%lx: %lu vs %lu dwords, colour %08lx/%08lx"
+                                           " error %lx/%lx\n",
+                                           (unsigned long) swap, (unsigned long) units, (unsigned long) l,
+                                           (unsigned long) mode, (unsigned long) counts[k],
+                                           (unsigned long) types[ti], (unsigned long) na,
+                                           (unsigned long) nb, (unsigned long) ca.color,
+                                           (unsigned long) cb.color, (unsigned long) ca.error,
+                                           (unsigned long) cb.error);
+                                bad++;
+                            }
+                        }
+                    if (Checked(&st) != R2CE_OK)
+                    {
+                        unchecked++;
+                        if (first_bad < 0)
+                            first_bad = (LONG) (swap * 100000 + units * 10000 + l * 100 + mode);
+                    }
+                }
+            }
+    if (first_bad >= 0)
+        printf("  array fast: checker refused first at %ld\n", (long) first_bad);
+    CHECK_INT(bad, 0);
+    CHECK_INT(wide, 0);
+    CHECK_INT(unchecked, 0);
+    CHECK_INT(narrow, 4 * 72 * 10 * 7 * 2);     /* swapped: every covered draw */
+
+    /* layouts it does not take: refused, the dwords as before */
+    bad = 0;
+    for (other = 0; other < 8; other++)
+        for (mode = GL_POINTS; mode <= GL_POLYGON; mode++)
+        {
+            Fresh(1);
+            AfUnits(3);
+            AfOther(other);
+            if (Core_ArraysNarrow(&core))
+                bad++;
+            for (ti = 0; ti < 4; ti++)
+            {
+                (void) VfDraw(0, mode, 3, 1000, af_out[0]);
+                na = AfDraw(0, types[ti], mode, 257, af_out[0]);
+                AfCurNow(&ca);
+                (void) VfDraw(0, mode, 3, 2000, af_out[1]);
+                nb = AfDraw(1, types[ti], mode, 257, af_out[1]);
+                AfCurNow(&cb);
+                if (na != nb || na > 8192 || memcmp(af_out[0], af_out[1], na * 4) != 0
+                    || memcmp(&ca, &cb, sizeof(ca)) != 0)
+                {
+                    printf("  array fast, other layout %lu mode %lu type 0x%lx differs\n",
+                           (unsigned long) other, (unsigned long) mode, (unsigned long) types[ti]);
+                    bad++;
+                }
+            }
+        }
+    CHECK_INT(bad, 0);
+
+    /* the errors are array.c's */
+    Fresh(1);
+    AfLayout(13);
+    Core_DrawArraysFast(&core, GL_TRIANGLES, 0, -1);
+    CHECK_INT(Core_GetError(&core), GL_INVALID_VALUE);
+    Core_DrawArraysFast(&core, GL_TRIANGLES, -1, 3);
+    CHECK_INT(Core_GetError(&core), GL_INVALID_VALUE);
+    Core_DrawArraysFast(&core, GL_POLYGON + 1, 0, 3);
+    CHECK_INT(Core_GetError(&core), GL_INVALID_ENUM);
+    Core_DrawElementsFast(&core, GL_TRIANGLES, 3, GL_FLOAT, af_ix32);
+    CHECK_INT(Core_GetError(&core), GL_INVALID_ENUM);
+    Core_DrawElementsFast(&core, GL_TRIANGLES, -3, GL_UNSIGNED_SHORT, af_ix16);
+    CHECK_INT(Core_GetError(&core), GL_INVALID_VALUE);
+    before = (ULONG) (cs.ptr - stream);
+    Core_DrawArraysFast(&core, GL_TRIANGLES, 0, 0);
+    Core_DrawElementsFast(&core, GL_TRIANGLES, 3, GL_UNSIGNED_SHORT, NULL);
+    CHECK_INT((ULONG) (cs.ptr - stream), before);
+    Core_Begin(&core, GL_TRIANGLES);
+    Core_DrawArraysFast(&core, GL_TRIANGLES, 0, 3);
+    CHECK_INT(Core_GetError(&core), GL_INVALID_OPERATION);
+    Core_DrawElementsFast(&core, GL_TRIANGLES, 3, GL_UNSIGNED_SHORT, af_ix16);
+    CHECK_INT(Core_GetError(&core), GL_INVALID_OPERATION);
+    Core_End(&core);
+    CHECK_INT(Core_GetError(&core), GL_NO_ERROR);
+
+    /* locked arrays stay DrawLocked's */
+    Fresh(1);
+    AfLayout(13);
+    Core_LockArrays(&core, 0, 600);
+    before = core.stat_lock_draws;
+    Core_DrawElementsFast(&core, GL_TRIANGLES, 300, GL_UNSIGNED_SHORT, af_ix16);
+    CHECK_INT(core.stat_lock_draws, before + 1);
+    Core_UnlockArrays(&core);
+    CHECK_INT(Core_GetError(&core), GL_NO_ERROR);
+    CHECK_INT(Checked(&st), R2CE_OK);
+
+    /* a frame dropped at the second split of a strip (test_drop_mid_draw 3) */
+    for (ti = 0; ti < 2; ti++)
+    {
+        Fresh(1);
+        AfLayout(1);                /* positions of three, nothing else: 4 dwords */
+        cs.need = DropNeed;
+        Draw1();                    /* the state goes out */
+        cs.end = cs.ptr + 2 * (2 + 4 * (CORE_IMMD_VERTS + 1)) + 8;
+        drops = 0;
+        drop_next = 1;
+        if (ti == 0)
+            Core_DrawArraysFast(&core, GL_TRIANGLE_STRIP, 2, 700);
+        else
+            Core_DrawElementsFast(&core, GL_TRIANGLE_STRIP, 700, GL_UNSIGNED_SHORT, af_ix16);
+        CHECK_INT(drops, 1);
+        CHECK_INT(Core_GetError(&core), GL_NO_ERROR);
+        CHECK_INT(Checked(&st), R2CE_OK);
+        cs.need = NULL;
+    }
+}
+
 int main(void)
 {
     struct CoreTarget t;
@@ -6155,6 +6480,7 @@ int main(void)
     test_ucache_refused_fixed();
     test_ucache_grow_staged();
     test_packfast();
+    test_array_fast();
     test_frames_through_ring();
     test_polygon_mode();
     test_polymode_frames();
