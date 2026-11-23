@@ -249,7 +249,12 @@ struct Card
      * move the hot CardFlush behind them (tools/hot_layout.py). 427 dwords
      * (16 more) keeps 0.15's copy code to the byte. Adding fields: take them
      * from here. */
-    ULONG layout_spare[10];
+    /* 2026-11-24 (rabidgerry, OS 3.1): the GL screen opened at the second
+     * try with the mode's own depth (0: the first, depth 8), and the
+     * error code the first one gave. Two of the spare dwords. */
+    ULONG scr_depth;
+    ULONG scr_err8;
+    ULONG layout_spare[8];
 };
 
 /* R4, cardview.c: the view a texture is made from (a struct RglBitMapView);

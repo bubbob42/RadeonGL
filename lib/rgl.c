@@ -543,7 +543,7 @@ static void *CreateContext(const struct Ask *a)
     struct CoreEnv env;
     struct CardOpts opts;
     LONG w, h;
-    char why[96];
+    char why[200];                  /* 2026-11-24: a screen's refusal carries its error and the board's memory */
     char which[12];
     ULONG check;
     ULONG heap_max;

@@ -198,6 +198,11 @@ static void WriteCardLog(struct Rgl *r, struct LogOut *f)
     Put(f, (k->kind == CARD_KIND_WINDOW) ? (k->own_win ? "context: its own window on the default public screen\n"
                                                       : "context: the program's window\n")
          : (k->kind == CARD_KIND_BITMAP) ? "context: the program's bitmap\n" : "context: a screen of its own\n");
+    if (k->kind == CARD_KIND_SCREEN && k->scr_depth != 0)
+    {
+        Put(f, "the GL screen opened at the second try, with depth "); PutU(f, k->scr_depth);
+        Put(f, " (depth 8: Intuition's error "); PutU(f, k->scr_err8); Put(f, ")\n");
+    }
     Put(f, (k->kind == CARD_KIND_SCREEN) ? "screen: " : "frame: ");
     PutU(f, k->width); Put(f, " x "); PutU(f, k->height);
     Put(f, k->show_format == R_COLOR_FORMAT_ARGB1555 ? ", 15 bit (R5G5B5PC)\n"

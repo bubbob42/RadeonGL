@@ -110,6 +110,36 @@ static void Why(char *why, ULONG len, const char *s)
     why[i] = 0;
 }
 
+/* s, then the number v in decimal, after what why[] has */
+static void WhyAdd(char *why, ULONG len, const char *s)
+{
+    ULONG i;
+    ULONG j;
+
+    if (why == NULL || len == 0)
+        return;
+    for (i = 0; why[i] != 0; i++)
+        ;
+    for (j = 0; i + 1 < len && s[j] != 0; i++, j++)
+        why[i] = s[j];
+    why[i] = 0;
+}
+
+static void WhyAddU(char *why, ULONG len, ULONG v)
+{
+    char num[12];
+    ULONG i;
+
+    i = sizeof(num) - 1;
+    num[i] = 0;
+    do
+    {
+        num[--i] = (char) ('0' + v % 10);
+        v /= 10;
+    } while (v != 0 && i > 0);
+    WhyAdd(why, len, num + i);
+}
+
 /* why[] and " ($id, w x h)" after it: the mode a failure was about */
 static void WhyMode(char *why, ULONG len, const char *s, ULONG id, ULONG w, ULONG h)
 {
@@ -1789,13 +1819,61 @@ static BOOL CloseScr(struct Card *k)
     return ok;
 }
 
+/* 2026-11-24 (rabidgerry, OS 3.1, "the GL screen did not open" for a mode
+ * the display database calls available): the refusal with what Intuition
+ * said and what the board has left -- a report from a machine we cannot
+ * reach must carry its own clues. */
+static void WhyScreen(struct Card *k, char *why, ULONG whylen, ULONG id, ULONG w, ULONG h,
+                      ULONG err)
+{
+    static const char *const text[11] = {
+        "no error code", "no monitor", "needs newer chips", "no memory", "no chip memory",
+        "the public name is taken", "an unknown mode", "too deep", "attaching failed",
+        "the mode is not available", "no RTG bitmap"
+    };
+    struct TagItem t[4];
+    ULONG total;
+    ULONG avail;
+    ULONG largest;
+
+    WhyMode(why, whylen, "the GL screen did not open", id, w, h);
+    WhyAdd(why, whylen, ",\nIntuition's error ");
+    WhyAddU(why, whylen, err);
+    WhyAdd(why, whylen, " (");
+    WhyAdd(why, whylen, err <= 10 ? text[err] : "?");
+    WhyAdd(why, whylen, "); the board's memory: ");
+    total = avail = largest = ~0UL;
+    t[0].ti_Tag = P96BD_TotalMemory;        t[0].ti_Data = (ULONG) &total;
+    t[1].ti_Tag = P96BD_FreeMemory;         t[1].ti_Data = (ULONG) &avail;
+    t[2].ti_Tag = P96BD_LargestFreeMemory;  t[2].ti_Data = (ULONG) &largest;
+    t[3].ti_Tag = TAG_DONE;                 t[3].ti_Data = 0;
+    p96GetBoardDataTagList(k->board, t);
+    if (total == ~0UL)
+        WhyAdd(why, whylen, "?");
+    else
+    {
+        WhyAddU(why, whylen, total / 1024);
+        WhyAdd(why, whylen, " KB, free ");
+        if (avail == ~0UL) WhyAdd(why, whylen, "?"); else WhyAddU(why, whylen, avail / 1024);
+        WhyAdd(why, whylen, " KB, the largest piece ");
+        if (largest == ~0UL) WhyAdd(why, whylen, "?"); else WhyAddU(why, whylen, largest / 1024);
+        WhyAdd(why, whylen, " KB");
+    }
+}
+
 static BOOL OpenGLScreen(struct Card *k, ULONG id, ULONG w, ULONG h, ULONG bpp, char *why,
                        ULONG whylen)
 {
-    struct TagItem t[11];
+    struct TagItem t[12];
     struct Rectangle clip;
     struct BitMap *sbm;
     ULONG fmt;
+    ULONG err;
+    ULONG depth;
+#ifdef RGL_TESTSCREEN
+    ULONG test;
+    char tv[4];
+#endif
     BOOL tall;
     BOOL csb;
 
@@ -1822,7 +1900,11 @@ static BOOL OpenGLScreen(struct Card *k, ULONG id, ULONG w, ULONG h, ULONG bpp, 
     t[7].ti_Tag = P96SA_Quiet;      t[7].ti_Data = TRUE;
     t[8].ti_Tag = P96SA_AutoScroll; t[8].ti_Data = FALSE;
     t[9].ti_Tag = tall ? P96SA_DClip : TAG_IGNORE;  t[9].ti_Data = (ULONG) &clip;
-    t[10].ti_Tag = TAG_DONE;        t[10].ti_Data = 0;
+    t[10].ti_Tag = P96SA_ErrorCode; t[10].ti_Data = (ULONG) &err;
+    t[11].ti_Tag = TAG_DONE;        t[11].ti_Data = 0;
+    err = 0;
+    k->scr_depth = 0;
+    k->scr_err8 = 0;
     k->scr = NULL;
     if (csb)
     {
@@ -1838,9 +1920,46 @@ static BOOL OpenGLScreen(struct Card *k, ULONG id, ULONG w, ULONG h, ULONG bpp, 
         t[9].ti_Tag = TAG_IGNORE;
         k->scr = p96OpenScreenTagList(t);
     }
+    /* 2026-11-24 (rabidgerry): depth 8 with a hi/true colour RGBFormat is
+     * what Picasso96 on 3.2 takes; the SDK's own example asks for the
+     * mode's depth -- that, the second time */
+    depth = p96GetModeIDAttr(id, P96IDA_DEPTH);
+#ifdef RGL_TESTSCREEN
+    /* The test build (RGL_DEFS=-DRGL_TESTSCREEN): RadeonGLTestScreen=1
+     * takes the first try back (error 99), so the retry runs; 2 the retry
+     * too (error 98), so the refusal's text shows -- on a machine where
+     * depth 8 opens */
+    test = 0;
+    if (GetVar((STRPTR) "RadeonGLTestScreen", (STRPTR) tv, sizeof(tv), 0) > 0)
+        test = (ULONG) (tv[0] - '0');
+    if (test >= 1 && k->scr != NULL && !k->scr_intui)
+    {
+        (void) p96CloseScreen(k->scr);
+        k->scr = NULL;
+        err = 99;
+    }
+#endif
+    if (k->scr == NULL && depth > 8)
+    {
+        k->scr_err8 = err;
+        err = 0;
+        t[4].ti_Data = depth;
+        k->scr = p96OpenScreenTagList(t);
+        if (k->scr != NULL)
+            k->scr_depth = depth;
+    }
+#ifdef RGL_TESTSCREEN
+    if (test >= 2 && k->scr != NULL)
+    {
+        (void) p96CloseScreen(k->scr);
+        k->scr = NULL;
+        k->scr_depth = 0;
+        err = 98;
+    }
+#endif
     if (k->scr == NULL)
     {
-        WhyMode(why, whylen, "the GL screen did not open", id, w, h);
+        WhyScreen(k, why, whylen, id, w, h, err);
         return FALSE;
     }
     sbm = k->scr->RastPort.BitMap;
