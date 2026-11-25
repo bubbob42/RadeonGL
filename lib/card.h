@@ -302,13 +302,25 @@ struct Card
     ULONG dc_line;              /* 0xff: untouched */
     ULONG dc_saved;
     ULONG dc_have;
+    ULONG wd_kick;              /* the watchdog: the pend_seq it last took up (cardwait.c) */
 };
 
+/* cardwait.c, linked behind the hot code (2026-11-25: in card.c they moved
+ * CardFlush.part and ToVram): the staged 3D reset, the wait before a lock,
+ * the engine check of a lost context, the vertical-blank watchdog */
+BOOL Card_Reset3D(struct Card *k);      /* stage 1, 2, 3 until idle; FALSE: still hung */
+void Card_PreSettle(struct Card *k);    /* the kicked frame's fence, outside the lock */
+BOOL Card_EngineIdle(struct Card *k);   /* a lost context's lock: idle, or reset, or refused */
 ULONG Card_WdCheck(struct Card *k);     /* the VERTB server's body (interrupt) */
 void Card_WdArm(struct Card *k, ULONG limit, ULONG test, ULONG isync);
+void Card_WdStop(struct Card *k);
 #ifdef RGL_PROBES
 void Card_DcLine(struct Card *k, ULONG line);
+void Card_IsyncOn(struct Card *k);
+void Card_IsyncOff(struct Card *k);
 #endif
+/* card.c: StopCp for Card_PreSettle */
+BOOL Card_StopCp(struct Card *k, BOOL closing);
 /* the R200 hang's switches and the watchdog's from the environment, at the
  * context's open (k NULL: no card) -- cardwait.c, linked behind the hot code */
 void Card_ReadSwitches(struct Card *k);
@@ -329,7 +341,7 @@ struct LogOut;
 void CardView_Log(struct LogOut *f, struct Card *k);
 
 #ifdef RGL_TESTHANG
-void Card_TestHangSetup(void);  /* the test build: RadeonGLTestHang="N M" (card.c PreSettle) */
+void Card_TestHangSetup(void);  /* the test build: RadeonGLTestHang="N M" (cardwait.c Card_PreSettle) */
 #endif
 extern ULONG Card_ScreensLeft;  /* GL screens a visitor window kept open at Card_Close */
 /* Breadcrumbs for the debug trap catcher (trapcatch.h, RGL_TRAPCATCH):

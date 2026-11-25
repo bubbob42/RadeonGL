@@ -1202,7 +1202,13 @@ CORE_LATE  := light texgen fog arraylit compat polymode texview ucgrow tex13
 # blend test): 10616 - 2816 - 48, everything from core_vertex.o on at 0.18's
 # places (ab_r019/ab_r019w/ab_r019f: first build +2.40%, the fix in
 # ValidateOnce +1.52%, this +0.84% on four pads, no fix code at all +0.48%).
-RGL_DISPATCH_PAD := 7752
+# 2026-11-25, 0.20 layout (branch card-late): the staged reset, the wait
+# before a lock and the watchdog moved from card.c to cardwait.c (late);
+# card.c ends in an 18-byte pad (CARD_LAYOUT_PAD), so card.o is 0.18's
+# 22160 bytes with CardFlush.part and ToVram at 0.18's addresses: 7752 + 2816.
+# (ab_r019g after a reboot: 0.19 +0.85 % frame time, without fix code
+# +0.55 %: that much was card.o's layout.)
+RGL_DISPATCH_PAD := 10568
 RGL_OBJS   := build/rgl/shell.o build/rgl/rgl.o build/rgl/nullcard.o build/rgl/card.o build/rgl/runtime.o \
               build/rgl/rgl_dispatch.o \
               $(addprefix build/rgl/core_,$(addsuffix .o,$(filter-out $(CORE_LATE),$(CORE_MODULES)))) \
