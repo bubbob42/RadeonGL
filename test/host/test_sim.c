@@ -204,6 +204,58 @@ static void test_textures(void)
     CHECK_HEX(Px(165, 5) & 0xf8fcf8UL, 0x008000UL & 0xf8fcf8UL);
 }
 
+/* 2026-11-28 (Diablo: holes in DevilutionX's static chunks in r200view):
+ * GL runs the alpha test before the depth test, so a fragment the alpha
+ * test rejects writes no depth. A near quad whose left half has alpha 0,
+ * drawn first, then a far opaque quad behind it: the far one shows through
+ * the left half. Until this date r200sim wrote Z before the alpha test and
+ * left the clear colour there. */
+static void test_alpha_depth(void)
+{
+    UBYTE tex[8 * 8 * 4];
+    ULONG i;
+
+    Fresh();
+    for (i = 0; i < 64; i++)
+    {
+        ULONG solid = (i % 8) >= 4;             /* the right half */
+        tex[i * 4 + 0] = solid ? 255 : 0;
+        tex[i * 4 + 1] = 0;
+        tex[i * 4 + 2] = 0;
+        tex[i * 4 + 3] = solid ? 255 : 0;
+    }
+    Core_Clear(&core, GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    Ortho();
+    Core_Enable(&core, GL_DEPTH_TEST, 1);
+    Core_BindTexture(&core, GL_TEXTURE_2D, 1);
+    Core_TexImage2D(&core, GL_TEXTURE_2D, 0, GL_RGBA, 8, 8, 0, GL_RGBA, GL_UNSIGNED_BYTE, tex);
+    Core_TexParameteri(&core, GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    Core_TexParameteri(&core, GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    Core_TexEnvi(&core, GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_REPLACE);
+    Core_Enable(&core, GL_TEXTURE_2D, 1);
+    Core_AlphaFunc(&core, GL_GREATER, 0.5f);
+    Core_Enable(&core, GL_ALPHA_TEST, 1);
+    /* near (z 5), 80 x 80: left half alpha 0, right half red */
+    Core_Begin(&core, GL_QUADS);
+    Core_TexCoord2f(&core, 0, 0); Core_Vertex3f(&core, 40, 40, 5);
+    Core_TexCoord2f(&core, 1, 0); Core_Vertex3f(&core, 120, 40, 5);
+    Core_TexCoord2f(&core, 1, 1); Core_Vertex3f(&core, 120, 120, 5);
+    Core_TexCoord2f(&core, 0, 1); Core_Vertex3f(&core, 40, 120, 5);
+    Core_End(&core);
+    /* far (z -5), opaque green, over the same square, drawn after */
+    Core_Enable(&core, GL_ALPHA_TEST, 0);
+    Core_Enable(&core, GL_TEXTURE_2D, 0);
+    Core_Begin(&core, GL_QUADS);
+    Core_Color4ub(&core, 0, 255, 0, 255);
+    Core_Vertex3f(&core, 40, 40, -5); Core_Vertex3f(&core, 120, 40, -5);
+    Core_Vertex3f(&core, 120, 120, -5); Core_Vertex3f(&core, 40, 120, -5);
+    Core_End(&core);
+    Render("alphadepth");
+    CHECK_HEX(Px(60, 80), 0x00ff00UL);         /* rejected half: the far quad */
+    CHECK_HEX(Px(100, 80), 0xff0000UL);        /* solid half: the near quad wins */
+    CHECK_HEX(Px(20, 20), 0x000000UL);         /* outside: the clear colour */
+}
+
 static void test_present(void)
 {
     struct CoreScreen scr;
@@ -793,6 +845,7 @@ int main(void)
     test_clear_and_triangle();
     test_depth_and_cull();
     test_textures();
+    test_alpha_depth();
     test_present();
     test_present_bands();
     test_locked_pixels();

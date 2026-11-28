@@ -543,6 +543,13 @@ static void Frag(struct Sim *s, LONG x, LONG y, float z, const float *col, float
     float frag[4], dst[4], res[4];
     int ch;
 
+    /* the depth test may reject here, before texturing (its outcome does
+     * not depend on the colour), but the depth is written only after the
+     * alpha test, as in GL: a fragment the alpha test rejects writes no
+     * depth (2026-11-28: until then written here -- holes behind the
+     * cut-outs in DevilutionX's dumps that the card does not draw) */
+    za = 0;
+    zv = 0;
     if (rb & R_Z_ENABLE)
     {
         za = REG(s, R_RB3D_DEPTHOFFSET) + ((ULONG) y * (REG(s, R_RB3D_DEPTHPITCH) & R_DEPTHPITCH_MASK)
@@ -551,8 +558,6 @@ static void Frag(struct Sim *s, LONG x, LONG y, float z, const float *col, float
         zold = Rd(s, za, 2);
         if (!Cmp((zs >> R_Z_TEST_SHIFT) & 7, zv, zold))
             return;
-        if (zs & R_Z_WRITE_ENABLE)
-            Wr(s, za, 2, zv);
     }
     memset(r, 0, sizeof(r));
     for (u = 0; u < 6; u++)
@@ -572,6 +577,8 @@ static void Frag(struct Sim *s, LONG x, LONG y, float z, const float *col, float
         if (!Cmp((misc >> R_ALPHA_TEST_SHIFT) & 7, a, misc & 255))
             return;
     }
+    if ((rb & R_Z_ENABLE) && (zs & R_Z_WRITE_ENABLE))
+        Wr(s, za, 2, zv);
     d = Rd(s, cgpu + ((ULONG) y * cpitch + (ULONG) x) * cpp, cpp);
     if (fmt == 6)
     {

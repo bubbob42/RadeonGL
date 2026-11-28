@@ -685,6 +685,12 @@ it when it is made, so a later palette does not change textures already
 there. A GL_RGBA palette is read as alpha, red, green, blue, MiniGL's
 order.
 
+Texture edges, as in every MiniGL: GL_CLAMP holds the texture's last
+texels, the same as GL_CLAMP_TO_EDGE (Warp3D, which the classic MiniGL
+draws through, has no border mode). GL 1.1 would blend a filtered
+texture with the border colour at its edge; a program that wants that
+asks for GL_CLAMP_TO_BORDER (since 0.17).
+
 Display lists keep the calls themselves, and glCallList makes them
 again: a list may bind textures, change matrices, materials and lights,
 switch states and call other lists (MiniGL 29.1 keeps only the vertices

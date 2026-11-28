@@ -273,6 +273,10 @@ accepted without effect). Not there yet:
 - Paletted textures as in MiniGL 29.1: one palette a context, applied when
   a `GL_COLOR_INDEX` image is uploaded; a `GL_RGBA` palette is read as
   A, R, G, B (MiniGL's order).
+- Texture edges as in every MiniGL: `GL_CLAMP` holds the last texels, the
+  same as `GL_CLAMP_TO_EDGE` (Warp3D, which the classic MiniGL draws
+  through, has no border mode). GL 1.1 would blend a filtered texture with
+  the border colour at its edge; `GL_CLAMP_TO_BORDER` (since 0.17) does.
 - Display lists keep the calls themselves (textures, matrices, materials,
   states, nested lists; 29.1 keeps only glBegin/glEnd vertices). Not kept,
   as in 29.1: `glTexImage2D`/`glTexSubImage2D` and vertex array draws run

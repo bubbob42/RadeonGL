@@ -739,6 +739,12 @@ Palette für den Kontext, und ein GL_COLOR_INDEX-Upload wird beim Hochladen
 Texturen also nicht. Eine GL_RGBA-Palette wird als Alpha, Rot, Grün, Blau
 gelesen, in MiniGLs Reihenfolge.
 
+Texturränder, wie in jeder MiniGL: GL_CLAMP hält die letzten Texel der
+Textur fest, genau wie GL_CLAMP_TO_EDGE (Warp3D, über das die klassische
+MiniGL zeichnet, kennt keinen Randmodus). Nach GL 1.1 würde eine
+gefilterte Textur an ihrer Kante mit der Randfarbe gemischt; ein
+Programm, das das möchte, verlangt GL_CLAMP_TO_BORDER (seit 0.17).
+
 Display-Listen bewahren die Aufrufe selbst auf, und glCallList macht sie
 noch einmal: Eine Liste darf Texturen binden, Matrizen, Materialien und
 Lichter ändern, Zustände schalten und andere Listen aufrufen (MiniGL
