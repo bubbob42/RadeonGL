@@ -10,10 +10,16 @@
  * Mesa's r200 driver's (r200_texstate.c r200_validate_texgen,
  * set_texgen_matrix; r200_state.c update_texturematrix), MIT licensed:
  *
- *   SE_TCL_TEX_PROC_CTL_2  per unit 4 bits: the components PASSED THROUGH
- *                          from the input (S T R Q) -- the others are
- *                          generated (Mesa r200_validate_texgen; MEASURED
- *                          2026-11-07: the opposite reading gave s = t = 0)
+ *   SE_TCL_TEX_PROC_CTL_2  per unit 4 bits, one per INPUT component (x/s,
+ *                          y/t, z/r, w/q): set = taken from the vertex's
+ *                          texture coordinates, clear = from the texgen
+ *                          input -- chosen BEFORE the matrix (Mesa
+ *                          r200_validate_texgen, r200_need_dis_texgen;
+ *                          MEASURED 2026-11-07: the opposite polarity gave
+ *                          s = t = 0). So a plane's z or w term needs that
+ *                          component cleared too (2026-11-29, GLBench's
+ *                          wheel: T from z came out 0.5 everywhere -- the
+ *                          vertex's r, 0, in place of the object's z)
  *   SE_TCL_TEX_PROC_CTL_3  per unit: which vertex coordinate set it reads
  *   SE_TCL_TEX_PROC_CTL_0  bit u: the TCL computes unit u's coordinates;
  *                          bit 8 + u: through the unit's matrix
@@ -42,6 +48,7 @@
 #define TG_COMP_S       1UL
 #define TG_COMP_T       2UL
 #define TG_COMP_R       4UL
+#define TG_COMP_Q       8UL
 #define TG_ON_R         4UL         /* tg_on: S 1, T 2, R 4, Q 8 (Q stored only) */
 
 static const float ident[16] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
@@ -359,6 +366,7 @@ ULONG Texgen_Update(struct Core *c)
     ULONG same;
     ULONG old;
     ULONG on;
+    ULONG need;
 
     on = Texgen_FixUnits ? Core_UnitsOn(c) : 0xffffffffUL;
     v[0] = 0x00ffffffUL;
@@ -378,8 +386,9 @@ ULONG Texgen_Update(struct Core *c)
             mode = Mode(c, u);
             v[0] &= ~(0xfUL << (4 * u));
             /* the components passed through: Q always, R unless a reflection
-             * or normal map generates it */
-            v[0] |= (0x8UL | ((c->tg_on[u] & 1) ? 0 : TG_COMP_S) | ((c->tg_on[u] & 2) ? 0 : TG_COMP_T)
+             * or normal map generates it (the linear modes take z and w from
+             * the position below, where a plane reads them) */
+            v[0] |= (TG_COMP_Q | ((c->tg_on[u] & 1) ? 0 : TG_COMP_S) | ((c->tg_on[u] & 2) ? 0 : TG_COMP_T)
                      | (((c->tg_on[u] & TG_ON_R) && (mode == GL_REFLECTION_MAP || mode == GL_NORMAL_MAP))
                         ? 0 : TG_COMP_R)) << (4 * u);
             v[3] &= ~(0xfUL << (4 * u));
@@ -413,11 +422,24 @@ ULONG Texgen_Update(struct Core *c)
                     s = ident;
                 if (!(c->tg_on[u] & 2))
                     t = ident + 4;
+                /* the input's z and w from the position wherever a generated
+                 * plane reads them (Mesa r200_need_dis_texgen). R's output is
+                 * then 0, GL's default r (the vertex's own r is lost, as in
+                 * Mesa, which gives the position's z); Q's the position's w,
+                 * 1. Only S or T generated, with the other's axis in its
+                 * plane, cannot be done this way (Mesa falls back to software
+                 * there): that axis stays the vertex's coordinate. */
+                need = 0;
+                if (((c->tg_on[u] & 1) && s[2] != 0.0f) || ((c->tg_on[u] & 2) && t[2] != 0.0f))
+                    need |= TG_COMP_R;
+                if (((c->tg_on[u] & 1) && s[3] != 0.0f) || ((c->tg_on[u] & 2) && t[3] != 0.0f))
+                    need |= TG_COMP_Q;
+                v[0] &= ~(need << (4 * u));
                 for (i = 0; i < 4; i++)
                 {
                     pl[i * 4 + 0] = s[i];
                     pl[i * 4 + 1] = t[i];
-                    pl[i * 4 + 2] = ident[8 + i];
+                    pl[i * 4 + 2] = (need & TG_COMP_R) ? 0.0f : ident[8 + i];
                     pl[i * 4 + 3] = ident[12 + i];
                 }
                 mats = 1;

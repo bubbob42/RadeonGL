@@ -41,7 +41,8 @@ needs.
   program's arrays are little-endian, as in MiniGL V30 (0.20; drawn vertex
   by vertex).
 - **The fast path:** compiled vertex arrays (`glLockArraysEXT`) go to the
-  card as indexed draws; an upload cache keeps what a program sends again
+  card as indexed draws, `glDrawArrays` inside the lock too (since 0.22;
+  before, vertex by vertex); an upload cache keeps what a program sends again
   unchanged in the card's memory. Since 0.18 it gives that memory to
   textures that find no room, half at a time down to 1 MB, then all of it.
 - **Static arrays (`GL_RGL_static_arrays`, RadeonGL's own extension):** a

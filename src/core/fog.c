@@ -15,6 +15,18 @@
  *
  * Lines wider than one pixel: SE_LINE_WIDTH in 1/16 pixels (U6.4) and
  * SE_CNTL's WIDELINE_ENABLE (Mesa r200LineWidth).
+ *
+ * Points bigger than one pixel (2026-11-29, GLBench geom.bigpoints): the
+ * R200 sizes only point sprites by RE_POINTSIZE -- PRIM_POINTS is one
+ * pixel whatever it says (Mesa r200_state.c: "Pointsize registers on r200
+ * only work for point sprites"). So GL_POINTS go as POINT_SPRITES
+ * (vertex.c Vtx_HwPrim, polymode.c), with SE_TCL_POINT_SPRITE_CNTL taking
+ * the size from RE_POINTSIZE and no attenuation, Mesa's default; its
+ * PS_GEN_TEX bits stay 0, so a point keeps its vertex's texture
+ * coordinates throughout, as GL wants. Written here, beside the line
+ * width, after every set of defaults (Fog_Forget at D_INIT, and Hw_Rare
+ * runs then): that is a late module, and GLQuake's hot code keeps its
+ * places.
  */
 
 #include "core.h"
@@ -135,6 +147,8 @@ void Fog_Emit(struct Core *c)
     v[0] = (ULONG) Core_Floor(c->line_width * 16.0f + 0.5f) & 0xffffUL;
     if (v[0] != c->hw_linew)
     {
+        if (c->hw_linew == 0xffffffffUL)    /* forgotten: after the defaults */
+            R2E_Reg(c->cs, R_SE_TCL_POINT_SPRITE_CNTL, R_PS_SE_SEL_STATE | R_PS_MULT_CONST);
         R2E_Reg(c->cs, R_SE_LINE_WIDTH, v[0]);
         c->hw_linew = v[0];
     }

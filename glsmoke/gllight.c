@@ -463,6 +463,22 @@ static void TexCases(void)
     Begin(); TexQuad(0, (GLfloat) S); Show();
     Quarters("texgen object linear", 1, 0, 0, 0, 1, 0);
 
+    /* T1c. object linear from z, with a constant term (GLBench's wheel,
+     * 2026-11-29: RadeonGL 0.21 took the input's z from the vertex's r, 0,
+     * and t came out 0.5 everywhere): the quad's z rises with y,
+     * t = z / 32 + 0.5 = y / S -- the same quarters as T1 */
+    V4(p, 0, 0, 1.0f / 32.0f, 0.5f);
+    glTexGenfv(GL_T, GL_OBJECT_PLANE, p);
+    Begin();
+    glBegin(GL_QUADS);
+    glVertex3f(0.0f, 0.0f, -16.0f); glVertex3f((GLfloat) S, 0.0f, -16.0f);
+    glVertex3f((GLfloat) S, (GLfloat) S, 16.0f); glVertex3f(0.0f, (GLfloat) S, 16.0f);
+    glEnd();
+    Show();
+    Quarters("texgen object linear from z", 1, 0, 0, 0, 1, 0);
+    V4(p, 0, 1.0f / S, 0, 0);                   /* T1's plane again, for T2b */
+    glTexGenfv(GL_T, GL_OBJECT_PLANE, p);
+
     /* T2. eye linear: the planes in eye space, the quad moved by the
      * modelview -- the same quarters (object linear would shift by half) */
     glTexGeni(GL_S, GL_TEXTURE_GEN_MODE, GL_EYE_LINEAR);

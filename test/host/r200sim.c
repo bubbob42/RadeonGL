@@ -186,6 +186,82 @@ static void ToWindow(struct Sim *s, struct V *v)
     if (vte & R_VPORT_Z_OFFSET_ENA) v->z += FBits(REG(s, R_SE_VPORT_ZOFFSET));
 }
 
+/* The TCL's texture coordinate generation, the linear inputs (2026-11-29;
+ * Mesa r200_texstate.c r200_validate_texgen, r200_need_dis_texgen). Per
+ * unit with TEX_PROC_CTL_0 bit u: the input vector from TEX_PROC_CTL_1's
+ * nibble -- a coordinate set, 8 the object position, 9 the eye position
+ * (MATRIX_0_MV) -- but each component whose TEX_PROC_CTL_2 bit is set
+ * from the vertex's own coordinates (the set TEX_PROC_CTL_3 names; r 0,
+ * q 1 where it has none); then through the unit's matrix when
+ * TEX_PROC_CTL_0 bit 8 + u (MATRIX_3_TEX0 + 4 u, four rows); s, t, r over
+ * q. The sphere, normal and reflection inputs are not modelled
+ * (TclOutputs counts them). */
+static void TexGen(struct Sim *s, struct V *v)
+{
+    ULONG ctl0 = REG(s, R_SE_TCL_TEX_PROC_CTL_0);
+    ULONG ctl1 = REG(s, R_SE_TCL_TEX_PROC_CTL_1);
+    ULONG ctl2 = REG(s, R_SE_TCL_TEX_PROC_CTL_2);
+    ULONG ctl3 = REG(s, R_SE_TCL_TEX_PROC_CTL_3);
+    float src[6][4], gin[4], in[4], out[4];
+    const float *m;
+    ULONG u, k, input, set, sel;
+
+    for (u = 0; u < 6; u++)
+    {
+        src[u][0] = v->st[u][0];
+        src[u][1] = v->st[u][1];
+        src[u][2] = v->st[u][2];
+        src[u][3] = 1.0f;
+    }
+    for (u = 0; u < 6; u++)
+    {
+        if (!(ctl0 & (1UL << u)))
+            continue;
+        input = (ctl1 >> (4 * u)) & 0xf;
+        set = (ctl3 >> (4 * u)) & 0xf;
+        if (set > 5)
+            set = u;
+        if (input == 8)
+        {
+            gin[0] = v->x; gin[1] = v->y; gin[2] = v->z; gin[3] = v->w;
+        }
+        else if (input == 9)
+        {
+            m = &s->vec[R_VS_MATRIX_0_MV * 4];
+            for (k = 0; k < 4; k++)
+                gin[k] = m[k * 4 + 0] * v->x + m[k * 4 + 1] * v->y + m[k * 4 + 2] * v->z + m[k * 4 + 3] * v->w;
+        }
+        else if (input <= 5)
+        {
+            for (k = 0; k < 4; k++)
+                gin[k] = src[input][k];
+        }
+        else
+            continue;
+        sel = (ctl2 >> (4 * u)) & 0xf;
+        for (k = 0; k < 4; k++)
+            in[k] = (sel & (1UL << k)) ? src[set][k] : gin[k];
+        if (ctl0 & (0x100UL << u))
+        {
+            m = &s->vec[(R_VS_MATRIX_3_TEX0 + 4 * u) * 4];
+            for (k = 0; k < 4; k++)
+                out[k] = m[k * 4 + 0] * in[0] + m[k * 4 + 1] * in[1] + m[k * 4 + 2] * in[2] + m[k * 4 + 3] * in[3];
+        }
+        else
+            for (k = 0; k < 4; k++)
+                out[k] = in[k];
+        if (out[3] != 0.0f && out[3] != 1.0f)
+        {
+            out[0] /= out[3];
+            out[1] /= out[3];
+            out[2] /= out[3];
+        }
+        v->st[u][0] = out[0];
+        v->st[u][1] = out[1];
+        v->st[u][2] = out[2];
+    }
+}
+
 static void Transform(struct Sim *s, struct V *v)
 {
     float x = v->x, y = v->y, z = v->z, w = v->w;
@@ -193,6 +269,7 @@ static void Transform(struct Sim *s, struct V *v)
 
     if (!(REG(s, R_SE_VAP_CNTL) & R_VAP_TCL_ENABLE))
         return;
+    TexGen(s, v);
     v->x = m[0] * x + m[1] * y + m[2] * z + m[3] * w;
     v->y = m[4] * x + m[5] * y + m[6] * z + m[7] * w;
     v->z = m[8] * x + m[9] * y + m[10] * z + m[11] * w;
@@ -770,13 +847,21 @@ static void Tri(struct Sim *s, struct V a, struct V b, struct V c)
 
 /* --- Draws ------------------------------------------------------------------------- */
 
-/* A point: a square of RE_POINTSIZE / 16 pixels around the vertex,
- * with the vertex's colour and texture coordinates throughout. */
-static void Point(struct Sim *s, struct V p)
+/* A point: a square around the vertex, with the vertex's colour and
+ * texture coordinates throughout. As the R200 (2026-11-29, GLBench
+ * geom.bigpoints on the card; Mesa r200_state.c): PRIM_POINTS one pixel
+ * whatever RE_POINTSIZE says; POINT_SPRITES RE_POINTSIZE / 16 pixels when
+ * SE_TCL_POINT_SPRITE_CNTL takes the size from it (PS_SE_SEL_STATE) --
+ * without, the TCL would compute one from vectors this does not model:
+ * one pixel too, so that a test sees the register missing. */
+static void Point(struct Sim *s, struct V p, int sprite)
 {
     ULONG tl = REG(s, R_RE_TOP_LEFT), br = REG(s, R_RE_WIDTH_HEIGHT);
     float size = (float) (REG(s, R_RE_POINTSIZE) & 0xffff) / 16.0f;
     float half;
+
+    if (!sprite || !(REG(s, R_SE_TCL_POINT_SPRITE_CNTL) & R_PS_SE_SEL_STATE))
+        size = 1.0f;
     LONG x, y, x0, y0, x1, y1;
 
     s->points++;
@@ -854,13 +939,25 @@ static void Line(struct Sim *s, struct V a, struct V b)
 static void TclOutputs(struct Sim *s)
 {
     ULONG compsel;
+    ULONG ctl1;
+    ULONG input;
+    ULONG u;
 
     if (!(REG(s, R_SE_VAP_CNTL) & R_VAP_TCL_ENABLE))
         return;
     compsel = REG(s, R_SE_TCL_OUTPUT_VTX_COMP_SEL);
-    if (((compsel & R_OUTPUT_COLOR_0) && !(REG(s, R_SE_TCL_LIGHT_MODEL_CTL_0) & R_LIGHTING_ENABLE))
-        || (compsel & R_OUTPUT_TEX_MASK))
+    if ((compsel & R_OUTPUT_COLOR_0) && !(REG(s, R_SE_TCL_LIGHT_MODEL_CTL_0) & R_LIGHTING_ENABLE))
         s->unsupported++;
+    /* computed texture coordinates: the linear inputs only (TexGen) */
+    ctl1 = REG(s, R_SE_TCL_TEX_PROC_CTL_1);
+    for (u = 0; u < 6; u++)
+    {
+        if (!(compsel & (R_OUTPUT_TEX_0 << u)))
+            continue;
+        input = (ctl1 >> (4 * u)) & 0xf;
+        if (input > 5 && input != 8 && input != 9)
+            s->unsupported++;
+    }
 }
 
 static void DrawPrim(struct Sim *s, ULONG prim, struct V *v, ULONG n)
@@ -915,8 +1012,9 @@ static void DrawPrim(struct Sim *s, ULONG prim, struct V *v, ULONG n)
             }
             break;
         case R_VF_PRIM_POINTS:
+        case R_VF_PRIM_POINT_SPRITES:
             for (i = 0; i < n; i++)
-                Point(s, v[i]);
+                Point(s, v[i], prim == R_VF_PRIM_POINT_SPRITES);
             break;
         case R_VF_PRIM_LINES:
             for (i = 0; i + 1 < n; i += 2)

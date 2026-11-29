@@ -28,7 +28,7 @@ ULONG Vtx_HwPrim(ULONG mode)
 {
     switch (mode)
     {
-        case GL_POINTS:         return R_VF_PRIM_POINTS;
+        case GL_POINTS:         return R_VF_PRIM_POINT_SPRITES;    /* sized (fog.c) */
         case GL_LINES:          return R_VF_PRIM_LINES;
         case GL_LINE_LOOP:      return R_VF_PRIM_LINE_STRIP;    /* closed at glEnd */
         case GL_LINE_STRIP:     return R_VF_PRIM_LINE_STRIP;

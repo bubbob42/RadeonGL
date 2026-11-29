@@ -261,6 +261,7 @@ static void Expand(LONG (*l)[3], int *n, ULONG prim, const LONG *v, ULONG cnt)
             }
             break;
         case R_VF_PRIM_POINTS:
+        case R_VF_PRIM_POINT_SPRITES:
             for (i = 0; i < cnt; i++) Add(l, n, v[i], v[i], 0, 1);
             break;
     }
@@ -359,7 +360,7 @@ static int Cmp(const void *a, const void *b)
 
 static ULONG GlToHw(ULONG mode)
 {
-    static const ULONG m[10] = { R_VF_PRIM_POINTS, R_VF_PRIM_LINES, R_VF_PRIM_LINE_STRIP,
+    static const ULONG m[10] = { R_VF_PRIM_POINT_SPRITES, R_VF_PRIM_LINES, R_VF_PRIM_LINE_STRIP,
         R_VF_PRIM_LINE_STRIP, R_VF_PRIM_TRIANGLES, R_VF_PRIM_TRIANGLE_STRIP,
         R_VF_PRIM_TRIANGLE_FAN, R_VF_PRIM_QUADS, R_VF_PRIM_QUAD_STRIP, R_VF_PRIM_POLYGON };
     return m[mode];
@@ -1013,7 +1014,10 @@ static void test_texgen(void)
     CHECK_INT(Core_IsEnabled(&core, GL_TEXTURE_GEN_S), 1);
     Draw1();
     CHECK_INT(Checked(&st), R2CE_OK);
-    CHECK_HEX(LastReg(R_SE_TCL_TEX_PROC_CTL_2), 0x00fffffcUL);     /* unit 0: R, Q passed */
+    /* unit 0: R from the vertex, Q from the position -- S's plane has a w
+     * term (the R200 picks input components before the planes, texgen.c;
+     * 0.21 passed Q too: 0x00fffffc) */
+    CHECK_HEX(LastReg(R_SE_TCL_TEX_PROC_CTL_2), 0x00fffff4UL);
     CHECK_HEX(LastReg(R_SE_TCL_TEX_PROC_CTL_0), 0x101UL);          /* computed, through the matrix */
     CHECK_HEX(LastReg(R_SE_TCL_TEX_PROC_CTL_1), 0x00543218UL);     /* unit 0: the object position */
     CHECK(LastReg(R_SE_TCL_OUTPUT_VTX_COMP_SEL) & R_OUTPUT_TEX_0);
@@ -1023,6 +1027,26 @@ static void test_texgen(void)
     CHECK(NearF(vecmem[0x8c * 4 + 0], 0.5f) && NearF(vecmem[0x8c * 4 + 3], 0.25f));
     CHECK(NearF(vecmem[0x8c * 4 + 5], 2.0f) && NearF(vecmem[0x8c * 4 + 4], 0.0f));
     CHECK(NearF(vecmem[0x8c * 4 + 10], 1.0f) && NearF(vecmem[0x8c * 4 + 15], 1.0f));
+    /* a z term too (GLBench's wheel, 2026-11-29: T from z was 0.5 everywhere
+     * on the card): z from the position as well, R's row 0 */
+    {
+        static const float zplane[4] = { 0.0f, 0.0f, 2.62f, 0.5f };
+
+        Core_TexGenfv(&core, GL_T, GL_OBJECT_PLANE, zplane, 4);
+        Draw1();
+        CHECK_INT(Checked(&st), R2CE_OK);
+        CHECK_HEX(LastReg(R_SE_TCL_TEX_PROC_CTL_2), 0x00fffff0UL);
+        (void) DrawStates(hash, 4);
+        CHECK(NearF(vecmem[0x8c * 4 + 6], 2.62f) && NearF(vecmem[0x8c * 4 + 7], 0.5f));
+        CHECK(NearF(vecmem[0x8c * 4 + 10], 0.0f) && NearF(vecmem[0x8c * 4 + 15], 1.0f));
+        /* x and y terms only, no constant: everything but S and T passed */
+        Core_TexGenfv(&core, GL_S, GL_OBJECT_PLANE, tplane, 4);
+        Core_TexGenfv(&core, GL_T, GL_OBJECT_PLANE, tplane, 4);
+        Draw1();
+        CHECK_HEX(LastReg(R_SE_TCL_TEX_PROC_CTL_2), 0x00fffffcUL);
+        Core_TexGenfv(&core, GL_S, GL_OBJECT_PLANE, splane, 4);
+        Core_TexGenfv(&core, GL_T, GL_OBJECT_PLANE, tplane, 4);
+    }
 
     /* a sphere map: normals in the vertices, the local viewer, the sphere input */
     Core_TexGeni(&core, GL_S, GL_TEXTURE_GEN_MODE, GL_SPHERE_MAP);
@@ -5587,7 +5611,7 @@ static void test_polygon_mode(void)
     Core_BeginX(&core, GL_TRIANGLES);
     Core_Vertex3f(&core, 10, 10, 0); Core_Vertex3f(&core, 30, 10, 0); Core_Vertex3f(&core, 20, 30, 0);
     Core_EndX(&core);
-    CHECK_INT(ImmdVerts(R_VF_PRIM_POINTS), 3);
+    CHECK_INT(ImmdVerts(R_VF_PRIM_POINT_SPRITES), 3);
     CHECK_INT(ImmdVerts(R_VF_PRIM_TRIANGLES), 0);
     CHECK_INT(Checked(&st), R2CE_OK);
 
@@ -5616,7 +5640,7 @@ static void test_polygon_mode(void)
     Core_EdgeFlag(&core, 1);
     Core_Vertex3f(&core, 30, 30, 0); Core_Vertex3f(&core, 10, 30, 0);
     Core_EndX(&core);
-    CHECK_INT(ImmdVerts(R_VF_PRIM_POINTS), 4);
+    CHECK_INT(ImmdVerts(R_VF_PRIM_POINT_SPRITES), 4);
     Core_EdgeFlag(&core, 1);
     CHECK_INT(Checked(&st), R2CE_OK);
 

@@ -145,6 +145,57 @@ static void test_depth_and_cull(void)
     CHECK_INT(sim.culled, 1);
 }
 
+/* Linear texgen with z and w terms (2026-11-29, GLBench's wheel: T from
+ * the object's z came out 0.5 everywhere on the card). The R200 picks each
+ * INPUT component from the vertex's coordinates or the position before the
+ * planes (texgen.c); r200sim models that (TexGen). A 2 x 2 texture -- red,
+ * green / blue, white -- on a quad whose object z rises with y: s from x,
+ * t from z with a constant term, so each quarter shows its own texel. */
+static void TexgenQuad(ULONG mode, ULONG plane)
+{
+    static const UBYTE tex[2 * 2 * 4] = {
+        255, 0, 0, 255,    0, 255, 0, 255,          /* t 0: red, green */
+        0, 0, 255, 255,    255, 255, 255, 255 };    /* t 1: blue, white */
+    static const float sp[4] = { 1.0f / 80.0f, 0.0f, 0.0f, -20.0f / 80.0f };
+    static const float tp[4] = { 0.0f, 0.0f, 0.1f, 0.5f };
+
+    Fresh();
+    Core_Clear(&core, GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    Ortho();
+    Core_BindTexture(&core, GL_TEXTURE_2D, 1);
+    Core_TexImage2D(&core, GL_TEXTURE_2D, 0, 3, 2, 2, 0, GL_RGBA, GL_UNSIGNED_BYTE, tex);
+    Core_TexParameteri(&core, GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    Core_TexParameteri(&core, GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    Core_Enable(&core, GL_TEXTURE_2D, 1);
+    Core_TexEnvi(&core, GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_REPLACE);
+    Core_TexGeni(&core, GL_S, GL_TEXTURE_GEN_MODE, mode);
+    Core_TexGeni(&core, GL_T, GL_TEXTURE_GEN_MODE, mode);
+    Core_TexGenfv(&core, GL_S, plane, sp, 4);       /* the identity modelview: eye = object */
+    Core_TexGenfv(&core, GL_T, plane, tp, 4);
+    Core_Enable(&core, GL_TEXTURE_GEN_S, 1);
+    Core_Enable(&core, GL_TEXTURE_GEN_T, 1);
+    Core_Begin(&core, GL_QUADS);
+    Core_Vertex3f(&core, 20, 20, -5); Core_Vertex3f(&core, 100, 20, -5);
+    Core_Vertex3f(&core, 100, 100, 5); Core_Vertex3f(&core, 20, 100, 5);
+    Core_End(&core);
+}
+
+static void test_texgen_linear(void)
+{
+    TexgenQuad(GL_OBJECT_LINEAR, GL_OBJECT_PLANE);
+    Render("texgen-object");
+    CHECK_HEX(Px(40, 40), 0xff0000UL);         /* s 0.25, t 0.25 */
+    CHECK_HEX(Px(80, 40), 0x00ff00UL);
+    CHECK_HEX(Px(40, 80), 0x0000ffUL);         /* t from z: 0.75 */
+    CHECK_HEX(Px(80, 80), 0xffffffUL);
+    TexgenQuad(GL_EYE_LINEAR, GL_EYE_PLANE);
+    Render("texgen-eye");
+    CHECK_HEX(Px(40, 40), 0xff0000UL);
+    CHECK_HEX(Px(80, 40), 0x00ff00UL);
+    CHECK_HEX(Px(40, 80), 0x0000ffUL);
+    CHECK_HEX(Px(80, 80), 0xffffffUL);
+}
+
 static void test_textures(void)
 {
     UBYTE chk[8 * 8 * 4];
@@ -853,6 +904,7 @@ int main(void)
     test_tex_scene();
     test_dump();
     test_polygon_mode();
+    test_texgen_linear();
     Core_Free(&core);
     free(vram);
     return tk_done("test_sim");

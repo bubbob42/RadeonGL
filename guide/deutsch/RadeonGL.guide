@@ -1,5 +1,5 @@
 @database "RadeonGL.guide"
-@$VER: RadeonGL.guide 0.21 (28.11.2026)
+@$VER: RadeonGL.guide 0.22 (29.11.2026)
 @(c) 2026 Marcus Gerards
 @author Marcus Gerards
 @wordwrap
@@ -857,6 +857,23 @@ Hardware getestet.
 @prev Licences
 
 @{b}Versionen@{ub}
+
+0.22 (29.11.2026)
+    * glDrawArrays innerhalb von glLockArraysEXT nimmt den schnellen Weg
+      wie glDrawElements: Die Radeon zeichnet die gesperrten Vertices als
+      einen indizierten Aufruf, beleuchtet oder nicht, statt Vertex für
+      Vertex. Der Car Showroom aus GLBench: vorher 2,9 Bilder pro
+      Sekunde, jetzt 17,9. GLQuake läuft so schnell wie vorher
+    * behoben: glPointSize wirkte auf der Karte nicht; Punkte waren immer
+      ein Pixel groß. Sie haben jetzt die eingestellte Größe
+    * behoben: Texturkoordinaten aus einer Ebene mit z- oder w-Anteil
+      (glTexGen GL_OBJECT_LINEAR oder GL_EYE_LINEAR, etwa eine Textur
+      entlang der Tiefe) waren falsch: Der z-Anteil las die
+      Texturkoordinate r des Vertex statt seiner Position z (der
+      w-Anteil ebenso q statt w)
+    * die Anleitung sagt jetzt, was GL_CLAMP in RadeonGL wie in jedem
+      MiniGL tut: Es klemmt an die Randtexel; die Randfarbe braucht
+      GL_CLAMP_TO_BORDER
 
 0.21 (28.11.2026)
     * behoben: Ein Bild, das die Radeon länger als eine halbe Sekunde

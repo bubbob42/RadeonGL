@@ -271,6 +271,7 @@
 #define   R_VF_PRIM_TRIANGLE_FAN  0x5UL
 #define   R_VF_PRIM_TRIANGLE_STRIP 0x6UL
 #define   R_VF_PRIM_RECT_LIST     0x8UL
+#define   R_VF_PRIM_POINT_SPRITES 0xbUL   /* the only points RE_POINTSIZE sizes (Mesa r200) */
 #define   R_VF_PRIM_LINE_LOOP     0xcUL
 #define   R_VF_PRIM_QUADS         0xdUL
 #define   R_VF_PRIM_QUAD_STRIP    0xeUL
@@ -359,6 +360,8 @@
 #define   R_CULL_FRONT            (1UL << 29)
 #define   R_CULL_BACK             (1UL << 30)
 #define R_SE_TCL_POINT_SPRITE_CNTL 0x22c4
+#define   R_PS_MULT_CONST         (4UL << 0)      /* no distance attenuation */
+#define   R_PS_SE_SEL_STATE       (1UL << 16)     /* the size from RE_POINTSIZE */
 #define R_RE_POINTSIZE          0x2648   /* size * 16 | max size * 16 << 16 */
 #define   R_MAXPOINTSIZE_SHIFT    16
 #define R_RE_TOP_LEFT           0x26c0   /* x | y << 16 */

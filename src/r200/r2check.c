@@ -288,7 +288,8 @@ static BOOL PrimOk(ULONG prim, ULONG n)
 {
     switch (prim)
     {
-        case R_VF_PRIM_POINTS:          return (BOOL) (n >= 1);
+        case R_VF_PRIM_POINTS:
+        case R_VF_PRIM_POINT_SPRITES:   return (BOOL) (n >= 1);     /* GL_POINTS (fog.c) */
         case R_VF_PRIM_LINES:           return (BOOL) (n >= 2 && (n & 1) == 0);
         case R_VF_PRIM_LINE_STRIP:
         case R_VF_PRIM_LINE_LOOP:       return (BOOL) (n >= 2);

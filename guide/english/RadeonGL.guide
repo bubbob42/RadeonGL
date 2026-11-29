@@ -1,5 +1,5 @@
 @database "RadeonGL.guide"
-@$VER: RadeonGL.guide 0.21 (28.11.2026)
+@$VER: RadeonGL.guide 0.22 (29.11.2026)
 @(c) 2026 Marcus Gerards
 @author Marcus Gerards
 @wordwrap
@@ -796,6 +796,23 @@ was tested on real hardware.
 @prev Licences
 
 @{b}History@{ub}
+
+0.22 (29.11.2026)
+    * glDrawArrays inside glLockArraysEXT goes the fast way, as
+      glDrawElements does: the Radeon draws the locked vertices as one
+      indexed draw, lit or not, instead of one vertex at a time.
+      GLBench's Car Showroom: 2.9 frames a second before, 17.9 now.
+      GLQuake runs as fast as before
+    * fixed: glPointSize did nothing on the card; points were always one
+      pixel big. They now have the size that was set
+    * fixed: texture coordinates generated from a plane with a z or w
+      term (glTexGen GL_OBJECT_LINEAR or GL_EYE_LINEAR, a texture laid
+      along the depth, for example) came out wrong: the z term read the
+      vertex's texture coordinate r instead of its position's z (and the
+      w term q instead of w)
+    * the guide now says what GL_CLAMP does in RadeonGL, as in every
+      MiniGL: it clamps to the edge texels; the border colour needs
+      GL_CLAMP_TO_BORDER
 
 0.21 (28.11.2026)
     * fixed: a frame that kept the Radeon busy for more than half a

@@ -111,7 +111,7 @@ static void Flush(struct Core *c, struct PmRun *r)
     if (n == 0)
         return;
     prim = (r->kind == K_LINES) ? R_VF_PRIM_LINES
-         : (r->kind == K_POINTS) ? R_VF_PRIM_POINTS : R_VF_PRIM_TRIANGLES;
+         : (r->kind == K_POINTS) ? R_VF_PRIM_POINT_SPRITES : R_VF_PRIM_TRIANGLES;
     CORE_ROOM(c, 2 + r->vd * n);
     if (c->rebase_gen != r->gen)
     {

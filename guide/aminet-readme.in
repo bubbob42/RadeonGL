@@ -153,6 +153,12 @@ the package (the installed drawer's Licences, and Source/LICENSE).
 
 HISTORY
 
+0.22 (29.11.2026)
+  - glDrawArrays inside glLockArraysEXT takes the fast path too
+    (GLBench's Car Showroom: 2.9 -> 17.9 fps)
+  - fixed: glPointSize was ignored on the card, points were one pixel
+  - fixed: glTexGen planes with a z or w term gave wrong coordinates
+
 0.21 (28.11.2026)
   - fixed: a frame that kept the Radeon busy for over half a second was
     reset as a hang and dropped (GLBench 0.2's fog tests)
