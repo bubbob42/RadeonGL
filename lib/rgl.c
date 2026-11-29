@@ -1141,7 +1141,7 @@ void Hook_GLDrawElements(GLcontext context, GLenum mode, GLsizei count, GLenum t
 void Hook_GLDrawArrays(GLcontext context, GLenum mode, GLint first, GLsizei count)
 {
     (void) context; GUARD;
-    Core_DrawArrays(C, mode, first, count);
+    Core_DrawArraysRun(C, mode, first, count);    /* locked: the card's way (arrayrun.c) */
     NOTE("glDrawArrays", mode);
 }
 

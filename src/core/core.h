@@ -581,6 +581,10 @@ struct Core
      * one vertex's elements, byte-swapped -- the vertex, colour and normal
      * arrays, then the texture units' (4 components of up to 8 bytes) */
     ULONG le_buf[3 + CORE_UNITS][8];
+    /* 2026-11-29, glDrawArrays on locked arrays (arrayrun.c): the run's
+     * 16-bit indices, kept for the next draw; freed by Compat_Free */
+    UWORD *da_ix;
+    ULONG da_ix_n;                          /* entries allocated */
 };
 
 struct PmWork;
@@ -913,6 +917,10 @@ void Core_PolygonModeX(struct Core *c, ULONG face, ULONG mode);
 void Core_BeginX(struct Core *c, ULONG mode);
 void Core_EndX(struct Core *c);
 void Core_DrawArraysX(struct Core *c, ULONG mode, LONG first, LONG count);
+/* glDrawArrays (arrayrun.c, 2026-11-29): a run inside glLockArraysEXT goes to
+ * the card as glDrawElements does, anything else to Core_DrawArrays */
+void Core_DrawArraysRun(struct Core *c, ULONG mode, LONG first, LONG count);
+void Core_DrawArraysRunFree(struct Core *c);
 void Core_DrawElementsX(struct Core *c, ULONG mode, LONG count, ULONG type, const void *idx);
 void Pm_EdgeFlag(struct Core *c);               /* compat.c: glEdgeFlag inside such a glBegin */
 void Pm_Free(struct Core *c);                   /* Compat_Free */

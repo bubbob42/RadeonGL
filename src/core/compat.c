@@ -1782,6 +1782,7 @@ void Compat_Free(struct Core *c)
     }
     c->pal_size = 0;
     Pm_Free(c);
+    Core_DrawArraysRunFree(c);     /* glDrawArrays' index run (arrayrun.c) */
 }
 
 /* 2026-11-25, THE R200 HANG's waits (docs/audit-2026-11-24-r200-hang.md):

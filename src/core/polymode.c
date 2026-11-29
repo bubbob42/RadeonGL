@@ -809,7 +809,7 @@ void Core_DrawArraysX(struct Core *c, ULONG mode, LONG first, LONG count)
 
     if (c->pm_mask == 0 || mode > GL_POLYGON || !((c->pm_mask >> mode) & 1))
     {
-        Core_DrawArrays(c, mode, first, count);
+        Core_DrawArraysRun(c, mode, first, count);     /* arrayrun.c */
         return;
     }
     if (IN_BEGIN(c))

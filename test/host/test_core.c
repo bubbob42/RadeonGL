@@ -4137,6 +4137,77 @@ static void test_ucache_block(void)
     collect_from = 0;
 }
 
+/* 2026-11-29 (GLBench's car: glDrawArrays at ~100K vertices a second):
+ * glDrawArrays inside a lock goes the card's way (arrayrun.c) -- what is
+ * drawn equals GL's run, the upload cache keeps it, and two runs of the
+ * same length at other starts are not taken for each other under
+ * GL_RGL_STATIC_INDICES_HINT (the index buffer is one address). Outside
+ * the lock, or without one: the immediate way, as before. */
+static void test_drawarrays_run(void)
+{
+    static UWORD seq[200];
+    static UBYTE texel[2 * 2 * 4];
+    ULONG k;
+    ULONG draws;
+
+    LkArrays(1);
+    core.no_ucache = 0;
+    Core_VertexPointer(&core, 3, GL_FLOAT, (LONG) sizeof(struct UcModelVtx), &uc_mv[0].x);
+    Core_ColorPointer(&core, 4, MGL_UBYTE_ARGB, (LONG) sizeof(struct UcModelVtx), uc_mv[0].c);
+    Core_EnableClientState(&core, GL_COLOR_ARRAY, 1);
+    Core_TexCoordPointer(&core, 3, GL_FLOAT, (LONG) sizeof(struct UcModelVtx), &uc_mv[0].s);
+    Core_EnableClientState(&core, GL_TEXTURE_COORD_ARRAY, 1);
+    Core_BindTexture(&core, GL_TEXTURE_2D, 1);
+    Core_TexImage2D(&core, GL_TEXTURE_2D, 0, 4, 2, 2, 0, GL_RGBA, GL_UNSIGNED_BYTE, texel);
+    Core_Enable(&core, GL_TEXTURE_2D, 1);
+    Core_Hint(&core, GL_RGL_STATIC_ARRAYS_HINT, GL_NICEST);
+    Core_Hint(&core, GL_RGL_STATIC_INDICES_HINT, GL_NICEST);
+    Core_LockArrays(&core, 0, 250);
+    for (k = 0; k < 2; k++)
+    {
+        ULONG i;
+
+        for (i = 0; i < 96; i++)
+            seq[i] = (UWORD) (k * 96 + i);
+        draws = core.stat_lock_draws;
+        collect_from = (ULONG) (cs.ptr - stream);
+        Core_DrawArraysRun(&core, GL_TRIANGLES, (LONG) (k * 96), 96);
+        CHECK_INT(core.stat_lock_draws, draws + 1);     /* the card's way */
+        CHECK(SameAsGl(GL_TRIANGLES, seq, 96));         /* the second run: its own triangles */
+        CHECK_INT(core.static_indices, 1);              /* the hint as the program set it */
+    }
+    /* a strip, which cannot be cut: one draw */
+    for (k = 0; k < 40; k++)
+        seq[k] = (UWORD) (10 + k);
+    draws = core.stat_lock_draws;
+    collect_from = (ULONG) (cs.ptr - stream);
+    Core_DrawArraysRun(&core, GL_TRIANGLE_STRIP, 10, 40);
+    CHECK_INT(core.stat_lock_draws, draws + 1);
+    CHECK(SameAsGl(GL_TRIANGLE_STRIP, seq, 40));
+    /* past the lock's end, and a line loop: the immediate way */
+    draws = core.stat_lock_draws;
+    Core_DrawArraysRun(&core, GL_TRIANGLES, 240, 30);
+    Core_DrawArraysRun(&core, GL_LINE_LOOP, 0, 8);
+    CHECK_INT(core.stat_lock_draws, draws);
+    Core_UnlockArrays(&core);
+    /* no lock: the immediate way */
+    Core_DrawArraysRun(&core, GL_TRIANGLES, 0, 30);
+    CHECK_INT(core.stat_lock_draws, draws);
+    /* the errors are Core_DrawArrays' */
+    Core_DrawArraysRun(&core, GL_TRIANGLES, -1, 3);
+    CHECK_INT(Core_GetError(&core), GL_INVALID_VALUE);
+    Core_DrawArraysRun(&core, 0x1234, 0, 3);
+    CHECK_INT(Core_GetError(&core), GL_INVALID_ENUM);
+    CHECK_INT(Core_GetError(&core), GL_NO_ERROR);
+    Core_Hint(&core, GL_RGL_STATIC_INDICES_HINT, GL_DONT_CARE);
+    Core_Hint(&core, GL_RGL_STATIC_ARRAYS_HINT, GL_DONT_CARE);
+    CHECK(core.da_ix != NULL);
+    Core_DrawArraysRunFree(&core);
+    CHECK(core.da_ix == NULL);
+    CHECK_INT(core.da_ix_n, 0);
+    collect_from = 0;
+}
+
 static void test_ucache(void)
 {
     ULONG d;
@@ -6271,6 +6342,7 @@ int main(void)
     test_ucache_live();
     test_ucache_clock();
     test_ucache_block();
+    test_drawarrays_run();
     test_ucache_signs();
     test_drop_mid_draw();
     test_hazard_restamp();
