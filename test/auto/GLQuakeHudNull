@@ -1,0 +1,44 @@
+; GLQuakeHudNull -- the HUD in one row (GLQuake sbar.c, 2026-11-28): frame
+; 400 of demo1 on the null card at viewsize 110, for r200view on the Mac.
+; A 640 x 480 (one row, the pair centred in the 640 of the 2D)
+; B 640 x 480 with sbar_onerow 0 (stock: the status row alone)
+; C 800 x 600 (one row, a tiled margin either side)
+; D 320 x 240 (the 2D only 320 wide: the status row alone, as stock)
+; The dumps: DEV:Test/hud-A.r2d .. hud-D.r2d. Needs: gmake glquake
+; QCPU=040 glquake-data rgl-lib.
+; LIMIT 2400
+FailAt 1000
+Wait 12
+Stack 1000000
+Delete >NIL: DEV:Test/nullb-#? DEV:Test/hud-#?
+; viewsize and sbar_onerow are saved: config.cfg goes back as it was at the end
+Copy DEV:Quake/id1/config.cfg DEV:Test/hud-config.cfg
+Echo "=== A ===" >DEV:Test/auto.log
+Run >NIL: Execute DEV:Test/RunNullB GLQuake040 demo1 400 -width 640 -height 480 +viewsize 110 +sbar_onerow 1
+Execute DEV:Test/WaitDone DEV:Test/nullb-demo1.done
+Search DEV:Test/nullb-demo1.log "rc=" NONUM >>DEV:Test/auto.log
+Copy DEV:Test/nullb-demo1-f400.r2d DEV:Test/hud-A.r2d
+Delete >NIL: DEV:Test/nullb-#?
+Echo "=== B ===" >>DEV:Test/auto.log
+Run >NIL: Execute DEV:Test/RunNullB GLQuake040 demo1 400 -width 640 -height 480 +viewsize 110 +sbar_onerow 0
+Execute DEV:Test/WaitDone DEV:Test/nullb-demo1.done
+Search DEV:Test/nullb-demo1.log "rc=" NONUM >>DEV:Test/auto.log
+Copy DEV:Test/nullb-demo1-f400.r2d DEV:Test/hud-B.r2d
+Delete >NIL: DEV:Test/nullb-#?
+Echo "=== C ===" >>DEV:Test/auto.log
+Run >NIL: Execute DEV:Test/RunNullB GLQuake040 demo1 400 -width 800 -height 600 +viewsize 110 +sbar_onerow 1
+Execute DEV:Test/WaitDone DEV:Test/nullb-demo1.done
+Search DEV:Test/nullb-demo1.log "rc=" NONUM >>DEV:Test/auto.log
+Copy DEV:Test/nullb-demo1-f400.r2d DEV:Test/hud-C.r2d
+Delete >NIL: DEV:Test/nullb-#?
+Echo "=== D ===" >>DEV:Test/auto.log
+Run >NIL: Execute DEV:Test/RunNullB GLQuake040 demo1 400 -width 320 -height 240 +viewsize 110 +sbar_onerow 1
+Execute DEV:Test/WaitDone DEV:Test/nullb-demo1.done
+Search DEV:Test/nullb-demo1.log "rc=" NONUM >>DEV:Test/auto.log
+Copy DEV:Test/nullb-demo1-f400.r2d DEV:Test/hud-D.r2d
+Delete >NIL: DEV:Test/nullb-#?
+; the config GLQuake saved at its quit: back to the stock size for later tests
+Copy DEV:Test/hud-config.cfg DEV:Quake/id1/config.cfg
+Delete >NIL: DEV:Test/hud-config.cfg
+Echo "=== done ===" >>DEV:Test/auto.log
+Echo >DEV:Test/AutoDone done
