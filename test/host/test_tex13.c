@@ -557,6 +557,20 @@ static void test_texgen_reflect(void)
     CHECK_HEX(LastReg(R_SE_TCL_TEX_PROC_CTL_2) & 0xf, 0x8);     /* Q passed, S T R made */
     CHECK(LastReg(R_SE_TCL_OUTPUT_VTX_COMP_SEL) & R_OUTPUT_TEX_0);
     CHECK_INT(Checked(), R2CE_OK);
+    CHECK_HEX(LastReg(R_SE_TCL_TEX_PROC_CTL_0) & 0x101, 0x001);  /* made, no matrix */
+    /* lit: the vector as the TCL makes it, no matrix either (0.22 negated
+     * it through the matrix; MEASURED on the card: the lit cube upside
+     * down, GLLight 2026-11-29) */
+    Core_Enable(&core, GL_LIGHTING, 1);
+    Core_Begin(&core, GL_TRIANGLES);
+    Core_Normal3f(&core, 0, 0, 1);
+    Core_Vertex3f(&core, 0, 0, 0);
+    Core_Vertex3f(&core, 1, 0, 0);
+    Core_Vertex3f(&core, 0, 1, 0);
+    Core_End(&core);
+    CHECK_HEX(LastReg(R_SE_TCL_TEX_PROC_CTL_1) & 0xf, 0xb);
+    CHECK_HEX(LastReg(R_SE_TCL_TEX_PROC_CTL_0) & 0x101, 0x001);
+    CHECK_INT(Checked(), R2CE_OK);
 }
 
 /* --- Formats ---------------------------------------------------------------------- */

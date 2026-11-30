@@ -25,6 +25,10 @@
  * glColor4f), so replay needs few shapes of call. glFrustum, glOrtho,
  * glDepthRange and glClearDepth keep their doubles.
  *
+ * At glEndList the list's plain geometry is also gathered into runs of
+ * arrays, drawn the locked-array way at replay (2026-11-29; "plain geometry
+ * as arrays" below).
+ *
  * Linked last, as rgllight.c and rglcompat.c are (the 68060's caches care
  * where GLQuake's code sits); GLQuake makes no lists.
  */
@@ -40,6 +44,7 @@
 #include "rglint.h"
 #include "rgltable.h"
 #include "core.h"
+#include "coreint.h"
 
 #ifndef GL_COLOR_INDEXES
 #define GL_COLOR_INDEXES        0x1603
@@ -89,12 +94,29 @@ typedef void (*FnD6)(GLcontext, GLdouble, GLdouble, GLdouble, GLdouble, GLdouble
 typedef void (*FnFU)(GLcontext, GLfloat, GLint);
 typedef void (*FnFFU)(GLcontext, GLfloat, GLfloat, GLint);
 
+/* A run of plain geometry gathered at glEndList (Compile, below): the calls
+ * [at, end) as arrays and one list of triangles */
+struct DRun
+{
+    ULONG at, end;              /* the calls it stands for (longword offsets) */
+    ULONG nv, ni;               /* vertices, indices */
+    ULONG arr;                  /* RA_N, RA_C, RA_T: the arrays it has */
+    ULONG fin;                  /* RA_...: the current values it leaves behind */
+    float fn[3], fc[4], ft[4];  /* and those values */
+    ULONG tag;                  /* GL_RGL_arrays_tag while it is drawn: its own */
+    float *pos, *nrm, *col, *tex;
+    UWORD *ix;
+    APTR mem;                   /* all of the above in one allocation */
+};
+
 /* One list: its calls, each [shape << 16 | words] [function] [arguments] */
 struct DList
 {
     ULONG *op;
     ULONG n, cap;               /* longwords used, allocated */
     ULONG used;                 /* the name is a list (glGenLists or glNewList) */
+    struct DRun *run;           /* its runs in order (glEndList), or NULL */
+    ULONG nrun;
 };
 
 /* A context's lists (struct Rgl dl, made at the first list call) */
@@ -107,6 +129,7 @@ struct RglDL
     MGLDispatchTable *table;    /* the task table whose entries point here */
     ULONG depth;                /* glCallList nesting while replaying */
     ULONG full;                 /* a call that found no memory: GL_OUT_OF_MEMORY at glEndList */
+    ULONG tags;                 /* runs made so far: each its own GL_RGL_arrays_tag */
 };
 
 union FBits
@@ -171,12 +194,27 @@ static BOOL Grow(struct RglDL *dl, ULONG need)
     return TRUE;
 }
 
-static void Empty(struct DList *L)
+/* The list's calls and runs freed. TRUE when it had runs: their addresses
+ * may come back for other bytes, so the caller forgets every address key of
+ * the upload cache (c->static_gen) */
+static BOOL Empty(struct DList *L)
 {
+    ULONG i;
+    BOOL had;
+
     if (L->op != NULL)
         FreeVec(L->op);
     L->op = NULL;
     L->n = L->cap = 0;
+    had = (BOOL) (L->run != NULL);
+    for (i = 0; i < L->nrun; i++)
+        if (L->run[i].mem != NULL)
+            FreeVec(L->run[i].mem);
+    if (L->run != NULL)
+        FreeVec(L->run);
+    L->run = NULL;
+    L->nrun = 0;
+    return had;
 }
 
 /* Room for a call of nargs argument words in the list being made: its
@@ -572,6 +610,572 @@ static void Swap(MGLDispatchTable *t, BOOL in)
     }
 }
 
+/* --- plain geometry as arrays (2026-11-29) ------------------------------------------------
+ * GLBench's display lists (glutSolidSphere in lists, 79 a frame) ran at
+ * about 4.6 us a vertex: replay called glVertex for every vertex, as
+ * immediate mode does, while locked arrays reach 10 Mtri/s. So at
+ * glEndList a list's plain geometry is gathered into runs: glBegin/glEnd
+ * blocks of the polygon modes (GL_TRIANGLES .. GL_POLYGON) and filled GLU
+ * quadrics, with the glNormal, glColor and glTexCoord calls around them --
+ * arrays of positions, and of normals, colours and texture coordinates
+ * where the run sets them, and one list of triangles. Replay draws a run as
+ * glDrawElements on locked arrays (DrawLocked: the TCL lights it, the
+ * upload cache keeps it in the card's memory, keyed by address) and skips
+ * the calls it stands for; where it cannot (inside glBegin, inside the
+ * program's own glLockArraysEXT, a polygon mode other than fill) the calls
+ * are replayed as before -- they stay in the list either way.
+ *
+ * An attribute a run never sets is the current value at replay (no
+ * array); one the run sets before its first vertex is an array; one whose
+ * first vertices take the current value and later ones the run's own
+ * cannot be either: the run ends before that block (if that happens inside
+ * one block, the block stays calls). After a run the current values are
+ * the last ones it set, as after its calls.
+ *
+ * Triangles keep GL's winding and end on the vertex GL takes a flat colour
+ * from: the R200 flat-shades with the last one (frame.c). Lines and points
+ * stay calls. */
+
+#define RA_N 1UL                /* normals */
+#define RA_C 2UL                /* colours */
+#define RA_T 4UL                /* texture coordinates (unit 0, s and t) */
+#define RUN_MAXV 65535UL        /* 16-bit indices */
+#define BV 12                   /* a gathered vertex: x y z  nx ny nz  r g b a  s t */
+
+struct Build
+{
+    struct CoreQSink sink;      /* first: the quadrics' callbacks get a Build */
+    float *v;                   /* the run's vertices, BV floats each */
+    ULONG nv, capv;
+    UWORD *ix;                  /* its triangles */
+    ULONG ni, capi;
+    ULONG open;                 /* a run being gathered, from call 'at' */
+    ULONG at;
+    ULONG known;                /* RA_...: set by a call of the run (values below) */
+    float n[3], col[4], st[2];
+    ULONG unk, own;             /* RA_...: vertices that took the current value / the run's */
+    ULONG mode, first;          /* the block being gathered */
+    ULONG fail;                 /* the block cannot join this run */
+    ULONG nomem;
+    struct DList *L;            /* the list (its runs grow here) */
+    struct RglDL *dl;
+};
+
+/* A snapshot to undo a block that cannot join */
+struct BSnap
+{
+    ULONG nv, ni, known, unk, own;
+    float n[3], col[4], st[2];
+};
+
+static void BSave(const struct Build *B, struct BSnap *s)
+{
+    ULONG i;
+
+    s->nv = B->nv; s->ni = B->ni; s->known = B->known; s->unk = B->unk; s->own = B->own;
+    for (i = 0; i < 3; i++) s->n[i] = B->n[i];
+    for (i = 0; i < 4; i++) s->col[i] = B->col[i];
+    for (i = 0; i < 2; i++) s->st[i] = B->st[i];
+}
+
+static void BRestore(struct Build *B, const struct BSnap *s)
+{
+    ULONG i;
+
+    B->nv = s->nv; B->ni = s->ni; B->known = s->known; B->unk = s->unk; B->own = s->own;
+    for (i = 0; i < 3; i++) B->n[i] = s->n[i];
+    for (i = 0; i < 4; i++) B->col[i] = s->col[i];
+    for (i = 0; i < 2; i++) B->st[i] = s->st[i];
+}
+
+/* room for more of something: *p grown (doubled) to hold need items of size bytes */
+static BOOL BGrow(APTR *p, ULONG *cap, ULONG need, ULONG size)
+{
+    APTR q;
+    ULONG n;
+
+    if (need <= *cap)
+        return TRUE;
+    n = *cap ? *cap : 1024;
+    while (n < need)
+        n *= 2;
+    q = AllocVec(n * size, MEMF_ANY);
+    if (q == NULL)
+        return FALSE;
+    if (*p != NULL)
+    {
+        CopyMem(*p, q, *cap * size);
+        FreeVec(*p);
+    }
+    *p = q;
+    *cap = n;
+    return TRUE;
+}
+
+static void BVertex(struct Build *B, float x, float y, float z)
+{
+    float *v;
+    ULONG a;
+
+    if (B->fail)
+        return;
+    /* an attribute the run's earlier vertices took from the current value,
+     * now the run's own: not one array */
+    if (B->known & B->unk)
+    {
+        B->fail = 1;
+        return;
+    }
+    if (B->nv >= RUN_MAXV)
+    {
+        B->fail = 1;
+        return;
+    }
+    if (!BGrow((APTR *) &B->v, &B->capv, B->nv + 1, BV * sizeof(float)))
+    {
+        B->fail = 1;
+        B->nomem = 1;
+        return;
+    }
+    for (a = RA_N; a <= RA_T; a <<= 1)
+    {
+        if (B->known & a)
+            B->own |= a;
+        else
+            B->unk |= a;
+    }
+    v = B->v + B->nv * BV;
+    v[0] = x; v[1] = y; v[2] = z;
+    v[3] = B->n[0]; v[4] = B->n[1]; v[5] = B->n[2];
+    v[6] = B->col[0]; v[7] = B->col[1]; v[8] = B->col[2]; v[9] = B->col[3];
+    v[10] = B->st[0]; v[11] = B->st[1];
+    B->nv++;
+}
+
+static void BTri(struct Build *B, ULONG a, ULONG b, ULONG c)
+{
+    if (B->fail)
+        return;
+    if (!BGrow((APTR *) &B->ix, &B->capi, B->ni + 3, sizeof(UWORD)))
+    {
+        B->fail = 1;
+        B->nomem = 1;
+        return;
+    }
+    B->ix[B->ni++] = (UWORD) (B->first + a);
+    B->ix[B->ni++] = (UWORD) (B->first + b);
+    B->ix[B->ni++] = (UWORD) (B->first + c);
+}
+
+static BOOL PolyMode(ULONG m)
+{
+    return (BOOL) (m >= GL_TRIANGLES && m <= GL_POLYGON);
+}
+
+static void BBegin(struct Build *B, ULONG mode)
+{
+    if (!PolyMode(mode))
+        B->fail = 1;
+    B->mode = mode;
+    B->first = B->nv;
+}
+
+/* the block's triangles: GL's winding, the flat colour's vertex last */
+static void BEnd(struct Build *B)
+{
+    ULONG n, i;
+
+    if (B->fail)
+        return;
+    n = B->nv - B->first;
+    switch (B->mode)
+    {
+        case GL_TRIANGLES:
+            for (i = 0; i + 2 < n; i += 3)
+                BTri(B, i, i + 1, i + 2);
+            break;
+        case GL_TRIANGLE_STRIP:
+            for (i = 0; i + 2 < n; i++)
+                if (i & 1)
+                    BTri(B, i + 1, i, i + 2);
+                else
+                    BTri(B, i, i + 1, i + 2);
+            break;
+        case GL_TRIANGLE_FAN:
+            for (i = 1; i + 1 < n; i++)
+                BTri(B, 0, i, i + 1);
+            break;
+        case GL_QUADS:
+            for (i = 0; i + 3 < n; i += 4)
+            {
+                BTri(B, i, i + 1, i + 3);
+                BTri(B, i + 1, i + 2, i + 3);
+            }
+            break;
+        case GL_QUAD_STRIP:             /* quad k: 2k, 2k+1, 2k+3, 2k+2; flat from 2k+3 */
+            for (i = 0; i + 3 < n; i += 2)
+            {
+                BTri(B, i, i + 1, i + 3);
+                BTri(B, i + 2, i, i + 3);
+            }
+            break;
+        case GL_POLYGON:                /* flat from the first */
+            for (i = 1; i + 1 < n; i++)
+                BTri(B, i, i + 1, 0);
+            break;
+    }
+}
+
+/* the quadrics' sink (compat.c QVert/QBegin/QEnd) */
+static void SinkBegin(struct CoreQSink *k, ULONG mode)
+{
+    BBegin((struct Build *) k, mode);
+}
+
+static void SinkVertex(struct CoreQSink *k, const float *n, const float *st, const float *v)
+{
+    struct Build *B;
+
+    B = (struct Build *) k;
+    if (n != NULL)
+    {
+        B->n[0] = n[0]; B->n[1] = n[1]; B->n[2] = n[2];
+        B->known |= RA_N;
+    }
+    if (st != NULL)
+    {
+        B->st[0] = st[0]; B->st[1] = st[1];
+        B->known |= RA_T;
+    }
+    BVertex(B, v[0], v[1], v[2]);
+}
+
+static void SinkEnd(struct CoreQSink *k)
+{
+    BEnd((struct Build *) k);
+}
+
+/* What a recorded call is to the gathering */
+enum { K_OTHER, K_BEGIN, K_END, K_VERTEX, K_NORMAL, K_COLOR, K_TEX, K_QUAD };
+
+static ULONG Kind(const ULONG *p)
+{
+    APTR fn;
+    const ULONG *a;
+
+    fn = (APTR) p[1];
+    a = p + 2;
+    switch (p[0] >> 16)
+    {
+        case S_U:
+            return (fn == (APTR) Rgltab_GLBegin) ? K_BEGIN : K_OTHER;
+        case S_V:
+            return (fn == (APTR) Rgltab_GLEnd) ? K_END : K_OTHER;
+        case S_FFF:
+            return (fn == FN(GLNormal3f)) ? K_NORMAL : K_OTHER;
+        case S_FF:
+            return (fn == FN(GLTexCoord2f)) ? K_TEX : K_OTHER;
+        case S_UFF:
+            return (fn == FN(GLMultiTexCoord2fARB) && a[0] == GL_TEXTURE0_ARB) ? K_TEX : K_OTHER;
+        case S_FFFF:
+            if (fn == FN(GLVertex4f))
+                return (FU(a[3]) == 1.0f) ? K_VERTEX : K_OTHER;
+            if (fn == FN(GLColor4f))
+                return K_COLOR;
+            if (fn == FN(GLTexCoord4f))
+                return (FU(a[2]) == 0.0f && FU(a[3]) == 1.0f) ? K_TEX : K_OTHER;
+            return K_OTHER;
+        case S_QUAD:
+            return (a[3] == GLU_FILL_Q) ? K_QUAD : K_OTHER;
+    }
+    return K_OTHER;
+}
+
+/* One call into the run being gathered */
+static void BFeed(struct Build *B, struct Core *c, const ULONG *p)
+{
+    const ULONG *a;
+    struct CoreQuadric q;
+
+    a = p + 2;
+    switch (Kind(p))
+    {
+        case K_BEGIN:  BBegin(B, a[0]); break;
+        case K_END:    BEnd(B); break;
+        case K_VERTEX: BVertex(B, FU(a[0]), FU(a[1]), FU(a[2])); break;
+        case K_NORMAL:
+            B->n[0] = FU(a[0]); B->n[1] = FU(a[1]); B->n[2] = FU(a[2]);
+            B->known |= RA_N;
+            break;
+        case K_COLOR:
+            B->col[0] = FU(a[0]); B->col[1] = FU(a[1]); B->col[2] = FU(a[2]); B->col[3] = FU(a[3]);
+            B->known |= RA_C;
+            break;
+        case K_TEX:
+            if ((p[0] >> 16) == S_UFF)
+            {
+                B->st[0] = FU(a[1]); B->st[1] = FU(a[2]);
+            }
+            else
+            {
+                B->st[0] = FU(a[0]); B->st[1] = FU(a[1]);
+            }
+            B->known |= RA_T;
+            break;
+        case K_QUAD:
+            q.normals = a[1];
+            q.texture = a[2];
+            q.style = a[3];
+            q.orientation = a[4];
+            c->qsink = &B->sink;
+            if (a[0] == Q_SPHERE)
+                Core_Sphere(c, &q, FU(a[5]), (LONG) a[8], (LONG) a[9]);
+            else if (a[0] == Q_CYLINDER)
+                Core_Cylinder(c, &q, FU(a[5]), FU(a[6]), FU(a[7]), (LONG) a[8], (LONG) a[9]);
+            else
+                Core_Disk(c, &q, FU(a[5]), FU(a[6]), (LONG) a[8], (LONG) a[9]);
+            c->qsink = NULL;
+            break;
+        default:
+            B->fail = 1;
+            break;
+    }
+}
+
+static void BOpen(struct Build *B, ULONG at)
+{
+    B->open = 1;
+    B->at = at;
+    B->nv = B->ni = 0;
+    B->known = B->unk = B->own = 0;
+}
+
+/* The run gathered so far, calls [B->at, end), into the list's runs */
+static void BClose(struct Build *B, ULONG end)
+{
+    struct DList *L;
+    struct DRun *R, *nr;
+    ULONG arr, bytes, i;
+    UBYTE *m;
+    const float *v;
+
+    if (!B->open)
+        return;
+    B->open = 0;
+    if (B->nv == 0 || B->ni == 0 || B->nomem)
+        return;                     /* nothing to draw: the calls stay as they are */
+    L = B->L;
+    arr = B->own;                   /* own and never unknown (BVertex) */
+    bytes = B->nv * 3 * sizeof(float);
+    if (arr & RA_N) bytes += B->nv * 3 * sizeof(float);
+    if (arr & RA_C) bytes += B->nv * 4 * sizeof(float);
+    if (arr & RA_T) bytes += B->nv * 2 * sizeof(float);
+    bytes += B->ni * sizeof(UWORD);
+    nr = (struct DRun *) AllocVec((L->nrun + 1) * sizeof(struct DRun), MEMF_ANY | MEMF_CLEAR);
+    m = (UBYTE *) AllocVec(bytes, MEMF_ANY);
+    if (nr == NULL || m == NULL)
+    {
+        if (nr != NULL) FreeVec(nr);
+        if (m != NULL) FreeVec(m);
+        return;
+    }
+    if (L->run != NULL)
+    {
+        CopyMem(L->run, nr, L->nrun * sizeof(struct DRun));
+        FreeVec(L->run);
+    }
+    L->run = nr;
+    R = &L->run[L->nrun++];
+    R->at = B->at;
+    R->end = end;
+    R->nv = B->nv;
+    R->ni = B->ni;
+    R->arr = arr;
+    R->fin = B->known;
+    for (i = 0; i < 3; i++) R->fn[i] = B->n[i];
+    for (i = 0; i < 4; i++) R->fc[i] = B->col[i];
+    R->ft[0] = B->st[0]; R->ft[1] = B->st[1]; R->ft[2] = 0.0f; R->ft[3] = 1.0f;
+    R->tag = 0x52440000UL + ++B->dl->tags;      /* 'RD': a key no program array shares */
+    R->mem = m;
+    R->pos = (float *) m;
+    m += B->nv * 3 * sizeof(float);
+    R->nrm = R->col = R->tex = NULL;
+    if (arr & RA_N) { R->nrm = (float *) m; m += B->nv * 3 * sizeof(float); }
+    if (arr & RA_C) { R->col = (float *) m; m += B->nv * 4 * sizeof(float); }
+    if (arr & RA_T) { R->tex = (float *) m; m += B->nv * 2 * sizeof(float); }
+    R->ix = (UWORD *) m;
+    for (i = 0; i < B->nv; i++)
+    {
+        v = B->v + i * BV;
+        R->pos[i * 3] = v[0]; R->pos[i * 3 + 1] = v[1]; R->pos[i * 3 + 2] = v[2];
+        if (R->nrm) { R->nrm[i * 3] = v[3]; R->nrm[i * 3 + 1] = v[4]; R->nrm[i * 3 + 2] = v[5]; }
+        if (R->col) { R->col[i * 4] = v[6]; R->col[i * 4 + 1] = v[7]; R->col[i * 4 + 2] = v[8]; R->col[i * 4 + 3] = v[9]; }
+        if (R->tex) { R->tex[i * 2] = v[10]; R->tex[i * 2 + 1] = v[11]; }
+    }
+    CopyMem(B->ix, R->ix, B->ni * sizeof(UWORD));
+}
+
+/* Calls [from, to) as one block (glBegin .. glEnd, or a quadric) of the run:
+ * FALSE (and the run as before) when they cannot join it */
+static BOOL BBlock(struct Build *B, struct Core *c, ULONG from, ULONG to)
+{
+    struct BSnap s;
+    ULONG at;
+    const ULONG *p;
+
+    BSave(B, &s);
+    B->fail = 0;
+    for (at = from; at < to && !B->fail; at += p[0] & 0xffff)
+    {
+        p = B->L->op + at;
+        BFeed(B, c, p);
+    }
+    if (!B->fail)
+        return TRUE;
+    BRestore(B, &s);
+    B->fail = 0;
+    return FALSE;
+}
+
+/* A glBegin at 'at': the offset after its glEnd (the list's end without
+ * one); *ok when the block can be gathered (a polygon mode, only vertices
+ * and attributes inside) */
+static ULONG BlockEnd(const struct DList *L, ULONG at, BOOL *ok)
+{
+    const ULONG *p;
+    ULONG k;
+
+    *ok = PolyMode(L->op[at + 2]);
+    for (at += L->op[at] & 0xffff; at < L->n; at += p[0] & 0xffff)
+    {
+        p = L->op + at;
+        k = Kind(p);
+        if (k == K_END)
+            return at + (p[0] & 0xffff);
+        if (k != K_VERTEX && k != K_NORMAL && k != K_COLOR && k != K_TEX)
+            *ok = FALSE;
+    }
+    *ok = FALSE;
+    return L->n;
+}
+
+/* glEndList: the list's runs */
+static void Compile(struct Core *c, struct RglDL *dl, struct DList *L)
+{
+    struct Build B;
+    ULONG at, end, k;
+    BOOL ok;
+    const ULONG *p;
+
+    {
+        UBYTE *z;
+        ULONG i;
+
+        z = (UBYTE *) &B;
+        for (i = 0; i < sizeof(B); i++)
+            z[i] = 0;
+    }
+    B.sink.begin = SinkBegin;
+    B.sink.vertex = SinkVertex;
+    B.sink.end = SinkEnd;
+    B.L = L;
+    B.dl = dl;
+    for (at = 0; at < L->n && !B.nomem; at = end)
+    {
+        p = L->op + at;
+        k = Kind(p);
+        end = at + (p[0] & 0xffff);
+        if (k == K_BEGIN || k == K_QUAD)
+        {
+            ok = TRUE;
+            if (k == K_BEGIN)
+                end = BlockEnd(L, at, &ok);
+            if (!ok)
+            {
+                BClose(&B, at);     /* the block stays calls */
+                continue;
+            }
+            if (!B.open)
+                BOpen(&B, at);
+            if (BBlock(&B, c, at, end))
+                continue;
+            BClose(&B, at);         /* the run ends before it ... */
+            BOpen(&B, at);
+            if (!BBlock(&B, c, at, end))
+                BClose(&B, at);     /* ... and it cannot start one either: calls */
+        }
+        else if (k == K_NORMAL || k == K_COLOR || k == K_TEX)
+        {
+            if (!B.open)
+                BOpen(&B, at);
+            BFeed(&B, c, p);        /* sets a value: cannot fail */
+        }
+        else
+            BClose(&B, at);
+    }
+    BClose(&B, L->n);
+    if (B.v != NULL)
+        FreeVec(B.v);
+    if (B.ix != NULL)
+        FreeVec(B.ix);
+}
+
+/* A run drawn: the program's arrays, lock and hints put aside for the
+ * run's, then back (client state is not the list's) */
+static BOOL RunUsable(struct Core *c)
+{
+    return (BOOL) (!IN_BEGIN(c) && c->lock_count == 0 && c->pm_mask == 0);
+}
+
+static void SetA(struct CoreArray *a, ULONG size, const float *p)
+{
+    a->enabled = 1;
+    a->size = size;
+    a->type = GL_FLOAT;
+    a->stride = 0;
+    a->ptr = (const UBYTE *) p;
+}
+
+static void DrawRun(struct Core *c, const struct DRun *R)
+{
+    struct CoreArray va, na, ca, ta[CORE_UNITS];
+    LONG lf, lc;
+    ULONG sa, si, st, u;
+
+    va = c->va; na = c->na; ca = c->ca;
+    for (u = 0; u < CORE_UNITS; u++)
+        ta[u] = c->ta[u];
+    lf = c->lock_first; lc = c->lock_count;
+    sa = c->static_arrays; si = c->static_indices; st = c->static_tag;
+
+    SetA(&c->va, 3, R->pos);
+    if (R->nrm) SetA(&c->na, 3, R->nrm); else c->na.enabled = 0;
+    if (R->col) SetA(&c->ca, 4, R->col); else c->ca.enabled = 0;
+    for (u = 0; u < CORE_UNITS; u++)
+        c->ta[u].enabled = 0;
+    if (R->tex) SetA(&c->ta[0], 2, R->tex);
+    c->lock_first = 0;
+    c->lock_count = (LONG) R->nv;
+    c->lk_valid = 0;
+    c->static_arrays = 1;
+    c->static_indices = 1;
+    c->static_tag = R->tag;
+    Core_DrawElements(c, GL_TRIANGLES, (LONG) R->ni, GL_UNSIGNED_SHORT, R->ix);
+
+    c->va = va; c->na = na; c->ca = ca;
+    for (u = 0; u < CORE_UNITS; u++)
+        c->ta[u] = ta[u];
+    c->lock_first = lf; c->lock_count = lc;
+    c->lk_valid = 0;
+    c->static_arrays = sa; c->static_indices = si; c->static_tag = st;
+    if (R->fin & RA_N)
+        Core_Normal3f(c, R->fn[0], R->fn[1], R->fn[2]);
+    if (R->fin & RA_C)
+        Core_Color4f(c, R->fc[0], R->fc[1], R->fc[2], R->fc[3]);
+    if (R->fin & RA_T)
+        Core_TexCoord4f(c, R->ft[0], R->ft[1], R->ft[2], R->ft[3]);
+}
+
 /* --- replay ---------------------------------------------------------------------------- */
 
 static void Run(GLcontext x, struct RglDL *dl, ULONG name)
@@ -579,7 +1183,7 @@ static void Run(GLcontext x, struct RglDL *dl, ULONG name)
     struct DList *L;
     const ULONG *p;
     const ULONG *a;
-    ULONG n, at;
+    ULONG n, at, ri;
     APTR fn;
     GLfloat v[16];
     union DBits d[6];
@@ -589,11 +1193,23 @@ static void Run(GLcontext x, struct RglDL *dl, ULONG name)
     if (name == 0 || name >= dl->nlist || !dl->list[name].used || dl->depth >= DL_NESTING)
         return;
     dl->depth++;
+    ri = 0;
     /* by offset: a list replayed while it is being made (glCallList of
      * itself under GL_COMPILE_AND_EXECUTE) may grow, and move */
     for (at = 0; at < dl->list[name].n; at += n)
     {
         L = &dl->list[name];
+        /* a run starts here: drawn as arrays where it can be, else its calls */
+        if (ri < L->nrun && L->run[ri].at == at)
+        {
+            if (RunUsable((struct Core *) x))
+            {
+                DrawRun((struct Core *) x, &L->run[ri]);
+                n = L->run[ri++].end - at;
+                continue;
+            }
+            ri++;
+        }
         p = L->op + at;
         n = p[0] & 0xffff;
         fn = (APTR) p[1];
@@ -724,7 +1340,8 @@ void Hook_GLDeleteLists(GLcontext context, GLuint list, GLsizei range)
         n = list + i;
         if (n == 0 || n >= dl->nlist || !dl->list[n].used || n == dl->compiling)
             continue;               /* the list being made: kept until glEndList */
-        Empty(&dl->list[n]);
+        if (Empty(&dl->list[n]))
+            ((struct Core *) context)->static_gen++;   /* its runs' addresses may come back */
         dl->list[n].used = 0;
     }
 }
@@ -769,7 +1386,8 @@ void Hook_GLNewList(GLcontext context, GLuint list, GLenum mode)
         Core_Error((struct Core *) context, GL_OUT_OF_MEMORY);
         return;
     }
-    Empty(&dl->list[list]);         /* a name made again is replaced */
+    if (Empty(&dl->list[list]))     /* a name made again is replaced */
+        ((struct Core *) context)->static_gen++;   /* its runs' addresses may come back */
     dl->list[list].used = 1;
     dl->compiling = list;
     dl->mode = mode;
@@ -782,6 +1400,7 @@ void Hook_GLNewList(GLcontext context, GLuint list, GLenum mode)
 void Hook_GLEndList(GLcontext context)
 {
     struct RglDL *dl;
+    ULONG name;
 
     if (context == NULL)
         return;
@@ -792,10 +1411,13 @@ void Hook_GLEndList(GLcontext context)
     }
     Swap(dl->table, FALSE);
     dl->table = NULL;
+    name = dl->compiling;
     dl->compiling = 0;
     Rgltab_TableReset((struct Rgl *) context);     /* the state hooks again */
     if (dl->full)
         Core_Error((struct Core *) context, GL_OUT_OF_MEMORY);   /* calls were lost */
+    else
+        Compile((struct Core *) context, dl, &dl->list[name]);  /* its plain geometry as arrays */
 }
 
 void Hook_GLCallList(GLcontext context, GLuint list)

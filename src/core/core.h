@@ -585,6 +585,10 @@ struct Core
      * 16-bit indices, kept for the next draw; freed by Compat_Free */
     UWORD *da_ix;
     ULONG da_ix_n;                          /* entries allocated */
+    /* 2026-11-29, display lists into arrays (lib/rgldlist.c): while set,
+     * the GLU quadrics hand their vertices here instead of drawing them
+     * (compat.c) */
+    struct CoreQSink *qsink;
 };
 
 struct PmWork;
@@ -940,6 +944,14 @@ LONG Core_Build2DMipmaps(struct Core *c, ULONG target, LONG internal, LONG w, LO
 struct CoreQuadric
 {
     ULONG normals, texture, style, orientation;
+};
+/* c->qsink: a quadric's primitives, each vertex with its normal and
+ * texture coordinates (NULL where the quadric gives none) */
+struct CoreQSink
+{
+    void (*begin)(struct CoreQSink *k, ULONG mode);
+    void (*vertex)(struct CoreQSink *k, const float *n, const float *st, const float *v);
+    void (*end)(struct CoreQSink *k);
 };
 void Core_Sphere(struct Core *c, const struct CoreQuadric *q, float radius, LONG slices, LONG stacks);
 void Core_Cylinder(struct Core *c, const struct CoreQuadric *q, float base, float top, float height,

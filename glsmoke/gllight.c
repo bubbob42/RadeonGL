@@ -28,11 +28,23 @@
 #include <proto/Picasso96.h>
 #include <proto/minigl.h>
 #include <string.h>
+#include <stdio.h>
 #include <math.h>
 
 #define TEMPLATE "DEPTH/K/N,VERBOSE/S"
 #ifndef GL_RGL_STATIC_ARRAYS_HINT
 #define GL_RGL_STATIC_ARRAYS_HINT 0x52474c01UL   /* RadeonGL: arrays never change */
+#endif
+#ifndef GL_TEXTURE_CUBE_MAP
+#define GL_TEXTURE_CUBE_MAP             0x8513
+#define GL_TEXTURE_CUBE_MAP_POSITIVE_X  0x8515
+#define GL_REFLECTION_MAP               0x8512
+#endif
+#ifndef GL_TEXTURE_GEN_R
+#define GL_TEXTURE_GEN_R                0x0C62
+#endif
+#ifndef GL_R
+#define GL_R                            0x2002
 #endif
 #define S 128                   /* the frame: S x S */
 
@@ -560,6 +572,297 @@ static void TexCases(void)
     Ortho();
 }
 
+/* --- reflection maps into a cube map (texgen.c, tex13.c) ------------------------ */
+
+/* GLBench, 2026-11-29: a lit ball showed the cube's +Y face in its lower
+ * half. Six faces of one colour each, GL_REPLACE (the lit colour does not
+ * matter), a small quad on the axis at z -5 (the eye vector about
+ * (0, 0, -1)), its normal n: R = u - 2 (n.u) n is +Y for n tilted up
+ * 45 degrees, +X for n tilted right, +Z for n towards the eye. Once
+ * unlit and once lit: RadeonGL negates the generated vector with lighting
+ * on (as Mesa r200 does); the face read tells which case is right. */
+static void ReflectCases(void)
+{
+    static const UBYTE face[6][3] = {
+        { 255, 0, 0 },          /* +X red */
+        { 0, 255, 255 },        /* -X cyan */
+        { 0, 255, 0 },          /* +Y green */
+        { 255, 0, 255 },        /* -Y magenta */
+        { 0, 0, 255 },          /* +Z blue */
+        { 255, 255, 0 }         /* -Z yellow */
+    };
+    static const GLfloat nrm[3][3] = { { 0.0f, 0.70710678f, 0.70710678f },
+                                       { 0.70710678f, 0.0f, 0.70710678f },
+                                       { 0.0f, 0.0f, 1.0f } };
+    static const int want[3] = { 2, 0, 4 };
+    static const char *const what[2][3] = {
+        { "reflection map unlit, normal up: +Y", "reflection map unlit, normal right: +X",
+          "reflection map unlit, normal at the eye: +Z" },
+        { "reflection map lit, normal up: +Y", "reflection map lit, normal right: +X",
+          "reflection map lit, normal at the eye: +Z" } };
+    UBYTE texels[2 * 2 * 4];
+    int f, i, k, lit;
+
+    glBindTexture(GL_TEXTURE_CUBE_MAP, 9);    /* 3 is Tex32Cases' */
+    for (f = 0; f < 6; f++)
+    {
+        for (i = 0; i < 4; i++)
+        {
+            texels[i * 4 + 0] = face[f][0];
+            texels[i * 4 + 1] = face[f][1];
+            texels[i * 4 + 2] = face[f][2];
+            texels[i * 4 + 3] = 255;
+        }
+        /* RGBA: 8-byte rows, whole for GL's default unpack alignment of 4 */
+        glTexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + f, 0, GL_RGBA, 2, 2, 0, GL_RGBA, GL_UNSIGNED_BYTE,
+                     (void *) texels);
+    }
+    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glEnable(GL_TEXTURE_CUBE_MAP);
+    glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_REPLACE);
+    glTexGeni(GL_S, GL_TEXTURE_GEN_MODE, GL_REFLECTION_MAP);
+    glTexGeni(GL_T, GL_TEXTURE_GEN_MODE, GL_REFLECTION_MAP);
+    glTexGeni(GL_R, GL_TEXTURE_GEN_MODE, GL_REFLECTION_MAP);
+    glEnable(GL_TEXTURE_GEN_S);
+    glEnable(GL_TEXTURE_GEN_T);
+    glEnable(GL_TEXTURE_GEN_R);
+    glMatrixMode(GL_PROJECTION);
+    glLoadIdentity();
+    glFrustum(-0.5, 0.5, -0.5, 0.5, 1.0, 20.0);
+    glMatrixMode(GL_MODELVIEW);
+    glLoadIdentity();
+    for (lit = 0; lit < 2; lit++)
+    {
+        if (lit)
+            Reset();            /* lighting on, every light off */
+        else
+            glDisable(GL_LIGHTING);
+        for (k = 0; k < 3; k++)
+        {
+            Begin();
+            glBegin(GL_QUADS);
+            glNormal3f(nrm[k][0], nrm[k][1], nrm[k][2]);
+            glVertex3f(-0.1f, -0.1f, -5.0f);
+            glVertex3f(0.1f, -0.1f, -5.0f);
+            glVertex3f(0.1f, 0.1f, -5.0f);
+            glVertex3f(-0.1f, 0.1f, -5.0f);
+            glEnd();
+            Show();
+            Want(what[lit][k], S / 2, S / 2, face[want[k]][0] / 255.0f, face[want[k]][1] / 255.0f,
+                 face[want[k]][2] / 255.0f);
+        }
+    }
+    glDisable(GL_TEXTURE_GEN_S);
+    glDisable(GL_TEXTURE_GEN_T);
+    glDisable(GL_TEXTURE_GEN_R);
+    glDisable(GL_TEXTURE_CUBE_MAP);
+    glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
+    glDisable(GL_LIGHTING);
+    Ortho();
+}
+
+/* --- display lists drawn as arrays (lib/rgldlist.c, 2026-11-29) ---------------- */
+
+static ULONG Px(LONG x, LONG y)
+{
+    return p96ReadPixel(&rp, (UWORD) x, (UWORD) y) & 0xffffffUL;
+}
+
+/* the pixel at (x, y) against one read before (the immediate picture) */
+static void Same(const char *what, LONG x, LONG y, ULONG ref, LONG t)
+{
+    ULONG px;
+    LONG d;
+    BOOL ok;
+
+    px = Px(x, y);
+    d = Diff((LONG) ((px >> 16) & 0xff), (LONG) ((ref >> 16) & 0xff));
+    if (Diff((LONG) ((px >> 8) & 0xff), (LONG) ((ref >> 8) & 0xff)) > d)
+        d = Diff((LONG) ((px >> 8) & 0xff), (LONG) ((ref >> 8) & 0xff));
+    if (Diff((LONG) (px & 0xff), (LONG) (ref & 0xff)) > d)
+        d = Diff((LONG) (px & 0xff), (LONG) (ref & 0xff));
+    ok = (BOOL) (d <= t);
+    if (ok)
+        passed++;
+    else
+        failed++;
+    if (!ok || verbose)
+        Printf("%s %-44s got %06lx  immediate %06lx\n", (LONG) (ok ? "PASS" : "FAIL"), (LONG) what, px, ref);
+    else
+        Printf("PASS %s\n", (LONG) what);
+}
+
+/* four corners of the frame in the order given, one colour each:
+ * red, green, blue, yellow */
+static void FlatPrim(GLenum mode, const int *order)
+{
+    static const GLfloat corner[4][2] = { { 0, 0 }, { S, 0 }, { S, S }, { 0, S } };
+    static const GLfloat col[4][3] = { { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 }, { 1, 1, 0 } };
+    int i;
+
+    glBegin(mode);
+    for (i = 0; i < 4; i++)
+    {
+        glColor3f(col[i][0], col[i][1], col[i][2]);
+        glVertex3f(corner[order[i]][0], corner[order[i]][1], 0.0f);
+    }
+    glEnd();
+}
+
+static void ListCases(void)
+{
+    /* L1. flat shading: GL's colour vertex for each mode, immediate and
+     * from a list (corners 0 top left, 1 top right, 2 bottom right, 3
+     * bottom left; colours red, green, blue, yellow in the order drawn) */
+    static const struct
+    {
+        GLenum mode;
+        int order[4];
+        const char *name;
+        LONG x0, y0, x1, y1;
+        int c0, c1;             /* the colours expected at (x0, y0) and (x1, y1) */
+    } fl[5] = {
+        { GL_QUADS, { 0, 1, 2, 3 }, "quads", S / 4, S / 4, S * 3 / 4, S * 3 / 4, 3, 3 },
+        { GL_POLYGON, { 0, 1, 2, 3 }, "polygon", S / 4, S / 4, S * 3 / 4, S * 3 / 4, 0, 0 },
+        { GL_QUAD_STRIP, { 0, 3, 1, 2 }, "quad strip", S / 4, S / 4, S * 3 / 4, S * 3 / 4, 3, 3 },
+        { GL_TRIANGLE_STRIP, { 0, 3, 1, 2 }, "triangle strip", S / 4, S / 4, S * 3 / 4, S * 3 / 4, 2, 3 },
+        { GL_TRIANGLE_FAN, { 0, 1, 2, 3 }, "triangle fan", S * 3 / 4, S / 4, S / 4, S * 3 / 4, 2, 3 }
+    };
+    static const GLfloat col[4][3] = { { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 }, { 1, 1, 0 } };
+    char name[64];
+    GLUquadricObj *q;
+    GLfloat v[4];
+    ULONG ref[5];
+    static const LONG pt[5][2] = { { 64, 64 }, { 50, 40 }, { 80, 56 }, { 60, 86 }, { 40, 64 } };
+    int k, i, lst;
+    GLuint base;
+
+    glDisable(GL_LIGHTING);
+    glDisable(GL_TEXTURE_2D);
+    Ortho();
+    base = glGenLists(8);
+    glShadeModel(GL_FLAT);
+    for (k = 0; k < 5; k++)
+    {
+        glNewList(base, GL_COMPILE);
+        FlatPrim(fl[k].mode, fl[k].order);
+        glEndList();
+        for (lst = 0; lst < 2; lst++)
+        {
+            Begin();
+            if (lst)
+                glCallList(base);
+            else
+                FlatPrim(fl[k].mode, fl[k].order);
+            Show();
+            sprintf(name, "flat %s, %s, a", fl[k].name, lst ? "list" : "immediate");
+            Want(name, fl[k].x0, fl[k].y0, col[fl[k].c0][0], col[fl[k].c0][1], col[fl[k].c0][2]);
+            sprintf(name, "flat %s, %s, b", fl[k].name, lst ? "list" : "immediate");
+            Want(name, fl[k].x1, fl[k].y1, col[fl[k].c1][0], col[fl[k].c1][1], col[fl[k].c1][2]);
+        }
+    }
+    glShadeModel(GL_SMOOTH);
+
+    /* L2. the colour a list leaves: red set inside, a quad after it
+     * without a colour of its own is red */
+    glNewList(base + 1, GL_COMPILE);
+    glBegin(GL_TRIANGLES);
+    glColor3f(0.0f, 1.0f, 0.0f);
+    glVertex3f(0.0f, 0.0f, 0.0f);
+    glVertex3f(1.0f, 0.0f, 0.0f);
+    glColor3f(1.0f, 0.0f, 0.0f);
+    glVertex3f(0.0f, 1.0f, 0.0f);
+    glEnd();
+    glEndList();
+    glColor3f(0.0f, 0.0f, 1.0f);
+    Begin();
+    glCallList(base + 1);
+    glBegin(GL_QUADS);
+    glVertex3f(0.0f, 0.0f, 0.0f);
+    glVertex3f((GLfloat) S, 0.0f, 0.0f);
+    glVertex3f((GLfloat) S, (GLfloat) S, 0.0f);
+    glVertex3f(0.0f, (GLfloat) S, 0.0f);
+    glEnd();
+    Show();
+    Want("list leaves its last colour", S / 2, S / 2, 1, 0, 0);
+
+    /* L3. a list without colours takes the current one each time */
+    glNewList(base + 2, GL_COMPILE);
+    glBegin(GL_QUADS);
+    glVertex3f(0.0f, 0.0f, 0.0f);
+    glVertex3f((GLfloat) S, 0.0f, 0.0f);
+    glVertex3f((GLfloat) S, (GLfloat) S, 0.0f);
+    glVertex3f(0.0f, (GLfloat) S, 0.0f);
+    glEnd();
+    glEndList();
+    for (k = 0; k < 2; k++)
+    {
+        glColor3f(k ? 0.0f : 1.0f, k ? 1.0f : 0.0f, 0.0f);
+        Begin();
+        glCallList(base + 2);
+        Show();
+        Want(k ? "list in the current colour, green" : "list in the current colour, red", S / 2, S / 2,
+             k ? 0.0f : 1.0f, k ? 1.0f : 0.0f, 0.0f);
+    }
+
+    /* L4. a list made again under its name: the new picture */
+    glNewList(base + 2, GL_COMPILE);
+    glColor3f(1.0f, 1.0f, 0.0f);
+    glBegin(GL_QUADS);
+    glVertex3f(0.0f, 0.0f, 0.0f);
+    glVertex3f((GLfloat) S, 0.0f, 0.0f);
+    glVertex3f((GLfloat) S, (GLfloat) S, 0.0f);
+    glVertex3f(0.0f, (GLfloat) S, 0.0f);
+    glEnd();
+    glEndList();
+    Begin();
+    glCallList(base + 2);
+    Show();
+    Want("list made again", S / 2, S / 2, 1, 1, 0);
+
+    /* L5. a lit gluSphere: the list against immediate mode (the quads'
+     * diagonals may differ: a little tolerance) */
+    Reset();
+    V4(v, 1.0f, 1.0f, 1.0f, 0.0f);
+    glLightfv(GL_LIGHT0, GL_POSITION, v);
+    V4(v, 1.0f, 1.0f, 1.0f, 1.0f);
+    glLightfv(GL_LIGHT0, GL_DIFFUSE, v);
+    glEnable(GL_LIGHT0);
+    V4(v, 0.2f, 0.6f, 0.9f, 1.0f);
+    glMaterialfv(GL_FRONT_AND_BACK, GL_DIFFUSE, v);
+    glMatrixMode(GL_PROJECTION);
+    glLoadIdentity();
+    glFrustum(-0.5, 0.5, -0.5, 0.5, 1.0, 20.0);
+    glMatrixMode(GL_MODELVIEW);
+    glLoadIdentity();
+    glTranslatef(0.0f, 0.0f, -4.0f);
+    q = gluNewQuadric();
+    if (q != NULL)
+    {
+        Begin();
+        gluSphere(q, 1.5, 24, 12);
+        Show();
+        for (i = 0; i < 5; i++)
+            ref[i] = Px(pt[i][0], pt[i][1]);
+        glNewList(base + 3, GL_COMPILE);
+        gluSphere(q, 1.5, 24, 12);
+        glEndList();
+        Begin();
+        glCallList(base + 3);
+        Show();
+        for (i = 0; i < 5; i++)
+        {
+            sprintf(name, "lit gluSphere from a list, point %d", i);
+            Same(name, pt[i][0], pt[i][1], ref[i], tol * 2);
+        }
+        gluDeleteQuadric(q);
+    }
+    glDeleteLists(base, 8);
+    glDisable(GL_LIGHTING);
+    Ortho();
+}
+
 /* --- fog and wide lines (fog.c) ------------------------------------------------- */
 
 /* the quad over the frame at eye depth z, in one colour */
@@ -807,6 +1110,8 @@ int main(void)
     Printf("GLLight on a %ld-bit screen, frame %ld x %ld, tolerance %ld\n", depth, (LONG) S, (LONG) S, tol);
     Cases();
     TexCases();
+    ReflectCases();
+    ListCases();
     FogCases();
     Tex32Cases();
     ReadCases();

@@ -146,7 +146,7 @@ void Core_UpdateVnorm(struct Core *c)
     }
     c->vslow = (c->vnorm || c->wide_on) ? 1UL : 0UL;    /* vertex.c's slow way (tex13.c) */
     if (c->tg_sphere)
-        c->dirty |= D_TEXGEN;       /* a reflection map's matrix follows lighting */
+        c->dirty |= D_TEXGEN;       /* as up to 0.22 (it followed the lit negation) */
     Core_Extras(c);
 }
 
@@ -398,18 +398,14 @@ ULONG Texgen_Update(struct Core *c)
                 v[3] |= TG_INPUT_NORMAL << (4 * u);
             else if (mode == GL_REFLECTION_MAP)
             {
+                /* the TCL's vector as it comes, lit or not. Mesa r200 negates
+                 * it with lighting on ("pretty weird, must only negate when
+                 * lighting is enabled?"); 0.22 did too, and a lit ball showed
+                 * the cube upside down (GLBench, 2026-11-29). MEASURED on
+                 * Hamiller (GLLight, local viewer on as here): unlit and lit
+                 * both read +Y, +X, +Z where GL says so; with the negation
+                 * lit read -Y, -X, -Z */
                 v[3] |= TG_INPUT_REFLECT << (4 * u);
-                if (c->enables & EN_LIGHTING)
-                {
-                    /* negated with lighting on (Mesa r200_validate_texgen: "pretty
-                     * weird"), the generated components only */
-                    for (i = 0; i < 16; i++)
-                        pl[i] = ident[i];
-                    if (c->tg_on[u] & 1) pl[0] = -1.0f;
-                    if (c->tg_on[u] & 2) pl[5] = -1.0f;
-                    if (c->tg_on[u] & TG_ON_R) pl[10] = -1.0f;
-                    mats = 1;
-                }
             }
             else
             {

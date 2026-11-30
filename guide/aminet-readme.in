@@ -153,6 +153,11 @@ the package (the installed drawer's Licences, and Source/LICENSE).
 
 HISTORY
 
+0.23 (30.11.2026)
+  - display lists drawn from arrays in the card's memory (GLBench's
+    Juggler: 6.5 -> 15.6 fps)
+  - fixed: GL_REFLECTION_MAP cube lookups reversed while lighting was on
+
 0.22 (29.11.2026)
   - glDrawArrays inside glLockArraysEXT takes the fast path too
     (GLBench's Car Showroom: 2.9 -> 17.9 fps)

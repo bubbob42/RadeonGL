@@ -1,5 +1,5 @@
 @database "RadeonGL.guide"
-@$VER: RadeonGL.guide 0.22 (29.11.2026)
+@$VER: RadeonGL.guide 0.23 (30.11.2026)
 @(c) 2026 Marcus Gerards
 @author Marcus Gerards
 @wordwrap
@@ -755,6 +755,15 @@ Pixel-Ablage; außerdem, anders als GL, aber wie 29.1, glTexImage2D,
 glTexSubImage2D und das Zeichnen aus Vertex-Arrays (glDrawArrays,
 glDrawElements, glArrayElement).
 
+Seit 0.23 sammelt glEndList außerdem die reine Geometrie einer Liste --
+glBegin/glEnd-Blöcke aus Dreiecken, Streifen, Fächern, Vierecken,
+Viereckstreifen und Polygonen sowie gefüllte gluSphere, gluCylinder und
+gluDisk, mit den Normalen, Farben und Texturkoordinaten drumherum -- in
+Arrays im Speicher der Karte, und glCallList zeichnet sie in einem Zug,
+statt jede Ecke neu zu schicken. Linien, Punkte und Blöcke, die zwischen
+ihren Ecken Materialien ändern, werden wie bisher Aufruf für Aufruf
+wiederholt.
+
 GLUT, wie in MiniGL 29.1: ein Fenster je Programm (glutCreateWindow, an
 glutInitWindowPosition) oder ein Bildschirm im Spielmodus
 (glutGameModeString, glutEnterGameMode), die Rückrufe für Anzeige,
@@ -857,6 +866,24 @@ Hardware getestet.
 @prev Licences
 
 @{b}Versionen@{ub}
+
+0.23 (30.11.2026)
+    * Display-Listen werden auf dem schnellen Weg gezeichnet: Bei
+      glEndList sammelt RadeonGL die reine Geometrie einer Liste
+      (glBegin/glEnd-Dreiecke, -Streifen, -Fächer, -Vierecke,
+      -Viereckstreifen und -Polygone, gefüllte GLU-Kugeln, -Zylinder und
+      -Scheiben) in Arrays, die die Radeon in ihrem Speicher behält, und
+      glCallList zeichnet sie in einem Zug, statt jede Ecke neu zu
+      schicken. Der Juggler aus GLBench (79 Kugeln aus Listen, zwei
+      Lichter): vorher 6,5 Bilder pro Sekunde, jetzt 15,6. Linien, Punkte
+      und Blöcke, die zwischen den Ecken Materialien ändern, laufen wie
+      bisher. GLQuake benutzt keine Listen und läuft so schnell wie vorher
+    * behoben: Würfeltexturen über Spiegelungs-Texgen (glTexGen
+      GL_REFLECTION_MAP) waren bei eingeschalteter Beleuchtung verkehrt
+      herum -- oben war unten, links war rechts. RadeonGL drehte den
+      Vektor bei Beleuchtung um, wie Mesas R200-Treiber, doch die Radeon
+      liefert schon den richtigen. Auf der Karte gemessen, mit und ohne
+      Beleuchtung
 
 0.22 (29.11.2026)
     * glDrawArrays innerhalb von glLockArraysEXT nimmt den schnellen Weg

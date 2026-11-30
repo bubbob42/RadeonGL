@@ -1322,11 +1322,37 @@ LONG Core_Build2DMipmaps(struct Core *c, ULONG target, LONG internal, LONG w, LO
 static void QVert(struct Core *c, const struct CoreQuadric *q, const float *n, float s, float t,
                   const float *v)
 {
+    float st[2];
+
+    if (c->qsink != NULL)
+    {
+        st[0] = s;
+        st[1] = t;
+        c->qsink->vertex(c->qsink, (q->normals != GLU_NONE_Q) ? n : NULL, q->texture ? st : NULL, v);
+        return;
+    }
     if (q->normals != GLU_NONE_Q)
         Core_Normal3f(c, n[0], n[1], n[2]);
     if (q->texture)
         Core_TexCoord2f(c, s, t);
     Core_Vertex3f(c, v[0], v[1], v[2]);
+}
+
+/* a quadric's primitive: drawn, or handed to c->qsink (rgldlist.c) */
+static void QBegin(struct Core *c, ULONG mode)
+{
+    if (c->qsink != NULL)
+        c->qsink->begin(c->qsink, mode);
+    else
+        Core_BeginX(c, mode);
+}
+
+static void QEnd(struct Core *c)
+{
+    if (c->qsink != NULL)
+        c->qsink->end(c->qsink);
+    else
+        Core_EndX(c);
 }
 
 /* sine and cosine of 360 i / slices, i = 0 .. slices (the last equals the first) */
@@ -1378,7 +1404,7 @@ void Core_Sphere(struct Core *c, const struct CoreQuadric *q, float radius, LONG
         z1 = Core_Cos(phi);
         t0 = 1.0f - (float) j / (float) stacks;
         t1 = 1.0f - (float) (j + 1) / (float) stacks;
-        Core_BeginX(c, QPrim(q));
+        QBegin(c, QPrim(q));
         for (i = 0; i <= slices; i++)
         {
             s = 1.0f - (float) i / (float) slices;
@@ -1401,7 +1427,7 @@ void Core_Sphere(struct Core *c, const struct CoreQuadric *q, float radius, LONG
                 }
             }
         }
-        Core_EndX(c);
+        QEnd(c);
     }
     for (j = 0; QRings(q) && j <= stacks; j++)
     {
@@ -1409,7 +1435,7 @@ void Core_Sphere(struct Core *c, const struct CoreQuadric *q, float radius, LONG
         r0 = Core_Sin(phi);
         z0 = Core_Cos(phi);
         t0 = 1.0f - (float) j / (float) stacks;
-        Core_BeginX(c, GL_LINE_STRIP);
+        QBegin(c, GL_LINE_STRIP);
         for (i = 0; i <= slices; i++)
         {
             s = 1.0f - (float) i / (float) slices;
@@ -1418,7 +1444,7 @@ void Core_Sphere(struct Core *c, const struct CoreQuadric *q, float radius, LONG
             n[0] *= sgn; n[1] *= sgn; n[2] *= sgn;
             QVert(c, q, n, s, t0, v);
         }
-        Core_EndX(c);
+        QEnd(c);
     }
 }
 
@@ -1449,7 +1475,7 @@ void Core_Cylinder(struct Core *c, const struct CoreQuadric *q, float base, floa
         r1 = base - d * ((float) (j + 1) / (float) stacks);
         t0 = (float) j / (float) stacks;
         t1 = (float) (j + 1) / (float) stacks;
-        Core_BeginX(c, QPrim(q));
+        QBegin(c, QPrim(q));
         for (i = 0; i <= slices; i++)
         {
             s = 1.0f - (float) i / (float) slices;
@@ -1471,14 +1497,14 @@ void Core_Cylinder(struct Core *c, const struct CoreQuadric *q, float base, floa
                 }
             }
         }
-        Core_EndX(c);
+        QEnd(c);
     }
     for (j = 0; QRings(q) && j <= stacks; j++)
     {
         z0 = height * (float) j / (float) stacks;
         r0 = base - d * ((float) j / (float) stacks);
         t0 = (float) j / (float) stacks;
-        Core_BeginX(c, GL_LINE_STRIP);
+        QBegin(c, GL_LINE_STRIP);
         for (i = 0; i <= slices; i++)
         {
             s = 1.0f - (float) i / (float) slices;
@@ -1486,7 +1512,7 @@ void Core_Cylinder(struct Core *c, const struct CoreQuadric *q, float base, floa
             v[0] = r0 * sn[i]; v[1] = r0 * cs[i]; v[2] = z0;
             QVert(c, q, n, s, t0, v);
         }
-        Core_EndX(c);
+        QEnd(c);
     }
 }
 
@@ -1512,7 +1538,7 @@ void Core_Disk(struct Core *c, const struct CoreQuadric *q, float inner, float o
         r1 = outer - d * ((float) (j + 1) / (float) loops);
         tx0 = r0 / outer * 0.5f;
         tx1 = r1 / outer * 0.5f;
-        Core_BeginX(c, QPrim(q));
+        QBegin(c, QPrim(q));
         for (i = 0; i <= slices; i++)
             for (k = 0; k < 2; k++)
             {
@@ -1528,20 +1554,20 @@ void Core_Disk(struct Core *c, const struct CoreQuadric *q, float inner, float o
                 }
                 QVert(c, q, n, s, t, v);
             }
-        Core_EndX(c);
+        QEnd(c);
     }
     for (j = 0; QRings(q) && j <= loops; j++)
     {
         r0 = outer - d * ((float) j / (float) loops);
         tx0 = r0 / outer * 0.5f;
-        Core_BeginX(c, GL_LINE_STRIP);
+        QBegin(c, GL_LINE_STRIP);
         for (i = 0; i <= slices; i++)
         {
             v[0] = r0 * sn[i]; v[1] = r0 * cs[i];
             s = tx0 * sn[i] + 0.5f; t = tx0 * cs[i] + 0.5f;
             QVert(c, q, n, s, t, v);
         }
-        Core_EndX(c);
+        QEnd(c);
     }
 }
 

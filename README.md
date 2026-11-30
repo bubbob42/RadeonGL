@@ -281,7 +281,9 @@ accepted without effect). Not there yet:
 - Display lists keep the calls themselves (textures, matrices, materials,
   states, nested lists; 29.1 keeps only glBegin/glEnd vertices). Not kept,
   as in 29.1: `glTexImage2D`/`glTexSubImage2D` and vertex array draws run
-  at once.
+  at once. Since 0.23 a list's plain geometry (glBegin/glEnd triangles to
+  polygons, filled GLU quadrics) is gathered at `glEndList` into arrays in
+  the card's memory and drawn in one go (GLBench's Juggler 6.5 -> 15.6 fps).
 - GLUT as in 29.1: one window a program or a game-mode screen, the
   callbacks, `glutGet`, the five solid shapes; resizing calls reshape,
   the close gadget ends `glutMainLoop`.

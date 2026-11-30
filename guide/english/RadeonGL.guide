@@ -1,5 +1,5 @@
 @database "RadeonGL.guide"
-@$VER: RadeonGL.guide 0.22 (29.11.2026)
+@$VER: RadeonGL.guide 0.23 (30.11.2026)
 @(c) 2026 Marcus Gerards
 @author Marcus Gerards
 @wordwrap
@@ -700,6 +700,14 @@ storage; also, unlike GL but as in 29.1, glTexImage2D, glTexSubImage2D
 and the vertex array draws (glDrawArrays, glDrawElements,
 glArrayElement).
 
+Since 0.23 glEndList also gathers a list's plain geometry -- glBegin/glEnd
+blocks of triangles, strips, fans, quads, quad strips and polygons, and
+filled gluSphere, gluCylinder and gluDisk, with the normals, colours and
+texture coordinates around them -- into arrays in the card's memory, and
+glCallList draws them in one go instead of sending every vertex again.
+Lines, points and blocks that change materials between their vertices
+are replayed call by call, as before.
+
 GLUT, as in MiniGL 29.1: one window a program (glutCreateWindow, at
 glutInitWindowPosition) or a game-mode screen (glutGameModeString,
 glutEnterGameMode), the display, idle, keyboard and reshape callbacks,
@@ -796,6 +804,22 @@ was tested on real hardware.
 @prev Licences
 
 @{b}History@{ub}
+
+0.23 (30.11.2026)
+    * display lists are drawn the fast way: at glEndList RadeonGL gathers
+      a list's plain geometry (glBegin/glEnd triangles, strips, fans,
+      quads, quad strips and polygons, filled GLU spheres, cylinders and
+      disks) into arrays the Radeon keeps in its memory, and glCallList
+      draws them in one go instead of sending every vertex again.
+      GLBench's Juggler (79 spheres from lists, two lights): 6.5 frames
+      a second before, 15.6 now. Lines, points and blocks that change
+      materials between vertices are replayed as before. GLQuake makes
+      no lists and runs as fast as before
+    * fixed: cube maps through reflection-map texgen (glTexGen
+      GL_REFLECTION_MAP) were reversed while lighting was on -- up was
+      down, left was right. RadeonGL turned the vector round with
+      lighting on, as Mesa's R200 driver does, but the Radeon already
+      gives the right one. Measured on the card, lit and unlit
 
 0.22 (29.11.2026)
     * glDrawArrays inside glLockArraysEXT goes the fast way, as
