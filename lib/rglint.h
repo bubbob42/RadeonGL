@@ -121,6 +121,7 @@ void RglHook_GLReadPixels(GLcontext context, GLint x, GLint y, GLsizei width, GL
                           GLenum format, GLenum type, GLvoid *pixels);                         /* rglread.c */
 void Rglc_GetFloatvBase(struct Core *c, ULONG pname, float *out);                              /* rglcompat.c */
 void Rgl_ViewsAttachBase(struct Rgl *r);                                                       /* cardview.c */
+const GLubyte *RglHook_GLGetString(GLcontext context, GLenum name);                           /* rgl.c */
 void Rglc_GetIntegerv(struct Core *c, ULONG pname, LONG *out);
 
 #endif /* RADEONGL_RGLINT_H */

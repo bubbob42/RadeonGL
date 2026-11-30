@@ -764,6 +764,11 @@
 #ifndef GL_RGL_RESIZE_ERROR
 #define GL_RGL_RESIZE_ERROR                      0x52474c05UL
 #endif
+/* GL_RGL_supersample (2026-11-30, lib/rglss.c): glGetString's answer for
+ * this context -- "2x2", "1x2", "off" or "off: why" (RadeonGLSupersample) */
+#ifndef GL_RGL_SUPERSAMPLE
+#define GL_RGL_SUPERSAMPLE                       0x52474c07UL
+#endif
 #ifndef MGL_W_ONE_HINT
 #define MGL_W_ONE_HINT                           0x7016UL
 #endif

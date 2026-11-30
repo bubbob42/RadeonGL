@@ -1344,7 +1344,10 @@ void Hook_GLGetBooleanv(GLcontext context, GLenum pname, GLboolean *params)
         params[i] = (v[i] != 0.0f) ? GL_TRUE : GL_FALSE;
 }
 
-const GLubyte *Hook_GLGetString(GLcontext context, GLenum name)
+/* glGetString: rglss.c's hook answers GL_RGL_SUPERSAMPLE and adds its name to
+ * GL_EXTENSIONS, then comes here (2026-11-30: the name alone, rgl.o keeps its
+ * bytes) */
+const GLubyte *RglHook_GLGetString(GLcontext context, GLenum name)
 {
     (void) context;
     if (rgl == NULL)

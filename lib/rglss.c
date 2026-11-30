@@ -530,3 +530,67 @@ void Hook_GLReadPixels(GLcontext context, GLint x, GLint y, GLsizei width, GLsiz
     }
     FreeVec(tmp);
 }
+
+/* --- glGetString: GL_RGL_supersample (2026-11-30) ------------------------------------------ */
+
+/* GL_EXTENSIONS with " GL_RGL_supersample" after rglcompat.c's list (built
+ * once; copied here so that rglcompat.o keeps its bytes) */
+static char ss_ext[2048];
+static char ss_why[96];
+
+static void Append(char *d, ULONG max, const char *s)
+{
+    ULONG n;
+
+    for (n = 0; n < max - 1 && d[n] != 0; n++)
+        ;
+    while (n < max - 1 && *s != 0)
+        d[n++] = *s++;
+    d[n] = 0;
+}
+
+/* this context's supersampling: what its back buffer is, or why it is off */
+static const char *Answer(struct Rgl *r)
+{
+    struct SsNote *n;
+    ULONG rx;
+    ULONG ry;
+    ULONG i;
+
+    Factors(r, &rx, &ry);
+    if (rx == 2 && ry == 2)
+        return "2x2";
+    if (ry == 2)
+        return "1x2";
+    if (rx == 2)
+        return "2x1";
+    n = NULL;
+    if (r->real)
+        for (i = 0; i < SS_NOTES; i++)
+            if (ss_note[i].k == &r->rad)
+                n = &ss_note[i];
+    if (n == NULL || n->asked_x * n->asked_y <= 1 || n->why == NULL)
+        return "off";
+    ss_why[0] = 0;
+    Append(ss_why, sizeof(ss_why), n->why);     /* "off: ..." */
+    return ss_why;
+}
+
+const GLubyte *Hook_GLGetString(GLcontext context, GLenum name)
+{
+    const GLubyte *s;
+
+    if (context != NULL && name == GL_RGL_SUPERSAMPLE)
+        return (const GLubyte *) Answer((struct Rgl *) context);
+    s = RglHook_GLGetString(context, name);
+    if (s != NULL && name == GL_EXTENSIONS)
+    {
+        if (ss_ext[0] == 0)
+        {
+            Append(ss_ext, sizeof(ss_ext), (const char *) s);
+            Append(ss_ext, sizeof(ss_ext), " GL_RGL_supersample");
+        }
+        return (const GLubyte *) ss_ext;
+    }
+    return s;
+}
