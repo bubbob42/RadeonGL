@@ -193,7 +193,8 @@ BOOL CardFlip_Tall(struct Card *k);
 void CardFlip_TallFailed(struct Card *k);
 /* The GL screen just opened: if it is the tall one and suits the Radeon,
  * k->flip_on and k->pitch (its rows); anything else leaves the copy path */
-void CardFlip_Open(struct Card *k);
+void CardFlip_Open(struct Card *k);                          /* rglss.c, then: */
+void CardFlip_OpenBase(struct Card *k);
 /* The GL screen goes (resize, close): the display back on the top third,
  * k->flip_on 0 */
 void CardFlip_Unbuffer(struct Card *k);
@@ -229,6 +230,7 @@ void CardFlip_Quiet(struct Card *k);
 /* (rgl.c's delete log: a 4 KB buffer, one Write per 4 KB) */
 struct LogOut;
 void Rgl_LogPut(struct LogOut *f, const char *s);
-void CardFlip_Log(struct LogOut *f, struct Card *k);
+void CardFlip_Log(struct LogOut *f, struct Card *k);         /* rglss.c, then: */
+void CardFlip_LogBase(struct LogOut *f, struct Card *k);
 
 #endif /* RADEONGL_CARDFLIP_H */

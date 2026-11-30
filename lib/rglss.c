@@ -1,0 +1,532 @@
+/*
+ * rglss.c -- supersampling, the library's side (2026-11-30;
+ * docs/concept-supersample-2026-11.md, decided by the user: 2 x 2 and
+ * 1 x 2, switched by RadeonGLSupersample alone, own screens first, no room
+ * on the card = off with a log line, its own release).
+ *
+ *   SetEnv RadeonGLSupersample 2x2     (or 1x2; 0 or unset: off)
+ *
+ * read when an own-screen context opens (a program's own local variable
+ * works too). The back buffer is then made twice as wide and tall (2x2) or
+ * twice as tall (1x2) as the screen: CardFlip_Open's wrapper below runs in
+ * card.c's OpenGLScreen after the screen's size is set and before the back
+ * buffer is allocated, so card.c allocates, locks and follows the big one
+ * as it does any back buffer. Everything is drawn at that size; the
+ * present filters it down (src/core/ssaa.c). Triple buffering is not used
+ * with it: the present is the copy (GLQuake's default, "vsync").
+ *
+ * What the program sets in pixels is doubled on its way in (viewport,
+ * scissor, and with 2x2 line width and point size) and halved again in
+ * glGet; glReadPixels reads the doubled area and averages it.
+ *
+ * Every function here wraps one of the same name that was renamed where it
+ * lives (frame.c, cardflip.c, rgl.c, rgllight.c, rglcompat.c, rglread.c,
+ * cardview.c: names alone, those objects keep their bytes), and the file
+ * is linked LAST (Makefile LIB_LAST): GLQuake's code stays where 0.24 has
+ * it. Without supersampling each wrapper costs one test.
+ */
+
+#include <exec/types.h>
+#include <exec/memory.h>
+#include <dos/dos.h>
+#include <dos/var.h>
+#include <graphics/gfx.h>
+#include <intuition/intuition.h>
+#include <libraries/Picasso96.h>
+#include <proto/exec.h>
+#include <proto/dos.h>
+#include <proto/Picasso96.h>
+#include <libraries/minigl_dispatch.h>
+
+#include "rgl_dispatch.h"
+#include "backend.h"
+#include "core.h"
+#include "coreint.h"
+#include "r2ring.h"
+#include "nullcard.h"
+#include "card.h"
+#include "cardflip.h"
+#include "rglint.h"
+
+extern struct Library *P96Base;
+
+#define SS_LIMIT    2048            /* the R200's largest target and texture side */
+#define SS_HEAP     (17UL << 20)    /* left on the board for the heap (16 MB) and more */
+#define SS_NOTES    4
+
+/* --- what was asked and what came of it, for the log ------------------------------------ */
+
+struct SsNote
+{
+    struct Card *k;
+    ULONG asked_x, asked_y;         /* RadeonGLSupersample */
+    ULONG rx, ry;                   /* what the back buffer got */
+    ULONG screen_w, screen_h;
+    ULONG tripled;                  /* the program had asked for triple buffering */
+    const char *why;                /* off: the reason; or what changed */
+};
+
+static struct SsNote ss_note[SS_NOTES];
+
+static struct SsNote *Note(struct Card *k)
+{
+    ULONG i;
+
+    for (i = 0; i < SS_NOTES; i++)
+        if (ss_note[i].k == k)
+            return &ss_note[i];
+    for (i = 0; i < SS_NOTES; i++)
+        if (ss_note[i].k == NULL)
+            break;
+    if (i == SS_NOTES)
+        i = 0;                      /* more own screens than notes: the oldest goes */
+    ss_note[i].k = k;
+    return &ss_note[i];
+}
+
+/* RadeonGLSupersample: "2x2" (also "4") or "1x2"; anything else is off */
+static void Want(ULONG *rx, ULONG *ry)
+{
+    char v[16];
+    LONG n;
+
+    *rx = 1;
+    *ry = 1;
+    n = GetVar((STRPTR) "RadeonGLSupersample", (STRPTR) v, sizeof(v), 0);
+    if (n <= 0)
+        return;
+    if ((v[0] == '2' && (v[1] == 'x' || v[1] == 'X') && v[2] == '2') || (v[0] == '4' && v[1] == 0))
+    {
+        *rx = 2;
+        *ry = 2;
+    }
+    else if (v[0] == '1' && (v[1] == 'x' || v[1] == 'X') && v[2] == '2')
+        *ry = 2;
+}
+
+/* The back buffer at rx x ry (colour, then Z16 in whole 64 x 16 tiles, as
+ * card.c AllocTarget) and the heap's 16 MB on top: the board's largest free
+ * block must hold them, or supersampling stays off */
+static BOOL Room(struct Card *k, ULONG rx, ULONG ry)
+{
+    struct TagItem t[2];
+    ULONG largest;
+    ULONG w;
+    ULONG h;
+    ULONG need;
+
+    w = k->width * rx;
+    h = k->height * ry;
+    need = ((w + 15) & ~15UL) * h * k->bpp + 4096
+         + ((w + 63) & ~63UL) * ((h + 15) & ~15UL) * 2 + 8192;
+    largest = 0;
+    t[0].ti_Tag = P96BD_LargestFreeMemory;
+    t[0].ti_Data = (ULONG) &largest;
+    t[1].ti_Tag = TAG_DONE;
+    t[1].ti_Data = 0;
+    (void) p96GetBoardDataTagList(k->board, t);
+    return (BOOL) (largest >= need + SS_HEAP);
+}
+
+/* card.c's OpenGLScreen, after the screen's size is set: the back buffer's
+ * size, before AllocTarget. Only a fresh screen (no triple buffering yet,
+ * the target the screen's size): the call in CloseGLScreen's failure path
+ * reopens ChangeScreenBuffer's buffers as they were. */
+void CardFlip_Open(struct Card *k)
+{
+    struct SsNote *n;
+    ULONG rx;
+    ULONG ry;
+
+    if (k->flip_on || k->width != k->show_w || k->height != k->show_h)
+    {
+        CardFlip_OpenBase(k);
+        return;
+    }
+    Want(&rx, &ry);
+    n = Note(k);
+    n->asked_x = rx;
+    n->asked_y = ry;
+    n->rx = 1;
+    n->ry = 1;
+    n->screen_w = k->width;
+    n->screen_h = k->height;
+    n->tripled = (k->flip != NULL) ? 1UL : 0UL;
+    n->why = NULL;
+    if (rx * ry > 1)
+    {
+        if (rx == 2 && k->width * 2 > SS_LIMIT && k->height * ry <= SS_LIMIT)
+        {
+            rx = 1;                 /* 2x2 wider than the Radeon draws: 1x2 */
+            n->why = "2x2 would be wider than 2048 pixels: 1x2";
+        }
+        if (k->width * rx > SS_LIMIT || k->height * ry > SS_LIMIT)
+        {
+            n->why = "off: the doubled size would be beyond the Radeon's 2048 pixels";
+            rx = ry = 1;
+        }
+        else if (!Room(k, rx, ry))
+        {
+            n->why = "off: not enough room on the card (the back buffer and a 16 MB texture heap)";
+            rx = ry = 1;
+        }
+    }
+    if (rx * ry == 1)
+    {
+        CardFlip_OpenBase(k);
+        return;
+    }
+    /* no triple buffering: the present copies the big back buffer, filtered */
+    k->flip_on = 0;
+    k->width *= rx;
+    k->height *= ry;
+    n->rx = rx;
+    n->ry = ry;
+}
+
+/* The back buffer's factors over the screen: 1 x 1 without supersampling */
+static void Factors(const struct Rgl *r, ULONG *rx, ULONG *ry)
+{
+    const struct Card *k;
+
+    *rx = 1;
+    *ry = 1;
+    if (r == NULL || !r->real)
+        return;
+    k = &r->rad;
+    if (k->kind != CARD_KIND_SCREEN || k->show_w == 0 || k->show_h == 0)
+        return;
+    if (k->width == 2 * k->show_w)
+        *rx = 2;
+    if (k->height == 2 * k->show_h)
+        *ry = 2;
+}
+
+/* --- the log ----------------------------------------------------------------------------- */
+
+static void PutU(struct LogOut *f, ULONG v)
+{
+    char b[12];
+    ULONG i;
+
+    i = sizeof(b) - 1;
+    b[i] = 0;
+    do
+    {
+        b[--i] = (char) ('0' + v % 10);
+        v /= 10;
+    } while (v != 0 && i > 0);
+    Rgl_LogPut(f, b + i);
+}
+
+void CardFlip_Log(struct LogOut *f, struct Card *k)
+{
+    ULONG i;
+    struct SsNote *n;
+
+    n = NULL;
+    for (i = 0; i < SS_NOTES; i++)
+        if (ss_note[i].k == k)
+            n = &ss_note[i];
+    if (n != NULL && n->asked_x * n->asked_y > 1)
+    {
+        Rgl_LogPut(f, "supersampling (RadeonGLSupersample): ");
+        if (n->rx * n->ry > 1)
+        {
+            PutU(f, n->rx); Rgl_LogPut(f, "x"); PutU(f, n->ry);
+            Rgl_LogPut(f, ", drawn at "); PutU(f, n->screen_w * n->rx);
+            Rgl_LogPut(f, " x "); PutU(f, n->screen_h * n->ry);
+            Rgl_LogPut(f, " for the screen's "); PutU(f, n->screen_w);
+            Rgl_LogPut(f, " x "); PutU(f, n->screen_h);
+            Rgl_LogPut(f, ", filtered at the present");
+            if (n->why != NULL)
+            {
+                Rgl_LogPut(f, " (");
+                Rgl_LogPut(f, n->why);
+                Rgl_LogPut(f, ")");
+            }
+            if (n->tripled)
+                Rgl_LogPut(f, "; triple buffering not used with it");
+        }
+        else
+            Rgl_LogPut(f, n->why != NULL ? n->why : "off");
+        Rgl_LogPut(f, "\n");
+    }
+    CardFlip_LogBase(f, k);
+}
+
+/* --- what the program sets in pixels ------------------------------------------------------- */
+
+void Hook_GLViewport(GLcontext context, GLint x, GLint y, GLsizei width, GLsizei height)
+{
+    ULONG rx;
+    ULONG ry;
+
+    Factors((struct Rgl *) context, &rx, &ry);
+    RglHook_GLViewport(context, x * (GLint) rx, y * (GLint) ry, width * (GLsizei) rx, height * (GLsizei) ry);
+}
+
+void Hook_GLScissor(GLcontext context, GLint x, GLint y, GLsizei width, GLsizei height)
+{
+    ULONG rx;
+    ULONG ry;
+
+    Factors((struct Rgl *) context, &rx, &ry);
+    RglHook_GLScissor(context, x * (GLint) rx, y * (GLint) ry, width * (GLsizei) rx, height * (GLsizei) ry);
+}
+
+/* widths and sizes: doubled with 2x2 only (1x2 would stretch them one way) */
+static float Wide(GLcontext context)
+{
+    ULONG rx;
+    ULONG ry;
+
+    Factors((struct Rgl *) context, &rx, &ry);
+    return (rx == ry) ? (float) rx : 1.0f;
+}
+
+void Hook_GLLineWidth(GLcontext context, GLfloat width)
+{
+    RglHook_GLLineWidth(context, width * Wide(context));
+}
+
+void Hook_GLPointSize(GLcontext context, GLfloat size)
+{
+    RglHook_GLPointSize(context, size * Wide(context));
+}
+
+/* After Core_Init (rgl.c): GL's line width and point size, 1, doubled */
+void Rgl_ViewsAttach(struct Rgl *r)
+{
+    float f;
+
+    Rgl_ViewsAttachBase(r);
+    f = Wide((GLcontext) r);
+    if (f > 1.0f)
+    {
+        Core_LineWidth(&r->core, f);
+        Core_PointSize(&r->core, f);
+    }
+}
+
+/* glGet: the program's values again */
+static float Unit(GLcontext context, ULONG pname, ULONG i)
+{
+    ULONG rx;
+    ULONG ry;
+
+    Factors((struct Rgl *) context, &rx, &ry);
+    switch (pname)
+    {
+        case GL_VIEWPORT:
+        case GL_SCISSOR_BOX:
+            return (float) ((i & 1) ? ry : rx);
+        case GL_LINE_WIDTH:
+        case GL_POINT_SIZE:
+            return (rx == ry) ? (float) rx : 1.0f;
+    }
+    return 1.0f;
+}
+
+void Rglc_GetFloatv(struct Core *c, ULONG pname, float *out)
+{
+    ULONG i;
+    ULONG n;
+    float d;
+
+    Rglc_GetFloatvBase(c, pname, out);
+    n = (pname == GL_VIEWPORT || pname == GL_SCISSOR_BOX) ? 4UL
+      : (pname == GL_LINE_WIDTH || pname == GL_POINT_SIZE) ? 1UL : 0UL;
+    for (i = 0; i < n; i++)
+    {
+        d = Unit((GLcontext) c, pname, i);
+        if (d > 1.0f)
+            out[i] /= d;
+    }
+}
+
+void Hook_GLGetDoublev(GLcontext context, GLenum pname, GLdouble *params)
+{
+    ULONG i;
+    ULONG n;
+    float d;
+
+    RglHook_GLGetDoublev(context, pname, params);
+    if (params == NULL)
+        return;
+    n = (pname == GL_VIEWPORT || pname == GL_SCISSOR_BOX) ? 4UL
+      : (pname == GL_LINE_WIDTH || pname == GL_POINT_SIZE) ? 1UL : 0UL;
+    for (i = 0; i < n; i++)
+    {
+        d = Unit(context, pname, i);
+        if (d > 1.0f)
+            params[i] /= (GLdouble) d;
+    }
+}
+
+/* --- glReadPixels: the doubled area, averaged ---------------------------------------------- */
+
+/* Bytes a pixel of format/type, and the bytes of one component (0 for the
+ * packed types, whose pixels are taken whole); 0: not handled here */
+static ULONG PixelBytes(GLenum format, GLenum type, ULONG *comp)
+{
+    ULONG n;
+
+    *comp = 0;
+    switch (type)
+    {
+        case GL_UNSIGNED_BYTE_3_3_2:
+        case GL_UNSIGNED_BYTE_2_3_3_REV:
+            return 1;
+        case GL_UNSIGNED_SHORT_5_6_5:
+        case GL_UNSIGNED_SHORT_5_6_5_REV:
+        case GL_UNSIGNED_SHORT_4_4_4_4:
+        case GL_UNSIGNED_SHORT_4_4_4_4_REV:
+        case GL_UNSIGNED_SHORT_5_5_5_1:
+        case GL_UNSIGNED_SHORT_1_5_5_5_REV:
+            return 2;
+        case GL_UNSIGNED_INT_8_8_8_8:
+        case GL_UNSIGNED_INT_8_8_8_8_REV:
+        case GL_UNSIGNED_INT_10_10_10_2:
+        case GL_UNSIGNED_INT_2_10_10_10_REV:
+            return 4;
+        case GL_UNSIGNED_BYTE:
+        case GL_BYTE:
+            *comp = 1;
+            break;
+        case GL_UNSIGNED_SHORT:
+        case GL_SHORT:
+            *comp = 2;
+            break;
+        case GL_UNSIGNED_INT:
+        case GL_INT:
+        case GL_FLOAT:
+            *comp = 4;
+            break;
+        default:
+            return 0;               /* GL_BITMAP and the rest: rglread.c as it is */
+    }
+    switch (format)
+    {
+        case GL_RGBA:
+        case GL_BGRA:
+            n = 4;
+            break;
+        case GL_RGB:
+        case GL_BGR:
+            n = 3;
+            break;
+        case GL_LUMINANCE_ALPHA:
+            n = 2;
+            break;
+        case GL_RED:
+        case GL_GREEN:
+        case GL_BLUE:
+        case GL_ALPHA:
+        case GL_LUMINANCE:
+        case GL_DEPTH_COMPONENT:
+        case GL_COLOR_INDEX:
+            n = 1;
+            break;
+        default:
+            return 0;
+    }
+    return n * *comp;
+}
+
+void Hook_GLReadPixels(GLcontext context, GLint x, GLint y, GLsizei width, GLsizei height,
+                       GLenum format, GLenum type, GLvoid *pixels)
+{
+    struct Rgl *r;
+    struct Core *c;
+    UBYTE *tmp;
+    UBYTE *dst;
+    const UBYTE *src;
+    ULONG rx, ry, bpp, comp, sw, sh, srow, rowlen, ostride, start;
+    ULONG i, j, k, a, b, sum, e0, e1;
+    ULONG align, prow, pspx, psrow;
+    float fs;
+
+    r = (struct Rgl *) context;
+    Factors(r, &rx, &ry);
+    bpp = PixelBytes(format, type, &comp);
+    if (rx * ry == 1 || width <= 0 || height <= 0 || pixels == NULL || bpp == 0)
+    {
+        RglHook_GLReadPixels(context, x, y, width, height, format, type, pixels);
+        return;
+    }
+    c = &r->core;
+    sw = (ULONG) width * rx;
+    sh = (ULONG) height * ry;
+    srow = sw * bpp;
+    tmp = (UBYTE *) AllocVec(srow * sh, MEMF_ANY);
+    if (tmp == NULL)
+    {
+        Core_Error(c, GL_OUT_OF_MEMORY);
+        return;
+    }
+    /* the doubled area into tmp, rows packed (alignment 1, no skips) */
+    align = c->pack_align;
+    prow = c->pack_row;
+    pspx = c->pack_skip_px;
+    psrow = c->pack_skip_rows;
+    c->pack_align = 1;
+    c->pack_row = 0;
+    c->pack_skip_px = 0;
+    c->pack_skip_rows = 0;
+    e0 = c->error;
+    c->error = GL_NO_ERROR;
+    RglHook_GLReadPixels(context, x * (GLint) rx, y * (GLint) ry, (GLsizei) sw, (GLsizei) sh, format, type, tmp);
+    e1 = c->error;
+    c->error = (e0 != GL_NO_ERROR) ? e0 : e1;
+    c->pack_align = align;
+    c->pack_row = prow;
+    c->pack_skip_px = pspx;
+    c->pack_skip_rows = psrow;
+    if (e1 != GL_NO_ERROR)
+    {
+        FreeVec(tmp);
+        return;
+    }
+    /* into the program's memory, its packing: each pixel the mean of its
+     * samples (bytes and floats), or the first sample (other types) */
+    rowlen = (prow != 0) ? prow : (ULONG) width;
+    if (align == 0)
+        align = 1;
+    ostride = ((rowlen * bpp + align - 1) / align) * align;
+    start = psrow * ostride + pspx * bpp;
+    for (j = 0; j < (ULONG) height; j++)
+    {
+        dst = (UBYTE *) pixels + start + j * ostride;
+        for (i = 0; i < (ULONG) width; i++, dst += bpp)
+        {
+            src = tmp + (j * ry) * srow + (i * rx) * bpp;
+            if (comp == 1)
+            {
+                for (k = 0; k < bpp; k++)
+                {
+                    sum = 0;
+                    for (b = 0; b < ry; b++)
+                        for (a = 0; a < rx; a++)
+                            sum += src[b * srow + a * bpp + k];
+                    dst[k] = (UBYTE) ((sum + (rx * ry) / 2) / (rx * ry));
+                }
+            }
+            else if (type == GL_FLOAT)
+            {
+                for (k = 0; k < bpp; k += 4)
+                {
+                    fs = 0.0f;
+                    for (b = 0; b < ry; b++)
+                        for (a = 0; a < rx; a++)
+                            fs += *(const float *) (src + b * srow + a * bpp + k);
+                    *(float *) (dst + k) = fs / (float) (rx * ry);
+                }
+            }
+            else
+                for (k = 0; k < bpp; k++)
+                    dst[k] = src[k];
+        }
+    }
+    FreeVec(tmp);
+}

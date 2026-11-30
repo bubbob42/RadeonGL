@@ -106,7 +106,9 @@ void Core_Clear(struct Core *c, ULONG mask)
     Hw_Forget(c);
 }
 
-void Core_Present(struct Core *c, const struct CoreScreen *s, LONG x, LONG y)
+/* Core_PresentBase (2026-11-30: the name changed alone, so this object keeps its bytes; the
+ * old name is supersampling's wrapper in ssaa.c, linked last) */
+void Core_PresentBase(struct Core *c, const struct CoreScreen *s, LONG x, LONG y)
 {
     struct R2Cs *cs;
     struct R2Tex t;

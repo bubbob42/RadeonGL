@@ -553,6 +553,27 @@ kopieren. Eine nicht gesetzte Variable bedeutet die Vorgabe.
     Programms am besten (+1).
 
         SetEnv SAVE RadeonGLFlip csb
+
+@{b}RadeonGLSupersample@{ub}  (Vorgabe: aus)
+    2x2 zeichnet ein Programm mit eigenem Bildschirm in doppelter Breite
+    und doppelter Höhe, und die Radeon rechnet jedes Bild auf den
+    Bildschirm herunter: Jeder Pixel ist der Mittelwert aus vier. Kanten
+    haben keine Stufen mehr, und Texturen zeigen ihre feineren Details.
+    1x2 verdoppelt nur die Höhe: halbe Arbeit, und es glättet Böden,
+    Decken und den Horizont. 1280 x 720 bekommt 1x2, auch wenn 2x2
+    verlangt ist, denn die Radeon zeichnet nichts breiter als 2048 Pixel.
+    Die Mehrarbeit leistet die Radeon, nicht der Prozessor: GLQuake demo1
+    auf dem Testrechner, 640 x 480: 31,5 Bilder pro Sekunde ohne, 31,4 mit
+    2x2; 1280 x 720: 31,7 ohne, 30,4 mit 1x2. Eine Karte, die schon
+    ausgelastet ist, etwa eine 9000 mit halb so schnellem Speicher,
+    verliert viel mehr. Gelesen, wenn das Programm seinen Bildschirm
+    öffnet; ein Programm kann es für sich als lokale Variable setzen. Drei
+    Puffer werden damit nicht benutzt (das Bild wird auf den Bildschirm
+    kopiert, wie bei zweien). Hat die Karte keinen Platz für das größere
+    Bild (bei 640 x 480 etwa 5 MB neben einem 16-MB-Texturspeicher),
+    bleibt es aus, und die Protokolldatei sagt warum.
+
+        SetEnv SAVE RadeonGLSupersample 2x2
 @endnode
 
 @node Speed "Geschwindigkeit"
@@ -867,6 +888,14 @@ Hardware getestet.
 @prev Licences
 
 @{b}Versionen@{ub}
+
+0.25 (30.11.2026)
+    * Supersampling: Mit RadeonGLSupersample 2x2 (oder 1x2) wird ein
+      Programm mit eigenem Bildschirm in doppelter Größe gezeichnet und
+      von der Radeon heruntergerechnet -- glatte Kanten und feinere
+      Texturen. GLQuake bei 640 x 480: 31,5 Bilder pro Sekunde ohne, 31,4
+      mit. Siehe @{" Einstellungen " link Settings}. Ohne die Variable
+      laufen Programme so schnell wie vorher
 
 0.24 (30.11.2026)
     * Zeichnungen mit einer Würfeltextur oder mit Textureinheiten über 1

@@ -60,11 +60,14 @@ static void Fresh(void)
     Core_Viewport(&core, 0, 0, W_, H_);
 }
 
+static ULONG render_bilinear;       /* sim.bilinear for the next Render (Sim_Init clears it) */
+
 static void Render(const char *name)
 {
     char path[128];
 
     Sim_Init(&sim, vram, 0, VRAM_SIZE, stream_swap, 1);
+    sim.bilinear = render_bilinear;
     Sim_Run(&sim, stream, (ULONG) (cs.ptr - stream));
     snprintf(path, sizeof(path), "build/host/sim-%s.ppm", name);
     Sim_WritePPM(&sim, path, COLOR_GPU, W_, R_COLOR_FORMAT_RGB565, W_, H_);
@@ -408,6 +411,80 @@ static void test_present_bands(void)
     CHECK_INT(PresentEveryPixel(1, 160, 120, 640, 480, W_, H_, "present-bands"), 0);
     CHECK_INT(PresentEveryPixel(1, 480, 300, 640, 480, 160, 180, "present-bands-clip"), 0);
     CHECK_INT(PresentEveryPixel(1, 0, 0, 320, 240, W_, H_, "present-bands-full"), 0);
+}
+
+/* Supersampling's present (2026-11-30, src/core/ssaa.c): the W_ x H_ back
+ * buffer into a screen half as wide and tall (2x2) or half as tall (1x2),
+ * bilinear -- each screen pixel the mean of its samples. The sim filters
+ * bilinearly for this test alone (sim.bilinear). */
+static ULONG Chan(ULONG p, int ch)
+{
+    if (ch == 0) return (p >> 11) & 31;
+    if (ch == 1) return (p >> 5) & 63;
+    return p & 31;
+}
+
+static ULONG SsPresentEveryPixel(ULONG sync, ULONG rx, ULONG ry, const char *name)
+{
+    struct CoreScreen scr;
+    ULONG x, y, bad, sw, sh, got, want, a, b, e, d;
+    int ch;
+    float sum, mx;
+
+    Fresh();
+    sw = W_ / rx;
+    sh = H_ / ry;
+    for (y = 0; y < H_; y++)
+        for (x = 0; x < W_; x++)
+            PokePx(COLOR_GPU, W_, 2, x, y, Pattern(x, y));
+    for (y = 0; y < sh; y++)
+        for (x = 0; x < sw; x++)
+            PokePx(SCREEN_GPU, sw, 4, x, y, 0x00010203UL);
+    scr.gpu = SCREEN_GPU;
+    scr.pitch = sw;
+    scr.format = R_COLOR_FORMAT_ARGB8888;
+    scr.width = sw;
+    scr.height = sh;
+    core.sync = sync;
+    Core_Present(&core, &scr, 0, 0);
+    core.sync = 0;
+    render_bilinear = 1;
+    Render(name);
+    render_bilinear = 0;
+    Sim_WritePPM(&sim, "build/host/sim-ss-present.ppm", SCREEN_GPU, sw, R_COLOR_FORMAT_ARGB8888, sw, sh);
+    bad = 0;
+    for (y = 0; y < sh; y++)
+        for (x = 0; x < sw; x++)
+        {
+            got = Sim_Pixel(&sim, SCREEN_GPU, sw, R_COLOR_FORMAT_ARGB8888, x, y);
+            for (ch = 0; ch < 3; ch++)
+            {
+                mx = (ch == 1) ? 63.0f : 31.0f;
+                sum = 0.0f;
+                for (b = 0; b < ry; b++)
+                    for (a = 0; a < rx; a++)
+                        sum += (float) Chan(Pattern(x * rx + a, y * ry + b), ch) / mx;
+                want = (ULONG) (sum / (float) (rx * ry) * 255.0f + 0.5f);
+                e = (got >> (16 - 8 * ch)) & 255;
+                d = (e > want) ? e - want : want - e;
+                if (d > 1)
+                {
+                    if (bad < 3)
+                        printf("  %s (%lu,%lu) ch %d: got %lu want %lu\n", name, (unsigned long) x,
+                               (unsigned long) y, ch, (unsigned long) e, (unsigned long) want);
+                    bad++;
+                }
+            }
+        }
+    return bad;
+}
+
+static void test_ss_present(void)
+{
+    CHECK_INT(SsPresentEveryPixel(0, 2, 2, "ss-present-2x2"), 0);
+    CHECK_INT(SsPresentEveryPixel(1, 2, 2, "ss-present-2x2-bands"), 0);
+    CHECK_INT(SsPresentEveryPixel(0, 1, 2, "ss-present-1x2"), 0);
+    CHECK_INT(SsPresentEveryPixel(1, 1, 2, "ss-present-1x2-bands"), 0);
 }
 
 static void PutBE(FILE *f, ULONG v)
@@ -899,6 +976,7 @@ int main(void)
     test_alpha_depth();
     test_present();
     test_present_bands();
+    test_ss_present();
     test_locked_pixels();
     test_tri_scene();
     test_tex_scene();

@@ -316,7 +316,9 @@ static ULONG ReadTypeSize(ULONG type)
     return 0;
 }
 
-void Hook_GLReadPixels(GLcontext context, GLint x, GLint y, GLsizei width, GLsizei height,
+/* glReadPixels: rglss.c's hook reads the doubled area under supersampling
+ * and averages it (2026-11-30: the name alone, this object keeps its bytes) */
+void RglHook_GLReadPixels(GLcontext context, GLint x, GLint y, GLsizei width, GLsizei height,
                        GLenum format, GLenum type, GLvoid *pixels)
 {
     struct Rgl *r;

@@ -136,6 +136,29 @@ needs.
   screen's line time from its own waits as well: Zod Engine waited on the
   beam for hundreds of frames at its start before (68 to 702 waits a
   minute), now twice.
+- **Supersampling (since 0.25):** `SetEnv RadeonGLSupersample 2x2` draws a
+  program on a screen of its own at twice the width and twice the height,
+  and the Radeon filters each frame down onto the screen, every pixel the
+  mean of four: edges no longer step, and textures show their finer
+  detail. `1x2` doubles the height only (half the work; it smooths floors,
+  ceilings and the horizon) and is what 1280 x 720 gets, as the Radeon
+  draws at most 2048 pixels wide. Read when the screen opens; a program may
+  set it for itself as a local variable. The Radeon does the extra work,
+  not the 68060: GLQuake's demo1 at 640 x 480 runs at 31.4 fps with it and
+  31.5 without (at 1280 x 720 with 1x2: 30.4 against 31.7). Not combined
+  with three buffers (the frame is copied, as with two); off, with a line
+  in the log, when the card has no room for the bigger picture. GLQuake,
+  without (left) and with 2x2 (right), and below a part of each, four
+  times enlarged:
+
+  ![GLQuake e1m1 at 640 x 480 without and with supersampling](images/supersampling-e1m1-640.png)
+
+  ![GLQuake's start map at 640 x 480 without and with supersampling](images/supersampling-start-640.png)
+
+  And 1280 x 720 with 1x2, a part twice enlarged (only the steps of
+  nearly horizontal edges go):
+
+  ![GLQuake e1m1 at 1280 x 720 without and with 1x2 supersampling](images/supersampling-e1m1-720.png)
 - **Windows and bitmaps:** a context in the program's window
   (`mglCreateContextFromWindow`), in a window of its own on the default
   public screen (`mglChooseWindowMode`), or drawing straight into the
@@ -296,22 +319,39 @@ accepted without effect). Not there yet:
 
 [GLQuake for R200 68k](https://github.com/bubbob42/RadeonGL-GLQuake), the
 RadeonGL edition of GLQuake for `minigl.library` (a separate project and
-archive, [release 1.3](https://github.com/bubbob42/RadeonGL-GLQuake/releases/tag/v1.3)): its timedemos (all
-frames, no sound) on the test machine, an A4000D with a 68060 at 50 MHz on
-a CyberStorm MK II, Mediator, Radeon 9200, AmigaOS 3.2, Picasso96 3.6,
-RadeonGL 0.11 with its command check off (`RadeonGLCheck=0`, as GLQuake's
-start window sets it) and vertical sync off; 9 November 2026, each the
-mean of three runs at different load addresses. Frames a second:
+archive): its timedemos (all frames, no sound) on the test machine, an
+A4000D with a 68060 at 50 MHz on a CyberStorm MK II, Mediator, Radeon 9200,
+AmigaOS 3.2, Picasso96 3.6. GLQuake 1.7.1 (the release build), RadeonGL
+0.25 with its command check off (`RadeonGLCheck=0`, as GLQuake's start
+window sets it), two buffers, vertical sync off; 30 November 2026, each the
+mean of three runs at different load addresses (not after a fresh boot).
+Frames a second:
 
 | Demo | 320 x 240 | 640 x 480 | 1280 x 720 |
 |---|---:|---:|---:|
-| demo1 | 33.0 | 32.2 | 31.1 |
-| demo2 | 29.6 | | 28.4 |
-| demo3 | 28.6 | | 25.4 |
+| demo1 | 32.1 | 31.5 | 31.7 |
+| demo2 | 29.3 | | 28.6 |
+| demo3 | 28.0 | | 26.8 |
 
-**1920 x 1080** (11 November 2026): GLQuake 1.3 and RadeonGL 0.11 as above,
-but each figure one run at one load address, not the mean of three, and not
-after a fresh boot. Picasso96's 1920 x 1080 modes ran at 50 Hz with reduced
+RadeonGL 0.24 ran in the same series, the two alternating at each load
+address: every figure within half a per cent of 0.25's (on average 0.1%),
+so supersampling costs nothing while it is off. On 9 November (GLQuake 1.3,
+RadeonGL 0.11) the same table read demo1 33.0 / 32.2 / 31.1, demo2
+29.6 / 28.4, demo3 28.6 / 25.4: the machine itself varies by a few per cent
+from one session to the next (below).
+
+**Supersampling** (0.25, `RadeonGLSupersample`, the same series): demo1
+drawn at twice the size and filtered down. Where the 68060 sets the pace,
+the Radeon's extra work is nearly free:
+
+| Screen | Off | Supersampling | Drawn at |
+|---|---:|---:|---|
+| 640 x 480 | 31.5 | 31.4 (2x2) | 1280 x 960 |
+| 1280 x 720 | 31.7 | 30.4 (1x2) | 1280 x 1440 |
+
+**1920 x 1080** (11 November 2026): GLQuake 1.3 and RadeonGL 0.11, each
+figure one run at one load address, not the mean of three, and not after a
+fresh boot. Picasso96's 1920 x 1080 modes ran at 50 Hz with reduced
 blanking (115 MHz pixel clock). Frames a second:
 
 | Demo | 16 bit | 32 bit |

@@ -103,7 +103,9 @@ struct Core *Rglc_TaskCore(void)
 
 /* --- glGet, for rgl.c's hooks ---------------------------------------------------------- */
 
-void Rglc_GetFloatv(struct Core *c, ULONG pname, float *out)
+/* Rglc_GetFloatvBase, Hook_GLGetDoublev (2026-11-30: the name changed alone, so this object keeps its bytes; the
+ * old name is supersampling's wrapper in rglss.c, which halves what supersampling doubled) */
+void Rglc_GetFloatvBase(struct Core *c, ULONG pname, float *out)
 {
     LONG v;
 
@@ -124,7 +126,7 @@ void Rglc_GetIntegerv(struct Core *c, ULONG pname, LONG *out)
     Core_GetIntegervX(c, pname, out);
 }
 
-void Hook_GLGetDoublev(GLcontext context, GLenum pname, GLdouble *params)
+void RglHook_GLGetDoublev(GLcontext context, GLenum pname, GLdouble *params)
 {
     struct Core *c;
     float v[16];

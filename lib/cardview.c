@@ -324,7 +324,9 @@ static void NullClose(APTR env, ULONG handle)
     (void) handle;
 }
 
-void Rgl_ViewsAttach(struct Rgl *r)
+/* Rgl_ViewsAttachBase (2026-11-30: the name changed alone, so this object keeps its bytes; the
+ * old name is supersampling's wrapper in rglss.c: supersampling's line width and point size) */
+void Rgl_ViewsAttachBase(struct Rgl *r)
 {
     r->core.view_open = r->real ? RealOpen : NullOpen;
     r->core.view_close = r->real ? RealClose : NullClose;

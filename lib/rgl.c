@@ -1234,14 +1234,16 @@ void Hook_GLAlphaFunc(GLcontext context, GLenum func, GLclampf ref) { (void) con
 void Hook_GLCullFace(GLcontext context, GLenum mode) { (void) context; GUARD; Core_CullFace(C, mode); NOTE("glCullFace", mode); }
 void Hook_GLFrontFace(GLcontext context, GLenum mode) { (void) context; GUARD; Core_FrontFace(C, mode); NOTE("glFrontFace", mode); }
 
-void Hook_GLViewport(GLcontext context, GLint x, GLint y, GLsizei width, GLsizei height)
+/* glViewport, glScissor, glPointSize: rglss.c's hooks double them under
+ * supersampling and come here (2026-11-30: names alone, rgl.o keeps its bytes) */
+void RglHook_GLViewport(GLcontext context, GLint x, GLint y, GLsizei width, GLsizei height)
 {
     (void) context; GUARD;
     Core_Viewport(C, x, y, width, height);
     NOTE("glViewport", width);
 }
 
-void Hook_GLScissor(GLcontext context, GLint x, GLint y, GLsizei width, GLsizei height)
+void RglHook_GLScissor(GLcontext context, GLint x, GLint y, GLsizei width, GLsizei height)
 {
     (void) context; GUARD;
     Core_Scissor(C, x, y, width, height);
@@ -1256,7 +1258,7 @@ void Hook_GLColorMask(GLcontext context, GLboolean red, GLboolean green, GLboole
 
 void Hook_GLPolygonOffset(GLcontext context, GLfloat factor, GLfloat units) { (void) context; GUARD; Core_PolygonOffset(C, factor, units); }
 void Hook_GLPolygonMode(GLcontext context, GLenum face, GLenum mode) { (void) context; GUARD; Rgltab_PolygonMode(C, face, mode); NOTE("glPolygonMode", mode); }
-void Hook_GLPointSize(GLcontext context, GLfloat size) { (void) context; GUARD; Core_PointSize(C, size); NOTE("glPointSize", 0); }
+void RglHook_GLPointSize(GLcontext context, GLfloat size) { (void) context; GUARD; Core_PointSize(C, size); NOTE("glPointSize", 0); }
 void Hook_GLHint(GLcontext context, GLenum target, GLenum mode) { (void) context; GUARD; Core_Hint(C, target, mode); NOTE("glHint", target); }
 
 void Hook_GLClearColor(GLcontext context, GLclampf red, GLclampf green, GLclampf blue, GLclampf alpha)

@@ -111,6 +111,16 @@ struct Core *Rglc_TaskCore(void);       /* the calling task's newest context */
 BOOL Rgldl_Get(struct Rgl *r, ULONG pname, LONG *out);
 void Rglc_GetFloatv(struct Core *c, ULONG pname, float *out);
 void RglHook_MGLSetState(GLcontext context, GLenum cap, GLboolean state);  /* rgl.c, from rglsmooth.c */
+/* supersampling (rglss.c) wraps these, 2026-11-30 */
+void RglHook_GLViewport(GLcontext context, GLint x, GLint y, GLsizei width, GLsizei height);   /* rgl.c */
+void RglHook_GLScissor(GLcontext context, GLint x, GLint y, GLsizei width, GLsizei height);    /* rgl.c */
+void RglHook_GLPointSize(GLcontext context, GLfloat size);                                     /* rgl.c */
+void RglHook_GLLineWidth(GLcontext context, GLfloat width);                                    /* rgllight.c */
+void RglHook_GLGetDoublev(GLcontext context, GLenum pname, GLdouble *params);                  /* rglcompat.c */
+void RglHook_GLReadPixels(GLcontext context, GLint x, GLint y, GLsizei width, GLsizei height,
+                          GLenum format, GLenum type, GLvoid *pixels);                         /* rglread.c */
+void Rglc_GetFloatvBase(struct Core *c, ULONG pname, float *out);                              /* rglcompat.c */
+void Rgl_ViewsAttachBase(struct Rgl *r);                                                       /* cardview.c */
 void Rglc_GetIntegerv(struct Core *c, ULONG pname, LONG *out);
 
 #endif /* RADEONGL_RGLINT_H */

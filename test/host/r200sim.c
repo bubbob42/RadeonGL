@@ -326,6 +326,46 @@ static LONG Wrap(float c, ULONG n, ULONG mode, int npot, int d3d)
     return i < 0 ? 0 : (i >= (LONG) n ? (LONG) n - 1 : i);  /* clamp last, clamp GL */
 }
 
+/* a texel t of format fmt (TXFORMAT) as RGBA floats */
+static void Decode(ULONG fmt, ULONG t, float *out)
+{
+    switch (fmt & R_TXFORMAT_FORMAT_MASK)
+    {
+        case 4:     /* RGB565 */
+            out[0] = (float) ((t >> 11) & 31) / 31.0f;
+            out[1] = (float) ((t >> 5) & 63) / 63.0f;
+            out[2] = (float) (t & 31) / 31.0f;
+            out[3] = 1.0f;
+            break;
+        case 5:     /* ARGB4444 */
+            out[3] = (float) ((t >> 12) & 15) / 15.0f;
+            out[0] = (float) ((t >> 8) & 15) / 15.0f;
+            out[1] = (float) ((t >> 4) & 15) / 15.0f;
+            out[2] = (float) (t & 15) / 15.0f;
+            break;
+        case 3:     /* ARGB1555 */
+            out[3] = (t & 0x8000) ? 1.0f : 0.0f;
+            out[0] = (float) ((t >> 10) & 31) / 31.0f;
+            out[1] = (float) ((t >> 5) & 31) / 31.0f;
+            out[2] = (float) (t & 31) / 31.0f;
+            break;
+        case 6:     /* ARGB8888 */
+            out[3] = (fmt & R_TXFORMAT_ALPHA_IN_MAP) ? (float) ((t >> 24) & 255) / 255.0f : 1.0f;
+            out[0] = (float) ((t >> 16) & 255) / 255.0f;
+            out[1] = (float) ((t >> 8) & 255) / 255.0f;
+            out[2] = (float) (t & 255) / 255.0f;
+            break;
+        case 1:     /* AI88 */
+            out[0] = out[1] = out[2] = (float) (t & 255) / 255.0f;
+            out[3] = (float) ((t >> 8) & 255) / 255.0f;
+            break;
+        default:    /* I8 */
+            out[0] = out[1] = out[2] = (float) t / 255.0f;
+            out[3] = (fmt & R_TXFORMAT_ALPHA_IN_MAP) ? out[0] : 1.0f;
+            break;
+    }
+}
+
 static void Texel(struct Sim *s, ULONG u, float sc, float tc, float rc, float *out)
 {
     ULONG base = R_PP_TXFILTER_0 + u * R_PP_TXUNIT_STRIDE;
@@ -420,42 +460,38 @@ static void Texel(struct Sim *s, ULONG u, float sc, float tc, float rc, float *o
         out[2] = (float) (bc & 255) / 255.0f;
         return;
     }
-    t = Rd(s, gpu + (ULONG) yi * pitch + (ULONG) xi * cpp, cpp);
-    switch (fmt & R_TXFORMAT_FORMAT_MASK)
+    if (s->bilinear && (fmt & R_TXFORMAT_NON_POWER2) && (filt & (R_MIN_FILTER_LINEAR | R_MAG_FILTER_LINEAR)))
     {
-        case 4:     /* RGB565 */
-            out[0] = (float) ((t >> 11) & 31) / 31.0f;
-            out[1] = (float) ((t >> 5) & 63) / 63.0f;
-            out[2] = (float) (t & 31) / 31.0f;
-            out[3] = 1.0f;
-            break;
-        case 5:     /* ARGB4444 */
-            out[3] = (float) ((t >> 12) & 15) / 15.0f;
-            out[0] = (float) ((t >> 8) & 15) / 15.0f;
-            out[1] = (float) ((t >> 4) & 15) / 15.0f;
-            out[2] = (float) (t & 15) / 15.0f;
-            break;
-        case 3:     /* ARGB1555 */
-            out[3] = (t & 0x8000) ? 1.0f : 0.0f;
-            out[0] = (float) ((t >> 10) & 31) / 31.0f;
-            out[1] = (float) ((t >> 5) & 31) / 31.0f;
-            out[2] = (float) (t & 31) / 31.0f;
-            break;
-        case 6:     /* ARGB8888 */
-            out[3] = (fmt & R_TXFORMAT_ALPHA_IN_MAP) ? (float) ((t >> 24) & 255) / 255.0f : 1.0f;
-            out[0] = (float) ((t >> 16) & 255) / 255.0f;
-            out[1] = (float) ((t >> 8) & 255) / 255.0f;
-            out[2] = (float) (t & 255) / 255.0f;
-            break;
-        case 1:     /* AI88 */
-            out[0] = out[1] = out[2] = (float) (t & 255) / 255.0f;
-            out[3] = (float) ((t >> 8) & 255) / 255.0f;
-            break;
-        default:    /* I8 */
-            out[0] = out[1] = out[2] = (float) t / 255.0f;
-            out[3] = (fmt & R_TXFORMAT_ALPHA_IN_MAP) ? out[0] : 1.0f;
-            break;
+        /* bilinear, clamped to the last texel (an NPOT texture is) */
+        float fx, fy, wx, wy, q[4][4];
+        LONG x0, y0, x1, y1;
+        int k;
+
+        fx = sc * (float) w - 0.5f;
+        fy = tc * (float) h - 0.5f;
+        x0 = (LONG) (fx < 0 ? fx - 1.0f : fx);
+        y0 = (LONG) (fy < 0 ? fy - 1.0f : fy);
+        wx = fx - (float) x0;
+        wy = fy - (float) y0;
+        x1 = x0 + 1;
+        y1 = y0 + 1;
+        if (x0 < 0) x0 = 0;
+        if (y0 < 0) y0 = 0;
+        if (x1 > (LONG) w - 1) x1 = (LONG) w - 1;
+        if (y1 > (LONG) h - 1) y1 = (LONG) h - 1;
+        if (x0 > (LONG) w - 1) x0 = (LONG) w - 1;
+        if (y0 > (LONG) h - 1) y0 = (LONG) h - 1;
+        Decode(fmt, Rd(s, gpu + (ULONG) y0 * pitch + (ULONG) x0 * cpp, cpp), q[0]);
+        Decode(fmt, Rd(s, gpu + (ULONG) y0 * pitch + (ULONG) x1 * cpp, cpp), q[1]);
+        Decode(fmt, Rd(s, gpu + (ULONG) y1 * pitch + (ULONG) x0 * cpp, cpp), q[2]);
+        Decode(fmt, Rd(s, gpu + (ULONG) y1 * pitch + (ULONG) x1 * cpp, cpp), q[3]);
+        for (k = 0; k < 4; k++)
+            out[k] = (q[0][k] * (1.0f - wx) + q[1][k] * wx) * (1.0f - wy)
+                   + (q[2][k] * (1.0f - wx) + q[3][k] * wx) * wy;
+        return;
     }
+    t = Rd(s, gpu + (ULONG) yi * pitch + (ULONG) xi * cpp, cpp);
+    Decode(fmt, t, out);
 }
 
 /* A combiner argument's value for channel ch (3: alpha). Colour codes: 0

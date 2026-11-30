@@ -1545,7 +1545,9 @@ static void CsbOpen(struct Card *k, struct CardFlip *f)
     k->flip_on = 1;
 }
 
-void CardFlip_Open(struct Card *k)
+/* CardFlip_OpenBase (2026-11-30: the name changed alone, so this object keeps its bytes; the
+ * old name is supersampling's wrapper in rglss.c, linked last) */
+void CardFlip_OpenBase(struct Card *k)
 {
     struct CardFlip *f;
     struct BitMap *bm;
@@ -1695,7 +1697,9 @@ static void LogU(struct LogOut *f, ULONG v)
     LogPut(f, b + i);
 }
 
-void CardFlip_Log(struct LogOut *f, struct Card *k)
+/* CardFlip_LogBase (2026-11-30: the name changed alone, so this object keeps its bytes; the
+ * old name is supersampling's wrapper in rglss.c, linked last) */
+void CardFlip_LogBase(struct LogOut *f, struct Card *k)
 {
     struct CardFlip *fl;
 

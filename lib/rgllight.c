@@ -160,7 +160,9 @@ void Hook_GLFogfv(GLcontext context, GLenum pname, GLfloat *param)
     Core_Fogfv(c, pname, param, 4);
 }
 
-void Hook_GLLineWidth(GLcontext context, GLfloat width)
+/* glLineWidth: rglss.c's hook doubles it under supersampling (2026-11-30:
+ * the name alone, this object keeps its bytes) */
+void RglHook_GLLineWidth(GLcontext context, GLfloat width)
 {
     struct Core *c;
 

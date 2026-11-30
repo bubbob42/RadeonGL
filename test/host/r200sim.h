@@ -34,6 +34,9 @@ struct Sim
     ULONG vram_size;
     ULONG *vram;                /* dwords as the 68k stored them */
     ULONG tex_swap;             /* stored dwords are byte-reversed (as the core writes) */
+    ULONG bilinear;             /* 1: NPOT textures with a LINEAR filter are sampled
+                                 * bilinearly (2026-11-30, supersampling's present);
+                                 * 0, the default: every texture nearest, as before */
     ULONG swap;                 /* the stream's byte order */
     ULONG aos_n;
     ULONG aos_comps[12], aos_stride[12], aos_gpu[12];

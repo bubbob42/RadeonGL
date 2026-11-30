@@ -1,6 +1,6 @@
 #define VERSION		0
-#define REVISION	24
+#define REVISION	25
 #define DATE		"30.11.2026"
-#define VERS		"RadeonGL 0.24"
-#define VSTRING		"RadeonGL 0.24 (30.11.2026)\r\n"
-#define VERSTAG		"\0$VER: RadeonGL 0.24 (30.11.2026)"
+#define VERS		"RadeonGL 0.25"
+#define VSTRING		"RadeonGL 0.25 (30.11.2026)\r\n"
+#define VERSTAG		"\0$VER: RadeonGL 0.25 (30.11.2026)"

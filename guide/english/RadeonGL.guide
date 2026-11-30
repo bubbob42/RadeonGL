@@ -511,6 +511,25 @@ that is not set means the default.
     the program (+1).
 
         SetEnv SAVE RadeonGLFlip csb
+
+@{b}RadeonGLSupersample@{ub}  (default: off)
+    2x2 draws a program on a screen of its own at twice the width and
+    twice the height, and the Radeon filters each frame down onto the
+    screen: every pixel is the mean of four. Edges no longer step, and
+    textures show their finer detail. 1x2 doubles the height only: half
+    the work, and it smooths floors, ceilings and the horizon. 1280 x 720
+    gets 1x2 even when 2x2 is asked for, as the Radeon draws nothing wider
+    than 2048 pixels. The Radeon does the extra work, not the processor:
+    GLQuake demo1 on the test machine, 640 x 480: 31.5 frames a second
+    without, 31.4 with 2x2; 1280 x 720: 31.7 without, 30.4 with 1x2. A
+    card that is busy already, such as a 9000 with its memory at half
+    speed, loses much more. Read when the program opens its screen; a
+    program may set it for itself as a local variable. Three buffers are
+    not used with it (the frame is copied onto the screen, as with two).
+    When the card has no room for the bigger picture (at 640 x 480 about
+    5 MB besides a 16 MB texture heap), it stays off and the log says why.
+
+        SetEnv SAVE RadeonGLSupersample 2x2
 @endnode
 
 @node Speed "Speed"
@@ -805,6 +824,14 @@ was tested on real hardware.
 @prev Licences
 
 @{b}History@{ub}
+
+0.25 (30.11.2026)
+    * supersampling: with RadeonGLSupersample 2x2 (or 1x2) a program on a
+      screen of its own is drawn at twice the size and filtered down by
+      the Radeon -- smooth edges and finer textures. GLQuake at 640 x 480:
+      31.5 frames a second without, 31.4 with it. See
+      @{" Settings " link Settings}. With the variable not set, programs
+      run as fast as before
 
 0.24 (30.11.2026)
     * draws with a cube map or with texture units above 1 go the fast

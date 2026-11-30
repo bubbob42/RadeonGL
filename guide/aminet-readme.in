@@ -56,6 +56,7 @@ FEATURES
     map), texture matrices, fog, wide lines, glReadPixels
   * Blending, alpha test, depth test, polygon offset, culling, scissor,
     colour mask, flat and smooth shading, point size, smooth lines
+  * Supersampling (RadeonGLSupersample): smooth edges, drawn by the Radeon
   * The rest of MiniGL 29.1's calls: GLU (gluPerspective, gluLookAt,
     gluBuild2DMipmaps, spheres, cylinders, disks), glArrayElement,
     interleaved arrays, double-precision calls, uploads and glReadPixels
@@ -152,6 +153,11 @@ the package (the installed drawer's Licences, and Source/LICENSE).
 
 
 HISTORY
+
+0.25 (30.11.2026)
+  - supersampling: RadeonGLSupersample 2x2 or 1x2 draws a screen at twice
+    the size and filters it down on the Radeon (GLQuake at 640 x 480:
+    31.5 fps without, 31.4 with)
 
 0.24 (30.11.2026)
   - draws with a cube map or texture units above 1 take the fast path

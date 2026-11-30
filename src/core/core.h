@@ -820,7 +820,8 @@ struct CoreScreen
  * the 3D engine, draw the back buffer as a texture into the screen. The
  * client's state comes back at the next draw. With c->sync, in bands from
  * the top down (frame.c): ahead of the beam all the way. */
-void Core_Present(struct Core *c, const struct CoreScreen *s, LONG x, LONG y);
+void Core_Present(struct Core *c, const struct CoreScreen *s, LONG x, LONG y);       /* ssaa.c */
+void Core_PresentBase(struct Core *c, const struct CoreScreen *s, LONG x, LONG y);   /* frame.c */
 
 /* The synced present's bands (frame.c, 2026-11-12): a band at row a is
  * BAND0 + a / GROW rows high (480 rows: 27 bands; 720: 32; 1080: 38; 2048:
