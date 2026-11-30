@@ -704,35 +704,7 @@ static void NormalMatrix(float *out, const float *m)
     }
 }
 
-void Core_Extras(struct Core *c)
-{
-    c->x_vdw = c->vnorm ? 3UL : 0UL;
-    c->x_fmt0 = c->vnorm ? R_VTX_N0 : 0;
-    c->x_compsel = c->tcl_tex << 16;
-    if (c->enables & EN_LIGHTING)
-        c->x_compsel |= R_OUTPUT_COLOR_0;
-    c->x_out0 = 0;
-    c->x_pp = 0;
-    c->x_ucp = 0;
-    if (c->enables & EN_FOG)
-    {
-        c->x_compsel |= R_OUTPUT_COLOR_1;           /* the fog factor (fog.c) */
-        c->x_out0 = R_VTX_FP_RGBA << (R_VTX_COLOR_0_SHIFT + 2);
-        c->x_pp = 0x00400000UL;                     /* FOG_ENABLE */
-        c->x_ucp = c->fog_tcl;
-    }
-    if (c->spec_sep && (c->enables & EN_LIGHTING))
-    {
-        /* separate specular (tex13.c): the TCL's second colour, added after
-         * texturing (Mesa r200UpdateSpecular); with fog it carries the factor
-         * in its alpha as before */
-        c->x_compsel |= R_OUTPUT_COLOR_1;
-        c->x_out0 = R_VTX_FP_RGBA << (R_VTX_COLOR_0_SHIFT + 2);
-        c->x_pp |= 0x00200000UL;                    /* SPECULAR_ENABLE */
-    }
-    c->x_se = c->wide_line ? (1UL << 20) : 0;       /* WIDELINE_ENABLE */
-    c->x_eye = ((c->enables & (EN_LIGHTING | EN_FOG)) || c->tg_eyepos) ? 1UL : 0UL;
-}
+/* Core_Extras: extras.c (2026-11-30, see there) */
 
 ULONG Hw_Rare(struct Core *c, ULONG d)
 {
@@ -759,3 +731,14 @@ void Light_Matrices(struct Core *c)
     R2E_Matrix(c->cs, R_VS_MATRIX_1_INV_MV, n);
     c->hw_mvl_ver = c->mv[c->mv_top].ver;
 }
+
+/* light.o keeps its 0.23 size (2026-11-30): Core_Extras went to extras.c,
+ * linked last, and this fills its place -- the late modules behind light.o
+ * (tex13.o among them) stay where 0.23 has them. GLQuake runs nothing of
+ * light.o. Recount it when light.c changes. */
+#if defined(__mc68060__) || defined(__mc68040__)
+#define LIGHT_LAYOUT_PAD 196
+#else
+#define LIGHT_LAYOUT_PAD 192
+#endif
+const char Light_LayoutPad[LIGHT_LAYOUT_PAD] = "light.o keeps its 0.23 size";

@@ -110,6 +110,7 @@ struct GLUquadricObj_t
 struct Core *Rglc_TaskCore(void);       /* the calling task's newest context */
 BOOL Rgldl_Get(struct Rgl *r, ULONG pname, LONG *out);
 void Rglc_GetFloatv(struct Core *c, ULONG pname, float *out);
+void RglHook_MGLSetState(GLcontext context, GLenum cap, GLboolean state);  /* rgl.c, from rglsmooth.c */
 void Rglc_GetIntegerv(struct Core *c, ULONG pname, LONG *out);
 
 #endif /* RADEONGL_RGLINT_H */

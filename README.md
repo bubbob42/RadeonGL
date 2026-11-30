@@ -78,7 +78,9 @@ needs.
   `GL_ARB_texture_env_combine`, dot3, crossbar and ATI's combine3), border
   clamp, mirrored repeat, anisotropy, LOD control and bias, a separate
   specular colour, `GL_RESCALE_NORMAL`, `GL_BGRA` and the packed pixel
-  types. The extension string names each. GLQuake's path is compiled as
+  types. The extension string names each. Since 0.24 such draws inside
+  `glLockArraysEXT` go the fast way too (GLBench's Motherboard 20.1 -> 31.8
+  fps). GLQuake's path is compiled as
   before: within half a percent of 0.16. 32-bit
   textures also take `GL_BGRA` with `GL_UNSIGNED_INT_8_8_8_8_REV`: native
   0xAARRGGBB words, the card's own texel, copied as they are (a 422 x 102
@@ -108,7 +110,8 @@ needs.
   MiniGL's own main loop with its key, mouse and idle callbacks.
 - **Fragments:** blending, alpha test, depth test with every function,
   depth mask, polygon offset and `mglSetZOffset`, back-face culling,
-  scissor, colour mask, flat and smooth shading, point size; polygons drawn
+  scissor, colour mask, flat and smooth shading, point size, antialiased
+  lines (`GL_LINE_SMOOTH`, since 0.24); polygons drawn
   as lines or points (`glPolygonMode`).
 - **MiniGL 29.1 contexts:** a Picasso96 screen of its own, 16 or 32 bit, up
   to 2048 x 2048, with MiniGL's lock modes; every mode of the card
@@ -269,6 +272,7 @@ accepted without effect). Not there yet:
 - Contexts on a 24-bit or 8-bit screen (the Radeon draws 15, 16 and 32
   bit). Textures beyond the heap are not swapped out.
 - Accepted without effect: edge flags and colour-index values,
+  `GL_POINT_SMOOTH` and `GL_POLYGON_SMOOTH`,
   `glDrawBuffer` and `glReadBuffer`, texture priorities. `glTexCoord4f`
   divides by q at each corner.
 - Paletted textures as in MiniGL 29.1: one palette a context, applied when

@@ -351,7 +351,7 @@ struct Core
     ULONG x_fmt0;           /* SE_VTX_FMT_0: the normal */
     ULONG x_out0;           /* SE_TCL_OUTPUT_VTX_FMT_0: the specular colour (fog) */
     ULONG x_compsel;        /* COMP_SEL: lit colour, fog colour, computed texture coordinates */
-    ULONG x_pp;             /* PP_CNTL: FOG_ENABLE */
+    ULONG x_pp;             /* PP_CNTL: FOG_ENABLE, ANTI_ALIAS_LINE (extras.c) */
     ULONG x_ucp;            /* UCP_VERT_BLEND_CTL: the TCL's fog mode */
     ULONG x_se;             /* SE_CNTL: WIDELINE_ENABLE */
     ULONG x_eye;            /* the TCL needs the modelview (lighting, fog, eye texgen) */
@@ -850,6 +850,7 @@ const char *Core_GetString(struct Core *c, ULONG name);
 void Compat_Defaults(struct Core *c);
 void Compat_Enable(struct Core *c, ULONG cap, ULONG on);           /* state.c's unknown caps */
 ULONG Compat_IsEnabled(struct Core *c, ULONG cap);
+void  Core_LineSmooth(struct Core *c, ULONG on);      /* glEnable(GL_LINE_SMOOTH) (extras.c) */
 void Compat_ClientState(struct Core *c, ULONG array, ULONG on);    /* array.c's unknown arrays */
 void Core_GetFloatvX(struct Core *c, ULONG pname, float *out);
 void Core_GetIntegervX(struct Core *c, ULONG pname, LONG *out);
@@ -972,8 +973,10 @@ ULONG Tex13_Dw(struct Core *c, ULONG units);        /* a wide vertex's dwords */
 ULONG Tex13_Fmt1(struct Core *c, ULONG units);      /* SE_VTX_FMT_1 for it */
 void Tex13_ReCntl(struct Core *c, ULONG units);     /* RE_CNTL's STQn_D3D for the cube units */
 void  Tex13_Emit(struct Core *c, ULONG *p, ULONG x, ULONG y, ULONG z);  /* one wide vertex */
-void  Tex13_DrawArrays(struct Core *c, ULONG mode, LONG first, LONG count);
+void  Tex13_DrawArrays(struct Core *c, ULONG mode, LONG first, LONG count);   /* widelock.c */
 void  Tex13_DrawElements(struct Core *c, ULONG mode, LONG count, ULONG type, const void *idx);
+void  Tex13_DrawArraysEach(struct Core *c, ULONG mode, LONG first, LONG count);  /* tex13.c: */
+void  Tex13_DrawElementsEach(struct Core *c, ULONG mode, LONG count, ULONG type, const void *idx);
 void  Tex13_ArrayElement(struct Core *c, LONG i);
 void  Tex13_Enable2D(struct Core *c, ULONG on);     /* glEnable(GL_TEXTURE_2D) while x_route */
 ULONG Tex13_Enable(struct Core *c, ULONG cap, ULONG on);  /* its caps: TRUE when one */

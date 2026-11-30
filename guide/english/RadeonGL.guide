@@ -673,6 +673,7 @@ them accepted without effect, see below). Not there yet:
       reading the depth buffer.
 
 Accepted but without effect: edge flags and colour-index values,
+GL_POINT_SMOOTH and GL_POLYGON_SMOOTH (GL_LINE_SMOOTH works since 0.24),
 glDrawBuffer and glReadBuffer (RadeonGL draws into the picture being
 built and reads from it), texture priorities, mglProhibit... and
 mglProposeCloseDesktop. glTexCoord4f divides by q at each corner (the
@@ -804,6 +805,18 @@ was tested on real hardware.
 @prev Licences
 
 @{b}History@{ub}
+
+0.24 (30.11.2026)
+    * draws with a cube map or with texture units above 1 go the fast
+      way inside glLockArraysEXT: the Radeon draws the locked vertices as
+      one indexed draw instead of one vertex at a time. GLBench's
+      Motherboard (four units, a cube-mapped sphere): 20.1 frames a
+      second before, 31.8 now. GLQuake runs as fast as before
+    * GL_LINE_SMOOTH works: the Radeon antialiases lines itself. With
+      blending on (glBlendFunc GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, as
+      OpenGL asks for smooth lines) their edges fade instead of
+      stepping. GL_POINT_SMOOTH and GL_POLYGON_SMOOTH are still accepted
+      without effect
 
 0.23 (30.11.2026)
     * display lists are drawn the fast way: at glEndList RadeonGL gathers

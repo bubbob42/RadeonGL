@@ -2,14 +2,14 @@ Short:        minigl.library for R200 Radeons on P96
 Uploader:     marcus.gerards@googlemail.com (Marcus Gerards)
 Author:       marcus.gerards@googlemail.com (Marcus Gerards)
 Type:         driver/video
-Version:      0.23
+Version:      0.24
 Architecture: m68k-amigaos >= 3.1
 Distribution: Aminet
 Replaces:     driver/video/RadeonGL.lha
 Requires:     R200 Radeon 8500-9250, Picasso96 3.6+, 68020+ with FPU
 Kurz:         minigl.library fuer R200-Radeons an P96
 
-RadeonGL 0.23  --  30.11.2026
+RadeonGL 0.24  --  30.11.2026
 
 
 WHAT IT IS
@@ -55,7 +55,7 @@ FEATURES
   * Texture coordinate generation (object linear, eye linear, sphere
     map), texture matrices, fog, wide lines, glReadPixels
   * Blending, alpha test, depth test, polygon offset, culling, scissor,
-    colour mask, flat and smooth shading, point size
+    colour mask, flat and smooth shading, point size, smooth lines
   * The rest of MiniGL 29.1's calls: GLU (gluPerspective, gluLookAt,
     gluBuild2DMipmaps, spheres, cylinders, disks), glArrayElement,
     interleaved arrays, double-precision calls, uploads and glReadPixels
@@ -152,6 +152,11 @@ the package (the installed drawer's Licences, and Source/LICENSE).
 
 
 HISTORY
+
+0.24 (30.11.2026)
+  - draws with a cube map or texture units above 1 take the fast path
+    inside glLockArraysEXT (GLBench's Motherboard: 20.1 -> 31.8 fps)
+  - GL_LINE_SMOOTH: lines antialiased by the Radeon
 
 0.23 (30.11.2026)
   - display lists drawn from arrays in the card's memory (GLBench's

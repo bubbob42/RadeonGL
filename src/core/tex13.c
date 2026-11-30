@@ -2016,7 +2016,10 @@ static void WideVertex(struct Core *c, ULONG i)
     Core_Vertex3f(c, pos[0], pos[1], pos[2]);   /* Fetch divided by w */
 }
 
-void Tex13_DrawArrays(struct Core *c, ULONG mode, LONG first, LONG count)
+/* Vertex by vertex. widelock.c's Tex13_DrawArrays and Tex13_DrawElements
+ * try the locked fast path first and come here without it (2026-11-30: the
+ * fast path lives there so that tex13.o keeps 0.23's bytes). */
+void Tex13_DrawArraysEach(struct Core *c, ULONG mode, LONG first, LONG count)
 {
     LONG i;
 
@@ -2028,7 +2031,7 @@ void Tex13_DrawArrays(struct Core *c, ULONG mode, LONG first, LONG count)
     Core_End(c);
 }
 
-void Tex13_DrawElements(struct Core *c, ULONG mode, LONG count, ULONG type, const void *idx)
+void Tex13_DrawElementsEach(struct Core *c, ULONG mode, LONG count, ULONG type, const void *idx)
 {
     LONG i;
     ULONG k;

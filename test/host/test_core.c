@@ -6211,6 +6211,51 @@ static void LeCopy(void *dst, const void *src, ULONG bytes, ULONG ts)
             d[b + j] = s[b + ts - 1 - j];
 }
 
+/* GL_LINE_SMOOTH (2026-11-30, extras.c Core_LineSmooth): PP_CNTL's
+ * ANTI_ALIAS_LINE follows the switch, stays through fog going on and off
+ * (Core_Extras builds x_pp anew then), is refused inside glBegin, and the
+ * queries read EN_SMOOTH as before. */
+static void test_line_smooth(void)
+{
+    ULONG at;
+
+    Fresh(1);
+    Draw1();
+    CHECK(!(LastReg(R_PP_CNTL) & R_ANTI_ALIAS_LINE));
+    Core_LineSmooth(&core, 1);
+    CHECK_INT(Core_IsEnabled(&core, GL_LINE_SMOOTH), 1);
+    at = (ULONG) (cs.ptr - stream);
+    Draw1();
+    CHECK(RegSince(at, R_PP_CNTL) & R_ANTI_ALIAS_LINE);
+    CHECK(!(RegSince(at, R_PP_CNTL) & R_ANTI_ALIAS_POLY));
+    /* fog on and off: Core_Extras builds x_pp anew, the bit stays */
+    Core_Enable(&core, GL_FOG, 1);
+    at = (ULONG) (cs.ptr - stream);
+    Draw1();
+    CHECK(RegSince(at, R_PP_CNTL) & R_ANTI_ALIAS_LINE);
+    CHECK(RegSince(at, R_PP_CNTL) & 0x00400000UL);     /* FOG_ENABLE */
+    Core_Enable(&core, GL_FOG, 0);
+    at = (ULONG) (cs.ptr - stream);
+    Draw1();
+    CHECK(RegSince(at, R_PP_CNTL) & R_ANTI_ALIAS_LINE);
+    CHECK(!(RegSince(at, R_PP_CNTL) & 0x00400000UL));
+    /* inside glBegin: refused, nothing changes */
+    Core_Begin(&core, GL_LINES);
+    Core_LineSmooth(&core, 0);
+    CHECK_INT(Core_GetError(&core), GL_INVALID_OPERATION);
+    Core_Vertex3f(&core, 0, 0, 0);
+    Core_Vertex3f(&core, 1, 1, 0);
+    Core_End(&core);
+    CHECK(core.x_pp & R_ANTI_ALIAS_LINE);
+    /* off again */
+    Core_LineSmooth(&core, 0);
+    CHECK_INT(Core_IsEnabled(&core, GL_LINE_SMOOTH), 0);
+    at = (ULONG) (cs.ptr - stream);
+    Draw1();
+    CHECK(!(RegSince(at, R_PP_CNTL) & R_ANTI_ALIAS_LINE));
+    CHECK_INT(Core_GetError(&core), GL_NO_ERROR);
+}
+
 static void test_le_arrays(void)
 {
     static const float pos[12] = { 0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0.5f };
@@ -6385,6 +6430,7 @@ int main(void)
     test_polymode_static();
     test_extension_tokens();
     test_le_arrays();
+    test_line_smooth();
     (void) t;
     (void) e;
     return tk_done("test_core");

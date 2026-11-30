@@ -727,6 +727,7 @@ RadeonGL beantwortet alle 205 Funktionen der minigl.library 29.1
       Verknüpfungen, den Tiefenpuffer lesen.
 
 Angenommen, aber ohne Wirkung: Kantenmarken und Farbindex-Werte,
+GL_POINT_SMOOTH und GL_POLYGON_SMOOTH (GL_LINE_SMOOTH wirkt seit 0.24),
 glDrawBuffer und glReadBuffer (RadeonGL zeichnet in das Bild, das gerade
 entsteht, und liest von dort), die Texturprioritäten, mglProhibit... und
 mglProposeCloseDesktop. glTexCoord4f teilt an jeder Ecke durch q (die
@@ -866,6 +867,20 @@ Hardware getestet.
 @prev Licences
 
 @{b}Versionen@{ub}
+
+0.24 (30.11.2026)
+    * Zeichnungen mit einer Würfeltextur oder mit Textureinheiten über 1
+      nehmen innerhalb von glLockArraysEXT den schnellen Weg: Die Radeon
+      zeichnet die gesperrten Vertices als einen indizierten Aufruf statt
+      Vertex für Vertex. Das Motherboard aus GLBench (vier Einheiten,
+      eine Kugel mit Würfeltextur): vorher 20,1 Bilder pro Sekunde, jetzt
+      31,8. GLQuake läuft so schnell wie vorher
+    * GL_LINE_SMOOTH wirkt: Die Radeon glättet Linien selbst. Mit
+      eingeschaltetem Blending (glBlendFunc GL_SRC_ALPHA,
+      GL_ONE_MINUS_SRC_ALPHA, wie OpenGL es für geglättete Linien
+      verlangt) laufen ihre Kanten weich aus statt in Stufen.
+      GL_POINT_SMOOTH und GL_POLYGON_SMOOTH werden weiter ohne Wirkung
+      angenommen
 
 0.23 (30.11.2026)
     * Display-Listen werden auf dem schnellen Weg gezeichnet: Bei

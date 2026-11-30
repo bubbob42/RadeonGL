@@ -193,6 +193,8 @@
 #define   R_TEX_ENABLE_MASK       0x000003f0UL
 #define   R_TEX_BLEND_0_ENABLE    0x00001000UL   /* stage n: << n */
 #define   R_ALPHA_TEST_ENABLE     0x00800000UL
+#define   R_ANTI_ALIAS_LINE       0x01000000UL   /* edge coverage into alpha (Mesa r200_reg.h) */
+#define   R_ANTI_ALIAS_POLY       0x02000000UL
 #define R_RB3D_CNTL             0x1c3c
 #define   R_ALPHA_BLEND_ENABLE    (1UL << 0)
 #define   R_SEPARATE_ALPHA_ENABLE (1UL << 16)   /* ABLENDCNTL alpha, CBLENDCNTL colour */

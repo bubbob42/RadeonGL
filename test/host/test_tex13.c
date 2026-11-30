@@ -349,6 +349,102 @@ static void test_units6_arrays(void)
     CHECK_INT(Core_GetError(&core), GL_NO_ERROR);
 }
 
+
+static void CubeFaces(ULONG name, ULONG size);
+
+/* Wide draws on locked arrays (2026-11-30, tex13.c Tex13_DrawLocked): each
+ * locked vertex packed once into the stream in the wide layout, the card
+ * walks the indices -- no immediate packet; the faces of a cube map drawn
+ * that way as by glBegin */
+static void test_wide_locked(void)
+{
+    static float pos[3 * 3] = { 1, 2, 3, 4, 5, 6, 7, 8, 9 };
+    static float tc[6][3 * 2];
+    static const UWORD idx[3] = { 2, 1, 0 };
+    static const float dir[6][3] = { { 1, 0.2f, 0.1f }, { -1, 0.2f, 0.1f }, { 0.2f, 1, 0.1f },
+                                     { 0.2f, -1, 0.1f }, { 0.1f, 0.2f, 1 }, { 0.1f, 0.2f, -1 } };
+    static const LONG want[6][3] = { { 255, 0, 0 }, { 0, 255, 0 }, { 0, 0, 255 },
+                                     { 255, 255, 0 }, { 0, 255, 255 }, { 255, 0, 255 } };
+    static float qpos[24 * 3];
+    static float qtc[24 * 3];
+    static UWORD qix[24];
+    ULONG nv;
+    ULONG u;
+    ULONG i;
+    ULONG f;
+    ULONG k;
+    const ULONG *v;
+
+    /* A. six units, glDrawElements and glDrawArrays inside the lock */
+    Fresh();
+    for (u = 0; u < 6; u++)
+    {
+        Solid(u, 20 + u, 255, 255, 255, 255);
+        for (i = 0; i < 6; i++)
+            tc[u][i] = (float) (10 * u + i);
+        Core_ClientActiveTexture(&core, GL_TEXTURE0_ARB + u);
+        Core_TexCoordPointer(&core, 2, GL_FLOAT, 0, tc[u]);
+        Core_EnableClientState(&core, GL_TEXTURE_COORD_ARRAY, 1);
+    }
+    Core_VertexPointer(&core, 3, GL_FLOAT, 0, pos);
+    Core_EnableClientState(&core, GL_VERTEX_ARRAY, 1);
+    Core_LockArrays(&core, 0, 3);
+    Core_DrawElements(&core, GL_TRIANGLES, 3, GL_UNSIGNED_SHORT, idx);
+    CHECK_INT(core.stat_lock_draws, 1);            /* the card's way */
+    CHECK_INT(core.stat_lock_uploads, 1);
+    (void) LastImmd(&nv);
+    CHECK_INT(nv, 0);                               /* no vertex by vertex */
+    v = core.stream_cpu;                            /* the lock packed from the stream's start */
+    CHECK(F(R2Cs_Swap32(v[16 * 2 + 0])) == 7.0f);   /* vertex 2's x (16 dwords a vertex) */
+    CHECK(F(R2Cs_Swap32(v[16 * 2 + 4 + 2 * 4])) == 44.0f);     /* vertex 2, unit 4's s */
+    CHECK(F(R2Cs_Swap32(v[16 * 1 + 4 + 2 * 5 + 1])) == 53.0f); /* vertex 1, unit 5's t */
+    Core_DrawArrays(&core, GL_TRIANGLES, 0, 3);
+    CHECK_INT(core.stat_lock_draws, 2);
+    (void) LastImmd(&nv);
+    CHECK_INT(nv, 0);
+    Core_UnlockArrays(&core);
+    Core_DrawElements(&core, GL_TRIANGLES, 3, GL_UNSIGNED_SHORT, idx);
+    CHECK_INT(core.stat_lock_draws, 2);             /* outside a lock: as before */
+    (void) LastImmd(&nv);
+    CHECK_INT(nv, 3);
+    CHECK_INT(Checked(), R2CE_OK);
+    CHECK_INT(Core_GetError(&core), GL_NO_ERROR);
+
+    /* B. a cube map's six faces from locked arrays (s t r), as test_cube_draw by glBegin */
+    Fresh();
+    Core_Clear(&core, GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    Ortho();
+    CubeFaces(1, 4);
+    Core_Enable(&core, GL_TEXTURE_CUBE_MAP, 1);
+    Core_TexEnvi(&core, GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_REPLACE);
+    for (f = 0; f < 6; f++)
+        for (k = 0; k < 4; k++)
+        {
+            i = f * 4 + k;
+            qpos[i * 3 + 0] = 10.0f + 50.0f * (float) f + ((k == 1 || k == 2) ? 40.0f : 0.0f);
+            qpos[i * 3 + 1] = 10.0f + ((k >= 2) ? 40.0f : 0.0f);
+            qpos[i * 3 + 2] = 0.0f;
+            qtc[i * 3 + 0] = dir[f][0];
+            qtc[i * 3 + 1] = dir[f][1];
+            qtc[i * 3 + 2] = dir[f][2];
+            qix[i] = (UWORD) i;
+        }
+    Core_ClientActiveTexture(&core, GL_TEXTURE0_ARB);
+    Core_TexCoordPointer(&core, 3, GL_FLOAT, 0, qtc);
+    Core_EnableClientState(&core, GL_TEXTURE_COORD_ARRAY, 1);
+    Core_VertexPointer(&core, 3, GL_FLOAT, 0, qpos);
+    Core_EnableClientState(&core, GL_VERTEX_ARRAY, 1);
+    Core_LockArrays(&core, 0, 24);
+    Core_DrawElements(&core, GL_QUADS, 24, GL_UNSIGNED_SHORT, qix);
+    Core_UnlockArrays(&core);
+    CHECK_INT(core.stat_lock_draws, 1);
+    Render("wide-locked-cube");
+    for (f = 0; f < 6; f++)
+        CHECK_PX(30 + 50 * (LONG) f, 30, want[f][0], want[f][1], want[f][2]);
+    CHECK_INT(Checked(), R2CE_OK);
+    CHECK_INT(Core_GetError(&core), GL_NO_ERROR);
+}
+
 /* GLQuake's frame: two units, the classic modes -- tex13.c stays asleep */
 static void test_narrow_untouched(void)
 {
@@ -1184,6 +1280,7 @@ int main(void)
     memset(&core, 0, sizeof(core));
     test_units6();
     test_units6_arrays();
+    test_wide_locked();
     test_narrow_untouched();
     test_combine_regs();
     test_crossbar_regs();

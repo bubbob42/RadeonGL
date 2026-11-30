@@ -1112,7 +1112,10 @@ void Hook_GLColor3fv(GLcontext context, GLfloat *v) { (void) context; GUARD; Cor
 void Hook_GLNormal3f(GLcontext context, GLfloat x, GLfloat y, GLfloat z) { (void) context; GUARD; Core_Normal3f(C, x, y, z); }
 void Hook_GLNormal3fv(GLcontext context, GLfloat *n) { (void) context; GUARD; Core_Normal3f(C, n[0], n[1], n[2]); }
 
-void Hook_MGLSetState(GLcontext context, GLenum cap, GLboolean state)
+/* glEnable/glDisable: lib/rglsmooth.c's Hook_MGLSetState comes here for every
+ * cap but GL_LINE_SMOOTH (2026-11-30: the name changed alone, rgl.o keeps
+ * 0.23's bytes) */
+void RglHook_MGLSetState(GLcontext context, GLenum cap, GLboolean state)
 {
     (void) context;
     GUARD;
