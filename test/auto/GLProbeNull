@@ -129,22 +129,40 @@ UnSetEnv RadeonGLLog
 Assign LIBS: DEV:GLSmoke/Libs REMOVE
 Echo "=== the library logs ===" >>DEV:Test/auto.log
 Echo "--- base" >>DEV:Test/auto.log
-Search DEV:Test/probe-base.log "checker errors" "test switches" "GL error pending" >>DEV:Test/auto.log
+Search DEV:Test/probe-base.log "checker errors" >>DEV:Test/auto.log
+Search DEV:Test/probe-base.log "test switches" >>DEV:Test/auto.log
+Search DEV:Test/probe-base.log "GL error pending" >>DEV:Test/auto.log
 Echo "--- tc4" >>DEV:Test/auto.log
-Search DEV:Test/probe-tc4.log "checker errors" "test switches" "GL error pending" >>DEV:Test/auto.log
+Search DEV:Test/probe-tc4.log "checker errors" >>DEV:Test/auto.log
+Search DEV:Test/probe-tc4.log "test switches" >>DEV:Test/auto.log
+Search DEV:Test/probe-tc4.log "GL error pending" >>DEV:Test/auto.log
 Echo "--- ppwait" >>DEV:Test/auto.log
-Search DEV:Test/probe-ppwait.log "checker errors" "test switches" "GL error pending" >>DEV:Test/auto.log
+Search DEV:Test/probe-ppwait.log "checker errors" >>DEV:Test/auto.log
+Search DEV:Test/probe-ppwait.log "test switches" >>DEV:Test/auto.log
+Search DEV:Test/probe-ppwait.log "GL error pending" >>DEV:Test/auto.log
 Echo "--- nodedup" >>DEV:Test/auto.log
-Search DEV:Test/probe-nodedup.log "checker errors" "test switches" "GL error pending" >>DEV:Test/auto.log
+Search DEV:Test/probe-nodedup.log "checker errors" >>DEV:Test/auto.log
+Search DEV:Test/probe-nodedup.log "test switches" >>DEV:Test/auto.log
+Search DEV:Test/probe-nodedup.log "GL error pending" >>DEV:Test/auto.log
 Echo "--- texflush" >>DEV:Test/auto.log
-Search DEV:Test/probe-texflush.log "checker errors" "test switches" "GL error pending" >>DEV:Test/auto.log
+Search DEV:Test/probe-texflush.log "checker errors" >>DEV:Test/auto.log
+Search DEV:Test/probe-texflush.log "test switches" >>DEV:Test/auto.log
+Search DEV:Test/probe-texflush.log "GL error pending" >>DEV:Test/auto.log
 Echo "--- tclflush" >>DEV:Test/auto.log
-Search DEV:Test/probe-tclflush.log "checker errors" "test switches" "GL error pending" >>DEV:Test/auto.log
+Search DEV:Test/probe-tclflush.log "checker errors" >>DEV:Test/auto.log
+Search DEV:Test/probe-tclflush.log "test switches" >>DEV:Test/auto.log
+Search DEV:Test/probe-tclflush.log "GL error pending" >>DEV:Test/auto.log
 Echo "--- texgen" >>DEV:Test/auto.log
-Search DEV:Test/probe-texgen.log "checker errors" "test switches" "GL error pending" >>DEV:Test/auto.log
+Search DEV:Test/probe-texgen.log "checker errors" >>DEV:Test/auto.log
+Search DEV:Test/probe-texgen.log "test switches" >>DEV:Test/auto.log
+Search DEV:Test/probe-texgen.log "GL error pending" >>DEV:Test/auto.log
 Echo "--- tam" >>DEV:Test/auto.log
-Search DEV:Test/probe-tam.log "checker errors" "test switches" "GL error pending" >>DEV:Test/auto.log
+Search DEV:Test/probe-tam.log "checker errors" >>DEV:Test/auto.log
+Search DEV:Test/probe-tam.log "test switches" >>DEV:Test/auto.log
+Search DEV:Test/probe-tam.log "GL error pending" >>DEV:Test/auto.log
 Echo "--- all" >>DEV:Test/auto.log
-Search DEV:Test/probe-all.log "checker errors" "test switches" "GL error pending" >>DEV:Test/auto.log
+Search DEV:Test/probe-all.log "checker errors" >>DEV:Test/auto.log
+Search DEV:Test/probe-all.log "test switches" >>DEV:Test/auto.log
+Search DEV:Test/probe-all.log "GL error pending" >>DEV:Test/auto.log
 Echo "=== done ===" >>DEV:Test/auto.log
 Echo >DEV:Test/AutoDone done

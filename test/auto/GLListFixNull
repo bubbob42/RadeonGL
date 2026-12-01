@@ -27,6 +27,7 @@ Echo "rc=$RC" >>DEV:Test/auto.log
 Assign LIBS: DEV:GLSmoke/Libs027 REMOVE
 UnSetEnv RadeonGLLog
 Echo "=== the library's log (the build) ===" >>DEV:Test/auto.log
-Search DEV:Test/listfix-lib.log "GL error" "checker errors" >>DEV:Test/auto.log
+Search DEV:Test/listfix-lib.log "GL error" >>DEV:Test/auto.log
+Search DEV:Test/listfix-lib.log "checker errors" >>DEV:Test/auto.log
 Echo "=== done ===" >>DEV:Test/auto.log
 Echo >DEV:Test/AutoDone done
