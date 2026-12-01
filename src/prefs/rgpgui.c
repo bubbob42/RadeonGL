@@ -1249,7 +1249,9 @@ int PG_Main(const char *pubscreen, const char *from)
     run = TRUE;
     while (run)
     {
-        sigs = Wait((1UL << win->UserPort->mp_SigBit) | PH_Signal());
+        sigs = Wait((1UL << win->UserPort->mp_SigBit) | PH_Signal() | SIGBREAKF_CTRL_C);
+        if (sigs & SIGBREAKF_CTRL_C)    /* Break: as Cancel, nothing written */
+            run = FALSE;
         if (sigs & PH_Signal())
             PH_Handle();
         while (run && (im = GT_GetIMsg(win->UserPort)) != NULL)

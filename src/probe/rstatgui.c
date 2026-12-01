@@ -359,27 +359,31 @@ static Object *HistoryGroup(struct Gui *g)
 
 /* 2026-12-01: the preferences editor, started beside RadeonStat -- the copy
  * in this drawer (RadeonGLPrefs), else SYS:Prefs/RadeonGL. A full path: the
- * new process's PROGDIR: is not ours (memory system-shell-no-progdir). */
+ * new process's PROGDIR: is not ours (memory system-shell-no-progdir). In
+ * quotes: NameFromLock gives the volume's name, and "Ram Disk:" (or any name
+ * with a space) split the command line -- the shell looked for a command
+ * "Ram" and nothing started (found on the A4000D from RAM:). */
 static void Prefs(void)
 {
+    char path[280];
     char cmd[300];
     BPTR lock;
     BPTR in;
     BPTR out;
 
-    cmd[0] = 0;
-    if (NameFromLock(GetProgramDir(), (STRPTR) cmd, sizeof(cmd) - 20)
-        && AddPart((STRPTR) cmd, (STRPTR) "RadeonGLPrefs", sizeof(cmd)))
+    path[0] = 0;
+    if (NameFromLock(GetProgramDir(), (STRPTR) path, sizeof(path) - 20)
+        && AddPart((STRPTR) path, (STRPTR) "RadeonGLPrefs", sizeof(path)))
     {
-        lock = Lock((STRPTR) cmd, ACCESS_READ);
+        lock = Lock((STRPTR) path, ACCESS_READ);
         if (lock != 0)
             UnLock(lock);
         else
-            cmd[0] = 0;
+            path[0] = 0;
     }
     else
-        cmd[0] = 0;
-    if (cmd[0] == 0)
+        path[0] = 0;
+    if (path[0] == 0)
     {
         lock = Lock((STRPTR) "SYS:Prefs/RadeonGL", ACCESS_READ);
         if (lock == 0)
@@ -388,8 +392,11 @@ static void Prefs(void)
             return;
         }
         UnLock(lock);
-        strcpy(cmd, "SYS:Prefs/RadeonGL");
+        strcpy(path, "SYS:Prefs/RadeonGL");
     }
+    cmd[0] = '"';
+    strcpy(cmd + 1, path);
+    strcat(cmd, "\"");
     in = Open((STRPTR) "NIL:", MODE_OLDFILE);
     out = Open((STRPTR) "NIL:", MODE_NEWFILE);
     if (in == 0 || out == 0 || SystemTags((STRPTR) cmd, SYS_Input, in, SYS_Output, out,
