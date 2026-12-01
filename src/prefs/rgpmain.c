@@ -2,7 +2,7 @@
  * rgpmain.c -- RadeonGL's preferences editor, SYS:Prefs/RadeonGL: the
  * start, then the window (rgpgui.c). As 3.x preferences editors:
  *
- *   RadeonGL [FROM <preset>] [EDIT] [USE] [SAVE] [PUBSCREEN <name>]
+ *   RadeonGL [FROM <preset>] [EDIT] [USE] [SAVE] [PUBSCREEN <name>] [LANGUAGE <name>]
  *
  * FROM loads a preset (RadeonGLxxx=value lines) into the window; with USE
  * or SAVE it is applied without one (for scripts and a tester's
@@ -27,12 +27,13 @@
 /* not static: SAS/C drops an unreferenced static, and Version finds nothing */
 const char rgp_ver[] = VERSTAG " preferences editor";
 
-#define TEMPLATE "FROM,EDIT/S,USE/S,SAVE/S,PUBSCREEN/K"
+#define TEMPLATE "FROM,EDIT/S,USE/S,SAVE/S,PUBSCREEN/K,LANGUAGE/K"
 #define A_FROM   0
 #define A_EDIT   1
 #define A_USE    2
 #define A_SAVE   3
 #define A_SCREEN 4
+#define A_LANG   5
 
 struct Library *IconBase = NULL;
 
@@ -93,7 +94,7 @@ static int Apply(const char *from, BOOL save)
 int main(int argc, char **argv)
 {
     struct RDArgs *rda;
-    LONG args[5];
+    LONG args[6];
     char screen[64];
     char from[256];
     int rc;
@@ -105,11 +106,12 @@ int main(int argc, char **argv)
     IconBase = OpenLibrary((STRPTR) "icon.library", 36);       /* optional: Tool Types, preset icons */
     if (argc == 0)
     {
+        PS_Open(NULL);
         WbStart((struct WBStartup *) argv, screen, sizeof(screen), from, sizeof(from));
         rc = PG_Main(screen[0] ? screen : NULL, from[0] ? from : NULL);
         goto out;
     }
-    for (i = 0; i < 5; i++)
+    for (i = 0; i < 6; i++)
         args[i] = 0;
     rda = ReadArgs((STRPTR) TEMPLATE, args, NULL);
     if (rda == NULL)
@@ -121,6 +123,7 @@ int main(int argc, char **argv)
         PS_Copy(from, (const char *) args[A_FROM], sizeof(from));
     if (args[A_SCREEN] != 0)
         PS_Copy(screen, (const char *) args[A_SCREEN], sizeof(screen));
+    PS_Open((const char *) args[A_LANG]);       /* (before FreeArgs: the name lives in rda) */
     FreeArgs(rda);
     if ((args[A_USE] || args[A_SAVE]) && !args[A_EDIT])
     {
@@ -136,6 +139,7 @@ int main(int argc, char **argv)
     rc = PG_Main(screen[0] ? screen : NULL, from[0] ? from : NULL);
 
 out:
+    PS_Close();
     if (IconBase != NULL)
         CloseLibrary(IconBase);
     IconBase = NULL;

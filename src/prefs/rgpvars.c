@@ -44,82 +44,63 @@
 
 #define LOG_DEFAULT "PROGDIR:radeongl.log"
 
+#define N0 0, { 0 }
 const struct PVar PV_Table[PV_COUNT] =
 {
-    { "RadeonGLBuffers", PG_DISPLAY, PK_CYCLE, "_Buffers",
-      { "Program's choice", "Two (copied)", "Three", NULL },
-      { "", "2", "3", NULL }, 0, 0, 0,
-      "Three: never waits for the beam, no tearing. Two: copied. Default: the program's choice." },
-    { "RadeonGLFlip", PG_DISPLAY, PK_CYCLE, "Three buffers b_y",
-      { "Pan (ScrollVPort)", "Screen buffers", NULL },
-      { "", "csb", NULL }, 0, 0, 0,
-      "Pan: one tall screen moved a third at a time, the fastest. Screen buffers: Intuition switches." },
-    { "RadeonGLHelperPri", PG_DISPLAY, PK_CYCLE, "_Helper priority",
-      { "Default", "-1", "0", "+1", NULL },
-      { "", "-1", "0", "+1", NULL }, 0, 0, 0,
-      "Default: the program pans itself. A number: a helper task at that priority does it." },
-    { "RadeonGLDisplayPriority", PG_DISPLAY, PK_CYCNUM, "_Display priority",
-      { "Card driver's", "High", "Point:", NULL },
-      { "", "high", NULL }, 0, 127, 0,
-      "High: against white pixels at large modes while the Radeon draws. Default: the card driver's." },
-    { "RadeonGLSupersample", PG_DISPLAY, PK_CYCLE, "Su_persampling",
-      { "Off", "2x2", "1x2", NULL },
-      { "", "2x2", "1x2", NULL }, 0, 0, 0,
-      "2x2: drawn twice as large and filtered down, smooth edges. 1x2: twice as tall. Default: off." },
+    { "RadeonGLBuffers", PG_DISPLAY, PK_CYCLE, MSG_LBL_BUFFERS,
+      3, { MSG_CHO_PROGRAM, MSG_CHO_TWO, MSG_CHO_THREE },
+      { "", "2", "3", NULL }, 0, 0, 0, MSG_HELP_BUFFERS },
+    { "RadeonGLFlip", PG_DISPLAY, PK_CYCLE, MSG_LBL_FLIP,
+      2, { MSG_CHO_PAN, MSG_CHO_CSB },
+      { "", "csb", NULL }, 0, 0, 0, MSG_HELP_FLIP },
+    { "RadeonGLHelperPri", PG_DISPLAY, PK_CYCLE, MSG_LBL_HELPER,
+      4, { MSG_CHO_DEFAULT, MSG_CHO_M1, MSG_CHO_0, MSG_CHO_P1 },
+      { "", "-1", "0", "+1", NULL }, 0, 0, 0, MSG_HELP_HELPER },
+    { "RadeonGLDisplayPriority", PG_DISPLAY, PK_CYCNUM, MSG_LBL_DPRIO,
+      3, { MSG_CHO_DRIVER, MSG_CHO_HIGH, MSG_CHO_POINT },
+      { "", "high", NULL }, 0, 127, 0, MSG_HELP_DPRIO },
+    { "RadeonGLSupersample", PG_DISPLAY, PK_CYCLE, MSG_LBL_SUPER,
+      3, { MSG_CHO_OFF, MSG_CHO_2X2, MSG_CHO_1X2 },
+      { "", "2x2", "1x2", NULL }, 0, 0, 0, MSG_HELP_SUPER },
 
-    { "RadeonGLCheck", PG_SPEED, PK_CHECK, "Chec_k commands",
-      { NULL }, { "0", "", NULL }, 0, 0, 0,
-      "Reads every command list before the Radeon runs it. Off is about a fifth faster. Default: on." },
-    { "RadeonGLOverlap", PG_SPEED, PK_CHECK, "_Overlap frames",
-      { NULL }, { "0", "", NULL }, 0, 0, 0,
-      "The Radeon finishes a frame while the 68k builds the next. Default: on." },
-    { "RadeonGLLocked", PG_SPEED, PK_CHECK, "_Indexed arrays",
-      { NULL }, { "0", "", NULL }, 0, 0, 0,
-      "Draws vertex arrays as indexed draws on the card. Off: the slow way. Default: on." },
-    { "RadeonGLDirect", PG_SPEED, PK_CHECK, "_Vertices to the card",
-      { NULL }, { "", "1", NULL }, 0, 0, 0,
-      "Writes each draw's vertices straight into card memory, about 2% faster here. Default: off." },
-    { "RadeonGLUploadCache", PG_SPEED, PK_CYCNUM, "Upload c_ache",
-      { "Grows", "Off", "Fixed, MB:", NULL },
-      { "", "0", NULL }, 1, 256, 8,
-      "Keeps vertices a program sends again on the card. Grows from 4 MB; Fixed: that many MB." },
-    { "RadeonGLHeapMax", PG_SPEED, PK_CYCLE, "_Texture heap",
-      { "Default", "8 MB", "12 MB", "16 MB", "24 MB", "32 MB", NULL },
-      { "", "8", "12", "16", "24", "32", NULL }, 0, 0, 0,
-      "Card memory for textures. More for 8-bit textures (GLQuake -rgba8). Default: 16 MB." },
+    { "RadeonGLCheck", PG_SPEED, PK_CHECK, MSG_LBL_CHECK, N0,
+      { "0", "", NULL }, 0, 0, 0, MSG_HELP_CHECK },
+    { "RadeonGLOverlap", PG_SPEED, PK_CHECK, MSG_LBL_OVERLAP, N0,
+      { "0", "", NULL }, 0, 0, 0, MSG_HELP_OVERLAP },
+    { "RadeonGLLocked", PG_SPEED, PK_CHECK, MSG_LBL_LOCKED, N0,
+      { "0", "", NULL }, 0, 0, 0, MSG_HELP_LOCKED },
+    { "RadeonGLDirect", PG_SPEED, PK_CHECK, MSG_LBL_DIRECT, N0,
+      { "", "1", NULL }, 0, 0, 0, MSG_HELP_DIRECT },
+    { "RadeonGLUploadCache", PG_SPEED, PK_CYCNUM, MSG_LBL_UCACHE,
+      3, { MSG_CHO_GROWS, MSG_CHO_OFF, MSG_CHO_FIXED },
+      { "", "0", NULL }, 1, 256, 8, MSG_HELP_UCACHE },
+    { "RadeonGLHeapMax", PG_SPEED, PK_CYCLE, MSG_LBL_HEAP,
+      6, { MSG_CHO_DEFAULT, MSG_CHO_8MB, MSG_CHO_12MB, MSG_CHO_16MB, MSG_CHO_24MB, MSG_CHO_32MB },
+      { "", "8", "12", "16", "24", "32", NULL }, 0, 0, 0, MSG_HELP_HEAP },
 
-    { "RadeonGLWatchdog", PG_WAITS, PK_NUMBER, "_Watchdog, vblanks",
-      { NULL }, { NULL }, 0, 1000, 50,
-      "Vertical blanks a frame may stand still before the engine is reset. 0: off. Default: 50." },
-    { "RadeonGLPreWait", PG_WAITS, PK_CHECK, "Wait _before the lock",
-      { NULL }, { "0", "", NULL }, 0, 0, 0,
-      "Waits for the last frame before taking the card, with its own time limit. Default: on." },
-    { "RadeonGLPpWait", PG_WAITS, PK_CHECK, "Te_xture waits",
-      { NULL }, { "0", "", NULL }, 0, 0, 0,
-      "Keeps the R200 from hanging when textures change while blending. Default: on." },
-    { "RadeonGLBlendWait", PG_WAITS, PK_CHECK, "B_lend waits",
-      { NULL }, { "0", "", NULL }, 0, 0, 0,
-      "Keeps the R200 from hanging when the blend setup changes. Default: on." },
-    { "RadeonGLWaitSleep", PG_WAITS, PK_NUMBER, "Slee_p steps, us",
-      { NULL }, { NULL }, 0, 20000, 500,
-      "Sleeps in steps of this many microseconds while waiting for the card. 0: spins. Default: 500." },
+    { "RadeonGLWatchdog", PG_WAITS, PK_NUMBER, MSG_LBL_WATCHDOG, N0,
+      { NULL }, 0, 1000, 50, MSG_HELP_WATCHDOG },
+    { "RadeonGLPreWait", PG_WAITS, PK_CHECK, MSG_LBL_PREWAIT, N0,
+      { "0", "", NULL }, 0, 0, 0, MSG_HELP_PREWAIT },
+    { "RadeonGLPpWait", PG_WAITS, PK_CHECK, MSG_LBL_PPWAIT, N0,
+      { "0", "", NULL }, 0, 0, 0, MSG_HELP_PPWAIT },
+    { "RadeonGLBlendWait", PG_WAITS, PK_CHECK, MSG_LBL_BLEND, N0,
+      { "0", "", NULL }, 0, 0, 0, MSG_HELP_BLEND },
+    { "RadeonGLWaitSleep", PG_WAITS, PK_NUMBER, MSG_LBL_SLEEP, N0,
+      { NULL }, 0, 20000, 500, MSG_HELP_SLEEP },
 
-    { "RadeonGLCard", PG_TESTING, PK_CYCLE, "C_ard",
-      { "Radeon, else the null card", "Radeon only", "Null card", NULL },
-      { "", "Radeon", "Null", NULL }, 0, 0, 0,
-      "Radeon only: refuse with a reason instead of the null card. Null card: never touch the Radeon." },
-    { "RadeonGLLog", PG_TESTING, PK_CYCSTR, "_Log file",
-      { "Beside the program", "None", "File:", NULL },
-      { "", "NIL:", NULL }, 0, 0, 0,
-      "Where radeongl.log goes. None writes no log. Default: beside the program." },
-    { "RadeonGLSerial", PG_TESTING, PK_CYCLE, "S_erial report",
-      { "Off", "Resets", "Resets and alive dots", NULL },
-      { "", "1", "2", NULL }, 0, 0, 0,
-      "A line at 9600 baud for each engine reset; with dots, one every five seconds." },
-    { "RadeonGLMove16", PG_TESTING, PK_CYCLE, "MOVE_16",
-      { "Off", "Bursts, cache emptied", "Bursts", NULL },
-      { "", "1", "2", NULL }, 0, 0, 0,
-      "68060 only: copies in 16-byte bursts. May hang a board that cannot burst. Default: off." }
+    { "RadeonGLCard", PG_TESTING, PK_CYCLE, MSG_LBL_CARD,
+      3, { MSG_CHO_RADEON_ELSE, MSG_CHO_RADEON_ONLY, MSG_CHO_NULL },
+      { "", "Radeon", "Null", NULL }, 0, 0, 0, MSG_HELP_CARD },
+    { "RadeonGLLog", PG_TESTING, PK_CYCSTR, MSG_LBL_LOG,
+      3, { MSG_CHO_BESIDE, MSG_CHO_NONE, MSG_CHO_FILE },
+      { "", "NIL:", NULL }, 0, 0, 0, MSG_HELP_LOG },
+    { "RadeonGLSerial", PG_TESTING, PK_CYCLE, MSG_LBL_SERIAL,
+      3, { MSG_CHO_OFF, MSG_CHO_RESETS, MSG_CHO_RESETS_DOTS },
+      { "", "1", "2", NULL }, 0, 0, 0, MSG_HELP_SERIAL },
+    { "RadeonGLMove16", PG_TESTING, PK_CYCLE, MSG_LBL_MOVE16,
+      3, { MSG_CHO_OFF, MSG_CHO_BURSTS_FLUSH, MSG_CHO_BURSTS },
+      { "", "1", "2", NULL }, 0, 0, 0, MSG_HELP_MOVE16 }
 };
 
 struct PState PV_State[PV_COUNT];
@@ -227,11 +208,7 @@ LONG PS_Atol(const char *s, BOOL *ok)
 
 static LONG Entries(LONG i)
 {
-    LONG n;
-
-    for (n = 0; n < PV_CHOICES && PV_Table[i].choices[n] != NULL; n++)
-        ;
-    return n;
+    return (LONG) PV_Table[i].nch;
 }
 
 /* a value no entry names: an entry of its own, last */
@@ -242,7 +219,7 @@ static LONG Outside(LONG i, const char *t)
     st = &PV_State[i];
     PS_Copy(st->otext, t, sizeof(st->otext));
     PS_Copy(st->olabel, t, sizeof(st->olabel));
-    PS_Cat(st->olabel, " (set outside)", sizeof(st->olabel));
+    PS_Cat(st->olabel, PS_Str(MSG_SET_OUTSIDE), sizeof(st->olabel));
     st->nchoices = Entries(i) + 1;
     return Entries(i);
 }
@@ -419,7 +396,7 @@ const char *PV_Label(LONG i, LONG c)
 {
     if (c >= Entries(i))
         return PV_State[i].olabel;
-    return PV_Table[i].choices[c];
+    return PS_Str(PV_Table[i].choices[c]);
 }
 
 BOOL PV_NumberOn(LONG i)

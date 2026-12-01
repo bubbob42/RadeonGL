@@ -130,6 +130,12 @@ void PD_Scan(const char *dir, void (*f)(const char *name))
             f(files[i].path + n);
 }
 
+/* the strings: English built in (rgplocale.c's catalog is the Amiga's) */
+const char *PS_Str(LONG id)
+{
+    return (id >= 0 && id < MSG_COUNT) ? PS_Builtin[id] : "";
+}
+
 /* --- helpers -------------------------------------------------------------------------------- */
 
 static LONG Index(const char *name)
@@ -259,7 +265,7 @@ static void TestRoundTrip(void)
             CHECK_INT(PV_State[i].number, v->nmax);
             continue;
         }
-        for (c = 0; c < PV_CHOICES && (v->kind == PK_CHECK ? c < 2 : v->choices[c] != NULL); c++)
+        for (c = 0; c < PV_CHOICES && (v->kind == PK_CHECK ? c < 2 : c < (LONG) v->nch); c++)
         {
             PV_FromText(i, "");
             if (v->kind == PK_CYCSTR)

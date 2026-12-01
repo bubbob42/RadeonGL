@@ -14,6 +14,7 @@
 #define RGPREFS_H
 
 #include <exec/types.h>
+#include "rgpstr.h"
 
 /* the kinds of setting */
 #define PK_CYCLE    0       /* a choice from a list */
@@ -37,19 +38,22 @@
 #define PV_PRESET   4096    /* a preset file at most */
 #define PV_KEEP     16      /* lines of a preset this editor does not know, kept for Save As */
 
-/* one setting: what the table says (constant) */
+/* one setting: what the table says (constant). Labels, entries and the
+ * explanation are message ids (rgpstr.h: the catalog's, else English); the
+ * texts written stay as they are. */
 struct PVar
 {
     const char *name;       /* RadeonGLxxx */
     UBYTE page;
     UBYTE kind;
-    const char *label;      /* with an underscore before its key */
-    const char *choices[PV_CHOICES];  /* labels (NULL ends) */
+    UWORD label;            /* with an underscore before its key */
+    UWORD nch;              /* entries (cycles) */
+    UWORD choices[PV_CHOICES];        /* their labels */
     const char *texts[PV_CHOICES];    /* what each writes ("" = the default) */
     LONG nmin;              /* the number's range and default */
     LONG nmax;
     LONG ndef;
-    const char *help;       /* the explanation, one line, the box wraps it */
+    UWORD help;             /* the explanation, one line, the box wraps it */
 };
 
 /* one setting: its state */
@@ -111,5 +115,9 @@ LONG PS_Atol(const char *s, BOOL *ok);
 
 /* rgpgui.c */
 int PG_Main(const char *pubscreen, const char *from);
+
+/* rgplocale.c (rgpstr.h: PS_Str and the ids) */
+void PS_Open(const char *language);
+void PS_Close(void);
 
 #endif

@@ -216,6 +216,14 @@
     (newname "RadeonGL.info")
     (optional "force")
 )
+(copyfiles
+    (prompt "Copying the preferences editor's German texts.")
+    (help @copyfiles-help)
+    (source "Files/Catalogs")
+    (dest "LOCALE:Catalogs")
+    (all)
+    (optional "force" "nofail")
+)
 (tooltype
     (prompt "Telling the preferences editor where the manual is.")
     (help @tooltype-help)

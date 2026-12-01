@@ -69,6 +69,19 @@ Wait 3
 Echo "=== SAS/C window after Esc (RC 5: closed) ===" >>DEV:Test/auto.log
 DEV:Test/InputPoke WIN="RadeonGL Preferences" >>DEV:Test/auto.log
 Echo "rc=$RC" >>DEV:Test/auto.log
+; German: LANGUAGE deutsch (PROGDIR:Catalogs/deutsch = DEV:Prefs/Catalogs)
+Run >NIL: DEV:Prefs/RadeonGL LANGUAGE deutsch
+Wait 5
+DEV:Test/Grab 0 0 800 600 DEV:Test/prefs-8-deutsch.ppm
+Echo "=== German window ===" >>DEV:Test/auto.log
+DEV:Test/InputPoke WIN="RadeonGL-Einstellungen" >>DEV:Test/auto.log
+; cursor down twice: Warten und Hänger, then Esc
+DEV:Test/InputPoke WIN="RadeonGL-Einstellungen" KEY=77
+DEV:Test/InputPoke WIN="RadeonGL-Einstellungen" KEY=77
+Wait 1
+DEV:Test/Grab 0 0 800 600 DEV:Test/prefs-9-deutsch-waits.ppm
+DEV:Test/InputPoke WIN="RadeonGL-Einstellungen" KEY=69
+Wait 2
 ; Help: the guide beside the editor (PROGDIR:), the Help key, the guide's window
 Copy >NIL: DEV:RadeonGL.guide DEV:Prefs/RadeonGL.guide
 Run >NIL: DEV:Prefs/RadeonGL

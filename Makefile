@@ -722,8 +722,8 @@ dist/Probe/C/R200Info: build/probe/r200info.o $(PROBE_OBJS)
 # SYS:Prefs/RadeonGL -- GadTools and Intuition of V39, a 68000 program, both
 # compilers from the same C89 sources. Its own flags: GCC_CFLAGS'
 # -msasregparm would pass amiga.lib's arguments in registers.
-PREFS_MODS   := rgpmain rgpgui rgpvars rgpdos rgphelp
-PREFS_HDRS   := src/prefs/rgprefs.h src/RadeonGL_rev.h lib/rglport.h
+PREFS_MODS   := rgpmain rgpgui rgpvars rgpdos rgphelp rgpstr rgplocale
+PREFS_HDRS   := src/prefs/rgprefs.h src/prefs/rgpstr.h src/RadeonGL_rev.h lib/rglport.h
 PREFS_CFLAGS := $(GCC_WARNINGS) -Os -std=gnu99 -m68000 -noixemul -Isrc -Ilib
 
 build/prefs/%.o: src/prefs/%.c $(PREFS_HDRS)
@@ -742,8 +742,21 @@ dist/Prefs/RadeonGL_sasc: $(addprefix build/prefs-sasc/,$(addsuffix .o,$(PREFS_M
 	@mkdir -p dist/Prefs
 	tools/slink-guard $@ 120 $(VAMOS_SLINK) slink FROM lib:c.o $(addprefix proj:,$^) TO proj:$@ LIB lib:sc.lib lib:amiga.lib
 
-.PHONY: prefs
-prefs: dist/Prefs/RadeonGL dist/Prefs/RadeonGL_sasc
+# its catalogs: src/prefs/catalogs/RadeonGL_prefs.cd (the strings; src/prefs/rgpstr.[ch]
+# from it by tools/gen_prefs_strings.py) and one .ct per language
+PREFS_LANGS := deutsch
+PREFS_CATS  := $(foreach l,$(PREFS_LANGS),dist/Prefs/Catalogs/$(l)/RadeonGL_prefs.catalog)
+
+dist/Prefs/Catalogs/%/RadeonGL_prefs.catalog: src/prefs/catalogs/%/RadeonGL_prefs.ct src/prefs/catalogs/RadeonGL_prefs.cd
+	@mkdir -p $(dir $@)
+	$(PYTHON) -I tools/make_catalog.py src/prefs/catalogs/RadeonGL_prefs.cd $< $@
+
+.PHONY: prefs prefs-strings
+prefs: dist/Prefs/RadeonGL dist/Prefs/RadeonGL_sasc $(PREFS_CATS)
+	@$(PYTHON) -I tools/gen_prefs_strings.py --check
+
+prefs-strings:
+	$(PYTHON) -I tools/gen_prefs_strings.py
 
 # MapCheck (2026-11-21): RadeonGL's card-address formula against the CRTC's
 # own scan-out address -- read only (a user's A1200 Mediator: every GL
@@ -1127,11 +1140,14 @@ test: build/host/test_r200 build/host/test_core build/host/test_sim build/host/t
 
 # the preferences editor's model (src/prefs/rgpvars.c) against a fake ENV: /
 # ENVARC:, 3.2's link included
-build/host/rgpvars.o: src/prefs/rgpvars.c src/prefs/rgprefs.h
+build/host/rgpvars.o: src/prefs/rgpvars.c src/prefs/rgprefs.h src/prefs/rgpstr.h
 	@mkdir -p build/host
 	$(HOSTCC) $(HOST_MOD_CFLAGS) $(HOST_INC) -c $< -o $@
-build/host/test_prefs.o: src/prefs/rgprefs.h
-build/host/test_prefs: build/host/test_prefs.o build/host/rgpvars.o
+build/host/rgpstr.o: src/prefs/rgpstr.c src/prefs/rgpstr.h
+	@mkdir -p build/host
+	$(HOSTCC) $(HOST_MOD_CFLAGS) $(HOST_INC) -c $< -o $@
+build/host/test_prefs.o: src/prefs/rgprefs.h src/prefs/rgpstr.h
+build/host/test_prefs: build/host/test_prefs.o build/host/rgpvars.o build/host/rgpstr.o
 	$(HOSTCC) $^ -o $@
 
 # triple buffering's bookkeeping (lib/cardflip_sm.h) against a model of the
@@ -1641,7 +1657,7 @@ REL_DRAWER_WIN := --show-icons
 # "RadeonGL 0.3": what the library's $$VER must carry (src/RadeonGL_rev.h)
 REL_VERS := ${shell awk -F'"' '/^\#define VERS[ \t]/ {print $$2}' $(REV_H)}
 
-release-stage: rgl-lib $(GLSMOKE) $(GLSMOKE030) dist/Probe/C/R200Info dist/Probe/C/RadeonStat dist/Prefs/RadeonGL $(DEMO_BIN) $(DEMO030_BIN) guides installer
+release-stage: rgl-lib $(GLSMOKE) $(GLSMOKE030) dist/Probe/C/R200Info dist/Probe/C/RadeonStat dist/Prefs/RadeonGL $(PREFS_CATS) $(DEMO_BIN) $(DEMO030_BIN) guides installer
 	rm -rf $(RELSTAGE)
 	mkdir -p $(RELDRAWER)/Files/Libs $(REL_FILES)/C $(REL_FILES)/Licences $(REL_FILES)/Demos/C
 	mkdir -p $(RELDRAWER)/Files/68030/Libs $(RELDRAWER)/Files/68030/C $(RELDRAWER)/Files/68030/Demos/C
@@ -1681,6 +1697,8 @@ release-stage: rgl-lib $(GLSMOKE) $(GLSMOKE030) dist/Probe/C/R200Info dist/Probe
 	@# Installer copies it to SYS:Prefs/RadeonGL and sets its GUIDE Tool Type
 	cp dist/Prefs/RadeonGL $(REL_FILES)/RadeonGLPrefs
 	cp icons/radeonglprefs.info $(REL_FILES)/RadeonGLPrefs.info
+	@for l in $(PREFS_LANGS); do mkdir -p $(RELDRAWER)/Files/Catalogs/$$l && \
+		cp dist/Prefs/Catalogs/$$l/RadeonGL_prefs.catalog $(RELDRAWER)/Files/Catalogs/$$l/ || exit 1; done
 	@# the demonstrators: launchers in Demos (their windows keep the frame
 	@# rate), the programs out of sight in Demos/C
 	cp $(DEMO_BIN) $(REL_FILES)/Demos/C/

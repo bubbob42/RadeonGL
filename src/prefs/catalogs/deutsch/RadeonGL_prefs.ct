@@ -1,0 +1,262 @@
+## version $VER: RadeonGL_prefs.catalog 1.0 (01.12.2026)
+## language deutsch
+## codeset 0
+; RadeonGL_prefs.ct -- the German strings of the RadeonGL preferences
+; editor (src/prefs/catalogs/RadeonGL_prefs.cd). Sie-form; the editor is an
+; Einsteller. Keys (the underscore) unique per page together with the
+; buttons' S, B and A, never N or M; labels at most 20 characters, cycle
+; entries at most 26 (the window's budget).
+;
+MSG_CAT_DISPLAY
+Anzeige
+MSG_CAT_SPEED
+Geschwindigkeit
+MSG_CAT_WAITS
+Warten und Hänger
+MSG_CAT_TESTING
+Test
+MSG_CHO_DEFAULT
+Vorgabe
+MSG_CHO_OFF
+Aus
+MSG_SET_OUTSIDE
+ (von außen gesetzt)
+;
+MSG_LBL_BUFFERS
+_Puffer
+MSG_CHO_PROGRAM
+Wie das Programm will
+MSG_CHO_TWO
+Zwei (kopiert)
+MSG_CHO_THREE
+Drei
+MSG_HELP_BUFFERS
+Drei: wartet nie auf den Strahl, kein Reißen. Zwei: kopiert. Vorgabe: wie das Programm will.
+MSG_LBL_FLIP
+Drei Puffer _durch
+MSG_CHO_PAN
+Schieben (ScrollVPort)
+MSG_CHO_CSB
+Bildschirmpuffer
+MSG_HELP_FLIP
+Schieben: ein hoher Bildschirm, um ein Drittel verschoben, am schnellsten. Bildschirmpuffer: Intuition schaltet.
+MSG_LBL_HELPER
+_Helfer-Priorität
+MSG_CHO_M1
+-1
+MSG_CHO_0
+0
+MSG_CHO_P1
++1
+MSG_HELP_HELPER
+Vorgabe: das Programm schiebt selbst. Eine Zahl: ein Helfer mit dieser Priorität.
+MSG_LBL_DPRIO
+An_zeigepriorität
+MSG_CHO_DRIVER
+Wie der Kartentreiber
+MSG_CHO_HIGH
+Hoch
+MSG_CHO_POINT
+Punkt:
+MSG_HELP_DPRIO
+Hoch: gegen weiße Pixel bei großen Modi, während die Radeon zeichnet. Vorgabe: wie der Kartentreiber.
+MSG_LBL_SUPER
+S_upersampling
+MSG_CHO_2X2
+2x2
+MSG_CHO_1X2
+1x2
+MSG_HELP_SUPER
+2x2: doppelt so groß gezeichnet und heruntergefiltert, glatte Kanten. 1x2: doppelt so hoch. Vorgabe: aus.
+;
+MSG_LBL_CHECK
+Befehle _prüfen
+MSG_HELP_CHECK
+Liest jede Befehlsliste, bevor die Radeon sie ausführt. Aus ist etwa ein Fünftel schneller. Vorgabe: an.
+MSG_LBL_OVERLAP
+Bilder über_lappen
+MSG_HELP_OVERLAP
+Die Radeon zeichnet ein Bild fertig, während der 68k das nächste baut. Vorgabe: an.
+MSG_LBL_LOCKED
+_Indizierte Arrays
+MSG_HELP_LOCKED
+Zeichnet Vertex-Arrays indiziert auf der Karte. Aus: der langsame Weg. Vorgabe: an.
+MSG_LBL_DIRECT
+_Ecken in die Karte
+MSG_HELP_DIRECT
+Schreibt die Ecken jedes Aufrufs direkt in den Kartenspeicher, hier etwa 2 % schneller. Vorgabe: aus.
+MSG_LBL_UCACHE
+_Upload-Cache
+MSG_CHO_GROWS
+Wächst
+MSG_CHO_FIXED
+Fest, MB:
+MSG_HELP_UCACHE
+Behält erneut gesendete Ecken auf der Karte. Wächst ab 4 MB; Fest: so viele MB.
+MSG_LBL_HEAP
+_Texturspeicher
+MSG_CHO_8MB
+8 MB
+MSG_CHO_12MB
+12 MB
+MSG_CHO_16MB
+16 MB
+MSG_CHO_24MB
+24 MB
+MSG_CHO_32MB
+32 MB
+MSG_HELP_HEAP
+Kartenspeicher für Texturen. Mehr für 8-Bit-Texturen (GLQuake -rgba8). Vorgabe: 16 MB.
+;
+MSG_LBL_WATCHDOG
+_Wachhund, VBlanks
+MSG_HELP_WATCHDOG
+Austastlücken, die ein Bild stillstehen darf, bevor die 3D-Einheit zurückgesetzt wird. 0: aus. Vorgabe: 50.
+MSG_LBL_PREWAIT
+_Vor Sperre warten
+MSG_HELP_PREWAIT
+Wartet vor dem Sperren auf das letzte Bild, mit eigener Zeitgrenze. Vorgabe: an.
+MSG_LBL_PPWAIT
+_Texturwarten
+MSG_HELP_PPWAIT
+Verhindert Hänger der R200, wenn Texturen beim Blenden wechseln. Vorgabe: an.
+MSG_LBL_BLEND
+B_lendwarten
+MSG_HELP_BLEND
+Verhindert Hänger der R200, wenn die Blend-Einstellung wechselt. Vorgabe: an.
+MSG_LBL_SLEEP
+Sc_hlafschritte, µs
+MSG_HELP_SLEEP
+Schläft beim Warten auf die Karte in Schritten dieser Mikrosekunden. 0: kreist. Vorgabe: 500.
+;
+MSG_LBL_CARD
+_Karte
+MSG_CHO_RADEON_ELSE
+Radeon, sonst Null-Karte
+MSG_CHO_RADEON_ONLY
+Nur Radeon
+MSG_CHO_NULL
+Null-Karte
+MSG_HELP_CARD
+Nur Radeon: mit Grund ablehnen statt Null-Karte. Null-Karte: die Radeon nie anfassen.
+MSG_LBL_LOG
+_Protokolldatei
+MSG_CHO_BESIDE
+Neben dem Programm
+MSG_CHO_NONE
+Keine
+MSG_CHO_FILE
+Datei:
+MSG_HELP_LOG
+Wohin radeongl.log geht. Keine schreibt keins. Vorgabe: neben dem Programm.
+MSG_LBL_SERIAL
+Seriel_ler Bericht
+MSG_CHO_RESETS
+Zurücksetzungen
+MSG_CHO_RESETS_DOTS
+Zurücksetzungen und Punkte
+MSG_HELP_SERIAL
+Eine Zeile mit 9600 Baud bei jedem Zurücksetzen; mit Punkten alle fünf Sekunden einer.
+MSG_LBL_MOVE16
+MOVE_16
+MSG_CHO_BURSTS_FLUSH
+Bursts, Cache geleert
+MSG_CHO_BURSTS
+Bursts
+MSG_HELP_MOVE16
+Nur 68060: kopiert in 16-Byte-Bursts. Kann Karten ohne Bursts aufhängen. Vorgabe: aus.
+MSG_LBL_OTHERS
+Andere Variablen
+MSG_OTHERS_NONE
+keine
+MSG_GAD_REMOVE
+_Entfernen
+MSG_HELP_REMOVE
+Noch gesetzte Testschalter von RadeonGL (dieser Einsteller hat keine Knöpfe dafür). Entfernen löscht sie nach Rückfrage aus ENV: und ENVARC:.
+MSG_GAD_CHOOSE
+_Wählen...
+MSG_HELP_PATH
+Die Datei für das Protokoll (Datei:). Wählen... sucht sie mit einer Dateiauswahl aus.
+;
+MSG_WIN_TITLE
+RadeonGL-Einstellungen
+MSG_GAD_SAVE
+_Speichern
+MSG_GAD_USE
+_Benutzen
+MSG_GAD_CANCEL
+_Abbrechen
+MSG_HELP_CATS
+Zeigt die Seite mit Einstellungen. Cursor hoch und runter wechseln.
+MSG_HELP_SAVE
+Schreibt die Einstellungen nach ENVARC: und ENV: -- sie bleiben über einen Neustart.
+MSG_HELP_USE
+Schreibt die Einstellungen nach ENV: -- sie gelten bis zum nächsten Neustart.
+MSG_HELP_CANCEL
+Schließt das Fenster, ohne etwas zu schreiben.
+MSG_STATUS
+Wählen Sie links eine Kategorie; jede Einstellung erklärt sich hier, wenn Sie sie berühren. Speichern behält die Einstellungen, Benutzen bis zum nächsten Neustart.
+MSG_STATUS_ONE
+1 Programm benutzt RadeonGL gerade: Änderungen gelten, wenn es seine Anzeige neu öffnet.
+MSG_STATUS_MANY
+%ld Programme benutzen RadeonGL gerade: Änderungen gelten, wenn sie ihre Anzeige neu öffnen.
+MSG_NO_HELP
+Keine Hilfe: amigaguide.library oder RadeonGL.guide wurde nicht gefunden (PROGDIR:, Merkmal GUIDE, HELP:).
+MSG_PRESET_IN
+Die Voreinstellung steht im Fenster: Speichern oder Benutzen wendet sie an.
+;
+MSG_MENU_PROJECT
+Projekt
+MSG_MENU_OPEN
+Öffnen...
+MSG_MENU_SAVEAS
+Speichern als...
+MSG_MENU_ABOUT
+Über...
+MSG_MENU_QUIT
+Beenden
+MSG_MENU_EDIT
+Bearbeiten
+MSG_MENU_RESET
+Auf Vorgaben zurücksetzen
+MSG_MENU_LASTSAVED
+Zuletzt gespeichert
+MSG_MENU_RESTORE
+Wiederherstellen
+MSG_MENU_SETTINGS
+Einstellungen
+MSG_MENU_ICONS
+Piktogramme erzeugen?
+;
+MSG_REQ_TITLE
+RadeonGL
+MSG_REQ_ABOUT_TITLE
+Über
+MSG_REQ_ABOUT
+Einstellungen für RadeonGL, die minigl.library\nfür R200-Radeons unter Picasso96.
+MSG_REQ_OK
+OK
+MSG_REQ_DELETE_ASK
+Diese aus ENV: und ENVARC: löschen?
+MSG_REQ_DELETE_GADS
+Löschen|Abbrechen
+MSG_REQ_DELETE_FAIL
+Nicht jede Variable konnte gelöscht werden.
+MSG_REQ_SAVE_FAIL
+Die Einstellungen konnten nicht gespeichert werden (ENVARC: oder ENV:).
+MSG_REQ_USE_FAIL
+Die Einstellungen konnten nicht nach ENV: geschrieben werden.
+MSG_REQ_MOVE16
+MOVE16 kopiert auf einem 68060 in 16-Byte-Bursts.\nEine Karte oder Brücke, die keine Bursts kann,\nkann den Rechner aufhängen.\nEinschalten?
+MSG_REQ_MOVE16_GADS
+Einschalten|Abbrechen
+MSG_REQ_PRESET_READ
+Die Voreinstellung konnte nicht gelesen werden.
+MSG_REQ_PRESET_WRITE
+Die Voreinstellung konnte nicht geschrieben werden.
+MSG_ASL_LOG
+Die Protokolldatei von RadeonGL
+MSG_ASL_OPEN
+RadeonGL-Voreinstellung öffnen
+MSG_ASL_SAVE
+RadeonGL-Voreinstellung speichern

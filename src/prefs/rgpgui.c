@@ -68,7 +68,7 @@ void PH_Close(void);
 #define BOXLINES    3           /* the explanation's lines */
 #define TIPS        40
 
-static const char *cat_names[PAGES] = { "Display", "Speed", "Waits and hangs", "Testing" };
+static const LONG cat_names[PAGES] = { MSG_CAT_DISPLAY, MSG_CAT_SPEED, MSG_CAT_WAITS, MSG_CAT_TESTING };
 
 static struct Screen *scr = NULL;
 static struct Screen *dri_scr = NULL;     /* the screen dri belongs to */
@@ -126,20 +126,27 @@ static char status[200];
 
 static struct NewMenu newmenu[] =
 {
-    { NM_TITLE, (STRPTR) "Project",          NULL, 0, 0, NULL },
-    { NM_ITEM,  (STRPTR) "Open...",          (STRPTR) "O", 0, 0, NULL },
-    { NM_ITEM,  (STRPTR) "Save As...",       (STRPTR) "A", 0, 0, NULL },
-    { NM_ITEM,  NM_BARLABEL,                 NULL, 0, 0, NULL },
-    { NM_ITEM,  (STRPTR) "About...",         NULL, 0, 0, NULL },
-    { NM_ITEM,  NM_BARLABEL,                 NULL, 0, 0, NULL },
-    { NM_ITEM,  (STRPTR) "Quit",             (STRPTR) "Q", 0, 0, NULL },
-    { NM_TITLE, (STRPTR) "Edit",             NULL, 0, 0, NULL },
-    { NM_ITEM,  (STRPTR) "Reset to Defaults", (STRPTR) "D", 0, 0, NULL },
-    { NM_ITEM,  (STRPTR) "Last Saved",       (STRPTR) "L", 0, 0, NULL },
-    { NM_ITEM,  (STRPTR) "Restore",          (STRPTR) "R", 0, 0, NULL },
-    { NM_TITLE, (STRPTR) "Settings",         NULL, 0, 0, NULL },
-    { NM_ITEM,  (STRPTR) "Create Icons?",    NULL, CHECKIT | MENUTOGGLE | CHECKED, 0, NULL },
-    { NM_END,   NULL,                        NULL, 0, 0, NULL }
+    { NM_TITLE, NULL,          NULL, 0, 0, NULL },
+    { NM_ITEM,  NULL,          (STRPTR) "O", 0, 0, NULL },
+    { NM_ITEM,  NULL,          (STRPTR) "A", 0, 0, NULL },
+    { NM_ITEM,  NM_BARLABEL,   NULL, 0, 0, NULL },
+    { NM_ITEM,  NULL,          NULL, 0, 0, NULL },
+    { NM_ITEM,  NM_BARLABEL,   NULL, 0, 0, NULL },
+    { NM_ITEM,  NULL,          (STRPTR) "Q", 0, 0, NULL },
+    { NM_TITLE, NULL,          NULL, 0, 0, NULL },
+    { NM_ITEM,  NULL,          (STRPTR) "D", 0, 0, NULL },
+    { NM_ITEM,  NULL,          (STRPTR) "L", 0, 0, NULL },
+    { NM_ITEM,  NULL,          (STRPTR) "R", 0, 0, NULL },
+    { NM_TITLE, NULL,          NULL, 0, 0, NULL },
+    { NM_ITEM,  NULL,          NULL, CHECKIT | MENUTOGGLE | CHECKED, 0, NULL },
+    { NM_END,   NULL,          NULL, 0, 0, NULL }
+};
+/* the menus' labels, in newmenu's order (NM_BARLABEL entries skipped: -1) */
+static const LONG menu_labels[] =
+{
+    MSG_MENU_PROJECT, MSG_MENU_OPEN, MSG_MENU_SAVEAS, -1, MSG_MENU_ABOUT, -1, MSG_MENU_QUIT,
+    MSG_MENU_EDIT, MSG_MENU_RESET, MSG_MENU_LASTSAVED, MSG_MENU_RESTORE,
+    MSG_MENU_SETTINGS, MSG_MENU_ICONS
 };
 static BOOL make_icons = TRUE;
 
@@ -171,9 +178,9 @@ static LONG Ask(const char *title, const char *body, const char *gads)
     es.es_StructSize = sizeof(es);
     es.es_Flags = 0;
     es.es_Title = (STRPTR) title;
-    es.es_TextFormat = (STRPTR) body;
+    es.es_TextFormat = (STRPTR) "%s";           /* a % in a translation stays a % */
     es.es_GadgetFormat = (STRPTR) gads;
-    return EasyRequestArgs(win, &es, NULL, NULL);
+    return EasyRequestArgs(win, &es, NULL, (APTR) &body);
 }
 
 /* the key a label marks with an underscore, in lower case; 0 for none */
@@ -215,13 +222,13 @@ static void Measure(void)
     mar = 6;
     lv_w = 0;
     for (i = 0; i < PAGES; i++)
-        lv_w = Max(lv_w, TextW(cat_names[i]));
+        lv_w = Max(lv_w, TextW(PS_Str(cat_names[i])));
     lv_w += 26;
-    lab_w = TextW("Other variables");
+    lab_w = TextW(PS_Str(MSG_LBL_OTHERS));
     gad_w = 0;
     for (i = 0; i < PV_COUNT; i++)
     {
-        lab_w = Max(lab_w, TextW(PV_Table[i].label));
+        lab_w = Max(lab_w, TextW(PS_Str(PV_Table[i].label)));
         for (c = 0; c < PV_State[i].nchoices; c++)
         {
             w = TextW(PV_Label(i, c)) + 30;
@@ -232,10 +239,10 @@ static void Measure(void)
     }
     lab_w += 12;
     num_w = TextW("000000") + 12;
-    cho_w = TextW("Ch_oose...") + 16;
-    rem_w = TextW("_Remove") + 16;
+    cho_w = TextW(PS_Str(MSG_GAD_CHOOSE)) + 16;
+    rem_w = TextW(PS_Str(MSG_GAD_REMOVE)) + 16;
     gad_w = Max(gad_w, num_w + gap + cho_w + 60);
-    btn_w = Max(TextW("_Cancel"), Max(TextW("_Save"), TextW("_Use"))) + 24;
+    btn_w = Max(TextW(PS_Str(MSG_GAD_CANCEL)), Max(TextW(PS_Str(MSG_GAD_SAVE)), TextW(PS_Str(MSG_GAD_USE)))) + 24;
     page_x = mar + lv_w + 8;
     page_h = ROWS * row + (ROWS - 1) * gap;
     inner_w = page_x + lab_w + gad_w + mar;
@@ -284,7 +291,7 @@ static void LeftText(void)
 
     left_text[0] = 0;
     if (PV_Leftovers == 0)
-        PS_Copy(left_text, "none", sizeof(left_text));
+        PS_Copy(left_text, PS_Str(MSG_OTHERS_NONE), sizeof(left_text));
     for (i = 0; i < PV_Leftovers; i++)
     {
         if (i > 0)
@@ -344,26 +351,26 @@ static BOOL MakeGads(void)
     ng.ng_Flags = 0;
     g = g_cats = Make(LISTVIEW_KIND, g, &ng, ox, oy, GTLV_Labels, (ULONG) &cat_list,
                               GTLV_ShowSelected, 0, GTLV_Selected, (ULONG) cur_page, TAG_DONE);
-    AddTip(mar, mar, lv_w, page_h, "Shows the page of settings. Cursor up and down move through the list.", -1);
+    AddTip(mar, mar, lv_w, page_h, PS_Str(MSG_HELP_CATS), -1);
     ng.ng_TopEdge = btn_y;
     ng.ng_Height = row;
     ng.ng_Width = btn_w;
     ng.ng_Flags = PLACETEXT_IN;
     ng.ng_LeftEdge = mar;
-    ng.ng_GadgetText = (STRPTR) "_Save";
+    ng.ng_GadgetText = (STRPTR) PS_Str(MSG_GAD_SAVE);
     ng.ng_GadgetID = GID_SAVE;
     g = Make(BUTTON_KIND, g, &ng, ox, oy, GT_Underscore, '_', TAG_DONE);
-    AddTip(mar, btn_y, btn_w, row, "Writes the settings to ENVARC: and ENV: -- they stay after a reboot.", -1);
+    AddTip(mar, btn_y, btn_w, row, PS_Str(MSG_HELP_SAVE), -1);
     ng.ng_LeftEdge = (inner_w - btn_w) / 2;
-    ng.ng_GadgetText = (STRPTR) "_Use";
+    ng.ng_GadgetText = (STRPTR) PS_Str(MSG_GAD_USE);
     ng.ng_GadgetID = GID_USE;
     g = Make(BUTTON_KIND, g, &ng, ox, oy, GT_Underscore, '_', TAG_DONE);
-    AddTip(ng.ng_LeftEdge, btn_y, btn_w, row, "Writes the settings to ENV: -- they hold until the next reboot.", -1);
+    AddTip(ng.ng_LeftEdge, btn_y, btn_w, row, PS_Str(MSG_HELP_USE), -1);
     ng.ng_LeftEdge = inner_w - mar - btn_w;
-    ng.ng_GadgetText = (STRPTR) "_Cancel";
+    ng.ng_GadgetText = (STRPTR) PS_Str(MSG_GAD_CANCEL);
     ng.ng_GadgetID = GID_CANCEL;
     g = Make(BUTTON_KIND, g, &ng, ox, oy, GT_Underscore, '_', TAG_DONE);
-    AddTip(ng.ng_LeftEdge, btn_y, btn_w, row, "Closes the window and writes nothing.", -1);
+    AddTip(ng.ng_LeftEdge, btn_y, btn_w, row, PS_Str(MSG_HELP_CANCEL), -1);
     if (g == NULL)
         return FALSE;
     fixed_tail = g;
@@ -386,7 +393,7 @@ static BOOL MakeGads(void)
             ng.ng_TopEdge = y;
             ng.ng_Height = row;
             ng.ng_Width = gad_w;
-            ng.ng_GadgetText = (STRPTR) v->label;
+            ng.ng_GadgetText = (STRPTR) PS_Str(v->label);
             ng.ng_GadgetID = GID_MAIN + i;
             ng.ng_Flags = PLACETEXT_LEFT;
             switch (v->kind)
@@ -435,16 +442,16 @@ static BOOL MakeGads(void)
                                                   (ULONG) !PV_NumberOn(i), TAG_DONE);
                     ng.ng_LeftEdge = x + gad_w - cho_w;
                     ng.ng_Width = cho_w;
-                    ng.ng_GadgetText = (STRPTR) "Ch_oose...";
+                    ng.ng_GadgetText = (STRPTR) PS_Str(MSG_GAD_CHOOSE);
                     ng.ng_GadgetID = GID_CHOOSE;
                     ng.ng_Flags = PLACETEXT_IN;
                     g = g_choose = Make(BUTTON_KIND, g, &ng, ox, oy, GT_Underscore, '_', TAG_DONE);
                     AddTip(page_x, ng.ng_TopEdge, lab_w + gad_w, row,
-                           "The file the log goes to (File:). Choose... picks one with a file requester.", p);
+                           PS_Str(MSG_HELP_PATH), p);
                 }
                 break;
             }
-            AddTip(page_x, y, lab_w + gad_w, row, v->help, p);
+            AddTip(page_x, y, lab_w + gad_w, row, PS_Str(v->help), p);
             r++;
         }
         if (p == PG_TESTING)
@@ -456,20 +463,20 @@ static BOOL MakeGads(void)
             ng.ng_TopEdge = y;
             ng.ng_Width = gad_w - rem_w - gap;
             ng.ng_Height = row;
-            ng.ng_GadgetText = (STRPTR) "Other variables";
+            ng.ng_GadgetText = (STRPTR) PS_Str(MSG_LBL_OTHERS);
             ng.ng_GadgetID = 0;
             ng.ng_Flags = PLACETEXT_LEFT;
             g = g_left = Make(TEXT_KIND, g, &ng, ox, oy, GTTX_Text, (ULONG) left_text, GTTX_Border, TRUE,
                                       TAG_DONE);
             ng.ng_LeftEdge = page_x + lab_w + gad_w - rem_w;
             ng.ng_Width = rem_w;
-            ng.ng_GadgetText = (STRPTR) "_Remove";
+            ng.ng_GadgetText = (STRPTR) PS_Str(MSG_GAD_REMOVE);
             ng.ng_GadgetID = GID_REMOVE;
             ng.ng_Flags = PLACETEXT_IN;
             g = g_remove = Make(BUTTON_KIND, g, &ng, ox, oy, GT_Underscore, '_',
                                         GA_Disabled, (ULONG) (PV_Leftovers == 0), TAG_DONE);
             AddTip(page_x, y, lab_w + gad_w, row,
-                   "RadeonGL test switches left set (this editor has no gadget for them). Remove deletes them from ENV: and ENVARC: after asking.",
+                   PS_Str(MSG_HELP_REMOVE),
                    p);
         }
         if (g == NULL)
@@ -804,16 +811,26 @@ static void Status(void)
     if (p != NULL && p->rp_Version >= 1)
         n = p->rp_Contexts;
     Permit();
-    PS_Copy(status, "Choose a category on the left; each setting explains itself here when touched. "
-            "Save keeps the settings, Use until the next reboot.", sizeof(status));
-    if (n > 0)
+    PS_Copy(status, PS_Str(MSG_STATUS), sizeof(status));
+    if (n == 1)
+        PS_Copy(status, PS_Str(MSG_STATUS_ONE), sizeof(status));
+    else if (n > 1)
     {
+        /* MSG_STATUS_MANY: the part before %ld, the number, the rest */
+        const char *t;
         char num[12];
+        ULONG k;
 
+        t = PS_Str(MSG_STATUS_MANY);
         PS_Num(num, (LONG) n);
-        PS_Copy(status, num, sizeof(status));
-        PS_Cat(status, (n == 1) ? " program is" : " programs are", sizeof(status));
-        PS_Cat(status, " using RadeonGL now: changes apply when they open their display again.", sizeof(status));
+        for (k = 0; t[k] != 0 && !(t[k] == '%' && t[k + 1] == 'l' && t[k + 2] == 'd'); k++)
+            ;
+        PS_Copy(status, t, (k + 1 < sizeof(status)) ? k + 1 : sizeof(status));
+        if (t[k] != 0)
+        {
+            PS_Cat(status, num, sizeof(status));
+            PS_Cat(status, t + k + 3, sizeof(status));
+        }
     }
 }
 
@@ -827,7 +844,7 @@ static void Choose(void)
     if (AslBase == NULL)
         return;
     fr = (struct FileRequester *) AllocAslRequestTags(ASL_FileRequest, ASLFR_Window, (ULONG) win,
-                                                       ASLFR_TitleText, (ULONG) "The RadeonGL log file",
+                                                       ASLFR_TitleText, (ULONG) PS_Str(MSG_ASL_LOG),
                                                        ASLFR_DoSaveMode, TRUE,
                                                        ASLFR_InitialFile, (ULONG) "radeongl.log", TAG_DONE);
     if (fr == NULL)
@@ -850,16 +867,17 @@ static void RemoveLeft(void)
 
     if (PV_Leftovers == 0)
         return;
-    PS_Copy(body, "Delete these from ENV: and ENVARC:?\n\n", sizeof(body));
+    PS_Copy(body, PS_Str(MSG_REQ_DELETE_ASK), sizeof(body));
+    PS_Cat(body, "\n\n", sizeof(body));
     for (i = 0; i < PV_Leftovers; i++)
     {
         PS_Cat(body, PV_Leftover[i], sizeof(body));
         PS_Cat(body, "\n", sizeof(body));
     }
-    if (Ask("RadeonGL", body, "Delete|Cancel") != 1)
+    if (Ask(PS_Str(MSG_REQ_TITLE), body, PS_Str(MSG_REQ_DELETE_GADS)) != 1)
         return;
     if (PV_RemoveLeftovers() < 0)
-        Ask("RadeonGL", "Not every variable could be deleted.", "OK");
+        Ask(PS_Str(MSG_REQ_TITLE), PS_Str(MSG_REQ_DELETE_FAIL), PS_Str(MSG_REQ_OK));
     LeftText();
     GT_SetGadgetAttrs(g_left, (cur_page == PG_TESTING) ? win : NULL, NULL, GTTX_Text, (ULONG) left_text, TAG_DONE);
     GT_SetGadgetAttrs(g_remove, (cur_page == PG_TESTING) ? win : NULL, NULL, GA_Disabled, TRUE, TAG_DONE);
@@ -871,8 +889,7 @@ static BOOL DoWrite(BOOL save)
     Harvest();
     if (PV_Write(save) < 0)
     {
-        Ask("RadeonGL", save ? "The settings could not be saved (ENVARC: or ENV:)."
-                             : "The settings could not be written to ENV:.", "OK");
+        Ask(PS_Str(MSG_REQ_TITLE), PS_Str(save ? MSG_REQ_SAVE_FAIL : MSG_REQ_USE_FAIL), PS_Str(MSG_REQ_OK));
         return TRUE;
     }
     return FALSE;
@@ -909,15 +926,15 @@ static void OpenPreset(void)
 {
     char path[256];
 
-    if (!AskFile("Open RadeonGL preset", FALSE, path, sizeof(path)))
+    if (!AskFile(PS_Str(MSG_ASL_OPEN), FALSE, path, sizeof(path)))
         return;
     if (PV_LoadPreset(path) < 0)
     {
-        Ask("RadeonGL", "The preset could not be read.", "OK");
+        Ask(PS_Str(MSG_REQ_TITLE), PS_Str(MSG_REQ_PRESET_READ), PS_Str(MSG_REQ_OK));
         return;
     }
     ToGadgets();
-    Explain("The preset is in the window: Save or Use applies it.");
+    Explain(PS_Str(MSG_PRESET_IN));
 }
 
 /* the preset, and with Create Icons? a project icon that opens it here */
@@ -926,12 +943,12 @@ static void SavePreset(void)
     char path[256];
     struct DiskObject *dob;
 
-    if (!AskFile("Save RadeonGL preset", TRUE, path, sizeof(path)))
+    if (!AskFile(PS_Str(MSG_ASL_SAVE), TRUE, path, sizeof(path)))
         return;
     Harvest();
     if (!PV_SavePreset(path))
     {
-        Ask("RadeonGL", "The preset could not be written.", "OK");
+        Ask(PS_Str(MSG_REQ_TITLE), PS_Str(MSG_REQ_PRESET_WRITE), PS_Str(MSG_REQ_OK));
         return;
     }
     if (make_icons && IconBase != NULL)
@@ -950,7 +967,11 @@ static void SavePreset(void)
 
 static void About(void)
 {
-    Ask("About", VERS " (" DATE ")\nPreferences for RadeonGL, the minigl.library\nfor R200 Radeons on Picasso96.", "OK");
+    char body[300];
+
+    PS_Copy(body, VERS " (" DATE ")\n", sizeof(body));
+    PS_Cat(body, PS_Str(MSG_REQ_ABOUT), sizeof(body));
+    Ask(PS_Str(MSG_REQ_ABOUT_TITLE), body, PS_Str(MSG_REQ_OK));
 }
 
 static BOOL DoMenu(UWORD code)
@@ -1016,7 +1037,7 @@ static void GadMsg(struct Gadget *gad, UWORD code)
             if (s != NULL)
                 PV_SetString(i, (const char *) s);
         }
-        Explain(PV_Table[i].help);
+        Explain(PS_Str(PV_Table[i].help));
         return;
     }
     if (id < GID_MAIN || id >= GID_MAIN + PV_COUNT)
@@ -1037,8 +1058,7 @@ static void GadMsg(struct Gadget *gad, UWORD code)
         old = PV_State[i].choice;
         /* MOVE16 on: a warning first (a board that cannot burst may hang) */
         if (i == 19 && old == 0 && code != 0
-            && Ask("RadeonGL", "MOVE16 copies in 16-byte bursts on a 68060.\n"
-                   "A board or bridge that cannot burst may hang the machine.\nTurn it on?", "Turn on|Cancel") != 1)
+            && Ask(PS_Str(MSG_REQ_TITLE), PS_Str(MSG_REQ_MOVE16), PS_Str(MSG_REQ_MOVE16_GADS)) != 1)
         {
             GT_SetGadgetAttrs(gad, win, NULL, GTCY_Active, 0, TAG_DONE);
             break;
@@ -1047,7 +1067,7 @@ static void GadMsg(struct Gadget *gad, UWORD code)
         break;
     }
     Ghosts();
-    Explain(PV_Table[i].help);
+    Explain(PS_Str(PV_Table[i].help));
 }
 
 /* a key: the buttons, the categories, or the gadget whose label marks it */
@@ -1062,29 +1082,29 @@ static LONG Key(UWORD code, BOOL *run)
     back = (BOOL) (c >= 'A' && c <= 'Z');
     if (back)
         c = (char) (c - 'A' + 'a');
-    if (code == 27 || c == 'c')
+    if (code == 27 || c == KeyOf(PS_Str(MSG_GAD_CANCEL)))
     {
         *run = FALSE;
         return 0;
     }
-    if (c == 's' || c == 'u')
+    if (c == KeyOf(PS_Str(MSG_GAD_SAVE)) || c == KeyOf(PS_Str(MSG_GAD_USE)))
     {
-        *run = DoWrite((BOOL) (c == 's'));
+        *run = DoWrite((BOOL) (c == KeyOf(PS_Str(MSG_GAD_SAVE))));
         return 0;
     }
-    if (cur_page == PG_TESTING && c == 'o' && PV_NumberOn(17))
+    if (cur_page == PG_TESTING && c == KeyOf(PS_Str(MSG_GAD_CHOOSE)) && PV_NumberOn(17))
     {
         Choose();
         return 0;
     }
-    if (cur_page == PG_TESTING && c == 'r')
+    if (cur_page == PG_TESTING && c == KeyOf(PS_Str(MSG_GAD_REMOVE)))
     {
         RemoveLeft();
         return 0;
     }
     for (i = 0; i < PV_COUNT; i++)
     {
-        if (gad_page[i] != cur_page || KeyOf(PV_Table[i].label) != c)
+        if (gad_page[i] != cur_page || KeyOf(PS_Str(PV_Table[i].label)) != c)
             continue;
         if (g_main[i]->Flags & GFLG_DISABLED)
             return 0;
@@ -1104,7 +1124,7 @@ static LONG Key(UWORD code, BOOL *run)
             return 0;
         }
         Ghosts();
-        Explain(PV_Table[i].help);
+        Explain(PS_Str(PV_Table[i].help));
         return 0;
     }
     return 0;
@@ -1137,7 +1157,7 @@ int PG_Main(const char *pubscreen, const char *from)
     NewList(&cat_list);
     for (p = 0; p < PAGES; p++)
     {
-        cat_node[p].ln_Name = (char *) cat_names[p];
+        cat_node[p].ln_Name = (char *) PS_Str(cat_names[p]);
         cat_node[p].ln_Type = 0;
         cat_node[p].ln_Pri = 0;
         AddTail(&cat_list, &cat_node[p]);
@@ -1193,6 +1213,9 @@ int PG_Main(const char *pubscreen, const char *from)
         PutStr("RadeonGL: the gadgets could not be made\n");
         goto out;
     }
+    for (p = 0; p < (LONG) (sizeof(menu_labels) / sizeof(menu_labels[0])); p++)
+        if (menu_labels[p] >= 0)
+            newmenu[p].nm_Label = (STRPTR) PS_Str(menu_labels[p]);
     menu = CreateMenus(newmenu, TAG_DONE);
     if (menu != NULL && !LayoutMenus(menu, vi, GTMN_NewLookMenus, TRUE, TAG_DONE))
     {
@@ -1202,7 +1225,7 @@ int PG_Main(const char *pubscreen, const char *from)
     win = OpenWindowTags(NULL,
                          WA_Left, 40, WA_Top, (ULONG) (scr->BarHeight + 8),
                          WA_InnerWidth, (ULONG) inner_w, WA_InnerHeight, (ULONG) inner_h,
-                         WA_Title, (ULONG) "RadeonGL Preferences", WA_ScreenTitle, (ULONG) VERS,
+                         WA_Title, (ULONG) PS_Str(MSG_WIN_TITLE), WA_ScreenTitle, (ULONG) VERS,
                          WA_PubScreen, (ULONG) scr, WA_Gadgets, (ULONG) glist,
                          WA_IDCMP, IDCMP_CLOSEWINDOW | IDCMP_REFRESHWINDOW | IDCMP_MENUPICK | IDCMP_VANILLAKEY
                              | IDCMP_RAWKEY | IDCMP_INTUITICKS | IDCMP_MOUSEBUTTONS | IDCMP_INACTIVEWINDOW
@@ -1258,8 +1281,7 @@ int PG_Main(const char *pubscreen, const char *from)
                 break;
             case IDCMP_RAWKEY:
                 if (code == 0x5F && !PH_Show(win->WScreen))      /* Help */
-                    Explain("No help: amigaguide.library or RadeonGL.guide was not found "
-                            "(PROGDIR:, the GUIDE Tool Type, HELP:).");
+                    Explain(PS_Str(MSG_NO_HELP));
                 else if (code == 0x4C && cur_page > 0)          /* cursor up */
                     ShowPage(cur_page - 1);
                 else if (code == 0x4D && cur_page + 1 < PAGES)  /* cursor down */
