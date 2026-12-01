@@ -892,6 +892,17 @@ Hardware getestet.
 
 @{b}Versionen@{ub}
 
+0.27 (1.12.2026)
+    * Ein Kontext, den eine andere Task des Programms anlegt oder
+      löscht, wird freigegeben: Das Löschen aus einer anderen Task als
+      der, die den Kontext angelegt hat (eine Zeichen-Task, ein
+      Exit-Handler), wurde wortlos abgelehnt, und ein Kontext, den eine
+      Task anlegte, die die Library selbst nie geöffnet hatte, blieb mit
+      Bildschirm und Kartenspeicher bis zum nächsten Neustart. Jetzt darf
+      jede Task des Programms ihn löschen, und was übrig ist, verschwindet,
+      wenn das letzte Programm die Library schließt. Gefunden beim Review
+      des PiStorm3D-Projekts. Programme laufen so schnell wie mit 0.26
+
 0.26 (1.12.2026)
     * Ein Programm kann fragen, welches Supersampling sein Bildschirm
       bekommen hat: glGetString(GL_RGL_SUPERSAMPLE) antwortet 2x2, 1x2,

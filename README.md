@@ -268,8 +268,13 @@ asked for three buffers with supersampling, the library draws two.
 ### Ending, and starting again
 
 `mglDeleteContext(context)` frees the context with its screen or window
-and its textures. Only the task that created a context can delete it; a
-context its task never deleted goes at that task's last `CloseLibrary`.
+and its textures. Any task of the program may delete it, also one that
+did not create it (a render subtask, an exit handler; since 0.27 -- before,
+only the creating task could, and the delete was refused without a word).
+A context its task never deleted goes at that task's last `CloseLibrary`,
+and whatever is left when the last program closes the library goes then:
+a context made by a task that never opened the library itself (it used
+the main task's table) no longer stays until a reboot.
 
 A program may delete its context and create a new one while
 `minigl.library` stays open, to restart with new settings. Its textures

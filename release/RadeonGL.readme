@@ -2,14 +2,14 @@ Short:        minigl.library for R200 Radeons on P96
 Uploader:     marcus.gerards@googlemail.com (Marcus Gerards)
 Author:       marcus.gerards@googlemail.com (Marcus Gerards)
 Type:         driver/video
-Version:      0.26
+Version:      0.27
 Architecture: m68k-amigaos >= 3.1
 Distribution: Aminet
 Replaces:     driver/video/RadeonGL.lha
 Requires:     R200 Radeon 8500-9250, Picasso96 3.6+, 68020+ with FPU
 Kurz:         minigl.library fuer R200-Radeons an P96
 
-RadeonGL 0.26  --  1.12.2026
+RadeonGL 0.27  --  1.12.2026
 
 
 WHAT IT IS
@@ -153,6 +153,11 @@ the package (the installed drawer's Licences, and Source/LICENSE).
 
 
 HISTORY
+
+0.27 (1.12.2026)
+  - a context made or deleted by another task of the program is freed (a
+    delete from another task was refused; a context made by a task that
+    never opened the library stayed until a reboot)
 
 0.26 (1.12.2026)
   - glGetString(GL_RGL_SUPERSAMPLE) tells a program what supersampling its

@@ -828,6 +828,16 @@ was tested on real hardware.
 
 @{b}History@{ub}
 
+0.27 (1.12.2026)
+    * a context made or deleted by another task of the program is freed:
+      a delete from a task other than the one that created the context
+      (a render subtask, an exit handler) was refused without a word, and
+      a context made by a task that never opened the library itself
+      stayed, with its screen and its card memory, until a reboot. Now
+      any task of the program may delete it, and what is left goes when
+      the last program closes the library. Found by the PiStorm3D
+      project's review. Programs run as fast as with 0.26
+
 0.26 (1.12.2026)
     * a program can ask what supersampling its screen got:
       glGetString(GL_RGL_SUPERSAMPLE) answers 2x2, 1x2, off, or off and
