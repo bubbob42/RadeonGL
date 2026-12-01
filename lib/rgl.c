@@ -750,8 +750,10 @@ static void *CreateContext(const struct Ask *a)
 /* Only the owner deletes its context, and only a context in the list
  * (GLQuake's VID_Shutdown deletes unconditionally, NULL after a refused
  * create; the audit of 2026-11-03 found a second program freeing the
- * first one's context through the shared currentContext). */
-void Rgl_DeleteContext(GLcontext context)
+ * first one's context through the shared currentContext). 2026-12-01: the
+ * body of rglctx.c's Rgl_DeleteContext, which hands a listed context to the
+ * deleting task first (renamed here: rgl.o keeps its bytes). */
+void Rgl_DeleteContextBase(GLcontext context)
 {
     struct Rgl *r;
     struct Rgl **pp;
@@ -789,8 +791,9 @@ void Rgl_DeleteContext(GLcontext context)
 }
 
 /* LibClose: the owner's last close without mglDeleteContext (shell.c
- * counts its opens). No file I/O here. */
-void Back_ClientGone(struct Task *task)
+ * counts its opens). No file I/O here. 2026-12-01: the body of rglctx.c's
+ * Back_ClientGone, which frees what is left at the library's last close. */
+void Back_ClientGoneBase(struct Task *task)
 {
     struct Rgl *r;
     struct Rgl **pp;

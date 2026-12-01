@@ -1160,8 +1160,10 @@ CORE_LATE  := light texgen fog arraylit compat polymode texview ucgrow tex13 arr
 # 0.23's bytes, the fast path calls into it from here
 CORE_LAST  := widelock extras ssaa
 # 2026-11-30, likewise: glEnable's hook with GL_LINE_SMOOTH (rglsmooth.c),
-# supersampling's wrappers (rglss.c; its present: ssaa.c in CORE_LAST)
-LIB_LAST   := rglsmooth rglss
+# supersampling's wrappers (rglss.c; its present: ssaa.c in CORE_LAST);
+# 2026-12-01: who may delete a context, what is left at the last close
+# (rglctx.c)
+LIB_LAST   := rglsmooth rglss rglctx
 # The dispatch object shrinks by a stub for every slot that becomes a hook
 # (the 29.1 calls of 2026-11-08: 708 bytes less), and the core in front of
 # core_vertex.o changed (hwstate.o +24, state.o -12). Its padding keeps
@@ -1332,6 +1334,7 @@ GLGROW := dist/GLSmoke/GLGrow
 GLMIX := dist/GLSmoke/GLMix
 GLFOG := dist/GLSmoke/GLFog
 GLLINES := dist/GLSmoke/GLLines
+GLCTXTASK := dist/GLSmoke/GLCtxTask
 
 # 2026-11-14: R4, GL_RGL_bitmap_view checked on the card (pixels back)
 $(GLVIEW): glsmoke/glview.c lib/rglview.h
@@ -1366,6 +1369,13 @@ $(GLLINES): glsmoke/gllines.c
 	$(GCC_CC) -std=gnu99 -noixemul -m68060 -m68881 -O2 -Wall -Wextra -Wno-pointer-sign \
 	    -I$(MGL_SDK_INC) -o $@ glsmoke/gllines.c -Lsdk/minigl-29.1/lib -lminigl -lm -lamiga
 	GCC_OBJDUMP=$(GCC_OBJDUMP) $(PYTHON) -I tools/check_fpu060.py $@
+
+# 2026-12-01: contexts made and deleted by different tasks of one program
+# (lib/rglctx.c): PASS when every case leaves the context count as it was
+$(GLCTXTASK): glsmoke/glctxtask.c
+	@mkdir -p dist/GLSmoke
+	$(GCC_CC) -std=gnu99 -noixemul -m68020 -O2 -Wall -Wextra -Wno-pointer-sign \
+	    -I$(MGL_SDK_INC) -o $@ glsmoke/glctxtask.c -Lsdk/minigl-29.1/lib -lminigl -lamiga
 
 # 2026-11-14: fill rate of big quads, Doom64's wipe and its variants
 $(GLFILL): glsmoke/glfill.c
@@ -1443,7 +1453,7 @@ $(GLGLUT): glsmoke/glglut.c
 	GCC_OBJDUMP=$(GCC_OBJDUMP) $(PYTHON) -I tools/check_fpu060.py $@
 
 .PHONY: glsmoke
-glsmoke: $(GLSMOKE) $(GLCOST) $(GLFILL) $(GLVIEW) $(GLGROW) $(GLMIX) $(GLFOG) $(GLLINES) $(GLMODES) $(GLWINDOW) $(GLLIGHT) $(GLCOMPAT) $(GLFILT) $(GLGLUT) $(RGL_LIB)
+glsmoke: $(GLSMOKE) $(GLCOST) $(GLFILL) $(GLVIEW) $(GLGROW) $(GLMIX) $(GLFOG) $(GLLINES) $(GLCTXTASK) $(GLMODES) $(GLWINDOW) $(GLLIGHT) $(GLCOMPAT) $(GLFILT) $(GLGLUT) $(RGL_LIB)
 	@mkdir -p dist/GLSmoke/Libs
 	@cp $(RGL_LIB) dist/GLSmoke/Libs/minigl.library
 	@printf '%s\n' '$(WB_ASSIGN_DEV)' > dist/GLSmoke/RunGLSmoke

@@ -1,0 +1,31 @@
+; GLCtxTaskNull -- contexts made and deleted by different tasks of one
+; program (lib/rglctx.c, 2026-12-01), on the null card: GLCtxTask with the
+; library just built (every case PASS, rc 0), then, as the control, with
+; RadeonGL 0.26 (DEV:GLSmoke/Libs026, copied there by hand: "delete" and
+; "close" must FAIL, rc 10 -- the test sees the fault). The fixed library
+; first: 0.26 leaves its "close" context behind.
+; Needs: gmake glsmoke, dist/GLSmoke/Libs026/minigl.library (0.26).
+; LIMIT 240
+FailAt 1000
+Wait 12
+Echo "=== machine ===" >DEV:Test/auto.log
+CPU >>DEV:Test/auto.log
+Avail >NIL: FLUSH
+Assign LIBS: DEV:GLSmoke/Libs ADD
+SetEnv RadeonGLLog DEV:Test/ctxtask-lib.log
+Echo "=== GLCtxTask, the library just built ===" >>DEV:Test/auto.log
+Version minigl.library >>DEV:Test/auto.log
+DEV:GLSmoke/GLCtxTask >>DEV:Test/auto.log
+Echo "rc=$RC" >>DEV:Test/auto.log
+Assign LIBS: DEV:GLSmoke/Libs REMOVE
+Avail >NIL: FLUSH
+Assign LIBS: DEV:GLSmoke/Libs026 ADD
+SetEnv RadeonGLLog DEV:Test/ctxtask-026.log
+Echo "=== GLCtxTask, control: RadeonGL 0.26 ===" >>DEV:Test/auto.log
+Version minigl.library >>DEV:Test/auto.log
+DEV:GLSmoke/GLCtxTask >>DEV:Test/auto.log
+Echo "rc=$RC" >>DEV:Test/auto.log
+Assign LIBS: DEV:GLSmoke/Libs026 REMOVE
+UnSetEnv RadeonGLLog
+Echo "=== done ===" >>DEV:Test/auto.log
+Echo >DEV:Test/AutoDone done
