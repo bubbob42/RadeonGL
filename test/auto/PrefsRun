@@ -19,7 +19,8 @@ Echo "=== before ===" >>DEV:Test/auto.log
 List ENV:RadeonGL#? ENVARC:RadeonGL#? LFORMAT "%p%n" >>DEV:Test/auto.log
 Version DEV:Prefs/RadeonGL >>DEV:Test/auto.log
 Version DEV:Prefs/RadeonGL_sasc >>DEV:Test/auto.log
-Run >NIL: DEV:Prefs/RadeonGL
+; LANGUAGE english: the test machine's locale is German (its catalog would be found)
+Run >NIL: DEV:Prefs/RadeonGL LANGUAGE english
 Wait 5
 DEV:Test/InputPoke WIN="RadeonGL Preferences" >>DEV:Test/auto.log
 DEV:Test/Grab 0 0 800 600 DEV:Test/prefs-1-display.ppm
@@ -61,7 +62,7 @@ Echo "" >>DEV:Test/auto.log
 Echo "ENV:RadeonGLFlip:" >>DEV:Test/auto.log
 GetEnv RadeonGLFlip >>DEV:Test/auto.log
 ; the SAS/C build: open, grab, Esc
-Run >NIL: DEV:Prefs/RadeonGL_sasc
+Run >NIL: DEV:Prefs/RadeonGL_sasc LANGUAGE english
 Wait 5
 DEV:Test/Grab 0 0 800 600 DEV:Test/prefs-6-sasc.ppm
 DEV:Test/InputPoke WIN="RadeonGL Preferences" KEY=69
@@ -84,13 +85,14 @@ DEV:Test/InputPoke WIN="RadeonGL-Einstellungen" KEY=69
 Wait 2
 ; Help: the guide beside the editor (PROGDIR:), the Help key, the guide's window
 Copy >NIL: DEV:RadeonGL.guide DEV:Prefs/RadeonGL.guide
-Run >NIL: DEV:Prefs/RadeonGL
+Run >NIL: DEV:Prefs/RadeonGL LANGUAGE english
 Wait 5
 DEV:Test/InputPoke WIN="RadeonGL Preferences" KEY=95
 Wait 6
 DEV:Test/Grab 0 0 800 600 DEV:Test/prefs-7-help.ppm
-Echo "=== windows after Help ===" >>DEV:Test/auto.log
-DEV:Test/InputPoke WIN="RadeonGL" >>DEV:Test/auto.log
+Echo "=== the guide's window after Help (its node: Settings) ===" >>DEV:Test/auto.log
+DEV:Test/InputPoke WIN="Settings" >>DEV:Test/auto.log
+Echo "rc=$RC (0: there)" >>DEV:Test/auto.log
 DEV:Test/InputPoke WIN="RadeonGL Preferences" KEY=69
 Wait 3
 Delete >NIL: DEV:Prefs/RadeonGL.guide QUIET

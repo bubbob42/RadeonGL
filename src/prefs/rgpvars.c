@@ -577,19 +577,44 @@ static BOOL WriteOne(LONG i, BOOL save)
     return TRUE;
 }
 
+/* Save of a setting the window did not change, but which ENVARC: holds
+ * otherwise (Used earlier, never saved): ENVARC: takes what is shown */
+static BOOL SaveShown(LONG i)
+{
+    struct PState *st;
+    char arc[64];
+
+    st = &PV_State[i];
+    Path(arc, "ENVARC:", PV_Table[i].name);
+    if (st->text[0] != 0)
+        return PD_Write(arc, st->text);
+    if (PD_Exists(arc))
+        return PD_Delete(arc);
+    return TRUE;
+}
+
 LONG PV_Write(BOOL save)
 {
+    struct PState *st;
     LONG i;
     LONG n;
 
     n = 0;
     for (i = 0; i < PV_COUNT; i++)
     {
-        if (!PV_State[i].touched)
-            continue;
-        if (!WriteOne(i, save))
-            return -1;
-        n++;
+        st = &PV_State[i];
+        if (st->touched)
+        {
+            if (!WriteOne(i, save))
+                return -1;
+            n++;
+        }
+        else if (save && ((st->text[0] != 0) != st->had_saved || !PS_Same(st->text, st->saved)))
+        {
+            if (!SaveShown(i))
+                return -1;
+            n++;
+        }
     }
     return n;
 }

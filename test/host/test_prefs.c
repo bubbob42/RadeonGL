@@ -324,8 +324,10 @@ static void TestUseSave(int link)
     CHECK_STR(Get("ENVARC:RadeonGLWatchdog"), NULL);
     CHECK_STR(Get("ENV:RadeonGLFlip"), "csbnowait\n");  /* untouched: its bytes as they were */
 
-    /* Save of the same: the defaults deleted, ENVARC: first; the value in both */
-    CHECK_INT(PV_Write(TRUE), 2);
+    /* Save of the same: the defaults deleted, ENVARC: first; the value in both;
+     * and what the window shows untouched but ENVARC: lacks (csbnowait, Used) */
+    CHECK_INT(PV_Write(TRUE), 3);
+    CHECK_STR(Get("ENVARC:RadeonGLFlip"), "csbnowait");
     CHECK_STR(Get("ENVARC:RadeonGLCheck"), NULL);
     CHECK_STR(Get("ENV:RadeonGLCheck"), NULL);
     CHECK_STR(Get("ENVARC:RadeonGLWatchdog"), "100");
@@ -402,8 +404,34 @@ static void TestPresets(void)
     CHECK_INT(PV_State[Index("RadeonGLBuffers")].choice, 2);
 }
 
+/* Save stores what the window shows: a value Used earlier and never saved
+ * goes to ENVARC: too, untouched (the preset SAVE case: FS-UAE, 2026-12-01) */
+static void TestSaveShown(void)
+{
+    Reset(1);
+    Put("ENV:RadeonGLSupersample", "2x2");          /* Used, not saved */
+    Put("ENVARC:RadeonGLWatchdog", "90");           /* saved, ENV: lost it (3.2's delete) */
+    Put("ENV:RadeonGLCheck", "0");
+    Put("ENVARC:RadeonGLCheck", "0");               /* in step: left alone */
+    PV_Load();
+    CHECK_INT(PV_Write(FALSE), 0);                  /* Use: nothing changed */
+    CHECK_INT(PV_Write(TRUE), 2);
+    CHECK_STR(Get("ENVARC:RadeonGLSupersample"), "2x2");
+    CHECK_STR(Get("ENVARC:RadeonGLWatchdog"), NULL);     /* the window showed the default */
+    CHECK_STR(Get("ENVARC:RadeonGLCheck"), "0");
+    /* the preset SAVE: equal to ENV:, not to ENVARC: */
+    Reset(0);
+    Put("ENV:RadeonGLSupersample", "2x2");
+    Put("RAM:p", "RadeonGLSupersample=2x2\n");
+    PV_Load();
+    CHECK_INT(PV_LoadPreset("RAM:p"), 1);
+    CHECK_INT(PV_Write(TRUE), 1);
+    CHECK_STR(Get("ENVARC:RadeonGLSupersample"), "2x2");
+}
+
 int main(void)
 {
+    TestSaveShown();
     TestPresets();
     TestParse();
     TestRoundTrip();
