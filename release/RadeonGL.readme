@@ -156,7 +156,7 @@ HISTORY
 
 0.26 (1.12.2026)
   - glGetString(GL_RGL_SUPERSAMPLE) tells a program what supersampling its
-    screen got, or why it is off (GLQuake 1.7.2's Video Options use it)
+    screen got, or why it is off (GLQuake 1.8's Video Options use it)
 
 0.25 (30.11.2026)
   - supersampling: RadeonGLSupersample 2x2 or 1x2 draws a screen at twice

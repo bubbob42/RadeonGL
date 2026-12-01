@@ -151,7 +151,7 @@ needs.
   a program can ask what its screen got: `glGetString(GL_RGL_SUPERSAMPLE)`
   (`0x52474C07`, RadeonGL's extension `GL_RGL_supersample`) answers `2x2`,
   `1x2`, `off`, or `off: ` and the reason (beyond 2048 pixels, no room on
-  the card). GLQuake for R200 68k 1.7.2 offers it under Video Options >
+  the card). GLQuake for R200 68k 1.8 offers it under Video Options >
   Supersampling (Off, 2x, 4x) and shows what the screen got. GLQuake,
   without (left) and with 2x2 (right), and below a part of each, four
   times enlarged:

@@ -573,7 +573,7 @@ kopieren. Eine nicht gesetzte Variable bedeutet die Vorgabe.
     Bild (bei 640 x 480 etwa 5 MB neben einem 16-MB-Texturspeicher),
     bleibt es aus, und die Protokolldatei sagt warum. Ein Programm kann
     fragen, was sein Bildschirm bekommen hat (GL_RGL_supersample, seit
-    0.26); GLQuake for R200 68k 1.7.2 stellt es unter Video Options >
+    0.26); GLQuake for R200 68k 1.8 stellt es unter Video Options >
     Supersampling ein und zeigt die Antwort.
 
         SetEnv SAVE RadeonGLSupersample 2x2
@@ -897,7 +897,7 @@ Hardware getestet.
       bekommen hat: glGetString(GL_RGL_SUPERSAMPLE) antwortet 2x2, 1x2,
       off oder off mit dem Grund (breiter, als die Radeon zeichnet, kein
       Platz auf der Karte); die Erweiterung heißt GL_RGL_supersample.
-      GLQuake for R200 68k 1.7.2 nutzt sie für Video Options >
+      GLQuake for R200 68k 1.8 nutzt sie für Video Options >
       Supersampling. Programme laufen so schnell wie mit 0.25
 
 0.25 (30.11.2026)
