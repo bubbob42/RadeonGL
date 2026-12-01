@@ -528,6 +528,9 @@ that is not set means the default.
     not used with it (the frame is copied onto the screen, as with two).
     When the card has no room for the bigger picture (at 640 x 480 about
     5 MB besides a 16 MB texture heap), it stays off and the log says why.
+    A program can ask what its screen got (GL_RGL_supersample, since
+    0.26); GLQuake for R200 68k 1.7.2 sets it under Video Options >
+    Supersampling and shows the answer.
 
         SetEnv SAVE RadeonGLSupersample 2x2
 @endnode
@@ -824,6 +827,14 @@ was tested on real hardware.
 @prev Licences
 
 @{b}History@{ub}
+
+0.26 (1.12.2026)
+    * a program can ask what supersampling its screen got:
+      glGetString(GL_RGL_SUPERSAMPLE) answers 2x2, 1x2, off, or off and
+      the reason (wider than the Radeon draws, no room on the card); the
+      extension is listed as GL_RGL_supersample. GLQuake for R200 68k
+      1.7.2 uses it for its Video Options > Supersampling. Programs run
+      as fast as with 0.25
 
 0.25 (30.11.2026)
     * supersampling: with RadeonGLSupersample 2x2 (or 1x2) a program on a
