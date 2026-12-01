@@ -145,7 +145,7 @@ GCC_LDFLAGS  := -noixemul -lamiga
 
 .PHONY: all gcc sasc debug release run-sasc fsuae-config launch-fsuae run-fsuae run-fsuae-gcc run-fsuae-sasc fsuae-config13 launch-fsuae13 run-fsuae13 info check clean distclean mirror-src dist-icons guides installer rexx-examples catalogs catalog-check push wb-run release-stage release-drawer release-archive release-lha release-aminet release-verify release-dist
 
-all: gcc sasc debug dist/runme dist/mutools mirror-src dist-icons guides installer rexx-examples catalogs catalog-check wb-run probes census-lib r200-objs rgl-lib
+all: gcc sasc debug dist/runme dist/mutools mirror-src dist-icons guides installer rexx-examples catalogs catalog-check wb-run probes census-lib r200-objs rgl-lib prefs
 
 # release: advance the revision, then rebuild both profiles so the new $VER is
 # embedded. This is the ONLY target that bumps -- run it by hand when cutting a
@@ -717,6 +717,33 @@ move16bench: dist/Probe/C/Move16Bench
 dist/Probe/C/R200Info: build/probe/r200info.o $(PROBE_OBJS)
 	@mkdir -p dist/Probe/C
 	$(GCC_CC) -noixemul $^ -o $@ -lamiga
+
+# The preferences editor (2026-12-01, docs/concept-prefs-2026-11.md):
+# SYS:Prefs/RadeonGL -- GadTools and Intuition of V39, a 68000 program, both
+# compilers from the same C89 sources. Its own flags: GCC_CFLAGS'
+# -msasregparm would pass amiga.lib's arguments in registers.
+PREFS_MODS   := rgpmain rgpgui rgpvars rgpdos
+PREFS_HDRS   := src/prefs/rgprefs.h src/RadeonGL_rev.h lib/rglport.h
+PREFS_CFLAGS := $(GCC_WARNINGS) -Os -std=gnu99 -m68000 -noixemul -Isrc -Ilib
+
+build/prefs/%.o: src/prefs/%.c $(PREFS_HDRS)
+	@mkdir -p build/prefs
+	$(GCC_CC) $(PREFS_CFLAGS) -c $< -o $@
+
+dist/Prefs/RadeonGL: $(addprefix build/prefs/,$(addsuffix .o,$(PREFS_MODS)))
+	@mkdir -p dist/Prefs
+	$(GCC_CC) -noixemul -m68000 -s $^ -o $@ -lamiga
+
+build/prefs-sasc/%.o: src/prefs/%.c $(PREFS_HDRS) | $(VAMOSRC)
+	@mkdir -p build/prefs-sasc
+	$(VAMOS_SC) sc $(SC_OPTS) OPTIMIZE NOLINK IDIR=include: IDIR=proj:src/prefs/ IDIR=proj:src/ IDIR=proj:lib/ OBJNAME=proj:$@ proj:$<
+
+dist/Prefs/RadeonGL_sasc: $(addprefix build/prefs-sasc/,$(addsuffix .o,$(PREFS_MODS))) | $(VAMOSRC)
+	@mkdir -p dist/Prefs
+	tools/slink-guard $@ 120 $(VAMOS_SLINK) slink FROM lib:c.o $(addprefix proj:,$^) TO proj:$@ LIB lib:sc.lib lib:amiga.lib
+
+.PHONY: prefs
+prefs: dist/Prefs/RadeonGL dist/Prefs/RadeonGL_sasc
 
 # MapCheck (2026-11-21): RadeonGL's card-address formula against the CRTC's
 # own scan-out address -- read only (a user's A1200 Mediator: every GL

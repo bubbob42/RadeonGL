@@ -1,0 +1,75 @@
+; PrefsRun -- the preferences editor (dist/Prefs/RadeonGL, 2026-12-01) in
+; the window, driven by keys: the pages, a checkbox by its key, a bubble
+; where the pointer rests, Use; then what it wrote. Set up first: a saved
+; RadeonGLCheck 0 (the installer's "do not check"), csbnowait in ENV: only,
+; a leftover test switch. Expected after Use (the checkbox turned back on,
+; its default, over the saved 0): ENV:RadeonGLCheck "default", ENVARC: "0"
+; untouched; csbnowait untouched. Then the SAS/C build opens and Cancels.
+; Screens to DEV:Test/prefs-*.ppm. Needs: gmake prefs.
+; LIMIT 240
+FailAt 1000
+Wait 12
+Echo "=== machine ===" >DEV:Test/auto.log
+CPU >>DEV:Test/auto.log
+Version >>DEV:Test/auto.log
+SetEnv SAVE RadeonGLCheck 0
+SetEnv RadeonGLFlip csbnowait
+SetEnv SAVE RadeonGLTestHang 1
+Echo "=== before ===" >>DEV:Test/auto.log
+List ENV:RadeonGL#? ENVARC:RadeonGL#? LFORMAT "%p%n" >>DEV:Test/auto.log
+Version DEV:Prefs/RadeonGL >>DEV:Test/auto.log
+Version DEV:Prefs/RadeonGL_sasc >>DEV:Test/auto.log
+Run >NIL: DEV:Prefs/RadeonGL
+Wait 5
+DEV:Test/InputPoke WIN="RadeonGL Preferences" >>DEV:Test/auto.log
+DEV:Test/Grab 0 0 800 600 DEV:Test/prefs-1-display.ppm
+; the pointer on the Supersampling row's label: the bubble after 0.6 s
+DEV:Test/InputPoke WIN="RadeonGL Preferences" X=230 Y=95 CLICKS=0
+Wait 2
+DEV:Test/Grab 0 0 800 600 DEV:Test/prefs-2-bubble.ppm
+; cursor down: Speed
+DEV:Test/InputPoke WIN="RadeonGL Preferences" KEY=77
+Wait 1
+; k: Check commands on again
+DEV:Test/InputPoke WIN="RadeonGL Preferences" KEY=39
+Wait 1
+DEV:Test/Grab 0 0 800 600 DEV:Test/prefs-3-speed.ppm
+; down twice: Testing (the leftover listed)
+DEV:Test/InputPoke WIN="RadeonGL Preferences" KEY=77
+Wait 1
+DEV:Test/InputPoke WIN="RadeonGL Preferences" KEY=77
+Wait 1
+DEV:Test/Grab 0 0 800 600 DEV:Test/prefs-4-testing.ppm
+; up twice and once more: Display (csbnowait shown)
+DEV:Test/InputPoke WIN="RadeonGL Preferences" KEY=76
+DEV:Test/InputPoke WIN="RadeonGL Preferences" KEY=76
+DEV:Test/InputPoke WIN="RadeonGL Preferences" KEY=76
+Wait 1
+DEV:Test/Grab 0 0 800 600 DEV:Test/prefs-5-display.ppm
+; u: Use
+DEV:Test/InputPoke WIN="RadeonGL Preferences" KEY=22
+Wait 3
+Echo "=== window after Use (RC 5: closed) ===" >>DEV:Test/auto.log
+DEV:Test/InputPoke WIN="RadeonGL Preferences" >>DEV:Test/auto.log
+Echo "rc=$RC" >>DEV:Test/auto.log
+Echo "=== after Use ===" >>DEV:Test/auto.log
+Echo "ENV:RadeonGLCheck:" >>DEV:Test/auto.log
+GetEnv RadeonGLCheck >>DEV:Test/auto.log
+Echo "ENVARC:RadeonGLCheck:" >>DEV:Test/auto.log
+Type ENVARC:RadeonGLCheck >>DEV:Test/auto.log
+Echo "" >>DEV:Test/auto.log
+Echo "ENV:RadeonGLFlip:" >>DEV:Test/auto.log
+GetEnv RadeonGLFlip >>DEV:Test/auto.log
+; the SAS/C build: open, grab, Esc
+Run >NIL: DEV:Prefs/RadeonGL_sasc
+Wait 5
+DEV:Test/Grab 0 0 800 600 DEV:Test/prefs-6-sasc.ppm
+DEV:Test/InputPoke WIN="RadeonGL Preferences" KEY=69
+Wait 3
+Echo "=== SAS/C window after Esc (RC 5: closed) ===" >>DEV:Test/auto.log
+DEV:Test/InputPoke WIN="RadeonGL Preferences" >>DEV:Test/auto.log
+Echo "rc=$RC" >>DEV:Test/auto.log
+; clean up what the test set
+Delete >NIL: ENV:RadeonGLCheck ENVARC:RadeonGLCheck ENV:RadeonGLFlip ENV:RadeonGLTestHang ENVARC:RadeonGLTestHang QUIET
+Echo "=== done ===" >>DEV:Test/auto.log
+Echo >DEV:Test/AutoDone done
