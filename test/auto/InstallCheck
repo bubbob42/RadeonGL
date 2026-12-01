@@ -55,6 +55,38 @@ If EXISTS ENVARC:RadeonGLCheck
 Else
   Echo "  ok     no ENVARC:RadeonGLCheck (check on)" >>DEV:Test/auto.log
 EndIf
+; the preferences editor (2026-12-01): SYS:Prefs/RadeonGL with its icon and
+; the manual's place in its GUIDE Tool Type, the copy in the drawer, the
+; German catalog; USE without FROM must load it and answer RC 10
+Search >NIL: SYS:Prefs/RadeonGL "preferences editor" QUIET
+If WARN
+  Echo "  FAILED SYS:Prefs/RadeonGL is not the preferences editor" >>DEV:Test/auto.log
+Else
+  Echo "  ok     SYS:Prefs/RadeonGL is the preferences editor" >>DEV:Test/auto.log
+EndIf
+Search >NIL: SYS:Prefs/RadeonGL.info "GUIDE={DEST}/RadeonGL.guide" QUIET
+If WARN
+  Echo "  FAILED SYS:Prefs/RadeonGL.info has no GUIDE={DEST}/RadeonGL.guide" >>DEV:Test/auto.log
+Else
+  Echo "  ok     SYS:Prefs/RadeonGL.info: GUIDE={DEST}/RadeonGL.guide" >>DEV:Test/auto.log
+EndIf
+Search >NIL: {DEST}/RadeonGLPrefs "preferences editor" QUIET
+If WARN
+  Echo "  FAILED no {DEST}/RadeonGLPrefs" >>DEV:Test/auto.log
+Else
+  Echo "  ok     {DEST}/RadeonGLPrefs" >>DEV:Test/auto.log
+EndIf
+If EXISTS LOCALE:Catalogs/deutsch/RadeonGL_prefs.catalog
+  Echo "  ok     LOCALE:Catalogs/deutsch/RadeonGL_prefs.catalog" >>DEV:Test/auto.log
+Else
+  Echo "  FAILED no LOCALE:Catalogs/deutsch/RadeonGL_prefs.catalog" >>DEV:Test/auto.log
+EndIf
+SYS:Prefs/RadeonGL USE >NIL:
+If $RC EQ 10
+  Echo "  ok     SYS:Prefs/RadeonGL USE without FROM: RC 10" >>DEV:Test/auto.log
+Else
+  Echo "  FAILED SYS:Prefs/RadeonGL USE without FROM: RC $RC (10 expected)" >>DEV:Test/auto.log
+EndIf
 If EXISTS {DEST}.info
   Echo "  ok     {DEST}.info" >>DEV:Test/auto.log
 Else
