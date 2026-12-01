@@ -207,7 +207,8 @@ weiter, während andere Programme zeichnen:
 
 @{b}Interval@{ub} stellt ein, wie oft sich das Fenster ändert: alle 0,5,
 1, 2 oder 5 Sekunden. @{b}Pause@{ub} hält die Messung an und lässt die
-letzten Werte stehen. Das Schließsymbol oder Quit im Menü Project
+letzten Werte stehen. @{b}Preferences...@{ub} öffnet den Einsteller (siehe
+@{" Einstellungen " link Settings}). Das Schließsymbol oder Quit im Menü Project
 (Rechte Amiga-Taste + Q) beendet es.
 
 RadeonStat liest die Karte nur. Fünfzigmal in der Sekunde liest es den

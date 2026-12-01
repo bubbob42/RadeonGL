@@ -195,7 +195,8 @@ other programs draw:
 
 @{b}Interval@{ub} sets how often the window changes: 0.5, 1, 2 or 5
 seconds. @{b}Pause@{ub} stops the sampling and keeps the last values.
-The close gadget or Quit in the Project menu (Right-Amiga Q) ends it.
+@{b}Preferences...@{ub} opens the preferences editor (see
+@{" Settings " link Settings}). The close gadget or Quit in the Project menu (Right-Amiga Q) ends it.
 
 RadeonStat only reads the card. Fifty times a second it reads the
 engine's status inside a short Picasso96 lock, the way RadeonGL itself
