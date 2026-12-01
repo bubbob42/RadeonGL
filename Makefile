@@ -323,10 +323,17 @@ dist-icons:
 # language is staged both flat (PROGDIR:$(PROJECT_NAME).guide, found next to the
 # program) and under HELP:; each additional GUIDE_LANGS language goes to
 # HELP:<lang>/. The run scripts Assign HELP: to DEV:Help so FS-UAE finds them.
+# The guides' $VER line and the Main node's bold "RadeonGL x.y" are stamped
+# from src/RadeonGL_rev.h (2026-12-01: 0.24-0.27 shipped "0.11" and a 0.23
+# $VER, written by hand and forgotten). sed runs on the UTF-8 source, before
+# iconv: macOS sed refuses Latin-1 bytes in a UTF-8 locale.
+GUIDE_VERSION := $(shell sed -n 's/.*.VER: [^ ]* \([0-9.]*\) (\([0-9.]*\)).*/\1 \2/p' src/$(PROJECT_NAME)_rev.h)
+GUIDE_STAMP = sed -e 's/^@.VER: \([^ ]*\) [0-9.]* ([0-9.]*)/@$$VER: \1 $(word 1,$(GUIDE_VERSION)) ($(word 2,$(GUIDE_VERSION)))/' \
+                  -e 's/^@{b}$(PROJECT_NAME) [0-9.]*@{ub}/@{b}$(PROJECT_NAME) $(word 1,$(GUIDE_VERSION))@{ub}/'
 guides:
 	@if [ -f guide/$(GUIDE_DEFAULT_LANG)/$(PROJECT_NAME).guide ]; then \
 		mkdir -p dist dist/Help; \
-		iconv -f UTF-8 -t ISO-8859-1 guide/$(GUIDE_DEFAULT_LANG)/$(PROJECT_NAME).guide > dist/$(PROJECT_NAME).guide; \
+		$(GUIDE_STAMP) guide/$(GUIDE_DEFAULT_LANG)/$(PROJECT_NAME).guide | iconv -f UTF-8 -t ISO-8859-1 > dist/$(PROJECT_NAME).guide; \
 		cp dist/$(PROJECT_NAME).guide dist/Help/$(PROJECT_NAME).guide; \
 		if [ -f icons/guide.info ]; then \
 			cp icons/guide.info dist/$(PROJECT_NAME).guide.info; \
@@ -335,7 +342,7 @@ guides:
 		for lang in $(GUIDE_LANGS); do \
 			if [ -f guide/$$lang/$(PROJECT_NAME).guide ]; then \
 				mkdir -p dist/Help/$$lang; \
-				iconv -f UTF-8 -t ISO-8859-1 guide/$$lang/$(PROJECT_NAME).guide > dist/Help/$$lang/$(PROJECT_NAME).guide; \
+				$(GUIDE_STAMP) guide/$$lang/$(PROJECT_NAME).guide | iconv -f UTF-8 -t ISO-8859-1 > dist/Help/$$lang/$(PROJECT_NAME).guide; \
 				if [ -f icons/guide.info ]; then \
 					cp icons/guide.info dist/Help/$$lang/$(PROJECT_NAME).guide.info; \
 				fi; \
