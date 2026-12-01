@@ -181,7 +181,7 @@ Die Datei für das Protokoll (Datei:). Wählen... sucht sie mit einer Dateiauswa
 MSG_WIN_TITLE
 RadeonGL-Einstellungen
 MSG_GAD_SAVE
-_Speichern
+_Sichern
 MSG_GAD_USE
 _Benutzen
 MSG_GAD_CANCEL
@@ -189,13 +189,13 @@ _Abbrechen
 MSG_HELP_CATS
 Zeigt die Seite mit Einstellungen. Cursor hoch und runter wechseln.
 MSG_HELP_SAVE
-Schreibt die Einstellungen nach ENVARC: und ENV: -- sie bleiben über einen Neustart.
+Schreibt die Einstellungen nach ENVARC: und ENV: - sie bleiben über einen Neustart.
 MSG_HELP_USE
-Schreibt die Einstellungen nach ENV: -- sie gelten bis zum nächsten Neustart.
+Schreibt die Einstellungen nach ENV: - sie gelten bis zum nächsten Neustart.
 MSG_HELP_CANCEL
 Schließt das Fenster, ohne etwas zu schreiben.
 MSG_STATUS
-Wählen Sie links eine Kategorie; jede Einstellung erklärt sich hier, wenn Sie sie berühren. Speichern behält die Einstellungen, Benutzen bis zum nächsten Neustart.
+Wählen Sie links eine Kategorie; jede Einstellung erklärt sich hier, wenn Sie sie berühren. Sichern behält die Einstellungen, Benutzen bis zum nächsten Neustart.
 MSG_STATUS_ONE
 1 Programm benutzt RadeonGL gerade: Änderungen gelten, wenn es seine Anzeige neu öffnet.
 MSG_STATUS_MANY
@@ -203,14 +203,14 @@ MSG_STATUS_MANY
 MSG_NO_HELP
 Keine Hilfe: amigaguide.library oder RadeonGL.guide wurde nicht gefunden (PROGDIR:, Merkmal GUIDE, HELP:).
 MSG_PRESET_IN
-Die Voreinstellung steht im Fenster: Speichern oder Benutzen wendet sie an.
+Die Voreinstellung steht im Fenster: Sichern oder Benutzen wendet sie an.
 ;
 MSG_MENU_PROJECT
 Projekt
 MSG_MENU_OPEN
 Öffnen...
 MSG_MENU_SAVEAS
-Speichern als...
+Sichern als...
 MSG_MENU_ABOUT
 Über...
 MSG_MENU_QUIT
@@ -220,7 +220,7 @@ Bearbeiten
 MSG_MENU_RESET
 Auf Vorgaben zurücksetzen
 MSG_MENU_LASTSAVED
-Zuletzt gespeichert
+Zuletzt gesichert
 MSG_MENU_RESTORE
 Wiederherstellen
 MSG_MENU_SETTINGS
@@ -243,7 +243,7 @@ Löschen|Abbrechen
 MSG_REQ_DELETE_FAIL
 Nicht jede Variable konnte gelöscht werden.
 MSG_REQ_SAVE_FAIL
-Die Einstellungen konnten nicht gespeichert werden (ENVARC: oder ENV:).
+Die Einstellungen konnten nicht gesichert werden (ENVARC: oder ENV:).
 MSG_REQ_USE_FAIL
 Die Einstellungen konnten nicht nach ENV: geschrieben werden.
 MSG_REQ_MOVE16
@@ -259,4 +259,4 @@ Die Protokolldatei von RadeonGL
 MSG_ASL_OPEN
 RadeonGL-Voreinstellung öffnen
 MSG_ASL_SAVE
-RadeonGL-Voreinstellung speichern
+RadeonGL-Voreinstellung sichern
