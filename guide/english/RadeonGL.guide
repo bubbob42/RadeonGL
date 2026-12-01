@@ -721,7 +721,11 @@ of glBegin/glEnd blocks). Made at once and not kept, as GL has it:
 queries, the list calls but glCallList, client array state and pixel
 storage; also, unlike GL but as in 29.1, glTexImage2D, glTexSubImage2D
 and the vertex array draws (glDrawArrays, glDrawElements,
-glArrayElement).
+glArrayElement). glNewList with a name of 1048576 (2^20) or more, and
+glGenLists asking for 1048576 names or more at once, give
+GL_OUT_OF_MEMORY and make nothing. A quadric that gluDeleteQuadric
+deletes while the context still has display lists is freed only with
+those lists: a list may still draw it.
 
 Since 0.23 glEndList also gathers a list's plain geometry -- glBegin/glEnd
 blocks of triangles, strips, fans, quads, quad strips and polygons, and

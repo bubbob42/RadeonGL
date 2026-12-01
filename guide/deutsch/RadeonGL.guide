@@ -778,7 +778,12 @@ ausgeführt und nicht aufbewahrt, wie GL es vorsieht: Abfragen, die
 Listenaufrufe außer glCallList, der Zustand der Client-Arrays und die
 Pixel-Ablage; außerdem, anders als GL, aber wie 29.1, glTexImage2D,
 glTexSubImage2D und das Zeichnen aus Vertex-Arrays (glDrawArrays,
-glDrawElements, glArrayElement).
+glDrawElements, glArrayElement). glNewList mit einem Namen ab 1048576
+(2^20) und glGenLists, das 1048576 oder mehr Namen auf einmal verlangt,
+melden GL_OUT_OF_MEMORY und legen nichts an. Eine Quadrik, die
+gluDeleteQuadric löscht, solange der Kontext noch Display-Listen hat,
+wird erst mit diesen Listen freigegeben: Eine Liste kann sie noch
+zeichnen.
 
 Seit 0.23 sammelt glEndList außerdem die reine Geometrie einer Liste --
 glBegin/glEnd-Blöcke aus Dreiecken, Streifen, Fächern, Vierecken,
