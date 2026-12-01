@@ -34,6 +34,8 @@
 #define PV_TEXT     128     /* a value's text at most (RadeonGLLog's path) */
 #define PV_LEFTOVER 24      /* the leftover names listed at most */
 #define PV_NAME     40
+#define PV_PRESET   4096    /* a preset file at most */
+#define PV_KEEP     16      /* lines of a preset this editor does not know, kept for Save As */
 
 /* one setting: what the table says (constant) */
 struct PVar
@@ -85,6 +87,8 @@ void PV_LastSaved(void);
 void PV_Restore(void);
 LONG PV_Write(BOOL save);               /* Use (FALSE) or Save (TRUE): the variables written, -1 on an error */
 LONG PV_RemoveLeftovers(void);          /* deleted from ENVARC: and ENV:, -1 on an error */
+LONG PV_LoadPreset(const char *path);   /* a preset into the window: the settings it named, -1 unreadable */
+BOOL PV_SavePreset(const char *path);   /* the window's settings as a preset */
 const char *PV_Label(LONG i, LONG c);   /* a cycle entry's label (the outside one too) */
 BOOL PV_NumberOn(LONG i);               /* the number or text beside the cycle is in use */
 
@@ -106,6 +110,6 @@ void PS_Num(char *d, LONG v);
 LONG PS_Atol(const char *s, BOOL *ok);
 
 /* rgpgui.c */
-int PG_Main(const char *pubscreen);
+int PG_Main(const char *pubscreen, const char *from);
 
 #endif

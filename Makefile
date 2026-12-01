@@ -722,7 +722,7 @@ dist/Probe/C/R200Info: build/probe/r200info.o $(PROBE_OBJS)
 # SYS:Prefs/RadeonGL -- GadTools and Intuition of V39, a 68000 program, both
 # compilers from the same C89 sources. Its own flags: GCC_CFLAGS'
 # -msasregparm would pass amiga.lib's arguments in registers.
-PREFS_MODS   := rgpmain rgpgui rgpvars rgpdos
+PREFS_MODS   := rgpmain rgpgui rgpvars rgpdos rgphelp
 PREFS_HDRS   := src/prefs/rgprefs.h src/RadeonGL_rev.h lib/rglport.h
 PREFS_CFLAGS := $(GCC_WARNINGS) -Os -std=gnu99 -m68000 -noixemul -Isrc -Ilib
 
@@ -1641,7 +1641,7 @@ REL_DRAWER_WIN := --show-icons
 # "RadeonGL 0.3": what the library's $$VER must carry (src/RadeonGL_rev.h)
 REL_VERS := ${shell awk -F'"' '/^\#define VERS[ \t]/ {print $$2}' $(REV_H)}
 
-release-stage: rgl-lib $(GLSMOKE) $(GLSMOKE030) dist/Probe/C/R200Info dist/Probe/C/RadeonStat $(DEMO_BIN) $(DEMO030_BIN) guides installer
+release-stage: rgl-lib $(GLSMOKE) $(GLSMOKE030) dist/Probe/C/R200Info dist/Probe/C/RadeonStat dist/Prefs/RadeonGL $(DEMO_BIN) $(DEMO030_BIN) guides installer
 	rm -rf $(RELSTAGE)
 	mkdir -p $(RELDRAWER)/Files/Libs $(REL_FILES)/C $(REL_FILES)/Licences $(REL_FILES)/Demos/C
 	mkdir -p $(RELDRAWER)/Files/68030/Libs $(RELDRAWER)/Files/68030/C $(RELDRAWER)/Files/68030/Demos/C
@@ -1677,6 +1677,10 @@ release-stage: rgl-lib $(GLSMOKE) $(GLSMOKE030) dist/Probe/C/R200Info dist/Probe
 	@# its tool icon (tools/make_radeonstat_icon.py), read-only
 	cp dist/Probe/C/RadeonStat $(REL_FILES)/RadeonStat
 	cp icons/radeonstat.info $(REL_FILES)/RadeonStat.info
+	@# the preferences editor (2026-12-01): RadeonGLPrefs in the drawer; the
+	@# Installer copies it to SYS:Prefs/RadeonGL and sets its GUIDE Tool Type
+	cp dist/Prefs/RadeonGL $(REL_FILES)/RadeonGLPrefs
+	cp icons/radeonglprefs.info $(REL_FILES)/RadeonGLPrefs.info
 	@# the demonstrators: launchers in Demos (their windows keep the frame
 	@# rate), the programs out of sight in Demos/C
 	cp $(DEMO_BIN) $(REL_FILES)/Demos/C/
@@ -1706,6 +1710,7 @@ release-stage: rgl-lib $(GLSMOKE) $(GLSMOKE030) dist/Probe/C/R200Info dist/Probe
 	$(SETPOS) $(RELDRAWER)/RadeonGL.readme.info --center-x 129 205     # the column's centre; glow 38 x 42 as the guides
 	$(SETPOS) $(REL_FILES)/RadeonGL.guide.info --center-x 135 8
 	$(SETPOS) $(REL_FILES)/RadeonGL_deutsch.guide.info --center-x 345 8
+	$(SETPOS) $(REL_FILES)/RadeonGLPrefs.info --center-x 240 8
 	$(SETPOS) $(REL_FILES)/Test.info --center-x 50 70
 	$(SETPOS) $(REL_FILES)/CardReport.info --center-x 145 70
 	$(SETPOS) $(REL_FILES)/RadeonStat.info --center-x 240 70

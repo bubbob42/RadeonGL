@@ -195,6 +195,33 @@
     (infos)
     (optional "force")
 )
+; the preferences editor (2026-12-01): SYS:Prefs/RadeonGL, as the system's
+; editors; its copy in the drawer (RadeonGLPrefs) finds the guide beside it,
+; the one in SYS:Prefs through its GUIDE Tool Type
+(copyfiles
+    (prompt "Copying the preferences editor to SYS:Prefs.")
+    (help "RadeonGL's settings in a window: SYS:Prefs/RadeonGL (and "
+          "RadeonGLPrefs in the RadeonGL drawer). It writes the same "
+          "variables the manual describes.\n\n" @copyfiles-help)
+    (source "Files/RadeonGL/RadeonGLPrefs")
+    (dest "SYS:Prefs")
+    (newname "RadeonGL")
+    (optional "force")
+)
+(copyfiles
+    (prompt "Copying the preferences editor's icon.")
+    (help @copyfiles-help)
+    (source "Files/RadeonGL/RadeonGLPrefs.info")
+    (dest "SYS:Prefs")
+    (newname "RadeonGL.info")
+    (optional "force")
+)
+(tooltype
+    (prompt "Telling the preferences editor where the manual is.")
+    (help @tooltype-help)
+    (dest "SYS:Prefs/RadeonGL")
+    (settooltype "GUIDE" (tackon #dest "RadeonGL.guide"))
+)
 ; the 68020/68030 build's own GLSmoke and demos over the 68040/68060 ones
 (if (= #build 1)
     (

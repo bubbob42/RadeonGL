@@ -38,6 +38,8 @@
 #include <proto/gadtools.h>
 #include <proto/asl.h>
 #include <clib/alib_protos.h>
+#include <workbench/workbench.h>
+#include <proto/icon.h>
 
 #include "rgprefs.h"
 #include "rglport.h"
@@ -45,6 +47,12 @@
 
 struct Library *GadToolsBase = NULL;
 struct Library *AslBase = NULL;
+
+/* rgphelp.c */
+BOOL PH_Show(struct Screen *s);
+ULONG PH_Signal(void);
+void PH_Handle(void);
+void PH_Close(void);
 
 /* gadget IDs */
 #define GID_CATS    1
@@ -119,6 +127,9 @@ static char status[200];
 static struct NewMenu newmenu[] =
 {
     { NM_TITLE, (STRPTR) "Project",          NULL, 0, 0, NULL },
+    { NM_ITEM,  (STRPTR) "Open...",          (STRPTR) "O", 0, 0, NULL },
+    { NM_ITEM,  (STRPTR) "Save As...",       (STRPTR) "A", 0, 0, NULL },
+    { NM_ITEM,  NM_BARLABEL,                 NULL, 0, 0, NULL },
     { NM_ITEM,  (STRPTR) "About...",         NULL, 0, 0, NULL },
     { NM_ITEM,  NM_BARLABEL,                 NULL, 0, 0, NULL },
     { NM_ITEM,  (STRPTR) "Quit",             (STRPTR) "Q", 0, 0, NULL },
@@ -126,8 +137,13 @@ static struct NewMenu newmenu[] =
     { NM_ITEM,  (STRPTR) "Reset to Defaults", (STRPTR) "D", 0, 0, NULL },
     { NM_ITEM,  (STRPTR) "Last Saved",       (STRPTR) "L", 0, 0, NULL },
     { NM_ITEM,  (STRPTR) "Restore",          (STRPTR) "R", 0, 0, NULL },
+    { NM_TITLE, (STRPTR) "Settings",         NULL, 0, 0, NULL },
+    { NM_ITEM,  (STRPTR) "Create Icons?",    NULL, CHECKIT | MENUTOGGLE | CHECKED, 0, NULL },
     { NM_END,   NULL,                        NULL, 0, 0, NULL }
 };
+static BOOL make_icons = TRUE;
+
+extern struct Library *IconBase;        /* rgpmain.c */
 
 /* --- small helpers ------------------------------------------------------------------------------ */
 
@@ -862,6 +878,76 @@ static BOOL DoWrite(BOOL save)
     return FALSE;
 }
 
+/* a file from the ASL requester into path; FALSE: cancelled */
+static BOOL AskFile(const char *title, BOOL save, char *path, ULONG max)
+{
+    struct FileRequester *fr;
+    BOOL ok;
+
+    ok = FALSE;
+    if (AslBase == NULL)
+        return FALSE;
+    fr = (struct FileRequester *) AllocAslRequestTags(ASL_FileRequest, ASLFR_Window, (ULONG) win,
+                                                       ASLFR_TitleText, (ULONG) title,
+                                                       ASLFR_DoSaveMode, (ULONG) save,
+                                                       ASLFR_InitialDrawer, (ULONG) "SYS:Prefs/Presets",
+                                                       TAG_DONE);
+    if (fr == NULL)
+        return FALSE;
+    if (AslRequestTags(fr, TAG_DONE) && fr->fr_File[0] != 0)
+    {
+        PS_Copy(path, (const char *) fr->fr_Drawer, max);
+        if (!AddPart((STRPTR) path, fr->fr_File, max))
+            PS_Copy(path, (const char *) fr->fr_File, max);
+        ok = TRUE;
+    }
+    FreeAslRequest(fr);
+    return ok;
+}
+
+static void OpenPreset(void)
+{
+    char path[256];
+
+    if (!AskFile("Open RadeonGL preset", FALSE, path, sizeof(path)))
+        return;
+    if (PV_LoadPreset(path) < 0)
+    {
+        Ask("RadeonGL", "The preset could not be read.", "OK");
+        return;
+    }
+    ToGadgets();
+    Explain("The preset is in the window: Save or Use applies it.");
+}
+
+/* the preset, and with Create Icons? a project icon that opens it here */
+static void SavePreset(void)
+{
+    char path[256];
+    struct DiskObject *dob;
+
+    if (!AskFile("Save RadeonGL preset", TRUE, path, sizeof(path)))
+        return;
+    Harvest();
+    if (!PV_SavePreset(path))
+    {
+        Ask("RadeonGL", "The preset could not be written.", "OK");
+        return;
+    }
+    if (make_icons && IconBase != NULL)
+    {
+        dob = GetDefDiskObject(WBPROJECT);
+        if (dob != NULL)
+        {
+            dob->do_DefaultTool = (STRPTR) "SYS:Prefs/RadeonGL";
+            dob->do_CurrentX = NO_ICON_POSITION;
+            dob->do_CurrentY = NO_ICON_POSITION;
+            (void) PutDiskObject((STRPTR) path, dob);
+            FreeDiskObject(dob);
+        }
+    }
+}
+
 static void About(void)
 {
     Ask("About", VERS " (" DATE ")\nPreferences for RadeonGL, the minigl.library\nfor R200 Radeons on Picasso96.", "OK");
@@ -877,10 +963,17 @@ static BOOL DoMenu(UWORD code)
     {
         m = (UWORD) MENUNUM(code);
         it = (UWORD) ITEMNUM(code);
+        item = ItemAddress(menu, (ULONG) code);
         if (m == 0 && it == 0)
+            OpenPreset();
+        else if (m == 0 && it == 1)
+            SavePreset();
+        else if (m == 0 && it == 3)
             About();
-        else if (m == 0 && it == 2)
+        else if (m == 0 && it == 5)
             return FALSE;
+        else if (m == 2 && it == 0 && item != NULL)
+            make_icons = (BOOL) ((item->Flags & CHECKED) != 0);
         else if (m == 1)
         {
             if (it == 0)
@@ -891,7 +984,6 @@ static BOOL DoMenu(UWORD code)
                 PV_Restore();
             ToGadgets();
         }
-        item = ItemAddress(menu, (ULONG) code);
         code = (item != NULL) ? item->NextSelect : MENUNULL;
     }
     return TRUE;
@@ -1020,7 +1112,7 @@ static LONG Key(UWORD code, BOOL *run)
 
 /* --- the window --------------------------------------------------------------------------------- */
 
-int PG_Main(const char *pubscreen)
+int PG_Main(const char *pubscreen, const char *from)
 {
     struct IntuiMessage *im;
     ULONG cls;
@@ -1029,6 +1121,7 @@ int PG_Main(const char *pubscreen)
     BOOL run;
     int rc;
     LONG p;
+    ULONG sigs;
 
     rc = RETURN_FAIL;
     for (p = 0; p < PAGES; p++)
@@ -1057,6 +1150,8 @@ int PG_Main(const char *pubscreen)
         goto out;
     }
     PV_Load();
+    if (from != NULL && PV_LoadPreset(from) < 0)
+        Printf("RadeonGL: the preset %s could not be read\n", (LONG) from);
     Status();
     scr = LockPubScreen((STRPTR) pubscreen);
     if (scr == NULL)
@@ -1131,7 +1226,9 @@ int PG_Main(const char *pubscreen)
     run = TRUE;
     while (run)
     {
-        WaitPort(win->UserPort);
+        sigs = Wait((1UL << win->UserPort->mp_SigBit) | PH_Signal());
+        if (sigs & PH_Signal())
+            PH_Handle();
         while (run && (im = GT_GetIMsg(win->UserPort)) != NULL)
         {
             cls = im->Class;
@@ -1160,7 +1257,10 @@ int PG_Main(const char *pubscreen)
                 (void) Key(code, &run);
                 break;
             case IDCMP_RAWKEY:
-                if (code == 0x4C && cur_page > 0)               /* cursor up */
+                if (code == 0x5F && !PH_Show(win->WScreen))      /* Help */
+                    Explain("No help: amigaguide.library or RadeonGL.guide was not found "
+                            "(PROGDIR:, the GUIDE Tool Type, HELP:).");
+                else if (code == 0x4C && cur_page > 0)          /* cursor up */
                     ShowPage(cur_page - 1);
                 else if (code == 0x4D && cur_page + 1 < PAGES)  /* cursor down */
                     ShowPage(cur_page + 1);
@@ -1200,6 +1300,7 @@ int PG_Main(const char *pubscreen)
 
 out:
     TipHide();
+    PH_Close();                 /* its windows before the screen may go */
     if (dri != NULL)            /* while the window still holds the screen */
         FreeScreenDrawInfo(dri_scr, dri);
     dri = NULL;

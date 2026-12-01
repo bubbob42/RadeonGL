@@ -22,7 +22,7 @@
 struct FFile
 {
     char path[64];
-    char text[PV_TEXT];
+    char text[PV_PRESET + 1];
     int used;
 };
 
@@ -361,8 +361,44 @@ static void TestEditMenu(void)
     CHECK_STR(Get("ENVARC:RadeonGLSupersample"), "2x2");
 }
 
+static void TestPresets(void)
+{
+    LONG su;
+    LONG wd;
+
+    Reset(0);
+    su = Index("RadeonGLSupersample");
+    wd = Index("RadeonGLWatchdog");
+    Put("ENV:RadeonGLWatchdog", "80");
+    Put("RAM:fast.prefs", "; a tester's preset\r\nRadeonGLSupersample=2x2\n  RadeonGLWatchdog=\nRadeonGLTc4=1\nOther=1\n");
+    PV_Load();
+    CHECK_INT(PV_LoadPreset("RAM:fast.prefs"), 2);
+    CHECK_INT(PV_LoadPreset("RAM:none.prefs"), -1);
+    CHECK_INT(PV_State[su].choice, 1);
+    CHECK(PV_State[su].touched);
+    CHECK_INT(PV_State[wd].number, 50);         /* "=": the default */
+    CHECK(PV_State[wd].touched);                /* ENV: had 80: it goes */
+    CHECK_INT(PV_Write(FALSE), 2);
+    CHECK_STR(Get("ENV:RadeonGLSupersample"), "2x2");
+    CHECK_STR(Get("ENV:RadeonGLWatchdog"), NULL);
+    /* Save As: all 20, and the RadeonGL line it did not know kept */
+    CHECK(PV_SavePreset("RAM:out.prefs"));
+    CHECK(strstr(Get("RAM:out.prefs"), "RadeonGLSupersample=2x2\n") != NULL);
+    CHECK(strstr(Get("RAM:out.prefs"), "RadeonGLBuffers=\n") != NULL);
+    CHECK(strstr(Get("RAM:out.prefs"), "RadeonGLTc4=1\n") != NULL);
+    CHECK(strstr(Get("RAM:out.prefs"), "Other=1") == NULL);
+    /* and back */
+    Reset(0);
+    Put("RAM:out.prefs", "RadeonGLSupersample=1x2\nRadeonGLBuffers=3\n");
+    PV_Load();
+    CHECK_INT(PV_LoadPreset("RAM:out.prefs"), 2);
+    CHECK_INT(PV_State[su].choice, 2);
+    CHECK_INT(PV_State[Index("RadeonGLBuffers")].choice, 2);
+}
+
 int main(void)
 {
+    TestPresets();
     TestParse();
     TestRoundTrip();
     TestUseSave(0);

@@ -400,9 +400,23 @@ setzte der Monitor bei einer Workbench mit 1920 x 1080 und 60 Hz aus, bei
 @{b}Einstellungen@{ub}
 
 RadeonGL liest ein paar Umgebungsvariablen, wenn ein Programm seine
-Anzeige öffnet. Setzen Sie eine für diese Sitzung mit SetEnv, dauerhaft
-mit SetEnv SAVE (AmigaOS 3.2) oder indem Sie sie von ENV: nach ENVARC:
-kopieren. Eine nicht gesetzte Variable bedeutet die Vorgabe.
+Anzeige öffnet. Am einfachsten stellen Sie sie mit dem Einsteller ein,
+SYS:Prefs/RadeonGL (RadeonGLPrefs in der RadeonGL-Schublade): die
+Einstellungen unten auf vier Seiten, jede dort erklärt, wo der Mauszeiger
+ruht, Save (dauerhaft), Use (bis zum nächsten Neustart) und Cancel;
+Voreinstellungen über Project > Open und Save As (das Fenster ist noch
+englisch); und
+eine Liste der noch gesetzten Testschalter von RadeonGL mit einem Knopf,
+der sie entfernt. In einem Skript wendet RadeonGL FROM <Datei> USE (oder
+SAVE) eine Voreinstellung ohne Fenster an.
+
+Von Hand: Setzen Sie eine Variable für diese Sitzung mit SetEnv,
+dauerhaft mit SetEnv SAVE (AmigaOS 3.2) oder indem Sie sie von ENV: nach
+ENVARC: kopieren. Eine nicht gesetzte Variable bedeutet die Vorgabe,
+ebenso das Wort default (SetEnv RadeonGLBuffers default): Unter AmigaOS
+3.2, wo eine gelöschte ENV:-Variable die gespeicherte aus ENVARC:
+durchscheinen lässt, setzt der Einsteller mit Use so eine Vorgabe
+über einen gespeicherten Wert.
 
 @{b}RadeonGLCheck@{ub}  (Vorgabe: an)
     0 schaltet die Befehlsprüfung ab. Die Prüfung liest jede Befehlsliste,

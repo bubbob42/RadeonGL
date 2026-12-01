@@ -6,7 +6,7 @@
 ; its default, over the saved 0): ENV:RadeonGLCheck "default", ENVARC: "0"
 ; untouched; csbnowait untouched. Then the SAS/C build opens and Cancels.
 ; Screens to DEV:Test/prefs-*.ppm. Needs: gmake prefs.
-; LIMIT 240
+; LIMIT 300
 FailAt 1000
 Wait 12
 Echo "=== machine ===" >DEV:Test/auto.log
@@ -69,7 +69,39 @@ Wait 3
 Echo "=== SAS/C window after Esc (RC 5: closed) ===" >>DEV:Test/auto.log
 DEV:Test/InputPoke WIN="RadeonGL Preferences" >>DEV:Test/auto.log
 Echo "rc=$RC" >>DEV:Test/auto.log
+; Help: the guide beside the editor (PROGDIR:), the Help key, the guide's window
+Copy >NIL: DEV:RadeonGL.guide DEV:Prefs/RadeonGL.guide
+Run >NIL: DEV:Prefs/RadeonGL
+Wait 5
+DEV:Test/InputPoke WIN="RadeonGL Preferences" KEY=95
+Wait 6
+DEV:Test/Grab 0 0 800 600 DEV:Test/prefs-7-help.ppm
+Echo "=== windows after Help ===" >>DEV:Test/auto.log
+DEV:Test/InputPoke WIN="RadeonGL" >>DEV:Test/auto.log
+DEV:Test/InputPoke WIN="RadeonGL Preferences" KEY=69
+Wait 3
+Delete >NIL: DEV:Prefs/RadeonGL.guide QUIET
+; a preset without the window: FROM ... USE, then SAVE
+Echo "; test preset" >RAM:t.prefs
+Echo "RadeonGLSupersample=2x2" >>RAM:t.prefs
+Echo "RadeonGLWatchdog=" >>RAM:t.prefs
+SetEnv RadeonGLWatchdog 80
+DEV:Prefs/RadeonGL FROM RAM:t.prefs USE
+Echo "=== preset USE rc=$RC ===" >>DEV:Test/auto.log
+Echo "ENV:RadeonGLSupersample (2x2):" >>DEV:Test/auto.log
+GetEnv RadeonGLSupersample >>DEV:Test/auto.log
+Echo "ENV:RadeonGLWatchdog (none: rc 5 or 20):" >>DEV:Test/auto.log
+GetEnv RadeonGLWatchdog >>DEV:Test/auto.log
+Echo "rc=$RC" >>DEV:Test/auto.log
+DEV:Prefs/RadeonGL_sasc FROM RAM:t.prefs SAVE
+Echo "=== preset SAVE (SAS/C) rc=$RC ===" >>DEV:Test/auto.log
+Echo "ENVARC:RadeonGLSupersample (2x2):" >>DEV:Test/auto.log
+Type ENVARC:RadeonGLSupersample >>DEV:Test/auto.log
+Echo "" >>DEV:Test/auto.log
+DEV:Prefs/RadeonGL USE
+Echo "=== USE without FROM: rc=$RC (10 expected) ===" >>DEV:Test/auto.log
 ; clean up what the test set
 Delete >NIL: ENV:RadeonGLCheck ENVARC:RadeonGLCheck ENV:RadeonGLFlip ENV:RadeonGLTestHang ENVARC:RadeonGLTestHang QUIET
+Delete >NIL: ENV:RadeonGLSupersample ENVARC:RadeonGLSupersample ENV:RadeonGLWatchdog RAM:t.prefs QUIET
 Echo "=== done ===" >>DEV:Test/auto.log
 Echo >DEV:Test/AutoDone done

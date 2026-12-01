@@ -638,3 +638,87 @@ LONG PV_RemoveLeftovers(void)
     PV_Leftovers = 0;
     return n;
 }
+
+/* --- presets: RadeonGLxxx=value lines ("RadeonGLxxx=" the default) ------------------------------- */
+
+static char keep[PV_KEEP][PV_NAME + PV_TEXT];   /* RadeonGL lines of other names, for Save As */
+static LONG nkeep;
+
+/* one line "name=value": a setting of the window, or kept */
+static BOOL PresetLine(char *line)
+{
+    char *eq;
+    LONG i;
+
+    for (eq = line; *eq != 0 && *eq != '='; eq++)
+        ;
+    if (*eq != '=' || !PS_Prefix(line, "RadeonGL"))
+        return FALSE;
+    *eq = 0;
+    for (i = 0; i < PV_COUNT; i++)
+        if (PS_Same(PV_Table[i].name, line))
+        {
+            Become(i, eq + 1, (BOOL) (!PS_Same(eq + 1, PV_State[i].start)
+                                      || (eq[1] != 0) != PV_State[i].had_start));
+            return TRUE;
+        }
+    *eq = '=';
+    if (nkeep < PV_KEEP)
+        PS_Copy(keep[nkeep++], line, sizeof(keep[0]));
+    return FALSE;
+}
+
+LONG PV_LoadPreset(const char *path)
+{
+    static char buf[PV_PRESET + 1];
+    char *s;
+    char *e;
+    LONG n;
+    LONG got;
+
+    n = PD_Read(path, buf, PV_PRESET);
+    if (n < 0)
+        return -1;
+    buf[n] = 0;
+    nkeep = 0;
+    got = 0;
+    for (s = buf; *s != 0; s = e)
+    {
+        for (e = s; *e != 0 && *e != '\n'; e++)
+            ;
+        if (*e == '\n')
+            *e++ = 0;
+        n = (LONG) PS_Len(s);
+        while (n > 0 && (s[n - 1] == '\r' || s[n - 1] == ' ' || s[n - 1] == '\t'))
+            s[--n] = 0;
+        while (*s == ' ' || *s == '\t')
+            s++;
+        if (*s == ';' || *s == '#' || *s == 0)
+            continue;
+        if (PresetLine(s))
+            got++;
+    }
+    return got;
+}
+
+BOOL PV_SavePreset(const char *path)
+{
+    static char buf[PV_PRESET + 1];
+    LONG i;
+
+    PS_Copy(buf, "; RadeonGL preferences (SYS:Prefs/RadeonGL): a setting a line, empty = the default\n",
+            sizeof(buf));
+    for (i = 0; i < PV_COUNT; i++)
+    {
+        PS_Cat(buf, PV_Table[i].name, sizeof(buf));
+        PS_Cat(buf, "=", sizeof(buf));
+        PS_Cat(buf, PV_State[i].text, sizeof(buf));
+        PS_Cat(buf, "\n", sizeof(buf));
+    }
+    for (i = 0; i < nkeep; i++)
+    {
+        PS_Cat(buf, keep[i], sizeof(buf));
+        PS_Cat(buf, "\n", sizeof(buf));
+    }
+    return PD_Write(path, buf);
+}
