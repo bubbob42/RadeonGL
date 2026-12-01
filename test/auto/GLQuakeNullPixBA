@@ -1,0 +1,28 @@
+; GLQuakeNullPixBA -- GLQuakeNullPix with the order swapped (B first, then A),
+; 2026-12-01 night: the control for the dumps' padding bytes. In the AB run
+; every byte that differed sat in a texture row's padding (never sampled),
+; zero in A's dump and leftovers in B's; if this run turns that round, the
+; difference is the null card's uncleared memory, not the build.
+; The dumps: DEV:Test/pixB2.r2d (first), DEV:Test/pixA2.r2d (second).
+; RESULT 2026-12-01 23:46 (GLQuake 1.8 vs lightmap-alloc): the padding
+; follows the ORDER -- the first run's dump has zeros, the second's
+; leftovers -- and the two first runs (A first, B first) are byte-identical.
+; Compare first runs with first runs.
+; LIMIT 900
+FailAt 1000
+Wait 12
+Echo "=== B first ===" >DEV:Test/auto.log
+Stack 1000000
+Delete >NIL: DEV:Test/nullb-#? DEV:Test/pix#?2.r2d
+Run >NIL: Execute DEV:Test/RunNullB GLQuake demo1 400 -anycpu +host_framerate 0.03
+Execute DEV:Test/WaitDone DEV:Test/nullb-demo1.done
+Type DEV:Test/nullb-demo1.log >>DEV:Test/auto.log
+Copy DEV:Test/nullb-demo1-f400.r2d DEV:Test/pixB2.r2d
+Delete >NIL: DEV:Test/nullb-#?
+Echo "=== A second ===" >>DEV:Test/auto.log
+Run >NIL: Execute DEV:Test/RunNullB GLQuakePA demo1 400 -anycpu +host_framerate 0.03
+Execute DEV:Test/WaitDone DEV:Test/nullb-demo1.done
+Type DEV:Test/nullb-demo1.log >>DEV:Test/auto.log
+Copy DEV:Test/nullb-demo1-f400.r2d DEV:Test/pixA2.r2d
+Echo "=== done ===" >>DEV:Test/auto.log
+Echo >DEV:Test/AutoDone done
