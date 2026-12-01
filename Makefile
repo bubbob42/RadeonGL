@@ -1336,6 +1336,7 @@ GLFOG := dist/GLSmoke/GLFog
 GLLINES := dist/GLSmoke/GLLines
 GLCTXTASK := dist/GLSmoke/GLCtxTask
 GLLISTFIX := dist/GLSmoke/GLListFix
+GLALPHAZ := dist/GLSmoke/GLAlphaZ
 
 # 2026-11-14: R4, GL_RGL_bitmap_view checked on the card (pixels back)
 $(GLVIEW): glsmoke/glview.c lib/rglview.h
@@ -1384,6 +1385,11 @@ $(GLCTXTASK): glsmoke/glctxtask.c
 	@mkdir -p dist/GLSmoke
 	$(GCC_CC) -std=gnu99 -noixemul -m68020 -O2 -Wall -Wextra -Wno-pointer-sign \
 	    -I$(MGL_SDK_INC) -o $@ glsmoke/glctxtask.c -Lsdk/minigl-29.1/lib -lminigl -lamiga
+
+$(GLALPHAZ): glsmoke/glalphaz.c
+	@mkdir -p dist/GLSmoke
+	$(GCC_CC) -std=gnu99 -noixemul -m68020 -O2 -Wall -Wextra -Wno-pointer-sign \
+	    -I$(MGL_SDK_INC) -o $@ glsmoke/glalphaz.c -Lsdk/minigl-29.1/lib -lminigl -lamiga
 
 # 2026-11-14: fill rate of big quads, Doom64's wipe and its variants
 $(GLFILL): glsmoke/glfill.c
@@ -1461,7 +1467,7 @@ $(GLGLUT): glsmoke/glglut.c
 	GCC_OBJDUMP=$(GCC_OBJDUMP) $(PYTHON) -I tools/check_fpu060.py $@
 
 .PHONY: glsmoke
-glsmoke: $(GLSMOKE) $(GLCOST) $(GLFILL) $(GLVIEW) $(GLGROW) $(GLMIX) $(GLFOG) $(GLLINES) $(GLCTXTASK) $(GLLISTFIX) $(GLMODES) $(GLWINDOW) $(GLLIGHT) $(GLCOMPAT) $(GLFILT) $(GLGLUT) $(RGL_LIB)
+glsmoke: $(GLSMOKE) $(GLCOST) $(GLFILL) $(GLVIEW) $(GLGROW) $(GLMIX) $(GLFOG) $(GLLINES) $(GLCTXTASK) $(GLLISTFIX) $(GLALPHAZ) $(GLMODES) $(GLWINDOW) $(GLLIGHT) $(GLCOMPAT) $(GLFILT) $(GLGLUT) $(RGL_LIB)
 	@mkdir -p dist/GLSmoke/Libs
 	@cp $(RGL_LIB) dist/GLSmoke/Libs/minigl.library
 	@printf '%s\n' '$(WB_ASSIGN_DEV)' > dist/GLSmoke/RunGLSmoke
