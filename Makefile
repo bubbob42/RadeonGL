@@ -1090,12 +1090,22 @@ build/host/r200view: build/host/r200view.o build/host/r200sim.o
 	$(HOSTCC) $^ -o $@
 
 .PHONY: test
-test: build/host/test_r200 build/host/test_core build/host/test_sim build/host/test_tex13 build/host/r200view build/host/test_flip
+test: build/host/test_r200 build/host/test_core build/host/test_sim build/host/test_tex13 build/host/r200view build/host/test_flip build/host/test_prefs
 	./build/host/test_r200
 	./build/host/test_core
 	./build/host/test_sim
 	./build/host/test_tex13
 	./build/host/test_flip
+	./build/host/test_prefs
+
+# the preferences editor's model (src/prefs/rgpvars.c) against a fake ENV: /
+# ENVARC:, 3.2's link included
+build/host/rgpvars.o: src/prefs/rgpvars.c src/prefs/rgprefs.h
+	@mkdir -p build/host
+	$(HOSTCC) $(HOST_MOD_CFLAGS) $(HOST_INC) -c $< -o $@
+build/host/test_prefs.o: src/prefs/rgprefs.h
+build/host/test_prefs: build/host/test_prefs.o build/host/rgpvars.o
+	$(HOSTCC) $^ -o $@
 
 # triple buffering's bookkeeping (lib/cardflip_sm.h) against a model of the
 # display and the Radeon
