@@ -1,0 +1,32 @@
+; GLListFixNull -- RadeonGL's display-list mends (lib/rgldlfix.c,
+; 2026-12-01) on the null card: GLListFix with the library just built (all
+; PASS, rc 0), then RadeonGL 0.27 as the control with SAFE (the huge names
+; left out: 0.27 writes past its table): the quadric case must FAIL there
+; (rc 10) -- the test sees the fault. Needs: gmake glsmoke,
+; dist/GLSmoke/Libs027/minigl.library (0.27).
+; LIMIT 180
+FailAt 1000
+Wait 12
+Echo "=== machine ===" >DEV:Test/auto.log
+CPU >>DEV:Test/auto.log
+Avail >NIL: FLUSH
+Assign LIBS: DEV:GLSmoke/Libs ADD
+SetEnv RadeonGLLog DEV:Test/listfix-lib.log
+Echo "=== GLListFix, the library just built ===" >>DEV:Test/auto.log
+Version minigl.library >>DEV:Test/auto.log
+DEV:GLSmoke/GLListFix >>DEV:Test/auto.log
+Echo "rc=$RC" >>DEV:Test/auto.log
+Assign LIBS: DEV:GLSmoke/Libs REMOVE
+Avail >NIL: FLUSH
+Assign LIBS: DEV:GLSmoke/Libs027 ADD
+SetEnv RadeonGLLog DEV:Test/listfix-027.log
+Echo "=== GLListFix SAFE, control: RadeonGL 0.27 ===" >>DEV:Test/auto.log
+Version minigl.library >>DEV:Test/auto.log
+DEV:GLSmoke/GLListFix SAFE >>DEV:Test/auto.log
+Echo "rc=$RC" >>DEV:Test/auto.log
+Assign LIBS: DEV:GLSmoke/Libs027 REMOVE
+UnSetEnv RadeonGLLog
+Echo "=== the library's log (the build) ===" >>DEV:Test/auto.log
+Search DEV:Test/listfix-lib.log "GL error" "checker errors" >>DEV:Test/auto.log
+Echo "=== done ===" >>DEV:Test/auto.log
+Echo >DEV:Test/AutoDone done

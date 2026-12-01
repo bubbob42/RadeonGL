@@ -1138,7 +1138,7 @@ build/core-sasc/%.o: src/core/%.c $(CORE_HDRS) $(R200_HDRS) | $(VAMOSRC)
 # stub that records GL_INVALID_OPERATION and the slot name for the log.
 # -m68060 -m68881 together (without -m68881 GCC 6.5 falls back to soft float).
 RGL_LIB    := dist/Libs/RadeonGL/minigl.library
-RGL_HOOKS  := ${shell sed -n 's/^[A-Za-z].*[ *]Hook_\([A-Za-z0-9_]*\)(.*/\1/p' lib/rgl.c lib/rgllight.c lib/rglread.c lib/rglcompat.c lib/rgldlist.c lib/rglglut.c lib/cardflip.c lib/rglsmooth.c lib/rglss.c | sort -u | paste -sd, -}
+RGL_HOOKS  := ${shell sed -n 's/^[A-Za-z].*[ *]Hook_\([A-Za-z0-9_]*\)(.*/\1/p' lib/rgl.c lib/rgllight.c lib/rglread.c lib/rglcompat.c lib/rgldlist.c lib/rglglut.c lib/cardflip.c lib/rglsmooth.c lib/rglss.c lib/rgldlfix.c | sort -u | paste -sd, -}
 RGL_CFLAGS := -Wall -Wextra -Wno-pointer-sign -Werror=implicit-function-declaration \
               -O2 -fno-peephole2 -fomit-frame-pointer -fno-builtin -fno-tree-loop-distribute-patterns \
               -fno-strict-aliasing -m68060 -m68881 -DRGL_CPU_040 -noixemul -I$(MGL_SDK_INC) -Ilib -Ibuild/rgl \
@@ -1163,7 +1163,7 @@ CORE_LAST  := widelock extras ssaa
 # supersampling's wrappers (rglss.c; its present: ssaa.c in CORE_LAST);
 # 2026-12-01: who may delete a context, what is left at the last close
 # (rglctx.c)
-LIB_LAST   := rglsmooth rglss rglctx
+LIB_LAST   := rglsmooth rglss rglctx rgldlfix
 # The dispatch object shrinks by a stub for every slot that becomes a hook
 # (the 29.1 calls of 2026-11-08: 708 bytes less), and the core in front of
 # core_vertex.o changed (hwstate.o +24, state.o -12). Its padding keeps
@@ -1230,7 +1230,7 @@ RGL_OBJS   := build/rgl/shell.o build/rgl/rgl.o build/rgl/nullcard.o build/rgl/c
               $(addprefix build/rgl/core_,$(addsuffix .o,$(CORE_LAST))) \
               $(addprefix build/rgl/,$(addsuffix .o,$(LIB_LAST)))
 
-build/rgl/rgl_dispatch.c build/rgl/rgl_dispatch.h: $(MGL_DISPATCH) tools/gen_dispatch.py lib/rgl.c lib/rgllight.c lib/rglread.c lib/rglcompat.c lib/rgldlist.c lib/rglglut.c lib/cardflip.c lib/rglsmooth.c lib/rglss.c Makefile
+build/rgl/rgl_dispatch.c build/rgl/rgl_dispatch.h: $(MGL_DISPATCH) tools/gen_dispatch.py lib/rgl.c lib/rgllight.c lib/rglread.c lib/rglcompat.c lib/rgldlist.c lib/rglglut.c lib/cardflip.c lib/rglsmooth.c lib/rglss.c lib/rgldlfix.c Makefile
 	@mkdir -p build/rgl
 	$(PYTHON) -I tools/gen_dispatch.py $(MGL_DISPATCH) build/rgl/rgl_dispatch \
 	    --prefix Rgl_ --direct Rgl_Unimpl --flags 0 --context '&Rgl_CurrentContext' --pad $(RGL_DISPATCH_PAD) \
@@ -1335,6 +1335,7 @@ GLMIX := dist/GLSmoke/GLMix
 GLFOG := dist/GLSmoke/GLFog
 GLLINES := dist/GLSmoke/GLLines
 GLCTXTASK := dist/GLSmoke/GLCtxTask
+GLLISTFIX := dist/GLSmoke/GLListFix
 
 # 2026-11-14: R4, GL_RGL_bitmap_view checked on the card (pixels back)
 $(GLVIEW): glsmoke/glview.c lib/rglview.h
@@ -1369,6 +1370,13 @@ $(GLLINES): glsmoke/gllines.c
 	$(GCC_CC) -std=gnu99 -noixemul -m68060 -m68881 -O2 -Wall -Wextra -Wno-pointer-sign \
 	    -I$(MGL_SDK_INC) -o $@ glsmoke/gllines.c -Lsdk/minigl-29.1/lib -lminigl -lm -lamiga
 	GCC_OBJDUMP=$(GCC_OBJDUMP) $(PYTHON) -I tools/check_fpu060.py $@
+
+# 2026-12-01: the display-list mends (lib/rgldlfix.c): huge list names, a
+# deleted quadric a list records (SAFE: without the names, the control)
+$(GLLISTFIX): glsmoke/gllistfix.c
+	@mkdir -p dist/GLSmoke
+	$(GCC_CC) -std=gnu99 -noixemul -m68020 -O2 -Wall -Wextra -Wno-pointer-sign \
+	    -I$(MGL_SDK_INC) -o $@ glsmoke/gllistfix.c -Lsdk/minigl-29.1/lib -lminigl -lamiga
 
 # 2026-12-01: contexts made and deleted by different tasks of one program
 # (lib/rglctx.c): PASS when every case leaves the context count as it was
@@ -1453,7 +1461,7 @@ $(GLGLUT): glsmoke/glglut.c
 	GCC_OBJDUMP=$(GCC_OBJDUMP) $(PYTHON) -I tools/check_fpu060.py $@
 
 .PHONY: glsmoke
-glsmoke: $(GLSMOKE) $(GLCOST) $(GLFILL) $(GLVIEW) $(GLGROW) $(GLMIX) $(GLFOG) $(GLLINES) $(GLCTXTASK) $(GLMODES) $(GLWINDOW) $(GLLIGHT) $(GLCOMPAT) $(GLFILT) $(GLGLUT) $(RGL_LIB)
+glsmoke: $(GLSMOKE) $(GLCOST) $(GLFILL) $(GLVIEW) $(GLGROW) $(GLMIX) $(GLFOG) $(GLLINES) $(GLCTXTASK) $(GLLISTFIX) $(GLMODES) $(GLWINDOW) $(GLLIGHT) $(GLCOMPAT) $(GLFILT) $(GLGLUT) $(RGL_LIB)
 	@mkdir -p dist/GLSmoke/Libs
 	@cp $(RGL_LIB) dist/GLSmoke/Libs/minigl.library
 	@printf '%s\n' '$(WB_ASSIGN_DEV)' > dist/GLSmoke/RunGLSmoke

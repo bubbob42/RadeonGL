@@ -622,7 +622,8 @@ GLUquadricObj *Hook_GLUNewQuadric(void)
     return o;
 }
 
-void Hook_GLUDeleteQuadric(GLUquadricObj *q)
+/* 2026-12-01: the body of rgldlfix.c's Hook_GLUDeleteQuadric (kept while lists may use it) */
+void RglHook_GLUDeleteQuadric(GLUquadricObj *q)
 {
     if (q != NULL)
         FreeVec(q);
