@@ -598,8 +598,8 @@ durchscheinen lässt, setzt der Einsteller mit Use so eine Vorgabe
     Decken und den Horizont. 1280 x 720 bekommt 1x2, auch wenn 2x2
     verlangt ist, denn die Radeon zeichnet nichts breiter als 2048 Pixel.
     Die Mehrarbeit leistet die Radeon, nicht der Prozessor: GLQuake demo1
-    auf dem Testrechner, 640 x 480: 31,5 Bilder pro Sekunde ohne, 31,4 mit
-    2x2; 1280 x 720: 31,7 ohne, 30,4 mit 1x2. Eine Karte, die schon
+    auf dem Testrechner, 640 x 480: 33,7 Bilder pro Sekunde ohne, 33,4 mit
+    2x2; 1280 x 720: 34,1 ohne, 32,2 mit 1x2. Eine Karte, die schon
     ausgelastet ist, etwa eine 9000 mit halb so schnellem Speicher,
     verliert viel mehr. Gelesen, wenn das Programm seinen Bildschirm
     öffnet; ein Programm kann es für sich als lokale Variable setzen. Drei

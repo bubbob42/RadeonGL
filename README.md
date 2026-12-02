@@ -144,8 +144,8 @@ needs.
   ceilings and the horizon) and is what 1280 x 720 gets, as the Radeon
   draws at most 2048 pixels wide. Read when the screen opens; a program may
   set it for itself as a local variable. The Radeon does the extra work,
-  not the 68060: GLQuake's demo1 at 640 x 480 runs at 31.4 fps with it and
-  31.5 without (at 1280 x 720 with 1x2: 30.4 against 31.7). Not combined
+  not the 68060: GLQuake's demo1 at 640 x 480 runs at 33.4 fps with it and
+  33.7 without (at 1280 x 720 with 1x2: 32.2 against 34.1). Not combined
   with three buffers (the frame is copied, as with two); off, with a line
   in the log, when the card has no room for the bigger picture. Since 0.26
   a program can ask what its screen got: `glGetString(GL_RGL_SUPERSAMPLE)`
@@ -395,14 +395,21 @@ On 30 November RadeonGL 0.24 and 0.25 ran alternating at each load
 address: every figure within half a per cent (on average 0.1%), so
 supersampling costs nothing while it is off.
 
-**Supersampling** (0.25, `RadeonGLSupersample`, 30 November): demo1
-drawn at twice the size and filtered down. Where the 68060 sets the pace,
-the Radeon's extra work is nearly free:
+**Supersampling** (`RadeonGLSupersample`, since 0.25): demo1 drawn at
+twice the size and filtered down; GLQuake 1.9 and RadeonGL 0.28 on
+2 December 2026, off and on alternating at three load addresses, each the
+mean of three runs. Where the 68060 sets the pace, the Radeon's extra work
+is nearly free; at 1280 x 720 it draws 1.8 million pixels a frame, and its
+share shows:
 
 | Screen | Off | Supersampling | Drawn at |
 |---|---:|---:|---|
-| 640 x 480 | 31.5 | 31.4 (2x2) | 1280 x 960 |
-| 1280 x 720 | 31.7 | 30.4 (1x2) | 1280 x 1440 |
+| 640 x 480 | 33.7 | 33.4 (2x2) | 1280 x 960 |
+| 1280 x 720 | 34.1 | 32.2 (1x2) | 1280 x 1440 |
+
+On 30 November (GLQuake 1.7.1, RadeonGL 0.25) supersampling cost 0.3% at
+640 x 480 and 4.1% at 1280 x 720 (31.5 / 31.4 and 31.7 / 30.4): the faster
+the game, the more the card's share counts.
 
 **1920 x 1080** (11 November 2026): GLQuake 1.3 and RadeonGL 0.11, each
 figure one run at one load address, not the mean of three, and not after a
