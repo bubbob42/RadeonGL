@@ -27,6 +27,10 @@
  * glCallList; C the normal's colour; disabled = fixed function again; a
  * broken blob and ASCII refused with GL_INVALID_OPERATION and a reason.
  *
+ * On the card 2026-12-03 (Hamiller, A4000D, Radeon 9200, 16-bit Workbench):
+ * every case right in both placements (bank 1 and RadeonGLVProgBank0=1), no
+ * hang, no engine or CP reset, checker on and silent.
+ *
  * On the null card glReadPixels sees no pixels (nothing is drawn): then
  * only the error checks count, and the log (radeongl.log: the checker's
  * verdict on every packet) is what to read. RadeonGLVProgBank0=1 runs the
@@ -190,6 +194,8 @@ static void Clear(void)
 static const int pts[NPT][2] = { { W / 2, H / 2 }, { W / 2 - 40, H / 2 - 30 }, { W / 2 + 40, H / 2 - 30 },
                                  { W / 2 + 40, H / 2 + 30 }, { W / 2 - 40, H / 2 + 30 } };
 
+static GLubyte last[NPT][4];        /* the last Sample(), printed with a verdict */
+
 static void Sample(GLubyte out[NPT][4])
 {
     int i;
@@ -201,22 +207,34 @@ static void Sample(GLubyte out[NPT][4])
         glReadPixels(pts[i][0], pts[i][1], 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, out[i]);
         if (out[i][0] | out[i][1] | out[i][2])
             pixels_seen = 1;
+        last[i][0] = out[i][0];
+        last[i][1] = out[i][1];
+        last[i][2] = out[i][2];
     }
 }
 
+/* A 16-bit screen (RGB565, ordered dither) reads back in steps of 8 (red,
+ * blue) and 4 (green), and the fixed function's own picture moved by up to 9
+ * between two runs on Hamiller (2026-12-03): 12 is one step and the dither */
 static int Near(int a, int b)
 {
-    return a - b <= 3 && b - a <= 3;
+    return a - b <= 12 && b - a <= 12;
 }
 
 static void Verdict(const char *name, int ok, const char *detail)
 {
+    int i;
+
     if (!pixels_seen)
     {
         Printf("%-46s (no pixels: null card) %s\n", (LONG) name, (LONG) detail);
         return;
     }
     Printf("%-46s %s %s\n", (LONG) name, (LONG) (ok ? "PASS" : "FAIL"), (LONG) detail);
+    for (i = 0; i < NPT; i++)
+        Printf("%s%3ld %3ld %3ld", (LONG) (i == 0 ? "      " : " | "), (LONG) last[i][0], (LONG) last[i][1],
+               (LONG) last[i][2]);
+    PutStr("\n");
     if (!ok)
         fails++;
 }
@@ -295,7 +313,10 @@ int main(void)
     Clear();
     Quad(1.0f);
     Sample(ff);
-    Printf("fixed function at the centre: %ld %ld %ld\n", (LONG) ff[0][0], (LONG) ff[0][1], (LONG) ff[0][2]);
+    Printf("fixed function: %ld %ld %ld | %ld %ld %ld | %ld %ld %ld | %ld %ld %ld | %ld %ld %ld\n",
+           (LONG) ff[0][0], (LONG) ff[0][1], (LONG) ff[0][2], (LONG) ff[1][0], (LONG) ff[1][1], (LONG) ff[1][2],
+           (LONG) ff[2][0], (LONG) ff[2][1], (LONG) ff[2][2], (LONG) ff[3][0], (LONG) ff[3][1], (LONG) ff[3][2],
+           (LONG) ff[4][0], (LONG) ff[4][1], (LONG) ff[4][2]);
     mglSwitchDisplay();
     ErrCheck("fixed function");
 
