@@ -23,7 +23,14 @@
  *  - at every draw: a vertex format, a payload that matches it, a
  *    primitive with a vertex count it can take, arrays that hold every
  *    vertex the draw can reach (with a VRAM reader: every index checked),
- *    targets and enabled textures that fit their ranges.
+ *    targets and enabled textures that fit their ranges;
+ *  - TCL vector memory filled in whole vectors below R_VS_MAX, by
+ *    ONE_REG_WR bursts; a vertex program (r2pvs.h) only with VAP_PVS_CNTL_1
+ *    and _2 inside the program and parameter memory, and drawn with only
+ *    when every instruction it runs was uploaded while SE_VAP_CNTL had the
+ *    program on (so: SE_VAP_CNTL first, then the instructions, as Mesa's
+ *    atom order does; a fixed-function upload into the same vectors, with
+ *    the program off, takes them back).
  *
  * The checker keeps the register state it has seen (struct R2ChkState) so
  * a stream can be checked in pieces, batch after batch. A packet must not
@@ -86,6 +93,7 @@ struct R2ChkCfg
 #define R2CE_TCLMEM   17    /* a vector or scalar write outside TCL memory */
 #define R2CE_FENCE    18    /* a scratch register other than the fence register */
 #define R2CE_VALUE    19    /* a register value RadeonGL never sends */
+#define R2CE_PROGRAM  20    /* a vertex-program draw without its control registers or instructions */
 
 struct R2ChkError
 {
@@ -128,6 +136,9 @@ struct R2ChkState
     struct R2ChkAos aos[12];
     ULONG vec_addr;         /* next TCL vector dword (in dwords) */
     ULONG scal_addr;        /* next TCL scalar */
+    ULONG pvs_cntl1;        /* VAP_PVS_CNTL_1 */
+    ULONG pvs_inst[4];      /* bit i of word i / 32: PVS instruction i (vector R2PVS_PROG0 + i,
+                             * R2PVS_PROG1 + i - 64) last written with the program on */
     ULONG pend_indx;        /* index count of a DRAW_INDX_2 awaiting its INDX_BUFFER */
     ULONG pend_cntl;
     ULONG pend_at;
@@ -143,7 +154,7 @@ struct R2ChkState
 
 #define R2CHK_HAVE_FMT0     0x0001
 #define R2CHK_HAVE_FMT1     0x0002
-#define R2CHK_HAVE_VAP      0x0004
+#define R2CHK_HAVE_VAP      0x0004      /* SE_VAP_CNTL, the vertex program off */
 #define R2CHK_HAVE_RB3D     0x0008
 #define R2CHK_HAVE_COLOR    0x0010
 #define R2CHK_HAVE_CPITCH   0x0020
@@ -158,6 +169,9 @@ struct R2ChkState
 #define R2CHK_HAVE_RECNTL   0x4000
 #define R2CHK_HAVE_VLINE1   0x8000      /* a vertical-sync window for CRTC, not yet waited on */
 #define R2CHK_HAVE_VLINE2   0x10000     /* ... for CRTC2 */
+#define R2CHK_HAVE_VAP_PROG 0x20000     /* SE_VAP_CNTL, the vertex program on (R2CHK_HAVE_VAP clear) */
+#define R2CHK_HAVE_PVS1     0x40000     /* VAP_PVS_CNTL_1 */
+#define R2CHK_HAVE_PVS2     0x80000     /* VAP_PVS_CNTL_2 */
 
 void R2Chk_Reset(struct R2ChkState *st);
 

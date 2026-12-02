@@ -14,6 +14,7 @@
 #include "r2check.h"
 #include "r2pm4.h"
 #include "r200reg.h"
+#include "r2pvs.h"
 #include "simcp.h"
 
 /* --- A fake VRAM map ----------------------------------------------------------- */
@@ -1354,6 +1355,389 @@ static void test_checker_hardening(void)
     CHECK_INT(HardRun(&cs), R2CE_INDX);
 }
 
+/* --- Vertex programs (dx81shaders, r2pvs.h) and the second combiner pass ------- */
+
+/* filler for instructions and parameters (the checker does not read
+ * them): the whole vector memory */
+static ULONG pvs_fill[4 * R_VS_MAX];
+
+#define PVS_VAP     (R_VAP_TCL_ENABLE | (9UL << R_VAP_VF_MAX_VTX_NUM_SHIFT))   /* R2E_TclDefaults' */
+#define PVS_CNTL1(start, pos_end, end) (((ULONG) (start) << R2PVS_CNTL_1_PROGRAM_START_SHIFT) | \
+    ((ULONG) (pos_end) << R2PVS_CNTL_1_POS_END_SHIFT) | ((ULONG) (end) << R2PVS_CNTL_1_PROGRAM_END_SHIFT))
+#define PVS_CNTL2(offset, count) (((ULONG) (offset) << R2PVS_CNTL_2_PARAM_OFFSET_SHIFT) | \
+    ((ULONG) (count) << R2PVS_CNTL_2_PARAM_COUNT_SHIFT))
+
+static void PvsVap(struct R2Cs *cs, ULONG prog)
+{
+    R2E_Reg(cs, R_SE_VAP_CNTL, PVS_VAP | (prog ? R2PVS_VAP_PROG_VTX_SHADER_ENABLE : 0));
+}
+
+/* instructions 0..n-1 as Mesa sends them (r200_vertprog.c): bank 0 at
+ * R2PVS_PROG0, the rest at R2PVS_PROG1 */
+static void PvsInstr(struct R2Cs *cs, ULONG n)
+{
+    R2E_Vectors(cs, R2PVS_PROG0, 4 * (n > R2PVS_BANK_INST ? R2PVS_BANK_INST : n), pvs_fill);
+    if (n > R2PVS_BANK_INST)
+        R2E_Vectors(cs, R2PVS_PROG1, 4 * (n - R2PVS_BANK_INST), pvs_fill);
+}
+
+static void PvsParams(struct R2Cs *cs, ULONG n)
+{
+    R2E_Vectors(cs, R2PVS_PARAM0, 4 * (n > R2PVS_BANK_PARAM ? R2PVS_BANK_PARAM : n), pvs_fill);
+    if (n > R2PVS_BANK_PARAM)
+        R2E_Vectors(cs, R2PVS_PARAM1, 4 * (n - R2PVS_BANK_PARAM), pvs_fill);
+}
+
+/* a bind in Mesa's atom order: SE_VAP_CNTL, VAP_PVS_CNTL_1/2, parameters,
+ * instructions */
+static void PvsBind(struct R2Cs *cs, ULONG ninstr, ULONG pos_end, ULONG nparam)
+{
+    PvsVap(cs, 1);
+    R2E_Reg(cs, R2PVS_VAP_PVS_CNTL_1, PVS_CNTL1(0, pos_end, ninstr - 1));
+    R2E_Reg(cs, R2PVS_VAP_PVS_CNTL_2, PVS_CNTL2(0, nparam));
+    if (nparam != 0)
+        PvsParams(cs, nparam);
+    PvsInstr(cs, ninstr);
+}
+
+/* everything the fixed-function core uploads into TCL memory (light.c,
+ * fog.c, texgen.c, hwvalid.h): matrices 0x80..0xa3, eight lights,
+ * materials, ambient, fog, eye, the scalars */
+static void FixedUploads(struct R2Cs *cs)
+{
+    ULONG k;
+
+    R2E_Matrix(cs, R_VS_MATRIX_0_MV, identity);
+    R2E_Matrix(cs, R_VS_MATRIX_1_INV_MV, identity);
+    R2E_Matrix(cs, R_VS_MATRIX_2_MVP, identity);
+    for (k = 0; k < 6; k++)
+        R2E_Matrix(cs, R_VS_MATRIX_3_TEX0 + 4 * k, identity);
+    for (k = 0; k < 6; k++)
+        R2E_Vectors(cs, 0x28 + k * 8, 8 * 4, pvs_fill);         /* VS_LIGHT_AMBIENT .. */
+    R2E_Scalars(cs, 0x00, 0x30 + 8, pvs_fill);
+    R2E_Vectors(cs, 0xb0, 32, pvs_fill);                        /* VS_MAT_0 */
+    R2E_Scalars(cs, 0x100, 2, pvs_fill);                        /* SS_MAT_0_SHININESS */
+    R2E_Vectors(cs, 0x5c, 4, pvs_fill);                         /* VS_GLOBAL_AMBIENT */
+    R2E_Vectors(cs, 0x5d, 4, pvs_fill);                         /* VS_FOG_PARAM */
+    R2E_Vectors(cs, 0x5e, 4, pvs_fill);                         /* VS_EYE_VECTOR */
+}
+
+static LONG PvsRun(struct R2Cs *cs, struct R2ChkError *err)
+{
+    struct R2ChkState st;
+    LONG e;
+
+    R2Chk_Reset(&st);
+    e = CheckBuf(hb, (ULONG) (cs->ptr - hb), 0, 0, &st, err);
+    if (e == R2CE_OK)
+        e = R2Chk_End(&st, err);
+    return e;
+}
+
+/* One register write after a frame's state */
+static LONG PvsReg(ULONG reg, ULONG val)
+{
+    struct R2Cs cs;
+
+    HardSetup(&cs);
+    R2E_Reg(&cs, reg, val);
+    return HardRun(&cs);
+}
+
+static void test_checker_pvs(void)
+{
+    struct R2Cs cs;
+    struct R2ChkState st;
+    struct R2ChkError err;
+    ULONG *p;
+    ULONG n;
+    ULONG i;
+
+    /* --- what passes ---------------------------------------------------- */
+
+    /* every fixed-function upload, then a draw; and in a burst the checker
+     * moves 0x1c0 vectors (the scalars 0x200) at most */
+    HardSetup(&cs);
+    FixedUploads(&cs);
+    HardTri(&cs);
+    CHECK_INT(PvsRun(&cs, &err), R2CE_OK);
+    HardSetup(&cs);
+    R2E_Vectors(&cs, 0, 4 * R_VS_MAX, pvs_fill);
+    R2E_Scalars(&cs, 0, 0x200, pvs_fill);
+    CHECK_INT(HardRun(&cs), R2CE_OK);
+
+    /* a small program (4 instructions, the position final at the last, 2
+     * parameters), drawn */
+    HardSetup(&cs);
+    PvsBind(&cs, 4, 3, 2);
+    HardTri(&cs);
+    CHECK_INT(PvsRun(&cs, &err), R2CE_OK);
+    /* the largest: 128 instructions and 192 parameters, each in Mesa's two
+     * chunks, both banks to their last vector */
+    HardSetup(&cs);
+    PvsBind(&cs, 128, 127, 192);
+    HardTri(&cs);
+    CHECK_INT(PvsRun(&cs, &err), R2CE_OK);
+    /* a program from START 64, the second bank alone */
+    HardSetup(&cs);
+    PvsVap(&cs, 1);
+    R2E_Reg(&cs, R2PVS_VAP_PVS_CNTL_1, PVS_CNTL1(64, 65, 70));
+    R2E_Reg(&cs, R2PVS_VAP_PVS_CNTL_2, PVS_CNTL2(96, 96));
+    R2E_Vectors(&cs, R2PVS_PROG1, 4 * 7, pvs_fill);
+    HardTri(&cs);
+    CHECK_INT(PvsRun(&cs, &err), R2CE_OK);
+    /* VAP_PVS_CNTL_1 and _2 in one run (Linux R200_EMIT_VAP_PVS_CNTL) */
+    HardSetup(&cs);
+    p = cs.ptr;
+    p[0] = R2_PKT0(R2PVS_VAP_PVS_CNTL_1, 1);
+    p[1] = PVS_CNTL1(0, 0, 0);
+    p[2] = PVS_CNTL2(0, 0);
+    cs.ptr = p + 3;
+    CHECK_INT(HardRun(&cs), R2CE_OK);
+
+    /* bound in one flush, drawn in the next: the checker keeps the program
+     * with its state; a reset state (Drop, Core_Forget) knows none, the
+     * core must send it again */
+    HardSetup(&cs);
+    PvsBind(&cs, 10, 9, 4);
+    R2Chk_Reset(&st);
+    CHECK_INT(CheckBuf(hb, (ULONG) (cs.ptr - hb), 0, 0, &st, &err), R2CE_OK);
+    R2Cs_InitBuffer(&cs, hb, 8192, 0);
+    HardTri(&cs);
+    CHECK_INT(CheckBuf(hb, (ULONG) (cs.ptr - hb), 0, 0, &st, &err), R2CE_OK);
+    CHECK_INT(st.draws, 1);
+    R2Chk_Reset(&st);
+    R2Cs_InitBuffer(&cs, hb, 8192, 0);
+    HardState(&cs);
+    PvsVap(&cs, 1);
+    R2E_Reg(&cs, R2PVS_VAP_PVS_CNTL_1, PVS_CNTL1(0, 9, 9));
+    R2E_Reg(&cs, R2PVS_VAP_PVS_CNTL_2, PVS_CNTL2(0, 4));
+    HardTri(&cs);
+    CHECK_INT(CheckBuf(hb, (ULONG) (cs.ptr - hb), 0, 0, &st, &err), R2CE_PROGRAM);
+
+    /* unbinding: the fixed function draws again at once, its matrices
+     * overwrite bank 0; binding again needs the instructions again */
+    HardSetup(&cs);
+    PvsBind(&cs, 16, 15, 8);
+    HardTri(&cs);
+    PvsVap(&cs, 0);
+    R2E_Matrix(&cs, R_VS_MATRIX_0_MV, identity);
+    R2E_Matrix(&cs, R_VS_MATRIX_1_INV_MV, identity);
+    R2E_Matrix(&cs, R_VS_MATRIX_2_MVP, identity);
+    HardTri(&cs);
+    CHECK_INT(PvsRun(&cs, &err), R2CE_OK);
+    PvsVap(&cs, 1);
+    p = cs.ptr;
+    HardTri(&cs);
+    CHECK_INT(PvsRun(&cs, &err), R2CE_PROGRAM);
+    CHECK_HEX(err.what, R2PVS_VAP_PVS_CNTL_1);
+    CHECK_INT(err.value, 0);                    /* MV's four vectors went first */
+    cs.ptr = p;                                 /* again, without that draw */
+    PvsInstr(&cs, 16);
+    HardTri(&cs);
+    CHECK_INT(PvsRun(&cs, &err), R2CE_OK);
+
+    /* --- VAP_PVS_CNTL_1 ---------------------------------------------------- */
+    CHECK_INT(PvsReg(R2PVS_VAP_PVS_CNTL_1, PVS_CNTL1(0, 0, 0)), R2CE_OK);
+    CHECK_INT(PvsReg(R2PVS_VAP_PVS_CNTL_1, PVS_CNTL1(0, 127, 127)), R2CE_OK);      /* POS_END = END */
+    CHECK_INT(PvsReg(R2PVS_VAP_PVS_CNTL_1, PVS_CNTL1(127, 127, 127)), R2CE_OK);
+    CHECK_INT(PvsReg(R2PVS_VAP_PVS_CNTL_1, PVS_CNTL1(5, 4, 4)), R2CE_VALUE);       /* START > END */
+    CHECK_INT(PvsReg(R2PVS_VAP_PVS_CNTL_1, PVS_CNTL1(0x200, 4, 4)), R2CE_VALUE);
+    CHECK_INT(PvsReg(R2PVS_VAP_PVS_CNTL_1, PVS_CNTL1(0, 0, 128)), R2CE_VALUE);     /* END past 127 */
+    CHECK_INT(PvsReg(R2PVS_VAP_PVS_CNTL_1, PVS_CNTL1(0, 0, 0x3ff)), R2CE_VALUE);
+    CHECK_INT(PvsReg(R2PVS_VAP_PVS_CNTL_1, PVS_CNTL1(0, 5, 4)), R2CE_VALUE);       /* POS_END > END */
+    CHECK_INT(PvsReg(R2PVS_VAP_PVS_CNTL_1, PVS_CNTL1(0, 0x200, 4)), R2CE_VALUE);
+    CHECK_INT(PvsReg(R2PVS_VAP_PVS_CNTL_1, PVS_CNTL1(0, 3, 3) | (1UL << 30)), R2CE_VALUE);   /* unused bits */
+    CHECK_INT(PvsReg(R2PVS_VAP_PVS_CNTL_1, PVS_CNTL1(0, 3, 3) | (1UL << 31)), R2CE_VALUE);
+
+    /* --- VAP_PVS_CNTL_2 ---------------------------------------------------- */
+    CHECK_INT(PvsReg(R2PVS_VAP_PVS_CNTL_2, PVS_CNTL2(0, 0)), R2CE_OK);
+    CHECK_INT(PvsReg(R2PVS_VAP_PVS_CNTL_2, PVS_CNTL2(0, 192)), R2CE_OK);
+    CHECK_INT(PvsReg(R2PVS_VAP_PVS_CNTL_2, PVS_CNTL2(96, 96)), R2CE_OK);
+    CHECK_INT(PvsReg(R2PVS_VAP_PVS_CNTL_2, PVS_CNTL2(192, 0)), R2CE_OK);
+    CHECK_INT(PvsReg(R2PVS_VAP_PVS_CNTL_2, PVS_CNTL2(0, 193)), R2CE_VALUE);       /* COUNT past 192 */
+    CHECK_INT(PvsReg(R2PVS_VAP_PVS_CNTL_2, PVS_CNTL2(1, 192)), R2CE_VALUE);       /* OFFSET + COUNT */
+    CHECK_INT(PvsReg(R2PVS_VAP_PVS_CNTL_2, PVS_CNTL2(96, 97)), R2CE_VALUE);
+    CHECK_INT(PvsReg(R2PVS_VAP_PVS_CNTL_2, PVS_CNTL2(193, 0)), R2CE_VALUE);
+    CHECK_INT(PvsReg(R2PVS_VAP_PVS_CNTL_2, PVS_CNTL2(0xffff, 0xffff)), R2CE_VALUE);
+    CHECK_INT(PvsReg(R2PVS_VAP_PVS_CNTL_2, PVS_CNTL2(0, 0x8000)), R2CE_VALUE);
+
+    /* --- SE_VAP_CNTL: the program only with the TCL ------------------------ */
+    CHECK_INT(PvsReg(R_SE_VAP_CNTL, R2PVS_VAP_PROG_VTX_SHADER_ENABLE), R2CE_VALUE);
+    CHECK_INT(PvsReg(R_SE_VAP_CNTL, PVS_VAP | R2PVS_VAP_PROG_VTX_SHADER_ENABLE), R2CE_OK);
+
+    /* --- uploads ---------------------------------------------------------- */
+    /* not whole vectors */
+    HardSetup(&cs);
+    R2E_Reg(&cs, R_SE_TCL_VECTOR_INDX_REG, R2PVS_PROG0 | (1UL << R_VEC_INDX_OCTWORD_STRIDE_SHIFT));
+    p = cs.ptr;
+    p[0] = R2_PKT0_ONE(R_SE_TCL_VECTOR_DATA_REG, 5);
+    cs.ptr = p + 1 + 6;
+    CHECK_INT(PvsRun(&cs, &err), R2CE_TCLMEM);
+    CHECK_INT(err.value, 6);
+    /* 65 instructions into the second bank: past 0x1bf */
+    HardSetup(&cs);
+    R2E_Vectors(&cs, R2PVS_PROG1, 4 * 65, pvs_fill);
+    CHECK_INT(PvsRun(&cs, &err), R2CE_TCLMEM);
+    CHECK_HEX(err.what, R_SE_TCL_VECTOR_DATA_REG);
+    CHECK_HEX(err.value, R_VS_MAX);
+    /* 97 parameters into the second parameter bank: 0x160 is no parameter
+     * but inside the memory, as every address below 0x1c0 (Mesa's UCP and
+     * point-sprite vectors live between the banks) */
+    HardSetup(&cs);
+    R2E_Vectors(&cs, R2PVS_PARAM1, 4 * 97, pvs_fill);
+    CHECK_INT(HardRun(&cs), R2CE_OK);
+    /* starting at 0x1c0; at 0x1bf, two vectors */
+    HardSetup(&cs);
+    R2E_Vectors(&cs, R_VS_MAX, 4, pvs_fill);
+    CHECK_INT(HardRun(&cs), R2CE_TCLMEM);
+    HardSetup(&cs);
+    R2E_Vectors(&cs, R_VS_MAX - 1, 8, pvs_fill);
+    CHECK_INT(HardRun(&cs), R2CE_TCLMEM);
+    HardSetup(&cs);
+    R2E_Vectors(&cs, R_VS_MAX - 1, 4, pvs_fill);
+    CHECK_INT(HardRun(&cs), R2CE_OK);
+    /* a single data dword in a run, alone or after the index (Linux and
+     * Mesa: ONE_REG_WR always) */
+    HardSetup(&cs);
+    R2E_Reg(&cs, R_SE_TCL_VECTOR_INDX_REG, R2PVS_PROG0 | (1UL << R_VEC_INDX_OCTWORD_STRIDE_SHIFT));
+    R2E_Reg(&cs, R_SE_TCL_VECTOR_DATA_REG, 0);
+    CHECK_INT(PvsRun(&cs, &err), R2CE_TCLMEM);
+    CHECK_HEX(err.value, R2PVS_PROG0);
+    HardSetup(&cs);
+    p = cs.ptr;
+    p[0] = R2_PKT0(R_SE_TCL_VECTOR_INDX_REG, 1);
+    p[1] = R2PVS_PROG0 | (1UL << R_VEC_INDX_OCTWORD_STRIDE_SHIFT);
+    p[2] = 0;
+    cs.ptr = p + 3;
+    CHECK_INT(HardRun(&cs), R2CE_TCLMEM);
+    /* the index's DWORD_COUNT bits */
+    CHECK_INT(PvsReg(R_SE_TCL_VECTOR_INDX_REG, R2PVS_PROG0 | (1UL << R_VEC_INDX_OCTWORD_STRIDE_SHIFT)
+                     | (1UL << 28)), R2CE_VALUE);
+    CHECK_INT(PvsReg(R_SE_TCL_VECTOR_INDX_REG, R2PVS_PROG0 | (1UL << R_VEC_INDX_OCTWORD_STRIDE_SHIFT)
+                     | (8UL << 28)), R2CE_VALUE);
+    /* a burst before any index (a fresh state) */
+    {
+        static ULONG w[5];
+
+        w[0] = R2_PKT0_ONE(R_SE_TCL_VECTOR_DATA_REG, 3);
+        R2Chk_Reset(&st);
+        CHECK_INT(CheckBuf(w, 5, 0, 0, &st, &err), R2CE_TCLMEM);
+        w[0] = R2_PKT0_ONE(R_SE_TCL_SCALAR_DATA_REG, 3);
+        R2Chk_Reset(&st);
+        CHECK_INT(CheckBuf(w, 5, 0, 0, &st, &err), R2CE_TCLMEM);
+    }
+    /* scalars: to the end, one past */
+    HardSetup(&cs);
+    R2E_Scalars(&cs, 0x1ff, 1, pvs_fill);
+    CHECK_INT(HardRun(&cs), R2CE_OK);
+    HardSetup(&cs);
+    R2E_Scalars(&cs, 0x1ff, 2, pvs_fill);
+    CHECK_INT(PvsRun(&cs, &err), R2CE_TCLMEM);
+    CHECK_HEX(err.value, 0x200);
+
+    /* --- a draw with the program on --------------------------------------- */
+    /* no instructions at all */
+    HardSetup(&cs);
+    PvsVap(&cs, 1);
+    R2E_Reg(&cs, R2PVS_VAP_PVS_CNTL_1, PVS_CNTL1(0, 3, 3));
+    R2E_Reg(&cs, R2PVS_VAP_PVS_CNTL_2, PVS_CNTL2(0, 2));
+    n = (ULONG) (cs.ptr - hb);
+    HardTri(&cs);
+    CHECK_INT(PvsRun(&cs, &err), R2CE_PROGRAM);
+    CHECK_INT(err.at, n);                       /* at the draw */
+    CHECK_HEX(err.what, R2PVS_VAP_PVS_CNTL_1);
+    CHECK_INT(err.value, 0);
+    /* three of four */
+    HardSetup(&cs);
+    PvsVap(&cs, 1);
+    R2E_Reg(&cs, R2PVS_VAP_PVS_CNTL_1, PVS_CNTL1(0, 3, 3));
+    R2E_Reg(&cs, R2PVS_VAP_PVS_CNTL_2, PVS_CNTL2(0, 2));
+    PvsInstr(&cs, 3);
+    HardTri(&cs);
+    CHECK_INT(PvsRun(&cs, &err), R2CE_PROGRAM);
+    CHECK_INT(err.value, 3);
+    /* 71 instructions, the second bank never sent */
+    HardSetup(&cs);
+    PvsVap(&cs, 1);
+    R2E_Reg(&cs, R2PVS_VAP_PVS_CNTL_1, PVS_CNTL1(0, 70, 70));
+    R2E_Reg(&cs, R2PVS_VAP_PVS_CNTL_2, PVS_CNTL2(0, 2));
+    PvsInstr(&cs, 64);
+    HardTri(&cs);
+    CHECK_INT(PvsRun(&cs, &err), R2CE_PROGRAM);
+    CHECK_INT(err.value, 64);
+    /* the right amount, but at the wrong place (128 instructions from
+     * PROG0 run into 0x0c0..0x0ff, not into the second bank) */
+    HardSetup(&cs);
+    PvsVap(&cs, 1);
+    R2E_Reg(&cs, R2PVS_VAP_PVS_CNTL_1, PVS_CNTL1(0, 127, 127));
+    R2E_Reg(&cs, R2PVS_VAP_PVS_CNTL_2, PVS_CNTL2(0, 2));
+    R2E_Vectors(&cs, R2PVS_PROG0, 4 * 128, pvs_fill);
+    HardTri(&cs);
+    CHECK_INT(PvsRun(&cs, &err), R2CE_PROGRAM);
+    CHECK_INT(err.value, 64);
+    /* the instructions sent before SE_VAP_CNTL switched the program on */
+    HardSetup(&cs);
+    PvsInstr(&cs, 4);
+    PvsVap(&cs, 1);
+    R2E_Reg(&cs, R2PVS_VAP_PVS_CNTL_1, PVS_CNTL1(0, 3, 3));
+    R2E_Reg(&cs, R2PVS_VAP_PVS_CNTL_2, PVS_CNTL2(0, 2));
+    HardTri(&cs);
+    CHECK_INT(PvsRun(&cs, &err), R2CE_PROGRAM);
+    /* one control register never written */
+    HardSetup(&cs);
+    PvsVap(&cs, 1);
+    R2E_Reg(&cs, R2PVS_VAP_PVS_CNTL_2, PVS_CNTL2(0, 2));
+    PvsInstr(&cs, 4);
+    HardTri(&cs);
+    CHECK_INT(PvsRun(&cs, &err), R2CE_PROGRAM);
+    CHECK_HEX(err.what, R2PVS_VAP_PVS_CNTL_1);
+    HardSetup(&cs);
+    PvsVap(&cs, 1);
+    R2E_Reg(&cs, R2PVS_VAP_PVS_CNTL_1, PVS_CNTL1(0, 3, 3));
+    PvsInstr(&cs, 4);
+    HardTri(&cs);
+    CHECK_INT(PvsRun(&cs, &err), R2CE_PROGRAM);
+    CHECK_HEX(err.what, R2PVS_VAP_PVS_CNTL_2);
+    /* a vertex format is still needed with a program */
+    {
+        static ULONG w[64];
+
+        R2Cs_InitBuffer(&cs, w, 64, 0);
+        PvsVap(&cs, 1);
+        R2E_Reg(&cs, R_PP_CNTL, R_TEX_BLEND_0_ENABLE);
+        HardTri(&cs);
+        R2Chk_Reset(&st);
+        CHECK_INT(CheckBuf(w, (ULONG) (cs.ptr - w), 0, 0, &st, &err), R2CE_FORMAT);
+    }
+
+    /* --- the combiner's slots 8-15 (0x2f80..0x2ffc) ------------------------- */
+    HardSetup(&cs);
+    p = cs.ptr;
+    p[0] = R2_PKT0(0x2f80, 31);
+    for (i = 0; i < 32; i++)
+        p[1 + i] = 0;
+    cs.ptr = p + 33;
+    HardTri(&cs);
+    CHECK_INT(HardRun(&cs), R2CE_OK);
+    HardSetup(&cs);
+    p = cs.ptr;
+    p[0] = R2_PKT0(0x2ff0, 4);                  /* walks on to 0x3000 */
+    for (i = 0; i < 5; i++)
+        p[1 + i] = 0;
+    cs.ptr = p + 6;
+    CHECK_INT(PvsRun(&cs, &err), R2CE_REG);
+    CHECK_HEX(err.what, 0x3000UL);
+    CHECK(R2Chk_RegName(0x2f80) != NULL);
+    CHECK(R2Chk_RegName(0x2ffc) != NULL);
+    CHECK(R2Chk_RegName(0x3000) == NULL);
+    CHECK(R2Chk_RegName(R2PVS_VAP_PVS_CNTL_1) != NULL);
+    CHECK(R2Chk_RegName(R2PVS_VAP_PVS_CNTL_2) != NULL);
+    CHECK(R2Chk_RegName(0x22cc) == NULL);
+    CHECK(R2Chk_RegName(0x22d8) == NULL);
+    CHECK(strcmp(R2Chk_ErrorName(R2CE_PROGRAM), "unknown") != 0);
+}
+
 /* The panning tear's wait (2026-11-14, lib/cardflip.c BeamPacket and
  * CardFlip_Beam): built byte-reversed into exactly four dwords, the vsync
  * copy's own pair; the checker passes it alone (BeamPacket runs it so on
@@ -1442,6 +1826,7 @@ int main(void)
     test_arrays();
     test_rejects();
     test_checker_hardening();
+    test_checker_pvs();
     test_beam_wait();
     test_ring_basic();
     RingStress(1, 97, 0, 0, "swap, NOP filler, slow GPU");
