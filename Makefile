@@ -1335,6 +1335,27 @@ hot-layout-ref: $(RGL_LIB)
 .PHONY: rgl-lib
 rgl-lib: $(RGL_LIB)
 
+# --- dx81shaders.library: the front for vertex programs (lib/dxs, 2026-12-03,
+# branch dx81shaders). Its own vectors (lib/dxs/dx81shaders_lib.sfd; client
+# headers by sfdc: `gmake dxs-headers`), no floating point: one 68020 build
+# for every CPU. It takes RadeonGL's private interface (lib/rglprog.h)
+# through the public port (lib/rglport.h, version 3).
+DXS_LIB    := dist/Libs/RadeonGL/dx81shaders.library
+DXS_CFLAGS := -Wall -Wextra -Wno-pointer-sign -Werror=implicit-function-declaration -O2 \
+              -fomit-frame-pointer -fno-builtin -m68020 -noixemul -Ilib -Ilib/dxs
+$(DXS_LIB): lib/dxs/dxsshell.c lib/rglport.h lib/rglprog.h
+	@mkdir -p $(dir $@)
+	$(GCC_CC) $(DXS_CFLAGS) -nostdlib -nostartfiles -nodefaultlibs -o $@ lib/dxs/dxsshell.c -lgcc
+rgl-lib: $(DXS_LIB)
+.PHONY: dxs-lib dxs-headers
+dxs-lib: $(DXS_LIB)
+dxs-headers: lib/dxs/dx81shaders_lib.sfd
+	cd lib/dxs && $(PREFIX)/bin/sfdc --mode=clib --target=m68k-amigaos -o include/clib/dx81shaders_protos.h dx81shaders_lib.sfd
+	cd lib/dxs && $(PREFIX)/bin/sfdc --mode=proto --target=m68k-amigaos -o include/proto/dx81shaders.h dx81shaders_lib.sfd
+	cd lib/dxs && $(PREFIX)/bin/sfdc --mode=macros --target=m68k-amigaos -o include/inline/dx81shaders.h dx81shaders_lib.sfd
+	cd lib/dxs && $(PREFIX)/bin/sfdc --mode=pragmas --target=m68k-amigaos -o include/pragmas/dx81shaders_pragmas.h dx81shaders_lib.sfd
+	cd lib/dxs && $(PREFIX)/bin/sfdc --mode=fd -o dx81shaders_lib.fd dx81shaders_lib.sfd
+
 # --- The 68020/68030 build (with a 68881/68882) ------------------------------
 # The same sources for a CPU whose FPU lacks the 68040's single- and double-
 # rounding instructions (fsmove, fsmul, fdadd ...: some 450 of them in the

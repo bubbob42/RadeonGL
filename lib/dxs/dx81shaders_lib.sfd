@@ -1,0 +1,21 @@
+==id $Id: dx81shaders_lib.sfd,v 1.0 2026/12/03 RadeonGL Exp $
+* "dx81shaders.library" -- vertex programs on the R200 through RadeonGL
+* (ARB_vertex_program's calls; programs compiled with tools/vpcompile.py)
+==base _DX81ShadersBase
+==basetype struct Library *
+==libname dx81shaders.library
+==bias 30
+==public
+==include <exec/types.h>
+VOID dxsGenProgramsARB(LONG n, ULONG * programs) (d0,a0)
+VOID dxsDeleteProgramsARB(LONG n, CONST ULONG * programs) (d0,a0)
+VOID dxsBindProgramARB(ULONG target, ULONG program) (d0,d1)
+VOID dxsProgramStringARB(ULONG target, ULONG format, LONG len, CONST_APTR string) (d0,d1,d2,a0)
+VOID dxsProgramEnvParameter4fvARB(ULONG target, ULONG index, CONST FLOAT * params) (d0,d1,a0)
+VOID dxsProgramLocalParameter4fvARB(ULONG target, ULONG index, CONST FLOAT * params) (d0,d1,a0)
+VOID dxsEnable(ULONG cap) (d0)
+VOID dxsDisable(ULONG cap) (d0)
+ULONG dxsIsProgramARB(ULONG program) (d0)
+VOID dxsGetProgramivARB(ULONG target, ULONG pname, LONG * params) (d0,d1,a0)
+CONST_STRPTR dxsGetProgramErrorStringARB() ()
+==end

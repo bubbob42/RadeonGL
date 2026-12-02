@@ -53,7 +53,7 @@ struct RglProgIface
     void (*ProgramString)(ULONG target, ULONG format, LONG len, const void *string);
     void (*ProgramEnvParameter)(ULONG target, ULONG index, const float *v);
     void (*ProgramLocalParameter)(ULONG target, ULONG index, const float *v);
-    void (*Enable)(ULONG cap, ULONG on);
+    void (*EnableCap)(ULONG cap, ULONG on);     /* not "Enable": exec's macro */
     ULONG (*IsProgram)(ULONG id);
     void (*GetProgramiv)(ULONG target, ULONG pname, LONG *params);
     const char *(*ErrorString)(void);

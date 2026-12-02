@@ -1,0 +1,19 @@
+* "dx81shaders.library"
+* Automatically generated FD (sfdc 1.11f)! Do not edit!
+##base _DX81ShadersBase
+##bias 30
+##public
+* "dx81shaders.library" -- vertex programs on the R200 through RadeonGL
+ (ARB_vertex_program's calls; programs compiled with tools/vpcompile.py)
+dxsGenProgramsARB(n,programs)(d0,a0)
+dxsDeleteProgramsARB(n,programs)(d0,a0)
+dxsBindProgramARB(target,program)(d0,d1)
+dxsProgramStringARB(target,format,len,string)(d0,d1,d2,a0)
+dxsProgramEnvParameter4fvARB(target,index,params)(d0,d1,a0)
+dxsProgramLocalParameter4fvARB(target,index,params)(d0,d1,a0)
+dxsEnable(cap)(d0)
+dxsDisable(cap)(d0)
+dxsIsProgramARB(program)(d0)
+dxsGetProgramivARB(target,pname,params)(d0,d1,a0)
+dxsGetProgramErrorStringARB()()
+##end
