@@ -21,6 +21,23 @@
  *         dxsDisable(GL_VERTEX_PROGRAM_ARB);
  *     }
  *
+ * ATI_fragment_shader (the pixel side) works the same way: up to two passes
+ * of up to 8 instructions, 6 texture reads a pass, dependent reads in the
+ * second pass, 8 constants (8 bits a component):
+ *
+ *     s = dxsGenFragmentShadersATI(1);
+ *     dxsBindFragmentShaderATI(s);
+ *     dxsBeginFragmentShaderATI();
+ *     dxsSampleMapATI(GL_REG_0_ATI, GL_TEXTURE0_ARB, GL_SWIZZLE_STR_ATI);
+ *     dxsColorFragmentOp2ATI(GL_MUL_ATI, GL_REG_0_ATI, GL_NONE, GL_NONE,
+ *         GL_REG_0_ATI, GL_NONE, GL_NONE, GL_PRIMARY_COLOR_ARB, GL_NONE, GL_NONE);
+ *     dxsEndFragmentShaderATI();
+ *     dxsEnable(GL_FRAGMENT_SHADER_ATI);
+ *
+ * v1: 2D textures; a unit the shader samples must have its texture enabled
+ * (glEnable(GL_TEXTURE_2D) on that unit) and bound; texture coordinates
+ * reach the shader for the units that have a texture enabled.
+ *
  * Open it AFTER the MiniGL context exists, from the task that draws.
  * Errors go to glGetError(); dxsGetProgramErrorStringARB() says why a
  * program was refused.
