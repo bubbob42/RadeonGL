@@ -1,0 +1,65 @@
+; GLVProgNull -- vertex programs (dx81shaders, 2026-12-03) on the null card:
+; GLVProg with the library just built, the checker's verdict on every
+; packet (radeongl.log), and frame dumps for the host (build/host/r200view
+; renders them through r200sim's PVS interpreter): frame 1 the fixed
+; function, 2 program A (must equal 1), 3 B (magenta), 4 B after a clear,
+; 6 B through glCallList, 7 C (the normal as colour), 8 disabled (= 1).
+; Then once with RadeonGLVProgBank0=1 (Mesa's placement), frame 2 dumped.
+; The dumps: DEV:Test/vp-f<N>.r2d, DEV:Test/vp0-f2.r2d. Needs: gmake glsmoke.
+; LIMIT 300
+FailAt 1000
+Wait 12
+Echo "=== machine ===" >DEV:Test/auto.log
+CPU >>DEV:Test/auto.log
+Delete >NIL: DEV:Test/vp#?
+Avail >NIL: FLUSH
+Assign LIBS: DEV:GLSmoke/Libs ADD
+Version minigl.library >>DEV:Test/auto.log
+Version dx81shaders.library >>DEV:Test/auto.log
+Echo "=== GLVProg (bank 1), frame 1 dumped ===" >>DEV:Test/auto.log
+SetEnv RadeonGLLog DEV:Test/vp-lib.log
+SetEnv RadeonGLDump 1
+SetEnv RadeonGLDumpFile DEV:Test/vp-f1.r2d
+DEV:GLSmoke/GLVProg >>DEV:Test/auto.log
+Echo "rc=$RC" >>DEV:Test/auto.log
+SetEnv RadeonGLLog NIL:
+SetEnv RadeonGLDump 2
+SetEnv RadeonGLDumpFile DEV:Test/vp-f2.r2d
+DEV:GLSmoke/GLVProg >NIL:
+SetEnv RadeonGLDump 3
+SetEnv RadeonGLDumpFile DEV:Test/vp-f3.r2d
+DEV:GLSmoke/GLVProg >NIL:
+SetEnv RadeonGLDump 4
+SetEnv RadeonGLDumpFile DEV:Test/vp-f4.r2d
+DEV:GLSmoke/GLVProg >NIL:
+SetEnv RadeonGLDump 6
+SetEnv RadeonGLDumpFile DEV:Test/vp-f6.r2d
+DEV:GLSmoke/GLVProg >NIL:
+SetEnv RadeonGLDump 7
+SetEnv RadeonGLDumpFile DEV:Test/vp-f7.r2d
+DEV:GLSmoke/GLVProg >NIL:
+SetEnv RadeonGLDump 8
+SetEnv RadeonGLDumpFile DEV:Test/vp-f8.r2d
+DEV:GLSmoke/GLVProg >NIL:
+Echo "=== GLVProg, Mesa's placement (RadeonGLVProgBank0=1), frame 2 dumped ===" >>DEV:Test/auto.log
+Assign LIBS: DEV:GLSmoke/Libs REMOVE
+Avail >NIL: FLUSH
+Assign LIBS: DEV:GLSmoke/Libs ADD
+SetEnv RadeonGLVProgBank0 1
+SetEnv RadeonGLLog DEV:Test/vp0-lib.log
+SetEnv RadeonGLDump 2
+SetEnv RadeonGLDumpFile DEV:Test/vp0-f2.r2d
+DEV:GLSmoke/GLVProg >>DEV:Test/auto.log
+Echo "rc=$RC" >>DEV:Test/auto.log
+UnSetEnv RadeonGLVProgBank0
+UnSetEnv RadeonGLDump
+UnSetEnv RadeonGLDumpFile
+UnSetEnv RadeonGLLog
+Assign LIBS: DEV:GLSmoke/Libs REMOVE
+Echo "=== the library's logs ===" >>DEV:Test/auto.log
+Search DEV:Test/vp-lib.log "GL error" >>DEV:Test/auto.log
+Search DEV:Test/vp-lib.log "checker" >>DEV:Test/auto.log
+Search DEV:Test/vp0-lib.log "checker" >>DEV:Test/auto.log
+List DEV:Test/vp#?.r2d >>DEV:Test/auto.log
+Echo "=== done ===" >>DEV:Test/auto.log
+Echo >DEV:Test/AutoDone done

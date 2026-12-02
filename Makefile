@@ -1428,6 +1428,7 @@ GLVRAM    := dist/GLSmoke/GLVram
 TOPAZSCR  := dist/GLSmoke/TopazScr
 GLLISTFIX := dist/GLSmoke/GLListFix
 GLALPHAZ := dist/GLSmoke/GLAlphaZ
+GLVPROG := dist/GLSmoke/GLVProg
 
 # 2026-11-14: R4, GL_RGL_bitmap_view checked on the card (pixels back)
 $(GLVIEW): glsmoke/glview.c lib/rglview.h
@@ -1497,6 +1498,12 @@ $(TOPAZSCR): glsmoke/topazscr.c
 	@mkdir -p dist/GLSmoke
 	$(GCC_CC) -std=gnu99 -noixemul -m68000 -Os -Wall -Wextra -Wno-pointer-sign \
 	    -o $@ glsmoke/topazscr.c -lamiga
+
+# 2026-12-03, dx81shaders: vertex programs through dx81shaders.library (the probe)
+$(GLVPROG): glsmoke/glvprog.c src/r200/r2pvs.h lib/dxs/dx81shaders.h lib/dxs/include/proto/dx81shaders.h
+	@mkdir -p dist/GLSmoke
+	$(GCC_CC) -std=gnu99 -noixemul -m68020 -m68881 -O2 -Wall -Wextra -Wno-pointer-sign \
+	    -I$(MGL_SDK_INC) -Ilib/dxs/include -Ilib/dxs -Isrc/r200 -o $@ glsmoke/glvprog.c -Lsdk/minigl-29.1/lib -lminigl -lamiga
 
 $(GLALPHAZ): glsmoke/glalphaz.c
 	@mkdir -p dist/GLSmoke
@@ -1579,7 +1586,7 @@ $(GLGLUT): glsmoke/glglut.c
 	GCC_OBJDUMP=$(GCC_OBJDUMP) $(PYTHON) -I tools/check_fpu060.py $@
 
 .PHONY: glsmoke
-glsmoke: $(GLSMOKE) $(GLCOST) $(GLFILL) $(GLVIEW) $(GLGROW) $(GLMIX) $(GLFOG) $(GLLINES) $(GLCTXTASK) $(GLPRIO) $(GLVRAM) $(TOPAZSCR) $(GLLISTFIX) $(GLALPHAZ) $(GLMODES) $(GLWINDOW) $(GLLIGHT) $(GLCOMPAT) $(GLFILT) $(GLGLUT) $(RGL_LIB)
+glsmoke: $(GLSMOKE) $(GLCOST) $(GLFILL) $(GLVIEW) $(GLGROW) $(GLMIX) $(GLFOG) $(GLLINES) $(GLCTXTASK) $(GLPRIO) $(GLVRAM) $(TOPAZSCR) $(GLLISTFIX) $(GLALPHAZ) $(GLVPROG) $(GLMODES) $(GLWINDOW) $(GLLIGHT) $(GLCOMPAT) $(GLFILT) $(GLGLUT) $(RGL_LIB)
 	@mkdir -p dist/GLSmoke/Libs
 	@cp $(RGL_LIB) dist/GLSmoke/Libs/minigl.library
 	@printf '%s\n' '$(WB_ASSIGN_DEV)' > dist/GLSmoke/RunGLSmoke

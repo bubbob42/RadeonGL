@@ -18,6 +18,7 @@
 #include <exec/types.h>
 #include <exec/memory.h>
 #include <proto/exec.h>
+#include <proto/dos.h>
 #include <libraries/minigl_dispatch.h>
 
 #include "backend.h"
@@ -82,6 +83,20 @@ static struct Rgl *Ctx(void)
     return (struct Rgl *) *t->currentContext;
 }
 
+/* RadeonGLVProgBank0=1: programs where Mesa puts them (vprog.c), read once
+ * before the first program is loaded (the load moves its parameters) */
+static void ReadEnv(void)
+{
+    static ULONG done = 0;
+    char v[4];
+
+    if (done)
+        return;
+    done = 1;
+    if (GetVar((STRPTR) "RadeonGLVProgBank0", (STRPTR) v, sizeof(v), 0) > 0 && v[0] == '1')
+        VProg_Bank0 = 1;
+}
+
 /* The context's table; made when make is set */
 static struct ProgTable *Table(struct Rgl *r, BOOL make)
 {
@@ -89,6 +104,7 @@ static struct ProgTable *Table(struct Rgl *r, BOOL make)
     struct ProgTable *free_t;
     ULONG i;
 
+    ReadEnv();
     t = NULL;
     free_t = NULL;
     Forbid();
