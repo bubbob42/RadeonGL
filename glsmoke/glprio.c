@@ -22,7 +22,10 @@
  *
  * On the null card (FS-UAE) the rule and the port count a null card's
  * screen context as a game only with RadeonGLPrioNull=1 (the test sets it);
- * a test also sets RadeonGLCard=n for the bitmap contexts. Exit 0 on PASS,
+ * a test also sets RadeonGLCard=n for the bitmap contexts. Both tasks call
+ * through the main task's table (the subprocess never opens the library), so
+ * a context is made current by the table's currentContext, as the SDK's calls
+ * pass *MiniGLDispatch->currentContext. Exit 0 on PASS,
  * 10 on FAIL, 20 when it cannot run. C89, -noixemul.
  */
 
@@ -68,7 +71,7 @@ static void Check(const char *what, BOOL ok, const char *detail)
 /* MiniGL deletes the current context: make c current first */
 static void Del(GLcontext c)
 {
-    mini_CurrentContext = c;
+    *MiniGLDispatch->currentContext = c;   /* the calls pass the table's current context */
     mglDeleteContext();
 }
 
@@ -120,7 +123,7 @@ static struct BitMap *NewBm(struct Screen *wb)
 /* one frame on c: clear, show; the GL error afterwards */
 static GLenum Frame(GLcontext c)
 {
-    mini_CurrentContext = c;
+    *MiniGLDispatch->currentContext = c;   /* the calls pass the table's current context */
     (void) glGetError();
     glClearColor(0.2f, 0.4f, 0.6f, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT);
@@ -207,7 +210,7 @@ int main(void)
     sprintf(d, "its mglSwitchDisplay: GL error 0x%lx (0x502 expected)", (unsigned long) e);
     Check("held", e == GL_INVALID_OPERATION, d);
 
-    mini_CurrentContext = held;
+    *MiniGLDispatch->currentContext = held;
     (void) glGetError();
     glReadPixels(0, 0, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, px);
     e = glGetError();
