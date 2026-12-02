@@ -791,9 +791,27 @@ static struct Rgl *GameElsewhere(struct Task *me)
     struct Rgl *p;
 
     for (p = rgl_list; p != NULL; p = p->next)
-        if (p->kind == CARD_KIND_SCREEN && p->owner != me)
+        if (p->prio_game && p->owner != me)
             return p;
     return NULL;
+}
+
+/* A new context on a screen of its own is a game when it is on the Radeon
+ * (RadeonGLPrioNull=1: the null card's too, so the rule and the port can be
+ * tested in FS-UAE); the port counts it from here */
+static void *Game(void *ctx)
+{
+    struct Rgl *r;
+    char flag[4];
+
+    r = (struct Rgl *) ctx;
+    if (r == NULL || r->kind != CARD_KIND_SCREEN)
+        return ctx;
+    r->prio_game = r->real ? 1UL
+        : ((GetVar((STRPTR) "RadeonGLPrioNull", (STRPTR) flag, sizeof(flag), 0) > 0 && flag[0] == '1') ? 1UL : 0UL);
+    if (r->prio_game)
+        Port_Count();
+    return ctx;
 }
 
 /* the task's name as a Shell shows it: the command for a CLI process */
@@ -911,7 +929,7 @@ void *Hook_MGLCreateContext(int offx, int offy, int w, int h)
 {
     if (Refuse(prio_window ? CARD_KIND_WINDOW : CARD_KIND_SCREEN))
         return NULL;
-    return RglMake_Context(offx, offy, w, h);
+    return Game(RglMake_Context(offx, offy, w, h));
 }
 
 void *Hook_MGLCreateContextFromWindow(struct Window *window)
@@ -932,5 +950,5 @@ void *Hook_MGLCreateContextFromID(GLint ID, GLint *w, GLint *h)
 {
     if ((ULONG) ID == MGL_SM_WINDOWMODE && w != NULL && h != NULL && Refuse(CARD_KIND_WINDOW))
         return NULL;
-    return RglMake_FromID(ID, w, h);
+    return Game(RglMake_FromID(ID, w, h));
 }

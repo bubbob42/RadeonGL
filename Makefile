@@ -1395,6 +1395,7 @@ GLMIX := dist/GLSmoke/GLMix
 GLFOG := dist/GLSmoke/GLFog
 GLLINES := dist/GLSmoke/GLLines
 GLCTXTASK := dist/GLSmoke/GLCtxTask
+GLPRIO    := dist/GLSmoke/GLPrio
 GLLISTFIX := dist/GLSmoke/GLListFix
 GLALPHAZ := dist/GLSmoke/GLAlphaZ
 
@@ -1445,6 +1446,13 @@ $(GLCTXTASK): glsmoke/glctxtask.c
 	@mkdir -p dist/GLSmoke
 	$(GCC_CC) -std=gnu99 -noixemul -m68020 -O2 -Wall -Wextra -Wno-pointer-sign \
 	    -I$(MGL_SDK_INC) -o $@ glsmoke/glctxtask.c -Lsdk/minigl-29.1/lib -lminigl -lamiga
+
+# 2026-12-02: a game on a screen of its own has the Radeon to itself
+# (lib/rglread.c): refused, held, the game's own context, the port
+$(GLPRIO): glsmoke/glprio.c lib/rglport.h
+	@mkdir -p dist/GLSmoke
+	$(GCC_CC) -std=gnu99 -noixemul -m68020 -O2 -Wall -Wextra -Wno-pointer-sign \
+	    -I$(MGL_SDK_INC) -o $@ glsmoke/glprio.c -Lsdk/minigl-29.1/lib -lminigl -lamiga
 
 $(GLALPHAZ): glsmoke/glalphaz.c
 	@mkdir -p dist/GLSmoke
@@ -1527,7 +1535,7 @@ $(GLGLUT): glsmoke/glglut.c
 	GCC_OBJDUMP=$(GCC_OBJDUMP) $(PYTHON) -I tools/check_fpu060.py $@
 
 .PHONY: glsmoke
-glsmoke: $(GLSMOKE) $(GLCOST) $(GLFILL) $(GLVIEW) $(GLGROW) $(GLMIX) $(GLFOG) $(GLLINES) $(GLCTXTASK) $(GLLISTFIX) $(GLALPHAZ) $(GLMODES) $(GLWINDOW) $(GLLIGHT) $(GLCOMPAT) $(GLFILT) $(GLGLUT) $(RGL_LIB)
+glsmoke: $(GLSMOKE) $(GLCOST) $(GLFILL) $(GLVIEW) $(GLGROW) $(GLMIX) $(GLFOG) $(GLLINES) $(GLCTXTASK) $(GLPRIO) $(GLLISTFIX) $(GLALPHAZ) $(GLMODES) $(GLWINDOW) $(GLLIGHT) $(GLCOMPAT) $(GLFILT) $(GLGLUT) $(RGL_LIB)
 	@mkdir -p dist/GLSmoke/Libs
 	@cp $(RGL_LIB) dist/GLSmoke/Libs/minigl.library
 	@printf '%s\n' '$(WB_ASSIGN_DEV)' > dist/GLSmoke/RunGLSmoke

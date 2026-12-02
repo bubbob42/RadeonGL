@@ -69,6 +69,8 @@ struct Rgl
     char prio_last[32];         /* ... the last refused program */
     ULONG prio_held;
     ULONG prio_reads;
+    ULONG prio_game;            /* a game: a screen of its own on the Radeon (the null card's
+                                 * too with RadeonGLPrioNull=1, for tests); the port counts these */
 };
 
 /* rgl.c: every context, newest first (W3) */

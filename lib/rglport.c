@@ -89,11 +89,11 @@ void Port_Count(void)
     Forbid();
     for (r = rgl_list; r != NULL; r = r->next)
     {
+        if (r->prio_game)
+            games++;                /* 2026-12-02: the games the rule protects (rglread.c) */
         if (!r->real)
             continue;               /* the null card: nothing on the Radeon */
         n++;
-        if (r->rad.kind == CARD_KIND_SCREEN)
-            games++;
     }
     rgl_port.rp_Contexts = n;
     rgl_port.rp_ScreenContexts = games;
