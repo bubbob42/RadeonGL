@@ -145,7 +145,7 @@ GCC_LDFLAGS  := -noixemul -lamiga
 
 .PHONY: all gcc sasc debug release run-sasc fsuae-config launch-fsuae run-fsuae run-fsuae-gcc run-fsuae-sasc fsuae-config13 launch-fsuae13 run-fsuae13 info check clean distclean mirror-src dist-icons guides installer rexx-examples catalogs catalog-check push wb-run release-stage release-drawer release-archive release-lha release-aminet release-verify release-dist
 
-all: gcc sasc debug dist/runme dist/mutools mirror-src dist-icons guides installer rexx-examples catalogs catalog-check wb-run probes census-lib r200-objs rgl-lib
+all: gcc sasc debug dist/runme dist/mutools mirror-src dist-icons guides installer rexx-examples catalogs catalog-check wb-run probes census-lib r200-objs rgl-lib prefs
 
 # release: advance the revision, then rebuild both profiles so the new $VER is
 # embedded. This is the ONLY target that bumps -- run it by hand when cutting a
@@ -323,10 +323,17 @@ dist-icons:
 # language is staged both flat (PROGDIR:$(PROJECT_NAME).guide, found next to the
 # program) and under HELP:; each additional GUIDE_LANGS language goes to
 # HELP:<lang>/. The run scripts Assign HELP: to DEV:Help so FS-UAE finds them.
+# The guides' $VER line and the Main node's bold "RadeonGL x.y" are stamped
+# from src/RadeonGL_rev.h (2026-12-01: 0.24-0.27 shipped "0.11" and a 0.23
+# $VER, written by hand and forgotten). sed runs on the UTF-8 source, before
+# iconv: macOS sed refuses Latin-1 bytes in a UTF-8 locale.
+GUIDE_VERSION := $(shell sed -n 's/.*.VER: [^ ]* \([0-9.]*\) (\([0-9.]*\)).*/\1 \2/p' src/$(PROJECT_NAME)_rev.h)
+GUIDE_STAMP = sed -e 's/^@.VER: \([^ ]*\) [0-9.]* ([0-9.]*)/@$$VER: \1 $(word 1,$(GUIDE_VERSION)) ($(word 2,$(GUIDE_VERSION)))/' \
+                  -e 's/^@{b}$(PROJECT_NAME) [0-9.]*@{ub}/@{b}$(PROJECT_NAME) $(word 1,$(GUIDE_VERSION))@{ub}/'
 guides:
 	@if [ -f guide/$(GUIDE_DEFAULT_LANG)/$(PROJECT_NAME).guide ]; then \
 		mkdir -p dist dist/Help; \
-		iconv -f UTF-8 -t ISO-8859-1 guide/$(GUIDE_DEFAULT_LANG)/$(PROJECT_NAME).guide > dist/$(PROJECT_NAME).guide; \
+		$(GUIDE_STAMP) guide/$(GUIDE_DEFAULT_LANG)/$(PROJECT_NAME).guide | iconv -f UTF-8 -t ISO-8859-1 > dist/$(PROJECT_NAME).guide; \
 		cp dist/$(PROJECT_NAME).guide dist/Help/$(PROJECT_NAME).guide; \
 		if [ -f icons/guide.info ]; then \
 			cp icons/guide.info dist/$(PROJECT_NAME).guide.info; \
@@ -335,7 +342,7 @@ guides:
 		for lang in $(GUIDE_LANGS); do \
 			if [ -f guide/$$lang/$(PROJECT_NAME).guide ]; then \
 				mkdir -p dist/Help/$$lang; \
-				iconv -f UTF-8 -t ISO-8859-1 guide/$$lang/$(PROJECT_NAME).guide > dist/Help/$$lang/$(PROJECT_NAME).guide; \
+				$(GUIDE_STAMP) guide/$$lang/$(PROJECT_NAME).guide | iconv -f UTF-8 -t ISO-8859-1 > dist/Help/$$lang/$(PROJECT_NAME).guide; \
 				if [ -f icons/guide.info ]; then \
 					cp icons/guide.info dist/Help/$$lang/$(PROJECT_NAME).guide.info; \
 				fi; \
@@ -718,6 +725,46 @@ dist/Probe/C/R200Info: build/probe/r200info.o $(PROBE_OBJS)
 	@mkdir -p dist/Probe/C
 	$(GCC_CC) -noixemul $^ -o $@ -lamiga
 
+# The preferences editor (2026-12-01, docs/concept-prefs-2026-11.md):
+# SYS:Prefs/RadeonGL -- GadTools and Intuition of V39, a 68000 program, both
+# compilers from the same C89 sources. Its own flags: GCC_CFLAGS'
+# -msasregparm would pass amiga.lib's arguments in registers.
+PREFS_MODS   := rgpmain rgpgui rgpvars rgpdos rgphelp rgpstr rgplocale
+PREFS_HDRS   := src/prefs/rgprefs.h src/prefs/rgpstr.h src/RadeonGL_rev.h lib/rglport.h
+PREFS_CFLAGS := $(GCC_WARNINGS) -Os -std=gnu99 -m68000 -noixemul -Isrc -Ilib
+
+build/prefs/%.o: src/prefs/%.c $(PREFS_HDRS)
+	@mkdir -p build/prefs
+	$(GCC_CC) $(PREFS_CFLAGS) -c $< -o $@
+
+dist/Prefs/RadeonGL: $(addprefix build/prefs/,$(addsuffix .o,$(PREFS_MODS)))
+	@mkdir -p dist/Prefs
+	$(GCC_CC) -noixemul -m68000 -s $^ -o $@ -lamiga
+
+build/prefs-sasc/%.o: src/prefs/%.c $(PREFS_HDRS) | $(VAMOSRC)
+	@mkdir -p build/prefs-sasc
+	$(VAMOS_SC) sc $(SC_OPTS) OPTIMIZE NOLINK IDIR=include: IDIR=proj:src/prefs/ IDIR=proj:src/ IDIR=proj:lib/ OBJNAME=proj:$@ proj:$<
+
+dist/Prefs/RadeonGL_sasc: $(addprefix build/prefs-sasc/,$(addsuffix .o,$(PREFS_MODS))) | $(VAMOSRC)
+	@mkdir -p dist/Prefs
+	tools/slink-guard $@ 120 $(VAMOS_SLINK) slink FROM lib:c.o $(addprefix proj:,$^) TO proj:$@ LIB lib:sc.lib lib:amiga.lib
+
+# its catalogs: src/prefs/catalogs/RadeonGL_prefs.cd (the strings; src/prefs/rgpstr.[ch]
+# from it by tools/gen_prefs_strings.py) and one .ct per language
+PREFS_LANGS := deutsch
+PREFS_CATS  := $(foreach l,$(PREFS_LANGS),dist/Prefs/Catalogs/$(l)/RadeonGL_prefs.catalog)
+
+dist/Prefs/Catalogs/%/RadeonGL_prefs.catalog: src/prefs/catalogs/%/RadeonGL_prefs.ct src/prefs/catalogs/RadeonGL_prefs.cd
+	@mkdir -p $(dir $@)
+	$(PYTHON) -I tools/make_catalog.py src/prefs/catalogs/RadeonGL_prefs.cd $< $@
+
+.PHONY: prefs prefs-strings
+prefs: dist/Prefs/RadeonGL dist/Prefs/RadeonGL_sasc $(PREFS_CATS)
+	@$(PYTHON) -I tools/gen_prefs_strings.py --check
+
+prefs-strings:
+	$(PYTHON) -I tools/gen_prefs_strings.py
+
 # MapCheck (2026-11-21): RadeonGL's card-address formula against the CRTC's
 # own scan-out address -- read only (a user's A1200 Mediator: every GL
 # program crashed)
@@ -1090,12 +1137,25 @@ build/host/r200view: build/host/r200view.o build/host/r200sim.o
 	$(HOSTCC) $^ -o $@
 
 .PHONY: test
-test: build/host/test_r200 build/host/test_core build/host/test_sim build/host/test_tex13 build/host/r200view build/host/test_flip
+test: build/host/test_r200 build/host/test_core build/host/test_sim build/host/test_tex13 build/host/r200view build/host/test_flip build/host/test_prefs
 	./build/host/test_r200
 	./build/host/test_core
 	./build/host/test_sim
 	./build/host/test_tex13
 	./build/host/test_flip
+	./build/host/test_prefs
+
+# the preferences editor's model (src/prefs/rgpvars.c) against a fake ENV: /
+# ENVARC:, 3.2's link included
+build/host/rgpvars.o: src/prefs/rgpvars.c src/prefs/rgprefs.h src/prefs/rgpstr.h
+	@mkdir -p build/host
+	$(HOSTCC) $(HOST_MOD_CFLAGS) $(HOST_INC) -c $< -o $@
+build/host/rgpstr.o: src/prefs/rgpstr.c src/prefs/rgpstr.h
+	@mkdir -p build/host
+	$(HOSTCC) $(HOST_MOD_CFLAGS) $(HOST_INC) -c $< -o $@
+build/host/test_prefs.o: src/prefs/rgprefs.h src/prefs/rgpstr.h
+build/host/test_prefs: build/host/test_prefs.o build/host/rgpvars.o build/host/rgpstr.o
+	$(HOSTCC) $^ -o $@
 
 # triple buffering's bookkeeping (lib/cardflip_sm.h) against a model of the
 # display and the Radeon
@@ -1618,7 +1678,7 @@ REL_DRAWER_WIN := --show-icons
 # "RadeonGL 0.3": what the library's $$VER must carry (src/RadeonGL_rev.h)
 REL_VERS := ${shell awk -F'"' '/^\#define VERS[ \t]/ {print $$2}' $(REV_H)}
 
-release-stage: rgl-lib $(GLSMOKE) $(GLSMOKE030) dist/Probe/C/R200Info dist/Probe/C/RadeonStat $(DEMO_BIN) $(DEMO030_BIN) guides installer
+release-stage: rgl-lib $(GLSMOKE) $(GLSMOKE030) dist/Probe/C/R200Info dist/Probe/C/RadeonStat dist/Prefs/RadeonGL $(PREFS_CATS) $(DEMO_BIN) $(DEMO030_BIN) guides installer
 	rm -rf $(RELSTAGE)
 	mkdir -p $(RELDRAWER)/Files/Libs $(REL_FILES)/C $(REL_FILES)/Licences $(REL_FILES)/Demos/C
 	mkdir -p $(RELDRAWER)/Files/68030/Libs $(RELDRAWER)/Files/68030/C $(RELDRAWER)/Files/68030/Demos/C
@@ -1654,6 +1714,12 @@ release-stage: rgl-lib $(GLSMOKE) $(GLSMOKE030) dist/Probe/C/R200Info dist/Probe
 	@# its tool icon (tools/make_radeonstat_icon.py), read-only
 	cp dist/Probe/C/RadeonStat $(REL_FILES)/RadeonStat
 	cp icons/radeonstat.info $(REL_FILES)/RadeonStat.info
+	@# the preferences editor (2026-12-01): RadeonGLPrefs in the drawer; the
+	@# Installer copies it to SYS:Prefs/RadeonGL and sets its GUIDE Tool Type
+	cp dist/Prefs/RadeonGL $(REL_FILES)/RadeonGLPrefs
+	cp icons/radeonglprefs.info $(REL_FILES)/RadeonGLPrefs.info
+	@for l in $(PREFS_LANGS); do mkdir -p $(RELDRAWER)/Files/Catalogs/$$l && \
+		cp dist/Prefs/Catalogs/$$l/RadeonGL_prefs.catalog $(RELDRAWER)/Files/Catalogs/$$l/ || exit 1; done
 	@# the demonstrators: launchers in Demos (their windows keep the frame
 	@# rate), the programs out of sight in Demos/C
 	cp $(DEMO_BIN) $(REL_FILES)/Demos/C/
@@ -1683,6 +1749,7 @@ release-stage: rgl-lib $(GLSMOKE) $(GLSMOKE030) dist/Probe/C/R200Info dist/Probe
 	$(SETPOS) $(RELDRAWER)/RadeonGL.readme.info --center-x 129 205     # the column's centre; glow 38 x 42 as the guides
 	$(SETPOS) $(REL_FILES)/RadeonGL.guide.info --center-x 135 8
 	$(SETPOS) $(REL_FILES)/RadeonGL_deutsch.guide.info --center-x 345 8
+	$(SETPOS) $(REL_FILES)/RadeonGLPrefs.info --center-x 240 8
 	$(SETPOS) $(REL_FILES)/Test.info --center-x 50 70
 	$(SETPOS) $(REL_FILES)/CardReport.info --center-x 145 70
 	$(SETPOS) $(REL_FILES)/RadeonStat.info --center-x 240 70

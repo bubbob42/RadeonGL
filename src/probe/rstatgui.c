@@ -44,6 +44,8 @@
 
 #include <proto/exec.h>
 #include <proto/dos.h>
+#include <dos/dostags.h>
+#include <string.h>
 #include <proto/intuition.h>
 #include <proto/graphics.h>
 #include <proto/utility.h>
@@ -72,6 +74,7 @@ struct Library *UtilityBase = NULL;
 
 #define GID_INTERVAL    1
 #define GID_PAUSE       2
+#define GID_PREFS       3       /* 2026-12-01: the preferences editor */
 
 #define MENU_ABOUT      1
 #define MENU_QUIT       2
@@ -354,6 +357,60 @@ static Object *HistoryGroup(struct Gui *g)
     return B_Layout(&b);
 }
 
+/* 2026-12-01: the preferences editor, started beside RadeonStat -- the copy
+ * in this drawer (RadeonGLPrefs), else SYS:Prefs/RadeonGL. A full path: the
+ * new process's PROGDIR: is not ours (memory system-shell-no-progdir). In
+ * quotes: NameFromLock gives the volume's name, and "Ram Disk:" (or any name
+ * with a space) split the command line -- the shell looked for a command
+ * "Ram" and nothing started (found on the A4000D from RAM:). */
+static void Prefs(void)
+{
+    char path[280];
+    char cmd[300];
+    BPTR lock;
+    BPTR in;
+    BPTR out;
+
+    path[0] = 0;
+    if (NameFromLock(GetProgramDir(), (STRPTR) path, sizeof(path) - 20)
+        && AddPart((STRPTR) path, (STRPTR) "RadeonGLPrefs", sizeof(path)))
+    {
+        lock = Lock((STRPTR) path, ACCESS_READ);
+        if (lock != 0)
+            UnLock(lock);
+        else
+            path[0] = 0;
+    }
+    else
+        path[0] = 0;
+    if (path[0] == 0)
+    {
+        lock = Lock((STRPTR) "SYS:Prefs/RadeonGL", ACCESS_READ);
+        if (lock == 0)
+        {
+            DisplayBeep(NULL);
+            return;
+        }
+        UnLock(lock);
+        strcpy(path, "SYS:Prefs/RadeonGL");
+    }
+    cmd[0] = '"';
+    strcpy(cmd + 1, path);
+    strcat(cmd, "\"");
+    in = Open((STRPTR) "NIL:", MODE_OLDFILE);
+    out = Open((STRPTR) "NIL:", MODE_NEWFILE);
+    if (in == 0 || out == 0 || SystemTags((STRPTR) cmd, SYS_Input, in, SYS_Output, out,
+                                          SYS_Asynch, TRUE, NP_StackSize, 16384, TAG_DONE) == -1)
+    {
+        /* not started: the handles are still ours */
+        if (in != 0)
+            Close(in);
+        if (out != 0)
+            Close(out);
+        DisplayBeep(NULL);
+    }
+}
+
 static Object *BottomRow(struct Gui *g)
 {
     struct Build b;
@@ -372,6 +429,12 @@ static Object *BottomRow(struct Gui *g)
                                          TAG_DONE));
     B_Tag(&b, CHILD_WeightedWidth, 0);
     B_Obj(&b, LAYOUT_AddChild, Spacer());
+    B_Obj(&b, LAYOUT_AddChild, NewObject(BUTTON_GetClass(), NULL,
+                                         GA_ID, GID_PREFS,
+                                         GA_RelVerify, TRUE,
+                                         GA_Text, (ULONG) "Pr_eferences...",
+                                         TAG_DONE));
+    B_Tag(&b, CHILD_WeightedWidth, 0);
     B_Obj(&b, LAYOUT_AddChild, g->pause = NewObject(BUTTON_GetClass(), NULL,
                                                     GA_ID, GID_PAUSE,
                                                     GA_RelVerify, TRUE,
@@ -675,6 +738,9 @@ static void Loop(struct Gui *g)
                     case GID_INTERVAL:
                         SetInterval(g, code);
                         RSView_Clear(g->view[V_GRAPH], g->w);
+                        break;
+                    case GID_PREFS:
+                        Prefs();
                         break;
                     case GID_PAUSE:
                         sel = 0;

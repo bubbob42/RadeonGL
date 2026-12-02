@@ -6,7 +6,7 @@
 
 @node Main "RadeonGL"
 
-@{b}RadeonGL 0.11@{ub} -- minigl.library für die ATI Radeon 8500 bis 9250
+@{b}RadeonGL 0.11@{ub} - minigl.library für die ATI Radeon 8500 bis 9250
 
 RadeonGL ist eine minigl.library, die mit der 3D-Einheit einer ATI Radeon
 der R200-Familie zeichnet, auf einer Grafikkarte, die Picasso96 betreibt.
@@ -207,7 +207,8 @@ weiter, während andere Programme zeichnen:
 
 @{b}Interval@{ub} stellt ein, wie oft sich das Fenster ändert: alle 0,5,
 1, 2 oder 5 Sekunden. @{b}Pause@{ub} hält die Messung an und lässt die
-letzten Werte stehen. Das Schließsymbol oder Quit im Menü Project
+letzten Werte stehen. @{b}Preferences...@{ub} öffnet den Einsteller (siehe
+@{" Einstellungen " link Settings}). Das Schließsymbol oder Quit im Menü Project
 (Rechte Amiga-Taste + Q) beendet es.
 
 RadeonStat liest die Karte nur. Fünfzigmal in der Sekunde liest es den
@@ -400,9 +401,23 @@ setzte der Monitor bei einer Workbench mit 1920 x 1080 und 60 Hz aus, bei
 @{b}Einstellungen@{ub}
 
 RadeonGL liest ein paar Umgebungsvariablen, wenn ein Programm seine
-Anzeige öffnet. Setzen Sie eine für diese Sitzung mit SetEnv, dauerhaft
-mit SetEnv SAVE (AmigaOS 3.2) oder indem Sie sie von ENV: nach ENVARC:
-kopieren. Eine nicht gesetzte Variable bedeutet die Vorgabe.
+Anzeige öffnet. Am einfachsten stellen Sie sie mit dem Einsteller ein,
+SYS:Prefs/RadeonGL (RadeonGLPrefs in der RadeonGL-Schublade): die
+Einstellungen unten auf vier Seiten, jede dort erklärt, wo der Mauszeiger
+ruht, Save (dauerhaft), Use (bis zum nächsten Neustart) und Cancel;
+Voreinstellungen über Project > Open und Save As (das Fenster ist noch
+englisch); und
+eine Liste der noch gesetzten Testschalter von RadeonGL mit einem Knopf,
+der sie entfernt. In einem Skript wendet RadeonGL FROM <Datei> USE (oder
+SAVE) eine Voreinstellung ohne Fenster an.
+
+Von Hand: Setzen Sie eine Variable für diese Sitzung mit SetEnv,
+dauerhaft mit SetEnv SAVE (AmigaOS 3.2) oder indem Sie sie von ENV: nach
+ENVARC: kopieren. Eine nicht gesetzte Variable bedeutet die Vorgabe,
+ebenso das Wort default (SetEnv RadeonGLBuffers default): Unter AmigaOS
+3.2, wo eine gelöschte ENV:-Variable die gesicherte aus ENVARC:
+durchscheinen lässt, setzt der Einsteller mit Use so eine Vorgabe
+über einen gesicherten Wert.
 
 @{b}RadeonGLCheck@{ub}  (Vorgabe: an)
     0 schaltet die Befehlsprüfung ab. Die Prüfung liest jede Befehlsliste,
@@ -443,9 +458,9 @@ kopieren. Eine nicht gesetzte Variable bedeutet die Vorgabe.
 
 @{b}RadeonGLWatchdog@{ub}  (Vorgabe: 50)
     Wie viele vertikale Austastlücken (50 je Sekunde bei PAL) ein Bild
-    stillstehen darf -- die 3D-Einheit beschäftigt, und die Radeon liest
+    stillstehen darf - die 3D-Einheit beschäftigt, und die Radeon liest
     keine neuen Befehle (seit 0.21; vorher zählte die ganze Zeit des
-    Bildes) --, bevor der Wächter die Einheit zurücksetzt und das Bild
+    Bildes) -, bevor der Wächter die Einheit zurücksetzt und das Bild
     verworfen wird. 0 schaltet den Wächter aus.
 
 @{b}RadeonGLPreWait@{ub}  (Vorgabe: an)
@@ -601,7 +616,7 @@ Bilder pro Sekunde:
 
 RadeonGL 0.11 lässt GLQuake so schnell laufen wie 0.9: demo1 bei
 320 x 240, ohne vertikale Synchronisation und gemittelt über sechs
-Ladeadressen, brauchte 29,44 statt 29,39 Sekunden -- weniger, als schon
+Ladeadressen, brauchte 29,44 statt 29,39 Sekunden - weniger, als schon
 die Ladeadresse der Bibliothek einen Lauf verschiebt (etwa eine
 Zehntelsekunde); ein einzelner Lauf entscheidet also nichts.
 
@@ -734,7 +749,7 @@ Für gar kein Protokoll:
       RadeonGLHeapMax), und RadeonGL lagert sie noch nicht aus: Ein Programm, das mehr braucht, bekommt
       für den Rest weiße Texturen.
     * Texturen werden mit 16 Bit pro Texel gespeichert: RGBA-Texturen
-      verlieren an Genauigkeit (ARGB4444), RGB-Texturen werden RGB565 --
+      verlieren an Genauigkeit (ARGB4444), RGB-Texturen werden RGB565 -
       außer ein Programm verlangt GL_RGBA8 oder GL_RGB8, die 8 Bit pro
       Komponente behalten (und doppelt so viel Kartenspeicher brauchen).
       GLQuake verlangt keines davon.
@@ -785,10 +800,10 @@ gluDeleteQuadric löscht, solange der Kontext noch Display-Listen hat,
 wird erst mit diesen Listen freigegeben: Eine Liste kann sie noch
 zeichnen.
 
-Seit 0.23 sammelt glEndList außerdem die reine Geometrie einer Liste --
+Seit 0.23 sammelt glEndList außerdem die reine Geometrie einer Liste -
 glBegin/glEnd-Blöcke aus Dreiecken, Streifen, Fächern, Vierecken,
 Viereckstreifen und Polygonen sowie gefüllte gluSphere, gluCylinder und
-gluDisk, mit den Normalen, Farben und Texturkoordinaten drumherum -- in
+gluDisk, mit den Normalen, Farben und Texturkoordinaten drumherum - in
 Arrays im Speicher der Karte, und glCallList zeichnet sie in einem Zug,
 statt jede Ecke neu zu schicken. Linien, Punkte und Blöcke, die zwischen
 ihren Ecken Materialien ändern, werden wie bisher Aufruf für Aufruf
@@ -841,8 +856,8 @@ Picasso96 und die Workbench die Karte wie immer.
 RadeonGL (c) 2026 Marcus Gerards. Der vollständige Text steht in
 Licences/RadeonGL.txt in der RadeonGL-Schublade; kurz gefasst:
 
-    * Die minigl.library enthält MiniGL -- die Hülle der Bibliothek und
-      die Programmierschnittstelle der minigl.library 29.1 -- und steht
+    * Die minigl.library enthält MiniGL - die Hülle der Bibliothek und
+      die Programmierschnittstelle der minigl.library 29.1 - und steht
       deshalb unter der Hyperion MiniGL Open Source License
       (Licences/MiniGL.txt): Sie darf nur unter AmigaOS verwendet werden,
       und der Quelltext jeder Änderung muss veröffentlicht werden.
@@ -874,7 +889,7 @@ Hardware getestet.
     * Steffen "MagicSN" Häuser: die minigl.library 29.1, ihre Hülle,
       ihre Dispatch-Schnittstelle und ihr SDK.
     * Frank Wille, Steffen Häuser und Dennis Boon: GLQuake für die
-      minigl.library, nach Quake von id Software -- das Programm, mit
+      minigl.library, nach Quake von id Software - das Programm, mit
       dem RadeonGL entwickelt und gemessen wurde.
     * Advanced Micro Devices: der R200-Mikrocode.
     * Martin "Mason" Merz: die Piktogramme für Install, die
@@ -919,7 +934,7 @@ Hardware getestet.
 0.25 (30.11.2026)
     * Supersampling: Mit RadeonGLSupersample 2x2 (oder 1x2) wird ein
       Programm mit eigenem Bildschirm in doppelter Größe gezeichnet und
-      von der Radeon heruntergerechnet -- glatte Kanten und feinere
+      von der Radeon heruntergerechnet - glatte Kanten und feinere
       Texturen. GLQuake bei 640 x 480: 31,5 Bilder pro Sekunde ohne, 31,4
       mit. Siehe @{" Einstellungen " link Settings}. Ohne die Variable
       laufen Programme so schnell wie vorher
@@ -951,7 +966,7 @@ Hardware getestet.
       bisher. GLQuake benutzt keine Listen und läuft so schnell wie vorher
     * behoben: Würfeltexturen über Spiegelungs-Texgen (glTexGen
       GL_REFLECTION_MAP) waren bei eingeschalteter Beleuchtung verkehrt
-      herum -- oben war unten, links war rechts. RadeonGL drehte den
+      herum - oben war unten, links war rechts. RadeonGL drehte den
       Vektor bei Beleuchtung um, wie Mesas R200-Treiber, doch die Radeon
       liefert schon den richtigen. Auf der Karte gemessen, mit und ohne
       Beleuchtung
@@ -1014,7 +1029,7 @@ Hardware getestet.
 
 0.19 (24.11.2026)
     * behoben: Die 3D-Einheit der Radeon blieb ab und zu stehen, in
-      Programmen, die mit zwei Textureinheiten überblenden -- die
+      Programmen, die mit zwei Textureinheiten überblenden - die
       durchsichtigen Wände und beleuchteten Kacheln in DevilutionX, das
       Fell in GLBench. Der Chip verliert den Faden, wenn sich die
       Textureinstellung ändert, während überblendete Pixel noch unterwegs

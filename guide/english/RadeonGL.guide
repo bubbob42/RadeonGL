@@ -195,7 +195,8 @@ other programs draw:
 
 @{b}Interval@{ub} sets how often the window changes: 0.5, 1, 2 or 5
 seconds. @{b}Pause@{ub} stops the sampling and keeps the last values.
-The close gadget or Quit in the Project menu (Right-Amiga Q) ends it.
+@{b}Preferences...@{ub} opens the preferences editor (see
+@{" Settings " link Settings}). The close gadget or Quit in the Project menu (Right-Amiga Q) ends it.
 
 RadeonStat only reads the card. Fifty times a second it reads the
 engine's status inside a short Picasso96 lock, the way RadeonGL itself
@@ -373,9 +374,20 @@ then at 50 Hz, and never at 1280 x 720.
 @{b}Settings@{ub}
 
 RadeonGL reads a few environment variables when a program opens its
-display. Set one for this session with SetEnv, and for good with SetEnv
-SAVE (AmigaOS 3.2) or by copying it from ENV: to ENVARC:. A variable
-that is not set means the default.
+display. The easiest way to set them is the preferences editor,
+SYS:Prefs/RadeonGL (RadeonGLPrefs in the RadeonGL drawer): the settings
+below on four pages, each explained where the pointer rests, Save (for
+good), Use (until the next reboot) and Cancel; presets with Project >
+Open and Save As; and a list of RadeonGL's test switches left set, with a
+button to remove them. In a script: RadeonGL FROM <preset> USE (or SAVE)
+applies a preset without the window.
+
+By hand: set a variable for this session with SetEnv, and for good with
+SetEnv SAVE (AmigaOS 3.2) or by copying it from ENV: to ENVARC:. A
+variable that is not set means the default, and so does the word default
+(SetEnv RadeonGLBuffers default): on AmigaOS 3.2, where a deleted ENV:
+variable lets the saved one in ENVARC: show through, that is how the
+editor's Use sets a default over a saved value.
 
 @{b}RadeonGLCheck@{ub}  (default: on)
     0 turns the command check off. The check reads every list of commands

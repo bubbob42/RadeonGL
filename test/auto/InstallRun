@@ -15,7 +15,8 @@
 ; On a 68030 machine (gmake autotest AUTOTEST_CPU=030) the Installer must
 ; pick the 68020/68030 build, and InstallCheck says so.
 ;
-; WARNING: this writes LIBS:, LIBS:Picasso96, SYS:Utilities and ENVARC:
+; WARNING: this writes LIBS:, LIBS:Picasso96, SYS:Utilities, SYS:Prefs,
+; LOCALE:Catalogs and ENVARC:
 ; INSIDE THE AUTOTEST HDF, which survives the reboot. What was there is
 ; saved in RAM:InstSave first and put back at the end.
 ;
@@ -48,6 +49,9 @@ Delete >NIL: RAM:InstSave ALL QUIET
 MakeDir RAM:InstSave
 Copy >NIL: LIBS:minigl.library#? RAM:InstSave/ QUIET
 Copy >NIL: ENVARC:RadeonGLCheck RAM:InstSave/ QUIET
+MakeDir RAM:InstSave/Prefs
+Copy >NIL: SYS:Prefs/RadeonGL#? RAM:InstSave/Prefs/ QUIET
+Delete >NIL: SYS:Prefs/RadeonGL SYS:Prefs/RadeonGL.info LOCALE:Catalogs/deutsch/RadeonGL_prefs.catalog QUIET
 Delete >NIL: $dest ALL QUIET
 Delete >NIL: $dest.info QUIET
 Delete >NIL: LIBS:minigl.library LIBS:minigl.library.old LIBS:minigl.library.old1 QUIET
@@ -168,6 +172,8 @@ EndIf
 Copy >NIL: RAM:InstSave/minigl.library#? LIBS: QUIET
 Copy >NIL: RAM:InstSave/RadeonGLCheck ENVARC: QUIET
 Copy >NIL: RAM:InstSave/RadeonGLCheck ENV: QUIET
+Delete >NIL: SYS:Prefs/RadeonGL SYS:Prefs/RadeonGL.info LOCALE:Catalogs/deutsch/RadeonGL_prefs.catalog QUIET
+Copy >NIL: RAM:InstSave/Prefs/#? SYS:Prefs/ QUIET
 Delete >NIL: RAM:InstSave ALL QUIET
 Avail >NIL: FLUSH
 Echo "=== done ===" >>DEV:Test/auto.log

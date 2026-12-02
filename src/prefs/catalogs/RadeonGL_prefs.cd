@@ -1,0 +1,271 @@
+; RadeonGL_prefs.cd -- CatComp catalog description of the RadeonGL
+; preferences editor (SYS:Prefs/RadeonGL), 2026-12-01.
+; HAND-EDITED: the source of the strings. tools/gen_prefs_strings.py makes
+; src/prefs/rgpstr.[ch] (the ids in file order, the English built in) from
+; it; gmake prefs-catalogs builds the .catalog of each translation.
+; An underscore marks a gadget's key: unique on its page together with the
+; three buttons', never N or M.
+;
+; ---- categories ----
+MSG_CAT_DISPLAY (//)
+Display
+MSG_CAT_SPEED (//)
+Speed
+MSG_CAT_WAITS (//)
+Waits and hangs
+MSG_CAT_TESTING (//)
+Testing
+;
+; ---- shared entries ----
+MSG_CHO_DEFAULT (//)
+Default
+MSG_CHO_OFF (//)
+Off
+MSG_SET_OUTSIDE (//)
+ (set outside)
+;
+; ---- Display ----
+MSG_LBL_BUFFERS (//)
+_Buffers
+MSG_CHO_PROGRAM (//)
+Program's choice
+MSG_CHO_TWO (//)
+Two (copied)
+MSG_CHO_THREE (//)
+Three
+MSG_HELP_BUFFERS (//)
+Three: never waits for the beam, no tearing. Two: copied. Default: the program's choice.
+MSG_LBL_FLIP (//)
+Three buffers b_y
+MSG_CHO_PAN (//)
+Pan (ScrollVPort)
+MSG_CHO_CSB (//)
+Screen buffers
+MSG_HELP_FLIP (//)
+Pan: one tall screen moved a third at a time, the fastest. Screen buffers: Intuition switches.
+MSG_LBL_HELPER (//)
+_Helper priority
+MSG_CHO_M1 (//)
+-1
+MSG_CHO_0 (//)
+0
+MSG_CHO_P1 (//)
++1
+MSG_HELP_HELPER (//)
+Default: the program pans itself. A number: a helper task at that priority does it.
+MSG_LBL_DPRIO (//)
+_Display priority
+MSG_CHO_DRIVER (//)
+Card driver's
+MSG_CHO_HIGH (//)
+High
+MSG_CHO_POINT (//)
+Point:
+MSG_HELP_DPRIO (//)
+High: against white pixels at large modes while the Radeon draws. Default: the card driver's.
+MSG_LBL_SUPER (//)
+Su_persampling
+MSG_CHO_2X2 (//)
+2x2
+MSG_CHO_1X2 (//)
+1x2
+MSG_HELP_SUPER (//)
+2x2: drawn twice as large and filtered down, smooth edges. 1x2: twice as tall. Default: off.
+;
+; ---- Speed ----
+MSG_LBL_CHECK (//)
+Chec_k commands
+MSG_HELP_CHECK (//)
+Reads every command list before the Radeon runs it. Off is about a fifth faster. Default: on.
+MSG_LBL_OVERLAP (//)
+_Overlap frames
+MSG_HELP_OVERLAP (//)
+The Radeon finishes a frame while the 68k builds the next. Default: on.
+MSG_LBL_LOCKED (//)
+_Indexed arrays
+MSG_HELP_LOCKED (//)
+Draws vertex arrays as indexed draws on the card. Off: the slow way. Default: on.
+MSG_LBL_DIRECT (//)
+_Vertices to the card
+MSG_HELP_DIRECT (//)
+Writes each draw's vertices straight into card memory, about 2% faster here. Default: off.
+MSG_LBL_UCACHE (//)
+Upload c_ache
+MSG_CHO_GROWS (//)
+Grows
+MSG_CHO_FIXED (//)
+Fixed, MB:
+MSG_HELP_UCACHE (//)
+Keeps vertices a program sends again on the card. Grows from 4 MB; Fixed: that many MB.
+MSG_LBL_HEAP (//)
+_Texture heap
+MSG_CHO_8MB (//)
+8 MB
+MSG_CHO_12MB (//)
+12 MB
+MSG_CHO_16MB (//)
+16 MB
+MSG_CHO_24MB (//)
+24 MB
+MSG_CHO_32MB (//)
+32 MB
+MSG_HELP_HEAP (//)
+Card memory for textures. More for 8-bit textures (GLQuake -rgba8). Default: 16 MB.
+;
+; ---- Waits and hangs ----
+MSG_LBL_WATCHDOG (//)
+_Watchdog, vblanks
+MSG_HELP_WATCHDOG (//)
+Vertical blanks a frame may stand still before the engine is reset. 0: off. Default: 50.
+MSG_LBL_PREWAIT (//)
+Wait _before the lock
+MSG_HELP_PREWAIT (//)
+Waits for the last frame before taking the card, with its own time limit. Default: on.
+MSG_LBL_PPWAIT (//)
+Te_xture waits
+MSG_HELP_PPWAIT (//)
+Keeps the R200 from hanging when textures change while blending. Default: on.
+MSG_LBL_BLEND (//)
+B_lend waits
+MSG_HELP_BLEND (//)
+Keeps the R200 from hanging when the blend setup changes. Default: on.
+MSG_LBL_SLEEP (//)
+Slee_p steps, us
+MSG_HELP_SLEEP (//)
+Sleeps in steps of this many microseconds while waiting for the card. 0: spins. Default: 500.
+;
+; ---- Testing ----
+MSG_LBL_CARD (//)
+C_ard
+MSG_CHO_RADEON_ELSE (//)
+Radeon, else the null card
+MSG_CHO_RADEON_ONLY (//)
+Radeon only
+MSG_CHO_NULL (//)
+Null card
+MSG_HELP_CARD (//)
+Radeon only: refuse with a reason instead of the null card. Null card: never touch the Radeon.
+MSG_LBL_LOG (//)
+_Log file
+MSG_CHO_BESIDE (//)
+Beside the program
+MSG_CHO_NONE (//)
+None
+MSG_CHO_FILE (//)
+File:
+MSG_HELP_LOG (//)
+Where radeongl.log goes. None writes no log. Default: beside the program.
+MSG_LBL_SERIAL (//)
+S_erial report
+MSG_CHO_RESETS (//)
+Resets
+MSG_CHO_RESETS_DOTS (//)
+Resets and alive dots
+MSG_HELP_SERIAL (//)
+A line at 9600 baud for each engine reset; with dots, one every five seconds.
+MSG_LBL_MOVE16 (//)
+MOVE_16
+MSG_CHO_BURSTS_FLUSH (//)
+Bursts, cache emptied
+MSG_CHO_BURSTS (//)
+Bursts
+MSG_HELP_MOVE16 (//)
+68060 only: copies in 16-byte bursts. May hang a board that cannot burst. Default: off.
+MSG_LBL_OTHERS (//)
+Other variables
+MSG_OTHERS_NONE (//)
+none
+MSG_GAD_REMOVE (//)
+_Remove
+MSG_HELP_REMOVE (//)
+RadeonGL test switches left set (this editor has no gadget for them). Remove deletes them from ENV: and ENVARC: after asking.
+MSG_GAD_CHOOSE (//)
+Ch_oose...
+MSG_HELP_PATH (//)
+The file the log goes to (File:). Choose... picks one with a file requester.
+;
+; ---- the window ----
+MSG_WIN_TITLE (//)
+RadeonGL Preferences
+MSG_GAD_SAVE (//)
+_Save
+MSG_GAD_USE (//)
+_Use
+MSG_GAD_CANCEL (//)
+_Cancel
+MSG_HELP_CATS (//)
+Shows the page of settings. Cursor up and down move through the list.
+MSG_HELP_SAVE (//)
+Writes the settings to ENVARC: and ENV: -- they stay after a reboot.
+MSG_HELP_USE (//)
+Writes the settings to ENV: -- they hold until the next reboot.
+MSG_HELP_CANCEL (//)
+Closes the window and writes nothing.
+MSG_STATUS (//)
+Choose a category on the left; each setting explains itself here when touched. Save keeps the settings, Use until the next reboot.
+MSG_STATUS_ONE (//)
+1 program is using RadeonGL now: changes apply when it opens its display again.
+MSG_STATUS_MANY (//)
+%ld programs are using RadeonGL now: changes apply when they open their display again.
+MSG_NO_HELP (//)
+No help: amigaguide.library or RadeonGL.guide was not found (PROGDIR:, the GUIDE Tool Type, HELP:).
+MSG_PRESET_IN (//)
+The preset is in the window: Save or Use applies it.
+;
+; ---- menus ----
+MSG_MENU_PROJECT (//)
+Project
+MSG_MENU_OPEN (//)
+Open...
+MSG_MENU_SAVEAS (//)
+Save As...
+MSG_MENU_ABOUT (//)
+About...
+MSG_MENU_QUIT (//)
+Quit
+MSG_MENU_EDIT (//)
+Edit
+MSG_MENU_RESET (//)
+Reset to Defaults
+MSG_MENU_LASTSAVED (//)
+Last Saved
+MSG_MENU_RESTORE (//)
+Restore
+MSG_MENU_SETTINGS (//)
+Settings
+MSG_MENU_ICONS (//)
+Create Icons?
+;
+; ---- requesters ----
+MSG_REQ_TITLE (//)
+RadeonGL
+MSG_REQ_ABOUT_TITLE (//)
+About
+MSG_REQ_ABOUT (//)
+Preferences for RadeonGL, the minigl.library\nfor R200 Radeons on Picasso96.
+MSG_REQ_OK (//)
+OK
+MSG_REQ_DELETE_ASK (//)
+Delete these from ENV: and ENVARC:?
+MSG_REQ_DELETE_GADS (//)
+Delete|Cancel
+MSG_REQ_DELETE_FAIL (//)
+Not every variable could be deleted.
+MSG_REQ_SAVE_FAIL (//)
+The settings could not be saved (ENVARC: or ENV:).
+MSG_REQ_USE_FAIL (//)
+The settings could not be written to ENV:.
+MSG_REQ_MOVE16 (//)
+MOVE16 copies in 16-byte bursts on a 68060.\nA board or bridge that cannot burst may hang the machine.\nTurn it on?
+MSG_REQ_MOVE16_GADS (//)
+Turn on|Cancel
+MSG_REQ_PRESET_READ (//)
+The preset could not be read.
+MSG_REQ_PRESET_WRITE (//)
+The preset could not be written.
+MSG_ASL_LOG (//)
+The RadeonGL log file
+MSG_ASL_OPEN (//)
+Open RadeonGL preset
+MSG_ASL_SAVE (//)
+Save RadeonGL preset
