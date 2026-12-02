@@ -153,7 +153,17 @@
      ((unsigned long) (sz) << R2PVS_IN_Z_SHIFT) | ((unsigned long) (sw) << R2PVS_IN_W_SHIFT) | \
      ((unsigned long) (negmask) << 25) | (unsigned long) (cls))
 
-/* An unused source slot: (1,1,1,1) of class NONE, as Mesa fills them */
+/* Mesa's fillers (r200_vertprog.c UNUSED_SRC_n, ZERO_SRC_n), which the
+ * card has only ever been fed: an UNUSED slot is the PREVIOUS source with
+ * its class set to NONE (low four bits = 9); a ZERO slot is the previous
+ * source with every selector ZERO (class and index kept). MOV is ADD
+ * src0 + ZERO(src0), with src2 = UNUSED(src1). */
+#define R2PVS_UNUSED(prev)  (((unsigned long) (prev) & ~15UL) | 9UL)
+#define R2PVS_ZERO(prev) \
+    (((unsigned long) (prev) & ~(0xfffUL << R2PVS_IN_X_SHIFT)) | \
+     ((unsigned long) R2PVS_SEL_ZERO << R2PVS_IN_X_SHIFT) | ((unsigned long) R2PVS_SEL_ZERO << R2PVS_IN_Y_SHIFT) | \
+     ((unsigned long) R2PVS_SEL_ZERO << R2PVS_IN_Z_SHIFT) | ((unsigned long) R2PVS_SEL_ZERO << R2PVS_IN_W_SHIFT))
+/* (kept for anything already written against it; prefer R2PVS_UNUSED) */
 #define R2PVS_SRC_UNUSED \
     R2PVS_MAKE_SRC(0, R2PVS_SEL_ONE, R2PVS_SEL_ONE, R2PVS_SEL_ONE, R2PVS_SEL_ONE, R2PVS_IN_CLASS_NONE, 0)
 
@@ -185,7 +195,9 @@
  *   2  ninstr     << 16 | nparams   (instructions 1..128; parameter vectors
  *                                    the program reads, 0..192 -- what
  *                                    VAP_PVS_CNTL_2's count gets)
- *   3  pos_end    << 16 | nbind     (VAP_PVS_CNTL_1's POS_END)
+ *   3  pos_end    << 16 | nbind     (VAP_PVS_CNTL_1's POS_END: the index
+ *                                    of the LAST instruction writing
+ *                                    result.position, as Mesa sets it)
  *   4  nconst     << 16 | 0
  *   5  inputs     RVP_IN_* bits: the conventional attributes it reads
  *   6  outputs    RVP_OUT_* bits: what it writes (POS always)
