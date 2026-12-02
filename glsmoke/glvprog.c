@@ -13,6 +13,14 @@
  *      program runs
  *   C  as A, colour = vertex.normal (x, y, z, 1)    -- the normal reaches
  *      the program (vnorm forced on without lighting)
+ * And two compiled by tools/vpcompile.py from shaders/vp/ (build/glsmoke/
+ * vp_*.h, made by the Makefile):
+ *   D  transform.vp -- must equal the fixed function too (its position's w
+ *      is a constant 1; A takes w from the fetch: if A fails and D passes,
+ *      the fetch's w is the difference)
+ *   E  keyblend.vp, GLQuake's keyframe blend: keyframe B (in the normal) =
+ *      keyframe A, shades 0.25 / 0.75 in colour x / y, t 0.5, scale 1,
+ *      ambient 0.25 -- grey 0.75 (191) everywhere
  * Checks, each PASS/FAIL: A = fixed function at five points; B magenta;
  * B again after a clear and a frame change (SE_VAP_CNTL's program bit
  * after D_VAP); B over 3000 quads in one frame (rebases inside); B through
@@ -33,6 +41,8 @@
 #include <proto/dx81shaders.h>
 #include <dx81shaders.h>
 #include "r2pvs.h"
+#include "vp_transform.h"           /* build/glsmoke: tools/vpcompile.py --c-array */
+#include "vp_keyblend.h"
 
 static const char ver[] = "$VER: GLVProg 0.1 (03.12.2026)";
 
@@ -158,6 +168,18 @@ static void Quad(GLfloat s)
     glEnd();
 }
 
+/* keyframe B in the normal = keyframe A; shades 0.25 (A) and 0.75 (B) */
+static void QuadKB(GLfloat s)
+{
+    glBegin(GL_QUADS);
+    glColor4f(0.25f, 0.75f, 0.0f, 1.0f);
+    glNormal3f(-s, -s, 0.0f); glVertex3f(-s, -s, 0.0f);
+    glNormal3f(s, -s, 0.0f); glVertex3f(s, -s, 0.0f);
+    glNormal3f(s, s, 0.0f); glVertex3f(s, s, 0.0f);
+    glNormal3f(-s, s, 0.0f); glVertex3f(-s, s, 0.0f);
+    glEnd();
+}
+
 static void Clear(void)
 {
     glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
@@ -235,7 +257,9 @@ static int AllIs(GLubyte a[NPT][4], int r, int g, int b, int n)
 int main(void)
 {
     GLubyte ff[NPT][4], px[NPT][4];
-    ULONG prog[3];
+    ULONG prog[5];
+    static const GLfloat kb_t[4] = { 0.5f, 0.0f, 0.0f, 0.0f };
+    static const GLfloat kb_light[4] = { 1.0f, 0.25f, 0.0f, 0.0f };
     LONG maxi;
     GLuint list;
     GLenum e;
@@ -277,7 +301,7 @@ int main(void)
 
     dxsGetProgramivARB(GL_VERTEX_PROGRAM_ARB, GL_MAX_PROGRAM_NATIVE_INSTRUCTIONS_ARB, &maxi);
     Printf("max native instructions: %ld\n", maxi);
-    dxsGenProgramsARB(3, prog);
+    dxsGenProgramsARB(5, prog);
     for (i = 0; i < 3; i++)
     {
         dxsBindProgramARB(GL_VERTEX_PROGRAM_ARB, prog[i]);
@@ -288,6 +312,18 @@ int main(void)
             Printf("load %ld: FAIL 0x%04lx: %s\n", (LONG) i, (LONG) e, (LONG) dxsGetProgramErrorStringARB());
             fails++;
         }
+    }
+    dxsBindProgramARB(GL_VERTEX_PROGRAM_ARB, prog[3]);
+    dxsProgramStringARB(GL_VERTEX_PROGRAM_ARB, GL_PROGRAM_FORMAT_RVP_RGL, (LONG) sizeof(vp_transform), vp_transform);
+    dxsBindProgramARB(GL_VERTEX_PROGRAM_ARB, prog[4]);
+    dxsProgramStringARB(GL_VERTEX_PROGRAM_ARB, GL_PROGRAM_FORMAT_RVP_RGL, (LONG) sizeof(vp_keyblend), vp_keyblend);
+    dxsProgramLocalParameter4fvARB(GL_VERTEX_PROGRAM_ARB, 0, kb_t);
+    dxsProgramLocalParameter4fvARB(GL_VERTEX_PROGRAM_ARB, 1, kb_light);
+    e = glGetError();
+    if (e != GL_NO_ERROR)
+    {
+        Printf("load compiled: FAIL 0x%04lx: %s\n", (LONG) e, (LONG) dxsGetProgramErrorStringARB());
+        fails++;
     }
 
     /* A: what the fixed function draws */
@@ -348,6 +384,24 @@ int main(void)
     mglSwitchDisplay();
     ErrCheck("C");
 
+    /* D: compiled transform.vp */
+    dxsBindProgramARB(GL_VERTEX_PROGRAM_ARB, prog[3]);
+    Clear();
+    Quad(1.0f);
+    Sample(px);
+    Verdict("D compiled transform.vp = fixed function", SameAs(px, ff), "");
+    mglSwitchDisplay();
+    ErrCheck("D");
+
+    /* E: compiled keyblend.vp */
+    dxsBindProgramARB(GL_VERTEX_PROGRAM_ARB, prog[4]);
+    Clear();
+    QuadKB(1.0f);
+    Sample(px);
+    Verdict("E compiled keyblend.vp (191 191 191)", AllIs(px, 191, 191, 191, NPT), "");
+    mglSwitchDisplay();
+    ErrCheck("E");
+
     /* off: the fixed function again */
     dxsDisable(GL_VERTEX_PROGRAM_ARB);
     Clear();
@@ -374,7 +428,7 @@ int main(void)
         fails++;
 
     dxsBindProgramARB(GL_VERTEX_PROGRAM_ARB, 0);
-    dxsDeleteProgramsARB(3, prog);
+    dxsDeleteProgramsARB(5, prog);
     CloseLibrary(DX81ShadersBase);
     mglDeleteContext();
     MiniGLClose();

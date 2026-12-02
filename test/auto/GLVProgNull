@@ -3,7 +3,8 @@
 ; packet (radeongl.log), and frame dumps for the host (build/host/r200view
 ; renders them through r200sim's PVS interpreter): frame 1 the fixed
 ; function, 2 program A (must equal 1), 3 B (magenta), 4 B after a clear,
-; 6 B through glCallList, 7 C (the normal as colour), 8 disabled (= 1).
+; 6 B through glCallList, 7 C (the normal as colour), 8 D (compiled
+; transform.vp, = 1), 9 E (compiled keyblend.vp, grey 191), 10 disabled (= 1).
 ; Then once with RadeonGLVProgBank0=1 (Mesa's placement), frame 2 dumped.
 ; The dumps: DEV:Test/vp-f<N>.r2d, DEV:Test/vp0-f2.r2d. Needs: gmake glsmoke.
 ; LIMIT 300
@@ -40,6 +41,12 @@ SetEnv RadeonGLDumpFile DEV:Test/vp-f7.r2d
 DEV:GLSmoke/GLVProg >NIL:
 SetEnv RadeonGLDump 8
 SetEnv RadeonGLDumpFile DEV:Test/vp-f8.r2d
+DEV:GLSmoke/GLVProg >NIL:
+SetEnv RadeonGLDump 9
+SetEnv RadeonGLDumpFile DEV:Test/vp-f9.r2d
+DEV:GLSmoke/GLVProg >NIL:
+SetEnv RadeonGLDump 10
+SetEnv RadeonGLDumpFile DEV:Test/vp-f10.r2d
 DEV:GLSmoke/GLVProg >NIL:
 Echo "=== GLVProg, Mesa's placement (RadeonGLVProgBank0=1), frame 2 dumped ===" >>DEV:Test/auto.log
 Assign LIBS: DEV:GLSmoke/Libs REMOVE

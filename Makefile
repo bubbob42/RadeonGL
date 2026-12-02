@@ -1501,10 +1501,15 @@ $(TOPAZSCR): glsmoke/topazscr.c
 	    -o $@ glsmoke/topazscr.c -lamiga
 
 # 2026-12-03, dx81shaders: vertex programs through dx81shaders.library (the probe)
-$(GLVPROG): glsmoke/glvprog.c src/r200/r2pvs.h lib/dxs/dx81shaders.h lib/dxs/include/proto/dx81shaders.h
+build/glsmoke/vp_%.h: shaders/vp/%.vp tools/vpcompile.py src/r200/r2pvs.h
+	@mkdir -p build/glsmoke
+	$(PYTHON) -I tools/vpcompile.py $< -o $@ --c-array vp_$*
+
+$(GLVPROG): glsmoke/glvprog.c src/r200/r2pvs.h lib/dxs/dx81shaders.h lib/dxs/include/proto/dx81shaders.h \
+            build/glsmoke/vp_transform.h build/glsmoke/vp_keyblend.h
 	@mkdir -p dist/GLSmoke
 	$(GCC_CC) -std=gnu99 -noixemul -m68020 -m68881 -O2 -Wall -Wextra -Wno-pointer-sign \
-	    -I$(MGL_SDK_INC) -Ilib/dxs/include -Ilib/dxs -Isrc/r200 -o $@ glsmoke/glvprog.c -Lsdk/minigl-29.1/lib -lminigl -lamiga
+	    -I$(MGL_SDK_INC) -Ilib/dxs/include -Ilib/dxs -Isrc/r200 -Ibuild/glsmoke -o $@ glsmoke/glvprog.c -Lsdk/minigl-29.1/lib -lminigl -lamiga
 
 $(GLALPHAZ): glsmoke/glalphaz.c
 	@mkdir -p dist/GLSmoke
