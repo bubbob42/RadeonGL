@@ -1149,6 +1149,7 @@ test: build/host/test_r200 build/host/test_core build/host/test_sim build/host/t
 	./build/host/test_tex13
 	./build/host/test_flip
 	./build/host/test_prefs
+	$(PYTHON) -I tools/test_vpcompile.py
 
 # the preferences editor's model (src/prefs/rgpvars.c) against a fake ENV: /
 # ENVARC:, 3.2's link included

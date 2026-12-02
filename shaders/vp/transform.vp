@@ -1,0 +1,24 @@
+!!ARBvp1.0
+# transform.vp -- the smallest useful vertex program: the fixed-function
+# transform without lighting.
+#
+#   result.position    = MVP * vertex.position
+#   result.color       = vertex.color (primary, RGBA)
+#   result.texcoord[0] = (s, t, 0, 1) of vertex.texcoord[0]
+#
+# RadeonGL v1 fetches two texture coordinate components, so the texture
+# coordinate is completed with SWZ instead of being read whole with MOV.
+#
+# 6 hardware instructions, 4 parameter vectors.
+
+ATTRIB pos = vertex.position;
+PARAM  mvp[4] = { state.matrix.mvp };
+
+DP4 result.position.x, mvp[0], pos;
+DP4 result.position.y, mvp[1], pos;
+DP4 result.position.z, mvp[2], pos;
+DP4 result.position.w, mvp[3], pos;
+
+MOV result.color, vertex.color;
+SWZ result.texcoord[0], vertex.texcoord[0], x, y, 0, 1;
+END
