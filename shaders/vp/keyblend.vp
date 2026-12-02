@@ -1,0 +1,53 @@
+!!ARBvp1.0
+# keyblend.vp -- keyframe blending for GLQuake's alias models: the vertex is
+# interpolated between two keyframes and shaded with one value per keyframe,
+# all on the card.
+#
+# Inputs (what RadeonGL v1 fetches):
+#   vertex.position     xyz: the vertex in keyframe A
+#   vertex.normal       xyz: the same vertex in keyframe B (the normal slot
+#                       carries the second position; no normal is needed)
+#   vertex.color        x: the shade in keyframe A, y: the shade in keyframe B
+#   vertex.texcoord[0]  s, t
+# Parameters:
+#   program.local[0]    x: the blend factor t (0 = keyframe A, 1 = B)
+#   program.local[1]    x: light scale, y: ambient (added after the scale)
+#
+#   p                  = mix(A, B, t) = A + t * (B - A)
+#   result.position    = MVP * (p.xyz, 1)
+#   shade              = clamp(mix(shadeA, shadeB, t) * scale + ambient, 0, 1)
+#   result.color       = (shade, shade, shade, 1)
+#   result.texcoord[0] = (s, t, 0, 1)
+#
+# 14 hardware instructions, 7 parameter vectors, 2 temporaries.  The SUB of
+# two different attributes costs one instruction more: a hardware
+# instruction reads one attribute, so the compiler copies one of them into a
+# scratch temporary first.
+
+ATTRIB posA   = vertex.position;
+ATTRIB posB   = vertex.normal;
+ATTRIB shade  = vertex.color;
+PARAM  blend  = program.local[0];
+PARAM  light  = program.local[1];
+PARAM  mvp[4] = { state.matrix.mvp };
+PARAM  range  = { 0.0, 1.0 };           # the clamp limits, in x and y
+TEMP   p, s;
+
+# position: A + t * (B - A), xyz only; DPH supplies the w of 1
+SUB p.xyz, posB, posA;
+MAD p.xyz, p, blend.x, posA;
+DPH result.position.x, p, mvp[0];
+DPH result.position.y, p, mvp[1];
+DPH result.position.z, p, mvp[2];
+DPH result.position.w, p, mvp[3];
+
+# shade: shadeA + t * (shadeB - shadeA), then scale, ambient and clamp
+SUB s.x, shade.y, shade.x;
+MAD s.x, s.x, blend.x, shade.x;
+MAD s.x, s.x, light.x, light.y;
+MAX s.x, s.x, range.x;
+MIN s.x, s.x, range.y;
+SWZ result.color, s, x, x, x, 1;
+
+SWZ result.texcoord[0], vertex.texcoord[0], x, y, 0, 1;
+END

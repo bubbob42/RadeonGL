@@ -1,0 +1,43 @@
+!!ARBvp1.0
+# light1.vp -- one directional light, diffuse only.
+#
+#   program.local[0]  xyz: unit vector from the surface TOWARDS the light, in
+#                     eye coordinates (as GL keeps a w = 0 light position)
+#   program.local[1]  the light's colour (rgb) and the output alpha (a)
+#
+#   result.position    = MVP * vertex.position
+#   result.color       = (local[1].rgb * max(dot(N, L), 0), local[1].a)
+#                        with N = normalize(modelview.invtrans * normal)
+#   result.texcoord[0] = (s, t, 0, 1) of vertex.texcoord[0]
+#
+# 15 hardware instructions, 10 parameter vectors, 2 temporaries.
+
+ATTRIB pos      = vertex.position;
+ATTRIB nrm      = vertex.normal;
+PARAM  mvp[4]   = { state.matrix.mvp };
+PARAM  nmat[3]  = { state.matrix.modelview.invtrans.row[0..2] };
+PARAM  lightdir = program.local[0];
+PARAM  lightcol = program.local[1];
+TEMP   n, d;
+
+DP4 result.position.x, mvp[0], pos;
+DP4 result.position.y, mvp[1], pos;
+DP4 result.position.z, mvp[2], pos;
+DP4 result.position.w, mvp[3], pos;
+
+# the normal into eye coordinates, then normalised
+DP3 n.x, nmat[0], nrm;
+DP3 n.y, nmat[1], nrm;
+DP3 n.z, nmat[2], nrm;
+DP3 n.w, n, n;
+RSQ n.w, n.w;
+MUL n.xyz, n, n.w;
+
+# the diffuse term, clamped at 0 (0.0 is an inline constant, (0,0,0,0))
+DP3 d.x, n, lightdir;
+MAX d.x, d.x, 0.0;
+MUL result.color.xyz, lightcol, d.x;
+MOV result.color.w, lightcol.w;
+
+SWZ result.texcoord[0], vertex.texcoord[0], x, y, 0, 1;
+END
