@@ -55,7 +55,6 @@
 #include <proto/chooser.h>
 #include <proto/space.h>
 #include <proto/label.h>
-#include <proto/bevel.h>
 
 #include <clib/alib_protos.h>
 
@@ -69,7 +68,6 @@ struct Library *ButtonBase = NULL;
 struct Library *ChooserBase = NULL;
 struct Library *SpaceBase = NULL;
 struct Library *LabelBase = NULL;
-struct Library *BevelBase = NULL;     /* 2026-12-02: the bar between the columns (not a public class) */
 struct Library *UtilityBase = NULL;
 
 #define CLASS_VERSION   44
@@ -347,30 +345,13 @@ static Object *RightColumn(struct Gui *g)
     return B_Layout(&b);
 }
 
-/* 2026-12-02 (the user): a vertical section bar between the two columns
- * (BVS_SBAR_HORIZ is the vertical one, bevel.h); bevel.image is no public
- * class, so from its base; without it the columns stand as before */
-static Object *ColumnBar(void)
-{
-    if (BevelBase == NULL)
-        return NULL;
-    return NewObject(BEVEL_GetClass(), NULL, BEVEL_Style, BVS_SBAR_HORIZ, TAG_DONE);
-}
-
 static Object *TopRow(struct Gui *g)
 {
     struct Build b;
-    Object *bar;
 
     B_Init(&b);
     B_Tag(&b, LAYOUT_Orientation, LAYOUT_ORIENT_HORIZ);
     B_Obj(&b, LAYOUT_AddChild, EngineGroup(g));
-    bar = ColumnBar();
-    if (bar != NULL)
-    {
-        B_Obj(&b, LAYOUT_AddImage, bar);
-        B_Tag(&b, CHILD_WeightedWidth, 0);
-    }
     B_Obj(&b, LAYOUT_AddChild, RightColumn(g));
     return B_Layout(&b);
 }
@@ -914,7 +895,6 @@ int RStatGui_Run(struct RStat *s, const struct RStatGuiCfg *c, CONST_STRPTR vers
     ChooserBase = OpenClass((CONST_STRPTR) "gadgets/chooser.gadget", &missing);
     SpaceBase = OpenClass((CONST_STRPTR) "gadgets/space.gadget", &missing);
     LabelBase = OpenClass((CONST_STRPTR) "images/label.image", &missing);
-    BevelBase = OpenLibrary((CONST_STRPTR) "images/bevel.image", CLASS_VERSION);    /* optional */
     if (missing != NULL || UtilityBase == NULL)
     {
         Tell(NULL, (CONST_STRPTR) "RadeonStat needs %s\n(ReAction, AmigaOS 3.2).",
@@ -978,7 +958,6 @@ out:
     if (g->scr != NULL)
         UnlockPubScreen(NULL, g->scr);
     g->scr = NULL;
-    CloseLibrary(BevelBase);
     CloseLibrary(LabelBase);
     CloseLibrary(SpaceBase);
     CloseLibrary(ChooserBase);
@@ -986,6 +965,6 @@ out:
     CloseLibrary(LayoutBase);
     CloseLibrary(WindowBase);
     CloseLibrary(UtilityBase);
-    BevelBase = LabelBase = SpaceBase = ChooserBase = ButtonBase = LayoutBase = WindowBase = UtilityBase = NULL;
+    LabelBase = SpaceBase = ChooserBase = ButtonBase = LayoutBase = WindowBase = UtilityBase = NULL;
     return (int) rc;
 }
