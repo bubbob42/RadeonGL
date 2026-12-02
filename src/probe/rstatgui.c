@@ -256,12 +256,14 @@ static Object *View(struct Gui *g, ULONG kind, ULONG chars)
                      TAG_DONE);
 }
 
-/* a titled group of labelled rows, top-aligned */
+/* a titled group of labelled rows, top-aligned; a section bar over it
+ * (BVS_SBAR_VERT: the title on a line, no box), the user's choice of
+ * 2026-12-02 */
 static void B_Group(struct Build *b, CONST_STRPTR title)
 {
     B_Init(b);
     B_Tag(b, LAYOUT_Orientation, LAYOUT_ORIENT_VERT);
-    B_Tag(b, LAYOUT_BevelStyle, BVS_GROUP);
+    B_Tag(b, LAYOUT_BevelStyle, BVS_SBAR_VERT);
     B_Tag(b, LAYOUT_Label, (ULONG) title);
     B_Tag(b, LAYOUT_SpaceOuter, TRUE);
     B_Tag(b, LAYOUT_VertAlignment, LALIGN_TOP);
@@ -360,7 +362,7 @@ static Object *HistoryGroup(struct Gui *g)
 
     B_Init(&b);
     B_Tag(&b, LAYOUT_Orientation, LAYOUT_ORIENT_VERT);
-    B_Tag(&b, LAYOUT_BevelStyle, BVS_GROUP);
+    B_Tag(&b, LAYOUT_BevelStyle, BVS_SBAR_VERT);
     B_Tag(&b, LAYOUT_Label, (ULONG) "Busy history");
     B_Tag(&b, LAYOUT_SpaceOuter, TRUE);
     B_Obj(&b, LAYOUT_AddChild, g->view[V_GRAPH] = View(g, RSVK_GRAPH, 24));

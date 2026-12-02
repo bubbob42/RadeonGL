@@ -132,6 +132,16 @@ static void Recessed(struct RastPort *rp, UWORD *pens, struct Box *b)
     Draw(rp, (WORD) (b->x1 - 1), (WORD) (b->y1 - 1));
 }
 
+/* 2026-12-02 (the user: labels and values apart): a text value in a sunken
+ * field as the bars have, its text two pixels in from the frame */
+static void Inner(struct Box *b)
+{
+    b->x0 = (WORD) (b->x0 + 4);
+    b->x1 = (WORD) (b->x1 - 4);
+    b->y0 = (WORD) (b->y0 + 2);
+    b->y1 = (WORD) (b->y1 - 2);
+}
+
 static WORD FillWidth(struct RSVData *d, struct Box *b)
 {
     LONG w;
@@ -265,7 +275,12 @@ static void Render(struct Gadget *g, struct RSVData *d, struct RastPort *rp)
     GetBox(g, &b);
     SetFont(rp, d->font);
     if (d->kind == RSVK_TEXT)
+    {
+        Recessed(rp, d->pens, &b);
+        Fill(rp, d->pens[BACKGROUNDPEN], (WORD) (b.x0 + 2), (WORD) (b.y0 + 1), (WORD) (b.x1 - 2), (WORD) (b.y1 - 1));
+        Inner(&b);
         DrawText(rp, d, &b);
+    }
     else
     {
         Recessed(rp, d->pens, &b);
@@ -300,7 +315,10 @@ static ULONG Domain(struct RSVData *d, struct gpDomain *gpd)
         h = (WORD) (tf->tf_YSize + 4);
     }
     else if (d->kind == RSVK_TEXT)
-        h = tf->tf_YSize;
+    {
+        w = (WORD) (w + 8);             /* the field's frame and margin */
+        h = (WORD) (tf->tf_YSize + 4);
+    }
     else
         h = (WORD) (tf->tf_YSize * 4 + 2);
     if (gpd->gpd_Which == GDOMAIN_MAXIMUM)
@@ -439,6 +457,7 @@ void RSView_SetText(Object *o, struct Window *win, CONST_STRPTR text, CONST_STRP
     if (!Begin(win, d, &rp))
         return;
     GetBox((struct Gadget *) o, &b);
+    Inner(&b);
     DrawText(&rp, d, &b);
     UnlockLayerRom(win->WLayer);
 }
