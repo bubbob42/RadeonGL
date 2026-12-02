@@ -1287,7 +1287,8 @@ static void Run(GLcontext x, struct RglDL *dl, ULONG name)
 
 /* --- the six calls ---------------------------------------------------------------------- */
 
-GLuint Hook_GLGenLists(GLcontext context, GLsizei range)
+/* 2026-12-01: the body of rgldlfix.c's Hook_GLGenLists (too many names refused there) */
+GLuint RglHook_GLGenLists(GLcontext context, GLsizei range)
 {
     struct RglDL *dl;
     ULONG first, i;
@@ -1355,7 +1356,8 @@ GLboolean Hook_GLIsList(GLcontext context, GLuint list)
     return (list != 0 && list < dl->nlist && dl->list[list].used) ? GL_TRUE : GL_FALSE;
 }
 
-void Hook_GLNewList(GLcontext context, GLuint list, GLenum mode)
+/* 2026-12-01: the body of rgldlfix.c's Hook_GLNewList (names past the table refused there) */
+void RglHook_GLNewList(GLcontext context, GLuint list, GLenum mode)
 {
     struct RglDL *dl;
     MGLDispatchTable *t;
@@ -1452,7 +1454,8 @@ BOOL Rgldl_Get(struct Rgl *r, ULONG pname, LONG *out)
 
 /* The context goes (rgl.c FreeRgl): its lists, and the task's table back
  * if a list was being made */
-void Rgldl_Free(struct Rgl *r)
+/* 2026-12-01: the body of rgldlfix.c's Rgldl_Free (which frees the quadrics kept for lists) */
+void Rgldl_FreeBase(struct Rgl *r)
 {
     struct RglDL *dl;
     ULONG i;
