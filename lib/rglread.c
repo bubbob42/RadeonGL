@@ -1104,7 +1104,16 @@ static BOOL VramText(struct Rgl *r, char *msg, ULONG len)
     CatMB(msg, len, &pos, freemem);
     Cat(msg, len, &pos, ", the largest block ");
     CatMB(msg, len, &pos, largest);
-    Cat(msg, len, &pos, ".\n\nClose other programs that use the card,\nor start the game in a smaller mode.");
+    /* the board has room (Hamiller, 2026-12-02: a 4 MB heap, 98 MB free):
+     * the heap was too small, not the card full */
+    if (largest >= 2 * r->core.heap.size)
+    {
+        Cat(msg, len, &pos, ".\n\nThe card has room: the texture heap (");
+        CatMB(msg, len, &pos, r->core.heap.size);
+        Cat(msg, len, &pos, ") is too small for this game.\nRemove RadeonGLHeapMax, or set it higher (up to 32).");
+    }
+    else
+        Cat(msg, len, &pos, ".\n\nClose other programs that use the card,\nor start the game in a smaller mode.");
     return TRUE;
 }
 
