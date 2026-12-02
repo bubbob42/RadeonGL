@@ -33,6 +33,9 @@
 #include "r200reg.h"
 #include "cardflip.h"
 #include <dos/dosextens.h>
+#include <intuition/intuitionbase.h>
+
+extern struct IntuitionBase *IntuitionBase;
 
 /* a game on a screen of its own has the card (2026-12-02, at the end) */
 static BOOL Held(struct Rgl *r);
@@ -338,9 +341,11 @@ void RglHook_GLReadPixels(GLcontext context, GLint x, GLint y, GLsizei width, GL
     c = &r->core;
     if (Held(r))
     {
-        /* a game has the card: no read of the board meanwhile */
+        /* a game in front has the card: no read of the board meanwhile
+         * (a bitmap context hears so; a window's, silently, as its frames) */
         r->prio_reads++;
-        Core_Error(c, GL_INVALID_OPERATION);
+        if (r->kind == CARD_KIND_BITMAP)
+            Core_Error(c, GL_INVALID_OPERATION);
         return;
     }
     if (IN_BEGIN(c))
@@ -738,9 +743,12 @@ void Hook_MGLSwitchDisplay(GLcontext context)
     UnlockBack(r);                          /* a lock the program forgot ends here */
     if (r != NULL && Held(r))
     {
-        /* a game has the card: nothing reaches it, and the program hears so */
+        /* a game in front has the card: nothing reaches it. A bitmap
+         * context's program shows the bitmap itself, so it hears so; a
+         * window keeps its last picture (as a hidden game), silently */
         HeldDrop(r);
-        Core_Error(&r->core, GL_INVALID_OPERATION);
+        if (r->kind == CARD_KIND_BITMAP)
+            Core_Error(&r->core, GL_INVALID_OPERATION);
         return;
     }
     Rgl_SwitchDisplay(context);
@@ -777,21 +785,28 @@ void Hook_MGLDeleteContext(GLcontext context)
  * context on a screen of its own (CARD_KIND_SCREEN), a window or bitmap
  * context is refused at its creation (NULL; the asker's log says busy, the
  * game's log counts it), and one that exists already is HELD: its frames
- * are dropped before anything reaches the card, its reads refused, each
- * with GL_INVALID_OPERATION, never silently (Herald falls back to software
- * on a GL error). The public port's rp_ScreenContexts tells a client
+ * are dropped before anything reaches the card and its reads refused. Only
+ * while the game's screen is IN FRONT (the user's refinement): flip to the
+ * Workbench and its GL draws again, the hidden game draws nothing (card.c
+ * 1c). A held BITMAP context hears GL_INVALID_OPERATION (its program shows
+ * the bitmap itself: Herald falls back to software); a held window keeps
+ * its last picture silently, as a hidden game does. The public port's rp_ScreenContexts tells a client
  * beforehand. Here, behind the hot code: rgl.c's creators keep their bytes
  * under new names (RglMake_*). */
 
 static ULONG prio_window;   /* mglChooseWindowMode, as rgl.c's own (static) copy */
 
-/* another task's context on a screen of its own (under Forbid), or NULL */
+/* 2026-12-02, the user's refinement: the card follows the FRONT screen.
+ * Another task's game whose screen is in front now (under Forbid), or NULL.
+ * A null card's game (RadeonGLPrioNull=1, tests) has no screen of its own
+ * to compare: it counts as in front. */
 static struct Rgl *GameElsewhere(struct Task *me)
 {
     struct Rgl *p;
 
     for (p = rgl_list; p != NULL; p = p->next)
-        if (p->prio_game && p->owner != me)
+        if (p->prio_game && p->owner != me
+            && (!p->real || (p->rad.scr != NULL && IntuitionBase->FirstScreen == p->rad.scr)))
             return p;
     return NULL;
 }
