@@ -142,7 +142,7 @@ static void Fill(struct RglPortCtx *c, struct Rgl *r)
     c->rc_Bytes = CtxBytes(r);
     c->rc_Heap = r->core.heap.size;
     c->rc_HeapUsed = r->core.heap.used;
-    c->rc_Refused = r->core.heap.fails;
+    c->rc_Refused = r->vram_tex;
 }
 
 /* the list anew, oldest first (under Forbid) */
@@ -174,7 +174,7 @@ void Port_Live(struct Rgl *r)
         if (snap_rgl[i] == r)
         {
             rgl_port.rp_Ctx[i].rc_HeapUsed = r->core.heap.used;
-            rgl_port.rp_Ctx[i].rc_Refused = r->core.heap.fails;
+            rgl_port.rp_Ctx[i].rc_Refused = r->vram_tex;
         }
     Permit();
 }

@@ -796,7 +796,9 @@ void Hook_MGLDeleteContext(GLcontext context)
             HeldDrop(p);    /* what it built never goes to the card on the way out */
         /* a game whose textures did not fit: the requester after its screen
          * has gone (2026-12-02, docs/concept-vram-2026-12.md) */
-        if (p->kind == CARD_KIND_SCREEN && p->real && p->core.heap.fails != 0 && VramAsk())
+        if (p->core.heap.fails != p->vram_seen)
+            VramRefused(p);     /* the last frame's, before it goes */
+        if (p->kind == CARD_KIND_SCREEN && p->real && p->vram_tex != 0 && VramAsk())
             tell = VramText(p, msg, sizeof(msg));
     }
     Rgl_DeleteContext(context);
@@ -849,6 +851,9 @@ static void *Born(void *ctx)
     if (r == NULL)
         return ctx;
     TaskName(r->owner, r->prio_name, sizeof(r->prio_name));    /* the port's list (2026-12-02) */
+    r->vram_seen = r->core.heap.fails;      /* what its creation took is not a texture */
+    r->vram_shr = r->core.stat_uc_shrinks;
+    r->vram_ucr = r->core.stat_uc_refused;
     if (r->kind == CARD_KIND_SCREEN)
         r->prio_game = r->real ? 1UL
             : ((GetVar((STRPTR) "RadeonGLPrioNull", (STRPTR) flag, sizeof(flag), 0) > 0 && flag[0] == '1') ? 1UL : 0UL);
@@ -1004,12 +1009,29 @@ void *Hook_MGLCreateContextFromID(GLint ID, GLint *w, GLint *h)
  * deletes its context, after its screen has gone. RadeonGLVramRequester=0:
  * no requester (tests). Nothing here runs in a frame that fits. */
 
+/* heap.fails counts every failed heap allocation: a texture that is retried
+ * after the upload cache gave memory back (texture.c: one more try per
+ * shrink) and the cache's own refused grows count too. Textures that did
+ * not fit = new fails - shrinks - grows the heap refused (GLVramNull,
+ * 2026-12-02: 23 fails for 20 GL_OUT_OF_MEMORY). */
 static void VramRefused(struct Rgl *r)
 {
-    ULONG n;
+    struct Core *c;
+    ULONG n, ds, du;
 
-    n = r->core.heap.fails - r->vram_seen;
-    r->vram_seen = r->core.heap.fails;
+    c = &r->core;
+    n = c->heap.fails - r->vram_seen;
+    ds = c->stat_uc_shrinks - r->vram_shr;
+    du = c->stat_uc_refused - r->vram_ucr;
+    r->vram_seen = c->heap.fails;
+    r->vram_shr = c->stat_uc_shrinks;
+    r->vram_ucr = c->stat_uc_refused;
+    n -= (ds < n) ? ds : n;
+    if (c->ug_why == UG_HEAP)
+        n -= (du < n) ? du : n;
+    if (n == 0)
+        return;
+    r->vram_tex += n;
     if (r->vram_first == 0)
     {
         r->vram_first = r->frame + 1;
@@ -1071,8 +1093,8 @@ static BOOL VramText(struct Rgl *r, char *msg, ULONG len)
     msg[0] = 0;
     Cat(msg, len, &pos, r->prio_name[0] != 0 ? r->prio_name : "A program");
     Cat(msg, len, &pos, " ran out of video memory:\n");
-    CatU(msg, len, &pos, r->core.heap.fails);
-    Cat(msg, len, &pos, r->core.heap.fails == 1 ? " texture did not fit on the card.\n\n"
+    CatU(msg, len, &pos, r->vram_tex);
+    Cat(msg, len, &pos, r->vram_tex == 1 ? " texture did not fit on the card.\n\n"
                                               : " textures did not fit on the card.\n\n");
     Cat(msg, len, &pos, "On the card: ");
     Cat(msg, len, &pos, list);

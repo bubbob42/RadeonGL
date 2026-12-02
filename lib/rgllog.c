@@ -188,7 +188,7 @@ static void PutPrio(struct LogOut *f, const struct Rgl *r)
     if (r->vram_first != 0)
     {
         Put(f, "video memory: textures that did not fit: ");
-        PutU(f, r->core.heap.fails);
+        PutU(f, r->vram_tex);
         Put(f, ", the first at frame ");
         PutU(f, r->vram_first - 1);
         Put(f, "\n");

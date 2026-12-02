@@ -73,7 +73,10 @@ struct Rgl
                                  * too with RadeonGLPrioNull=1, for tests); the port counts these */
     /* video memory (2026-12-02, docs/concept-vram-2026-12.md; rglread.c) */
     char prio_name[24];         /* the program, for the port's list and the requester */
-    ULONG vram_seen;            /* core.heap.fails already reported */
+    ULONG vram_seen;            /* core.heap.fails already looked at */
+    ULONG vram_shr;             /* ... the upload cache's shrinks (stat_uc_shrinks) */
+    ULONG vram_ucr;             /* ... its refused grows (stat_uc_refused) */
+    ULONG vram_tex;             /* textures that did not fit (not the retries) */
     ULONG vram_first;           /* the frame of the first refusal + 1, 0 none */
 };
 
