@@ -174,6 +174,27 @@ static void PutX(struct LogOut *f, ULONG v)
     Put(f, b);
 }
 
+/* 2026-12-02: a game on a screen of its own had the card (rglread.c) */
+static void PutPrio(struct LogOut *f, const struct Rgl *r)
+{
+    if (r->prio_refused != 0)
+    {
+        Put(f, "contexts of other programs refused while this game had the card: ");
+        PutU(f, r->prio_refused);
+        Put(f, ", the last from ");
+        Put(f, r->prio_last);
+        Put(f, "\n");
+    }
+    if (r->prio_held != 0 || r->prio_reads != 0)
+    {
+        Put(f, "held back while a game on a screen of its own had the card: frames ");
+        PutU(f, r->prio_held);
+        Put(f, ", reads ");
+        PutU(f, r->prio_reads);
+        Put(f, "\n");
+    }
+}
+
 static void PutSlots(struct Rgl *r, struct LogOut *f)
 {
     ULONG i;
@@ -445,6 +466,7 @@ static void WriteCardLog(struct Rgl *r, struct LogOut *f)
             Put(f, ", value "); PutX(f, k->err.value); Put(f, "\n");
         }
     }
+    PutPrio(f, r);
     Put(f, "GL error pending: "); PutX(f, r->core.error); Put(f, "\n");
     if (r->err_where != NULL)
     {
@@ -488,6 +510,32 @@ void Rgl_NoContext(struct Rgl *r, ULONG step, ULONG err)
 /* A context refused on a Radeon: why, in the log and a requester -- not
  * for a window or bitmap context, whose program falls back to its own
  * drawing without a word (Reflector, Herald). */
+/* 2026-12-02 (rglread.c): a context refused because a game on a screen of
+ * its own had the card -- busy now, not broken; no requester */
+void Rgl_RefusedBusy(const char *path, const char *task)
+{
+    BPTR fh;
+    struct FileHandle *h;
+    struct LogOut *f;
+
+    fh = Open((STRPTR) path, MODE_NEWFILE);
+    if (fh == 0)
+        return;
+    h = BADDR(fh);
+    if (h->fh_Type == NULL)
+    {
+        Close(fh);
+        return;
+    }
+    log_out.fh = fh;
+    log_out.n = 0;
+    f = &log_out;
+    Put(f, "RadeonGL: busy -- a game on a screen of its own has the Radeon, so ");
+    Put(f, task);
+    Put(f, "'s context was not made. Ask again when the public port \"RadeonGL\" counts rp_ScreenContexts 0.\n");
+    LogClose(f);
+}
+
 void Rgl_Refused(struct Rgl *r, const char *why)
 {
     struct EasyStruct es;
@@ -561,6 +609,7 @@ void Rgl_WriteLog(struct Rgl *r)
         }
         Put(f, ", value "); PutX(f, r->card.first.value); Put(f, "\n");
     }
+    PutPrio(f, r);
     Put(f, "GL error pending: "); PutX(f, r->core.error); Put(f, "\n");
     if (r->err_where != NULL)
     {

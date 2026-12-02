@@ -88,6 +88,7 @@ void Back_ClientGone(struct Task *task)
     struct Rgl *r;
 
     Back_ClientGoneBase(task);
+    Prio_Reset();
     if (rgl_list == NULL)
         return;
     base = OwnBase();
@@ -96,4 +97,5 @@ void Back_ClientGone(struct Task *task)
     for (r = rgl_list; r != NULL; r = r->next)
         r->owner = task;
     Back_ClientGoneBase(task);
+    Prio_Reset();
 }

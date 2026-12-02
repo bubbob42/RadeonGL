@@ -396,14 +396,14 @@ static void *CreateScreenOrWindow(LONG x, LONG y, LONG w, LONG h, ULONG modeid)
 
 /* mglChooseWindowMode(GL_TRUE) first: a window of ours on the default
  * public screen, offx/offy its place (W1) */
-void *Hook_MGLCreateContext(int offx, int offy, int w, int h)
+void *RglMake_Context(int offx, int offy, int w, int h)
 {
     return CreateScreenOrWindow(offx, offy, w, h, 0);
 }
 
 /* W1: the program's window; the drawable is its inner area, the frame is
  * blitted in at every MGLSwitchDisplay. The window stays the program's. */
-void *Hook_MGLCreateContextFromWindow(struct Window *window)
+void *RglMake_FromWindow(struct Window *window)
 {
     struct Ask a;
 
@@ -420,7 +420,7 @@ void *Hook_MGLCreateContextFromWindow(struct Window *window)
 
 /* W1: the program's bitmap; MGLSwitchDisplay copies the frame into it and
  * the program shows it itself. */
-void *Hook_MGLCreateContextFromBitMap(struct BitMap *bitmap)
+void *RglMake_FromBitMap(struct BitMap *bitmap)
 {
     struct Ask a;
 
@@ -438,7 +438,7 @@ void *Hook_MGLCreateContextFromBitMap(struct BitMap *bitmap)
 /* 2026-11-06: a context in exactly that Picasso96 mode (*w, *h get its
  * size); MGL_SM_BESTMODE: the best mode for *w x *h, as MGLCreateContext;
  * MGL_SM_WINDOWMODE (a window on the Workbench): not offered, NULL. */
-void *Hook_MGLCreateContextFromID(GLint ID, GLint *w, GLint *h)
+void *RglMake_FromID(GLint ID, GLint *w, GLint *h)
 {
     struct Ask a;
     ULONG mw, mh;
@@ -1016,7 +1016,7 @@ void Hook_MGLSetPointer(GLcontext context)
 /* mglChooseNumberOfBuffers lives in cardflip.c (triple buffering,
  * 2026-11-12) */
 void Hook_mglChoosePixelDepth(int depth) { choose_depth = (depth > 16) ? 32UL : 16UL; }
-void Hook_mglChooseWindowMode(GLboolean flag) { choose_window = (flag != GL_FALSE) ? 1UL : 0UL; }
+void RglMake_ChooseWindowMode(GLboolean flag) { choose_window = (flag != GL_FALSE) ? 1UL : 0UL; }
 
 /* --- GL --------------------------------------------------------------------------- */
 

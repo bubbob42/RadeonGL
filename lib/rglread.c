@@ -32,6 +32,11 @@
 #include "coreint.h"
 #include "r200reg.h"
 #include "cardflip.h"
+#include <dos/dosextens.h>
+
+/* a game on a screen of its own has the card (2026-12-02, at the end) */
+static BOOL Held(struct Rgl *r);
+static void HeldDrop(struct Rgl *r);
 
 extern struct Library *P96Base;
 
@@ -331,6 +336,13 @@ void RglHook_GLReadPixels(GLcontext context, GLint x, GLint y, GLsizei width, GL
     if (r == NULL)
         return;
     c = &r->core;
+    if (Held(r))
+    {
+        /* a game has the card: no read of the board meanwhile */
+        r->prio_reads++;
+        Core_Error(c, GL_INVALID_OPERATION);
+        return;
+    }
     if (IN_BEGIN(c))
     {
         Core_Error(c, GL_INVALID_OPERATION);
@@ -720,7 +732,17 @@ void Hook_MGLUnlockDisplay(GLcontext context)
 
 void Hook_MGLSwitchDisplay(GLcontext context)
 {
-    UnlockBack((struct Rgl *) context);     /* a lock the program forgot ends here */
+    struct Rgl *r;
+
+    r = (struct Rgl *) context;
+    UnlockBack(r);                          /* a lock the program forgot ends here */
+    if (r != NULL && Held(r))
+    {
+        /* a game has the card: nothing reaches it, and the program hears so */
+        HeldDrop(r);
+        Core_Error(&r->core, GL_INVALID_OPERATION);
+        return;
+    }
     Rgl_SwitchDisplay(context);
 }
 
@@ -740,6 +762,175 @@ void Hook_MGLDeleteContext(GLcontext context)
         ;
     Permit();
     if (p != NULL)
+    {
         UnlockBack(p);
+        if (Held(p))
+            HeldDrop(p);    /* what it built never goes to the card on the way out */
+    }
     Rgl_DeleteContext(context);
+    Prio_Reset();           /* as rgl.c's window wish: what one program chose is not the next one's */
+}
+
+/* --- A game on a screen of its own has the Radeon to itself (2026-12-02) ---------------
+ * docs/concept-own-screen-priority-2026-12.md; the user: "a game running on
+ * its own screen must have priority always". While ANOTHER task holds a
+ * context on a screen of its own (CARD_KIND_SCREEN), a window or bitmap
+ * context is refused at its creation (NULL; the asker's log says busy, the
+ * game's log counts it), and one that exists already is HELD: its frames
+ * are dropped before anything reaches the card, its reads refused, each
+ * with GL_INVALID_OPERATION, never silently (Herald falls back to software
+ * on a GL error). The public port's rp_ScreenContexts tells a client
+ * beforehand. Here, behind the hot code: rgl.c's creators keep their bytes
+ * under new names (RglMake_*). */
+
+static ULONG prio_window;   /* mglChooseWindowMode, as rgl.c's own (static) copy */
+
+/* another task's context on a screen of its own (under Forbid), or NULL */
+static struct Rgl *GameElsewhere(struct Task *me)
+{
+    struct Rgl *p;
+
+    for (p = rgl_list; p != NULL; p = p->next)
+        if (p->kind == CARD_KIND_SCREEN && p->owner != me)
+            return p;
+    return NULL;
+}
+
+/* the task's name as a Shell shows it: the command for a CLI process */
+static void TaskName(struct Task *t, char *out, ULONG size)
+{
+    struct Process *pr;
+    struct CommandLineInterface *cli;
+    const UBYTE *b;
+    ULONG i, n;
+
+    out[0] = 0;
+    if (t->tc_Node.ln_Type == NT_PROCESS)
+    {
+        pr = (struct Process *) t;
+        cli = (struct CommandLineInterface *) BADDR(pr->pr_CLI);
+        if (cli != NULL && cli->cli_CommandName != 0)
+        {
+            b = (const UBYTE *) BADDR(cli->cli_CommandName);
+            n = b[0];
+            for (i = 0; i < n && i < size - 1; i++)
+                out[i] = (char) b[i + 1];
+            out[i] = 0;
+            if (i != 0)
+                return;
+        }
+    }
+    b = (const UBYTE *) t->tc_Node.ln_Name;
+    for (i = 0; b != NULL && b[i] != 0 && i < size - 1; i++)
+        out[i] = (char) b[i];
+    out[i] = 0;
+}
+
+/* TRUE: a context of this kind is refused now */
+static BOOL Refuse(ULONG kind)
+{
+    struct Task *me;
+    struct Rgl *g;
+    char name[32];
+    char path[160];
+    ULONG i;
+    LONG n;
+
+    if (kind == CARD_KIND_SCREEN)
+        return FALSE;
+    me = FindTask(NULL);
+    TaskName(me, name, sizeof(name));
+    Forbid();
+    g = GameElsewhere(me);
+    if (g != NULL)
+    {
+        g->prio_refused++;
+        for (i = 0; i < sizeof(g->prio_last); i++)
+            g->prio_last[i] = name[i];
+    }
+    Permit();
+    if (g == NULL)
+        return FALSE;
+    n = GetVar((STRPTR) "RadeonGLLog", (STRPTR) path, sizeof(path), 0);
+    if (n <= 0)
+        for (i = 0; i < sizeof("PROGDIR:radeongl.log"); i++)
+            path[i] = "PROGDIR:radeongl.log"[i];
+    Rgl_RefusedBusy(path, name);
+    return TRUE;
+}
+
+/* TRUE: this context is held now (a game of another task has the card) */
+static BOOL Held(struct Rgl *r)
+{
+    BOOL held;
+
+    if (r->kind == CARD_KIND_SCREEN)
+        return FALSE;
+    Forbid();
+    held = (BOOL) (GameElsewhere(r->owner) != NULL);
+    Permit();
+    return held;
+}
+
+/* What the held frame built is dropped, as card.c's Drop for a hidden
+ * screen: the GPU never saw it, so the core sends its whole state again
+ * and forgets the uploads it carried. The command buffer is the card's
+ * own memory (fast RAM): nothing here touches the board. */
+static void HeldDrop(struct Rgl *r)
+{
+    struct Card *k;
+
+    r->prio_held++;
+    if (!r->real)
+        return;
+    k = &r->rad;
+    if (k->core == NULL)
+        return;
+    k->cs.ptr = k->cmd;
+    k->cs.end = k->cmd + CARD_CMD_DW - CARD_RESERVE;
+    k->cs.error = R2_OK;
+    k->cs.immd = NULL;
+    Core_Rebase(k->core, k->heap_gpu, k->color_gpu, k->depth_gpu);
+    R2Chk_Reset(&k->chk);
+    k->copied = 0;
+    k->gen = k->core->stream_gen;
+}
+
+void Prio_Reset(void)
+{
+    prio_window = 0;
+}
+
+void Hook_mglChooseWindowMode(GLboolean flag)
+{
+    prio_window = (flag != GL_FALSE) ? 1UL : 0UL;
+    RglMake_ChooseWindowMode(flag);
+}
+
+void *Hook_MGLCreateContext(int offx, int offy, int w, int h)
+{
+    if (Refuse(prio_window ? CARD_KIND_WINDOW : CARD_KIND_SCREEN))
+        return NULL;
+    return RglMake_Context(offx, offy, w, h);
+}
+
+void *Hook_MGLCreateContextFromWindow(struct Window *window)
+{
+    if (window != NULL && Refuse(CARD_KIND_WINDOW))
+        return NULL;
+    return RglMake_FromWindow(window);
+}
+
+void *Hook_MGLCreateContextFromBitMap(struct BitMap *bitmap)
+{
+    if (bitmap != NULL && Refuse(CARD_KIND_BITMAP))
+        return NULL;
+    return RglMake_FromBitMap(bitmap);
+}
+
+void *Hook_MGLCreateContextFromID(GLint ID, GLint *w, GLint *h)
+{
+    if ((ULONG) ID == MGL_SM_WINDOWMODE && w != NULL && h != NULL && Refuse(CARD_KIND_WINDOW))
+        return NULL;
+    return RglMake_FromID(ID, w, h);
 }
