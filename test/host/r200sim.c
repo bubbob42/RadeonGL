@@ -5,9 +5,15 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
 #include "r200sim.h"
 #include "r2pm4.h"
 #include "r200reg.h"
+#include "r2pvs.h"
+
+/* SE_TCL_OUTPUT_VTX_COMP_SEL bits r200reg.h does not name (Mesa r200_reg.h) */
+#define SIM_OUTPUT_DISCRETE_FOG (1UL << 24)
+#define SIM_OUTPUT_PT_SIZE      (1UL << 25)
 
 #define REG(s, r)  ((s)->reg[(r) >> 2])
 
@@ -106,48 +112,102 @@ struct V
     float x, y, z, w;           /* clip (TCL) or window (no TCL) */
     float col[4];
     float st[6][3];             /* s, t, r (a cube map's three) */
+    float col1[4];              /* colour 1: carried, not added (no colour sum) */
+    float fog;                  /* the fog coordinate: carried, not applied */
+    float psize;                /* a program's point size: carried, not applied */
     int ok;
 };
 
-/* Unpack one vertex of the current format from dwords d (logical values). */
-static void Unpack(struct Sim *s, const ULONG *d, struct V *v)
+/* One colour of the vertex format (code c: R_VTX_PK_RGBA, FP_RGB, FP_RGBA)
+ * from d into col; FP_RGB keeps col's alpha. Returns the dwords it took. */
+static ULONG Colour(ULONG c, const ULONG *d, float *col)
+{
+    if (c == R_VTX_PK_RGBA)
+    {
+        /* a << 24 | b << 16 | g << 8 | r, VF_COLOR_ORDER_RGBA */
+        col[0] = (float) (d[0] & 0xff) / 255.0f;
+        col[1] = (float) ((d[0] >> 8) & 0xff) / 255.0f;
+        col[2] = (float) ((d[0] >> 16) & 0xff) / 255.0f;
+        col[3] = (float) ((d[0] >> 24) & 0xff) / 255.0f;
+        return 1;
+    }
+    if (c == R_VTX_FP_RGB || c == R_VTX_FP_RGBA)
+    {
+        col[0] = FBits(d[0]);
+        col[1] = FBits(d[1]);
+        col[2] = FBits(d[2]);
+        if (c == R_VTX_FP_RGB)
+            return 3;
+        col[3] = FBits(d[3]);
+        return 4;
+    }
+    return 0;
+}
+
+/* Unpack one vertex of the current format from dwords d (logical values),
+ * in the R200's order: position, normal, fog, colours 0 and 1, texture
+ * coordinates 0..5. in != NULL (a vertex program runs): also its 16 input
+ * registers, R2PVS_IN_* -- GL's current-attribute defaults where the
+ * vertex has no such attribute (Mesa _mesa_init_current: normal (0,0,1,1),
+ * colour 0 (1,1,1,1), the rest (0,0,0,1)), and a present attribute's
+ * missing components filled from (0,0,0,1) (normal w 1, fog (f,0,0,1),
+ * colour FP_RGB alpha 1, texture coordinates (s,t,0,1)). */
+static void Unpack(struct Sim *s, const ULONG *d, struct V *v, float *in)
 {
     ULONG f0 = REG(s, R_SE_VTX_FMT_0);
     ULONG f1 = REG(s, R_SE_VTX_FMT_1);
     ULONG k = 0;
-    ULONG c;
+    ULONG bad;
     ULONG u;
     ULONG n;
+    ULONG j;
 
     memset(v, 0, sizeof(*v));
     v->col[0] = v->col[1] = v->col[2] = v->col[3] = 1.0f;
+    v->col1[3] = 1.0f;
     v->x = FBits(d[k++]);
     v->y = FBits(d[k++]);
     v->z = (f0 & R_VTX_Z0) ? FBits(d[k++]) : 0.0f;
     v->w = (f0 & R_VTX_W0) ? FBits(d[k++]) : 1.0f;
-    if (f0 & (R_VTX_PV_MATRIX_SEL | (7UL << R_VTX_WEIGHT_COUNT_SHIFT) | R_VTX_POINT_SIZE
-              | R_VTX_DISCRETE_FOG | R_VTX_SHININESS_0 | R_VTX_SHININESS_1 | R_VTX_XY1
-              | R_VTX_Z1 | R_VTX_W1 | R_VTX_N1))
+    bad = R_VTX_PV_MATRIX_SEL | (7UL << R_VTX_WEIGHT_COUNT_SHIFT) | R_VTX_POINT_SIZE
+        | R_VTX_SHININESS_0 | R_VTX_SHININESS_1 | R_VTX_XY1 | R_VTX_Z1 | R_VTX_W1 | R_VTX_N1
+        | (15UL << (R_VTX_COLOR_0_SHIFT + 4));          /* colours 2 and 3 */
+    if (in == NULL)
+        bad |= R_VTX_DISCRETE_FOG;      /* the fixed-function fog is not modelled */
+    if (f0 & bad)
         s->unsupported++;
-    if (f0 & R_VTX_N0)
-        k += 3;
-    c = (f0 >> R_VTX_COLOR_0_SHIFT) & 3;
-    if (c == R_VTX_PK_RGBA)
+    if (in != NULL)
     {
-        /* a << 24 | b << 16 | g << 8 | r, VF_COLOR_ORDER_RGBA */
-        v->col[0] = (float) (d[k] & 0xff) / 255.0f;
-        v->col[1] = (float) ((d[k] >> 8) & 0xff) / 255.0f;
-        v->col[2] = (float) ((d[k] >> 16) & 0xff) / 255.0f;
-        v->col[3] = (float) ((d[k] >> 24) & 0xff) / 255.0f;
-        k++;
+        for (j = 0; j < 16; j++)
+        {
+            in[j * 4 + 0] = in[j * 4 + 1] = in[j * 4 + 2] = 0.0f;
+            in[j * 4 + 3] = 1.0f;
+        }
+        in[R2PVS_IN_NORMAL * 4 + 2] = 1.0f;
+        in[R2PVS_IN_POS * 4 + 0] = v->x;
+        in[R2PVS_IN_POS * 4 + 1] = v->y;
+        in[R2PVS_IN_POS * 4 + 2] = v->z;
+        in[R2PVS_IN_POS * 4 + 3] = v->w;
     }
-    else if (c == R_VTX_FP_RGB || c == R_VTX_FP_RGBA)
+    if (f0 & R_VTX_N0)
     {
-        v->col[0] = FBits(d[k++]);
-        v->col[1] = FBits(d[k++]);
-        v->col[2] = FBits(d[k++]);
-        if (c == R_VTX_FP_RGBA)
-            v->col[3] = FBits(d[k++]);
+        if (in != NULL)
+            for (j = 0; j < 3; j++)
+                in[R2PVS_IN_NORMAL * 4 + j] = FBits(d[k + j]);
+        k += 3;
+    }
+    if (f0 & R_VTX_DISCRETE_FOG)
+    {
+        v->fog = FBits(d[k++]);
+        if (in != NULL)
+            in[R2PVS_IN_FOG * 4] = v->fog;
+    }
+    k += Colour((f0 >> R_VTX_COLOR_0_SHIFT) & 3, d + k, v->col);
+    k += Colour((f0 >> (R_VTX_COLOR_0_SHIFT + 2)) & 3, d + k, v->col1);
+    if (in != NULL)
+    {
+        memcpy(in + R2PVS_IN_COLOR0 * 4, v->col, 4 * sizeof(float));
+        memcpy(in + R2PVS_IN_COLOR1 * 4, v->col1, 4 * sizeof(float));
     }
     for (u = 0; u < 6; u++)
     {
@@ -157,6 +217,9 @@ static void Unpack(struct Sim *s, const ULONG *d, struct V *v)
         if (n >= 1) v->st[u][0] = FBits(d[k]);
         if (n >= 2) v->st[u][1] = FBits(d[k + 1]);
         if (n >= 3) v->st[u][2] = FBits(d[k + 2]);
+        if (in != NULL)
+            for (j = 0; j < n; j++)
+                in[(R2PVS_IN_TEX0 + u) * 4 + j] = FBits(d[k + j]);
         k += n;
     }
     v->ok = 1;
@@ -274,6 +337,589 @@ static void Transform(struct Sim *s, struct V *v)
     v->y = m[4] * x + m[5] * y + m[6] * z + m[7] * w;
     v->z = m[8] * x + m[9] * y + m[10] * z + m[11] * w;
     v->w = m[12] * x + m[13] * y + m[14] * z + m[15] * w;
+}
+
+/* --- The programmable vertex stream (PVS) ---------------------------------------
+ *
+ * The encoding is src/r200/r2pvs.h's (Mesa r200_vertprog.c/h); what each
+ * operation computes is Mesa's translation read backwards, the R300's PVS
+ * (whose opcodes the R200 shares: Mesa) and, for the "DX" math ops, the
+ * Direct3D 8 vs.1.1 definitions they are named after. Single precision as
+ * the rest of the sim, no fused multiply-add (-ffp-contract=off).
+ *
+ * Memory: the TCL vector memory as written (Sim.vecraw). Instruction i at
+ * PVS_PROG0 + i (i < 64) or PVS_PROG1 + i - 64; the run goes from
+ * VAP_PVS_CNTL_1's PROGRAM_START to PROGRAM_END inclusive (10-bit fields
+ * read; both must lie in 0..127, START <= END). Parameter p, as the program
+ * names it (plus A0.x when relative): ASSUMED p < VAP_PVS_CNTL_2's
+ * PARAM_COUNT, and the vector read is parameter PARAM_OFFSET + p, at
+ * PVS_PARAM0 + e (e < 96) or PVS_PARAM1 + e - 96 (16-bit fields read).
+ * Mesa always sends offset 0, count = the parameters used, so offset and
+ * count are not read from Mesa: a reasonable reading of the names.
+ *
+ * Inputs: 16 registers, R2PVS_IN_* (Unpack fills them); 4, 5 and 12..14
+ * (generic attributes, not in v1) are a fault. Temporaries: 12, unwritten
+ * at the start of each vertex; reading a component not yet written is a
+ * fault (the card would show the previous vertex's). Outputs start as
+ * (0, 0, 0, 1).
+ *
+ * Sources (dwords 1..3): class bits 0..3, bit 4 relative addressing (Mesa
+ * t_src: RelAddr << 4; R2PVS_UNUSED(prev) keeps bits 4.. of the previous
+ * source and sets class 9 in bits 0..3), index bits 5..12, selectors,
+ * negates. Only the operands an operation reads (1, 2 or 3, by opcode)
+ * are decoded: a slot of class NONE there is "not read" -- its index,
+ * selectors and relative bit are never looked at, it takes no read port.
+ * NONE in an operand the operation needs is a fault (SIM_PVS_E_SRC).
+ * Read ports (Mesa: CMP_SRCS, MAD_2): an instruction reading two
+ * different parameter vectors, or two different attributes, or a MAD
+ * reading three different temporaries is a fault (Mesa moves one source
+ * to a temporary first; MAD_2 is the two-clock MAD for the last case). The
+ * value is computed as meant even then.
+ *
+ * Operations (s0..s2 after selectors and negates; "scalar" = s0.x, the
+ * component Mesa's t_src_scalar replicates, result in all four):
+ *   DOT    s0.x*s1.x + s0.y*s1.y + s0.z*s1.z + s0.w*s1.w, summed left to
+ *          right as the fixed-function Transform does (DP3 = a source W
+ *          selecting ZERO: Mesa); all four components
+ *   MUL ADD MAD MAD_2   per component, MAD = (s0*s1 rounded) + s2
+ *   DST    (1, s0.y*s1.y, s0.z, s1.w)
+ *   FRC    s0 - floor(s0)
+ *   MAX    s0 >= s1 ? s0 : s1;  MIN  s0 < s1 ? s0 : s1
+ *   SGE    s0 >= s1 ? 1 : 0;    SLT  s0 < s1 ? 1 : 0
+ *   ARL    floor(s0) per component, into the address register (class
+ *          ADDR, index 0); a relative source adds A0.x
+ *   EXP    D3D expp: (2^floor(x), x - floor(x), 2^x, 1)
+ *   LOG    D3D logp on |x|: (exponent, mantissa in [1, 2), log2|x|, 1);
+ *          x = 0: (-inf, 1, -inf, 1)
+ *   EXP_E  e^x (Mesa's fog: EXP_E of -density * z)
+ *   LIT    D3D lit on s0 as given (Mesa feeds the R200's LIT a plain
+ *          source, unlike the R300's three permuted ones): (1, x > 0 ? x
+ *          : 0, x > 0 && y > 0 ? y^w : 0, 1), w clamped to +-127.9961
+ *   POW    |s0.x| ^ s0.z (Mesa: "first scalar in slot x, 2nd in slot z")
+ *   RCP    1 / x; x = +-0: +inf (D3D rcp)
+ *   RSQ    1 / sqrt(|x|); x = +-0: +inf (D3D rsq)
+ *   EX2    2^x;  LG2  log2|x| (-inf at 0)
+ * EXP, LOG, EXP_E, POW, EX2, LG2, RSQ are libm's results rounded once to
+ * single precision; the card's are approximations (D3D allows the partial
+ * precision z of EXP/LOG, about 10 bits) -- tests on the card compare
+ * those with a tolerance.
+ *
+ * Destinations: TMP 0..11, ADDR 0 (ARL only, and ARL only there), POS 0,
+ * COLOR 0..1, TEXC 0..5, FOGC 0, POINTSIZE 0; masked per component. POS_END
+ * is the index of the last instruction writing the position (Mesa's
+ * pos_end): the position is taken as it stands after it, so a later write
+ * is a fault and dropped (a POS_END past the last write is legal). A
+ * program must write all four components of the position.
+ *
+ * Into the pipeline (PvsVertex): the position as clip coordinates for the
+ * existing clipping, culling and viewport; colours 0/1, texture
+ * coordinates 0..5, fog and point size from the program where
+ * SE_TCL_OUTPUT_VTX_COMP_SEL selects them, else the vertex's own values
+ * pass through -- the fixed-function model (TclOutputs), ASSUMED to hold
+ * with a program too. Colours are clamped to [0, 1] (GL's rule; the
+ * interpolators are fixed point). A texture coordinate's q divides s, t, r
+ * when it is neither 0 nor 1, as TexGen does. An output COMP_SEL selects
+ * that the program never wrote is a fault.
+ */
+
+#define PVS_ADDR_REL    0x10UL          /* a source's relative-address bit (Mesa) */
+
+struct Pvs
+{
+    const ULONG *mem;                   /* the vector memory as dwords */
+    ULONG poff;                         /* VAP_PVS_CNTL_2 */
+    ULONG pcount;
+    ULONG pos_end;                      /* VAP_PVS_CNTL_1 */
+    const float *in;                    /* 16 x 4 */
+    struct SimPvsResult *r;
+    ULONG tmp_set[R2PVS_MAX_TEMPS];     /* components written this vertex */
+    ULONG a0_set;
+    ULONG at;                           /* the instruction running */
+};
+
+static const char *const PvsFaults[] = {
+    "none", "opcode", "source", "destination", "unwritten temporary", "parameter",
+    "read ports", "position after POS_END", "position incomplete", "output not written",
+    "program range", "relative address", "input register"
+};
+
+static void PvsFault(struct Pvs *x, ULONG code)
+{
+    if (x->r->errors == 0)
+    {
+        x->r->first = code;
+        x->r->first_at = x->at;
+    }
+    x->r->errors++;
+}
+
+/* The sources an operation reads; 0: an unknown one */
+static int PvsOperands(ULONG op)
+{
+    switch (op)
+    {
+        case R2PVS_OP_DOT: case R2PVS_OP_MUL: case R2PVS_OP_ADD: case R2PVS_OP_DST:
+        case R2PVS_OP_MAX: case R2PVS_OP_MIN: case R2PVS_OP_SGE: case R2PVS_OP_SLT:
+            return 2;
+        case R2PVS_OP_MAD: case R2PVS_OP_MAD_2:
+            return 3;
+        case R2PVS_OP_FRC: case R2PVS_OP_ARL: case R2PVS_OP_EXP: case R2PVS_OP_LOG:
+        case R2PVS_OP_EXP_E: case R2PVS_OP_LIT: case R2PVS_OP_POW: case R2PVS_OP_RCP:
+        case R2PVS_OP_RSQ: case R2PVS_OP_EX2: case R2PVS_OP_LG2:
+            return 1;
+    }
+    return 0;
+}
+
+/* The input registers v1 programs may read (r2pvs.h R2PVS_IN_*) */
+static int PvsInputDefined(ULONG idx)
+{
+    return idx <= R2PVS_IN_COLOR1 || (idx >= R2PVS_IN_TEX0 && idx <= R2PVS_IN_TEX0 + 5)
+        || idx == R2PVS_IN_FOG;
+}
+
+static void PvsParam(struct Pvs *x, LONG p, float *reg)
+{
+    ULONG e;
+    ULONG a;
+    ULONG c;
+
+    if (p < 0 || (ULONG) p >= x->pcount || x->poff + (ULONG) p >= R2PVS_MAX_PARAM)
+    {
+        PvsFault(x, SIM_PVS_E_PARAM);
+        return;
+    }
+    e = x->poff + (ULONG) p;
+    a = (e < R2PVS_BANK_PARAM) ? R2PVS_PARAM0 + e : R2PVS_PARAM1 + e - R2PVS_BANK_PARAM;
+    for (c = 0; c < 4; c++)
+        reg[c] = FBits(x->mem[a * 4 + c]);
+}
+
+/* One source (dword sw) after its selectors and negates into v */
+static void PvsSrc(struct Pvs *x, ULONG sw, float *v)
+{
+    ULONG cls = sw & 15;
+    ULONG idx = (sw & R2PVS_IN_INDEX_MASK) >> R2PVS_IN_INDEX_SHIFT;
+    ULONG need = 0;
+    ULONG c;
+    ULONG sel;
+    float reg[4];
+    LONG p;
+
+    reg[0] = reg[1] = reg[2] = reg[3] = 0.0f;
+    for (c = 0; c < 4; c++)
+    {
+        sel = (sw >> (R2PVS_IN_X_SHIFT + 3 * c)) & R2PVS_SEL_MASK;
+        if (sel <= R2PVS_SEL_W)
+            need |= 1UL << sel;
+        else if (sel > R2PVS_SEL_ONE)
+            PvsFault(x, SIM_PVS_E_SRC);
+    }
+    if (sw & 0xe0000000UL)
+        PvsFault(x, SIM_PVS_E_SRC);
+    if ((sw & PVS_ADDR_REL) && cls != R2PVS_IN_CLASS_PARAM)
+        PvsFault(x, SIM_PVS_E_RELADDR);
+    switch (cls)
+    {
+        case R2PVS_IN_CLASS_TMP:
+            if (idx >= R2PVS_MAX_TEMPS)
+            {
+                PvsFault(x, SIM_PVS_E_SRC);
+                break;
+            }
+            if (need & ~x->tmp_set[idx])
+                PvsFault(x, SIM_PVS_E_UNSET);
+            memcpy(reg, x->r->tmp[idx], sizeof(reg));
+            break;
+        case R2PVS_IN_CLASS_ATTR:
+            if (idx > 15 || !PvsInputDefined(idx))
+            {
+                PvsFault(x, SIM_PVS_E_INPUT);
+                break;
+            }
+            memcpy(reg, x->in + idx * 4, sizeof(reg));
+            break;
+        case R2PVS_IN_CLASS_PARAM:
+            p = (LONG) idx;
+            if (sw & PVS_ADDR_REL)
+            {
+                if (!(x->a0_set & 1))
+                    PvsFault(x, SIM_PVS_E_RELADDR);
+                p += x->r->a0[0];
+            }
+            PvsParam(x, p, reg);
+            break;
+        default:
+            PvsFault(x, SIM_PVS_E_SRC);         /* class NONE (or unknown) as an operand */
+            break;
+    }
+    for (c = 0; c < 4; c++)
+    {
+        sel = (sw >> (R2PVS_IN_X_SHIFT + 3 * c)) & R2PVS_SEL_MASK;
+        if (sel <= R2PVS_SEL_W)
+            v[c] = reg[sel];
+        else
+            v[c] = (sel == R2PVS_SEL_ONE) ? 1.0f : 0.0f;
+        if (sw & (R2PVS_IN_NEG_X << c))
+            v[c] = -v[c];
+    }
+}
+
+/* The read-port rules over the n sources an operation reads */
+static void PvsPorts(struct Pvs *x, ULONG op, const ULONG *src, int n)
+{
+    const ULONG key = R2PVS_IN_INDEX_MASK | PVS_ADDR_REL;
+    int i;
+    int j;
+    ULONG ci;
+
+    for (i = 0; i < n; i++)
+        for (j = i + 1; j < n; j++)
+        {
+            ci = src[i] & 15;
+            if (ci != (src[j] & 15) || (ci != R2PVS_IN_CLASS_PARAM && ci != R2PVS_IN_CLASS_ATTR))
+                continue;
+            if ((src[i] & key) != (src[j] & key))
+                PvsFault(x, SIM_PVS_E_PORTS);
+        }
+    if (op == R2PVS_OP_MAD && n == 3
+        && (src[0] & 15) == R2PVS_IN_CLASS_TMP && (src[1] & 15) == R2PVS_IN_CLASS_TMP
+        && (src[2] & 15) == R2PVS_IN_CLASS_TMP
+        && (src[0] & key) != (src[1] & key) && (src[0] & key) != (src[2] & key)
+        && (src[1] & key) != (src[2] & key))
+        PvsFault(x, SIM_PVS_E_PORTS);
+}
+
+static void PvsWrite(struct Pvs *x, ULONG w0, ULONG op, const float *res)
+{
+    ULONG cls = w0 & R2PVS_OUT_CLASS_MASK;
+    ULONG idx = (w0 & R2PVS_OUT_INDEX_MASK) >> R2PVS_OUT_INDEX_SHIFT;
+    ULONG mask = (w0 >> 20) & 15;
+    float *d = NULL;
+    ULONG *set = NULL;
+    ULONG c;
+    ULONG slot = SIM_PVS_NOUT;
+
+    if ((op == R2PVS_OP_ARL) != (cls == R2PVS_OUT_CLASS_ADDR))
+    {
+        PvsFault(x, SIM_PVS_E_DST);
+        return;
+    }
+    switch (cls)
+    {
+        case R2PVS_OUT_CLASS_TMP:
+            if (idx < R2PVS_MAX_TEMPS)
+            {
+                d = x->r->tmp[idx];
+                set = &x->tmp_set[idx];
+            }
+            break;
+        case R2PVS_OUT_CLASS_ADDR:
+            if (idx != 0)
+                break;
+            for (c = 0; c < 4; c++)
+                if (mask & (1UL << c))
+                {
+                    if (!(res[c] >= -32768.0f && res[c] <= 32767.0f))
+                    {
+                        PvsFault(x, SIM_PVS_E_DST);
+                        x->r->a0[c] = 0;
+                    }
+                    else
+                        x->r->a0[c] = (LONG) res[c];
+                }
+            x->a0_set |= mask;
+            return;
+        case R2PVS_OUT_CLASS_POS:
+            if (idx == 0)
+                slot = SIM_PVS_OUT_POS;
+            if (idx == 0 && x->at > x->pos_end)
+            {
+                PvsFault(x, SIM_PVS_E_POS_END);
+                return;
+            }
+            break;
+        case R2PVS_OUT_CLASS_COLOR:
+            if (idx < 2)
+                slot = SIM_PVS_OUT_COLOR0 + idx;
+            break;
+        case R2PVS_OUT_CLASS_TEXC:
+            if (idx < 6)
+                slot = SIM_PVS_OUT_TEX0 + idx;
+            break;
+        case R2PVS_OUT_CLASS_FOGC:
+            if (idx == 0)
+                slot = SIM_PVS_OUT_FOG;
+            break;
+        case R2PVS_OUT_CLASS_POINTSIZE:
+            if (idx == 0)
+                slot = SIM_PVS_OUT_PSIZE;
+            break;
+    }
+    if (slot < SIM_PVS_NOUT)
+    {
+        d = x->r->out[slot];
+        set = &x->r->written[slot];
+    }
+    if (d == NULL)
+    {
+        PvsFault(x, SIM_PVS_E_DST);
+        return;
+    }
+    for (c = 0; c < 4; c++)
+        if (mask & (1UL << c))
+            d[c] = res[c];
+    *set |= mask;
+}
+
+/* x^y and the logarithms, in double, rounded once */
+static float Exp2F(float v) { return (float) exp2((double) v); }
+static float Log2F(float v) { return (float) log2((double) v); }
+
+/* One vertex through the program in mem (the vector memory as dwords). */
+static void PvsExec(const ULONG *mem, ULONG cntl1, ULONG cntl2, const float *in,
+                    struct SimPvsResult *r)
+{
+    struct Pvs x;
+    ULONG start = (cntl1 >> R2PVS_CNTL_1_PROGRAM_START_SHIFT) & 0x3ffUL;
+    ULONG end = (cntl1 >> R2PVS_CNTL_1_PROGRAM_END_SHIFT) & 0x3ffUL;
+    ULONG i, a, op, c, w[4];
+    float s[3][4], res[4], t, v;
+    int n, k, e;
+
+    memset(r, 0, sizeof(*r));
+    for (c = 0; c < SIM_PVS_NOUT; c++)
+        r->out[c][3] = 1.0f;
+    memset(&x, 0, sizeof(x));
+    x.mem = mem;
+    x.poff = (cntl2 >> R2PVS_CNTL_2_PARAM_OFFSET_SHIFT) & 0xffffUL;
+    x.pcount = (cntl2 >> R2PVS_CNTL_2_PARAM_COUNT_SHIFT) & 0xffffUL;
+    x.pos_end = (cntl1 >> R2PVS_CNTL_1_POS_END_SHIFT) & 0x3ffUL;
+    x.in = in;
+    x.r = r;
+    x.at = start;
+    if (start > end || end >= R2PVS_MAX_INST)
+    {
+        PvsFault(&x, SIM_PVS_E_RANGE);
+        end = 0;
+        start = 1;                      /* run nothing */
+    }
+    for (i = start; i <= end; i++)
+    {
+        x.at = i;
+        a = (i < R2PVS_BANK_INST) ? R2PVS_PROG0 + i : R2PVS_PROG1 + i - R2PVS_BANK_INST;
+        for (c = 0; c < 4; c++)
+            w[c] = mem[a * 4 + c];
+        op = w[0] & 0xffUL;
+        n = PvsOperands(op);
+        if (n == 0 || (w[0] & 0xff0c0000UL))
+        {
+            PvsFault(&x, SIM_PVS_E_OPCODE);
+            continue;
+        }
+        PvsPorts(&x, op, w + 1, n);
+        for (k = 0; k < n; k++)
+            PvsSrc(&x, w[1 + k], s[k]);
+        switch (op)
+        {
+            case R2PVS_OP_DOT:
+                t = s[0][0] * s[1][0] + s[0][1] * s[1][1] + s[0][2] * s[1][2] + s[0][3] * s[1][3];
+                res[0] = res[1] = res[2] = res[3] = t;
+                break;
+            case R2PVS_OP_MUL:
+                for (c = 0; c < 4; c++) res[c] = s[0][c] * s[1][c];
+                break;
+            case R2PVS_OP_ADD:
+                for (c = 0; c < 4; c++) res[c] = s[0][c] + s[1][c];
+                break;
+            case R2PVS_OP_MAD:
+            case R2PVS_OP_MAD_2:
+                for (c = 0; c < 4; c++)
+                {
+                    t = s[0][c] * s[1][c];
+                    res[c] = t + s[2][c];
+                }
+                break;
+            case R2PVS_OP_DST:
+                res[0] = 1.0f;
+                res[1] = s[0][1] * s[1][1];
+                res[2] = s[0][2];
+                res[3] = s[1][3];
+                break;
+            case R2PVS_OP_FRC:
+                for (c = 0; c < 4; c++) res[c] = s[0][c] - (float) floor((double) s[0][c]);
+                break;
+            case R2PVS_OP_MAX:
+                for (c = 0; c < 4; c++) res[c] = (s[0][c] >= s[1][c]) ? s[0][c] : s[1][c];
+                break;
+            case R2PVS_OP_MIN:
+                for (c = 0; c < 4; c++) res[c] = (s[0][c] < s[1][c]) ? s[0][c] : s[1][c];
+                break;
+            case R2PVS_OP_SGE:
+                for (c = 0; c < 4; c++) res[c] = (s[0][c] >= s[1][c]) ? 1.0f : 0.0f;
+                break;
+            case R2PVS_OP_SLT:
+                for (c = 0; c < 4; c++) res[c] = (s[0][c] < s[1][c]) ? 1.0f : 0.0f;
+                break;
+            case R2PVS_OP_ARL:
+                for (c = 0; c < 4; c++) res[c] = (float) floor((double) s[0][c]);
+                break;
+            case R2PVS_OP_EXP:
+                t = (float) floor((double) s[0][0]);
+                res[0] = Exp2F(t);
+                res[1] = s[0][0] - t;
+                res[2] = Exp2F(s[0][0]);
+                res[3] = 1.0f;
+                break;
+            case R2PVS_OP_LOG:
+                v = (float) fabs((double) s[0][0]);
+                if (v == 0.0f)
+                {
+                    res[0] = res[2] = (float) -HUGE_VAL;
+                    res[1] = 1.0f;
+                }
+                else
+                {
+                    t = (float) frexp((double) v, &e);  /* v = t * 2^e, t in [0.5, 1) */
+                    res[0] = (float) (e - 1);
+                    res[1] = t * 2.0f;
+                    res[2] = Log2F(v);
+                }
+                res[3] = 1.0f;
+                break;
+            case R2PVS_OP_EXP_E:
+                res[0] = res[1] = res[2] = res[3] = (float) exp((double) s[0][0]);
+                break;
+            case R2PVS_OP_LIT:
+                t = s[0][3];
+                if (t < -127.9961f) t = -127.9961f;
+                if (t > 127.9961f) t = 127.9961f;
+                res[0] = res[3] = 1.0f;
+                res[1] = res[2] = 0.0f;
+                if (s[0][0] > 0.0f)
+                {
+                    res[1] = s[0][0];
+                    if (s[0][1] > 0.0f)
+                        res[2] = (float) pow((double) s[0][1], (double) t);
+                }
+                break;
+            case R2PVS_OP_POW:
+                res[0] = res[1] = res[2] = res[3]
+                    = (float) pow(fabs((double) s[0][0]), (double) s[0][2]);
+                break;
+            case R2PVS_OP_RCP:
+                res[0] = res[1] = res[2] = res[3]
+                    = (s[0][0] == 0.0f) ? (float) HUGE_VAL : 1.0f / s[0][0];
+                break;
+            case R2PVS_OP_RSQ:
+                v = (float) fabs((double) s[0][0]);
+                res[0] = res[1] = res[2] = res[3]
+                    = (v == 0.0f) ? (float) HUGE_VAL : (float) (1.0 / sqrt((double) v));
+                break;
+            case R2PVS_OP_EX2:
+                res[0] = res[1] = res[2] = res[3] = Exp2F(s[0][0]);
+                break;
+            default:    /* R2PVS_OP_LG2 */
+                v = (float) fabs((double) s[0][0]);
+                res[0] = res[1] = res[2] = res[3] = (v == 0.0f) ? (float) -HUGE_VAL : Log2F(v);
+                break;
+        }
+        PvsWrite(&x, w[0], op, res);
+    }
+    if (r->written[SIM_PVS_OUT_POS] != 15)
+        PvsFault(&x, SIM_PVS_E_NO_POS);
+}
+
+/* A vertex program is bound: SE_VAP_CNTL's program bit, with the TCL on */
+static int PvsBound(const struct Sim *s)
+{
+    ULONG vap = REG(s, R_SE_VAP_CNTL);
+
+    return (vap & R_VAP_TCL_ENABLE) && (vap & R2PVS_VAP_PROG_VTX_SHADER_ENABLE);
+}
+
+static float Clamp01(float c)
+{
+    return c < 0.0f ? 0.0f : (c > 1.0f ? 1.0f : c);
+}
+
+/* One unpacked vertex (in: its input registers) through the bound
+ * program, its outputs into v (see above). */
+static void PvsVertex(struct Sim *s, const float *in, struct V *v)
+{
+    struct SimPvsResult r;
+    ULONG sel = REG(s, R_SE_TCL_OUTPUT_VTX_COMP_SEL);
+    ULONG u, c;
+    const float *t;
+    int miss;
+
+    PvsExec(s->vecraw, REG(s, R2PVS_VAP_PVS_CNTL_1), REG(s, R2PVS_VAP_PVS_CNTL_2), in, &r);
+    miss = ((sel & R_OUTPUT_COLOR_0) && r.written[SIM_PVS_OUT_COLOR0] == 0)
+        || ((sel & R_OUTPUT_COLOR_1) && r.written[SIM_PVS_OUT_COLOR0 + 1] == 0)
+        || ((sel & SIM_OUTPUT_DISCRETE_FOG) && r.written[SIM_PVS_OUT_FOG] == 0)
+        || ((sel & SIM_OUTPUT_PT_SIZE) && r.written[SIM_PVS_OUT_PSIZE] == 0);
+    for (u = 0; u < 6; u++)
+        if ((sel & (R_OUTPUT_TEX_0 << u)) && r.written[SIM_PVS_OUT_TEX0 + u] == 0)
+            miss = 1;
+    if (miss)
+    {
+        if (r.errors == 0)
+        {
+            r.first = SIM_PVS_E_OUTPUT;
+            r.first_at = (REG(s, R2PVS_VAP_PVS_CNTL_1) >> R2PVS_CNTL_1_PROGRAM_END_SHIFT) & 0x3ffUL;
+        }
+        r.errors++;
+    }
+    s->pvs_vertices++;
+    if (r.errors != 0)
+    {
+        if (s->pvs_errors == 0)
+        {
+            s->pvs_first = r.first;
+            s->pvs_first_at = r.first_at;
+        }
+        s->pvs_errors += r.errors;
+    }
+    v->x = r.out[SIM_PVS_OUT_POS][0];
+    v->y = r.out[SIM_PVS_OUT_POS][1];
+    v->z = r.out[SIM_PVS_OUT_POS][2];
+    v->w = r.out[SIM_PVS_OUT_POS][3];
+    if (sel & R_OUTPUT_COLOR_0)
+        for (c = 0; c < 4; c++)
+            v->col[c] = Clamp01(r.out[SIM_PVS_OUT_COLOR0][c]);
+    if (sel & R_OUTPUT_COLOR_1)
+        for (c = 0; c < 4; c++)
+            v->col1[c] = Clamp01(r.out[SIM_PVS_OUT_COLOR0 + 1][c]);
+    for (u = 0; u < 6; u++)
+    {
+        if (!(sel & (R_OUTPUT_TEX_0 << u)))
+            continue;
+        t = r.out[SIM_PVS_OUT_TEX0 + u];
+        for (c = 0; c < 3; c++)
+            v->st[u][c] = (t[3] != 0.0f && t[3] != 1.0f) ? t[c] / t[3] : t[c];
+    }
+    if (sel & SIM_OUTPUT_DISCRETE_FOG)
+        v->fog = r.out[SIM_PVS_OUT_FOG][0];
+    if (sel & SIM_OUTPUT_PT_SIZE)
+        v->psize = r.out[SIM_PVS_OUT_PSIZE][0];
+}
+
+/* One vertex of the current format from dwords d: unpacked, then through
+ * the bound vertex program or the fixed-function transform. */
+static void Vertex(struct Sim *s, const ULONG *d, struct V *v)
+{
+    float in[16 * 4];
+
+    if (PvsBound(s))
+    {
+        Unpack(s, d, v, in);
+        PvsVertex(s, in, v);
+    }
+    else
+    {
+        Unpack(s, d, v, NULL);
+        Transform(s, v);
+    }
 }
 
 /* --- Pixels ------------------------------------------------------------------------- */
@@ -824,6 +1470,10 @@ static void Lerp(struct V *o, const struct V *a, const struct V *b, float t)
         o->st[u][1] = a->st[u][1] + (b->st[u][1] - a->st[u][1]) * t;
         o->st[u][2] = a->st[u][2] + (b->st[u][2] - a->st[u][2]) * t;
     }
+    for (ch = 0; ch < 4; ch++)
+        o->col1[ch] = a->col1[ch] + (b->col1[ch] - a->col1[ch]) * t;
+    o->fog = a->fog + (b->fog - a->fog) * t;
+    o->psize = a->psize + (b->psize - a->psize) * t;
     o->ok = 1;
 }
 
@@ -1001,7 +1651,8 @@ static void DrawPrim(struct Sim *s, ULONG prim, struct V *v, ULONG n)
     ULONG i;
     struct V d;
 
-    TclOutputs(s);
+    if (!PvsBound(s))
+        TclOutputs(s);          /* a program's outputs: PvsVertex */
     switch (prim)
     {
         case R_VF_PRIM_TRIANGLES:
@@ -1078,24 +1729,22 @@ static void Immd(struct Sim *s, const ULONG *p, ULONG count)
         return;
     vd = (count - 1) / n;
     for (i = 0; i < n && i < 0x4000; i++)
-    {
-        Unpack(s, p + 1 + i * vd, &v[i]);
-        Transform(s, &v[i]);
-    }
+        Vertex(s, p + 1 + i * vd, &v[i]);
     DrawPrim(s, cntl & R_VF_PRIM_MASK, v, n);
 }
 
 static void ArrayVertex(struct Sim *s, ULONG idx, struct V *v)
 {
-    ULONG d[32];
+    ULONG d[64];
     ULONG k = 0;
     ULONG a, c;
 
     for (a = 0; a < s->aos_n; a++)
-        for (c = 0; c < s->aos_comps[a] && k < 32; c++)
+        for (c = 0; c < s->aos_comps[a] && k < 64; c++)
             d[k++] = RdStream(s, s->aos_gpu[a] + 4 * (s->aos_stride[a] * idx + c));
-    Unpack(s, d, v);
-    Transform(s, v);
+    while (k < 64)
+        d[k++] = 0;
+    Vertex(s, d, v);
 }
 
 static void Arrays(struct Sim *s, ULONG cntl, ULONG n, ULONG idx_gpu)
@@ -1144,7 +1793,10 @@ void Sim_Run(struct Sim *s, const ULONG *dwraw, ULONG n)
                 else if (reg == R_SE_TCL_VECTOR_DATA_REG)
                 {
                     if (s->vec_addr < 0x200 * 4)
+                    {
                         s->vec[s->vec_addr] = FBits(val);
+                        s->vecraw[s->vec_addr] = val;
+                    }
                     s->vec_addr++;
                 }
                 else if (reg == R_SE_TCL_SCALAR_INDX_REG)
@@ -1303,4 +1955,257 @@ int Sim_RenderDump(const char *dump, const char *ppm, struct Sim *s)
     free(b);
     s->vram = NULL;
     return (int) (LONG) i;
+}
+
+/* --- Vertex programs outside a stream, and compiled ones into it ------------------ */
+
+ULONG Sim_PvsRunCntl(const ULONG *instr, ULONG ninstr, const float *params, ULONG nparams,
+                     ULONG cntl1, ULONG cntl2, const float *in, struct SimPvsResult *res)
+{
+    ULONG mem[R_VS_MAX * 4];
+    ULONG i, a, c;
+
+    memset(mem, 0, sizeof(mem));
+    if (ninstr > R2PVS_MAX_INST)
+        ninstr = R2PVS_MAX_INST;
+    if (nparams > R2PVS_MAX_PARAM)
+        nparams = R2PVS_MAX_PARAM;
+    for (i = 0; i < ninstr; i++)
+    {
+        a = (i < R2PVS_BANK_INST) ? R2PVS_PROG0 + i : R2PVS_PROG1 + i - R2PVS_BANK_INST;
+        for (c = 0; c < 4; c++)
+            mem[a * 4 + c] = instr[i * 4 + c];
+    }
+    for (i = 0; i < nparams; i++)
+    {
+        a = (i < R2PVS_BANK_PARAM) ? R2PVS_PARAM0 + i : R2PVS_PARAM1 + i - R2PVS_BANK_PARAM;
+        memcpy(&mem[a * 4], params + i * 4, 4 * sizeof(float));
+    }
+    PvsExec(mem, cntl1, cntl2, in, res);
+    return res->errors;
+}
+
+ULONG Sim_PvsRun(const ULONG *instr, ULONG ninstr, const float *params, ULONG nparams,
+                 const float *in, struct SimPvsResult *res)
+{
+    ULONG last = (ninstr > 0) ? ninstr - 1 : 0;
+
+    return Sim_PvsRunCntl(instr, ninstr, params, nparams,
+                          (0UL << R2PVS_CNTL_1_PROGRAM_START_SHIFT)
+                          | (last << R2PVS_CNTL_1_POS_END_SHIFT)
+                          | (last << R2PVS_CNTL_1_PROGRAM_END_SHIFT),
+                          (0UL << R2PVS_CNTL_2_PARAM_OFFSET_SHIFT)
+                          | (nparams << R2PVS_CNTL_2_PARAM_COUNT_SHIFT),
+                          in, res);
+}
+
+const char *Sim_PvsFaultName(ULONG code)
+{
+    if (code < sizeof(PvsFaults) / sizeof(PvsFaults[0]))
+        return PvsFaults[code];
+    return "?";
+}
+
+/* The packets Sim_LoadRvp sends, in the stream's byte order */
+struct Emit
+{
+    ULONG *p;
+    ULONG n;
+    ULONG swap;
+};
+
+static void EmPut(struct Emit *e, ULONG v)
+{
+    e->p[e->n++] = e->swap ? Swap32(v) : v;
+}
+
+static void EmReg(struct Emit *e, ULONG reg, ULONG val)
+{
+    EmPut(e, R2_PKT0(reg, 0));
+    EmPut(e, val);
+}
+
+/* n vectors from vector address addr on, the way R2E_Vectors sends them */
+static void EmVectors(struct Emit *e, ULONG addr, ULONG n, const ULONG *vals)
+{
+    ULONG i;
+
+    if (n == 0)
+        return;
+    EmReg(e, R_SE_TCL_STATE_FLUSH, 0);
+    EmReg(e, R_SE_TCL_VECTOR_INDX_REG, addr | (1UL << R_VEC_INDX_OCTWORD_STRIDE_SHIFT));
+    EmPut(e, R2_PKT0_ONE(R_SE_TCL_VECTOR_DATA_REG, 4 * n - 1));
+    for (i = 0; i < 4 * n; i++)
+        EmPut(e, vals[i]);
+}
+
+/* m (column-major) inverted into out by Gauss-Jordan in double; a
+ * singular matrix gives zeros */
+static void Invert4(const float *m, float *out)
+{
+    double a[4][8];
+    double f;
+    int r, c, k, p;
+
+    for (r = 0; r < 4; r++)
+        for (c = 0; c < 4; c++)
+        {
+            a[r][c] = (double) m[c * 4 + r];
+            a[r][c + 4] = (r == c) ? 1.0 : 0.0;
+        }
+    for (c = 0; c < 4; c++)
+    {
+        p = c;
+        for (r = c + 1; r < 4; r++)
+            if (fabs(a[r][c]) > fabs(a[p][c]))
+                p = r;
+        if (a[p][c] == 0.0)
+        {
+            memset(out, 0, 16 * sizeof(float));
+            return;
+        }
+        for (k = 0; k < 8; k++)
+        {
+            f = a[c][k];
+            a[c][k] = a[p][k];
+            a[p][k] = f;
+        }
+        f = a[c][c];
+        for (k = 0; k < 8; k++)
+            a[c][k] /= f;
+        for (r = 0; r < 4; r++)
+        {
+            if (r == c || a[r][c] == 0.0)
+                continue;
+            f = a[r][c];
+            for (k = 0; k < 8; k++)
+                a[r][k] -= f * a[c][k];
+        }
+    }
+    for (r = 0; r < 4; r++)
+        for (c = 0; c < 4; c++)
+            out[c * 4 + r] = (float) a[r][c + 4];
+}
+
+/* Row `row` of GL matrix `which` (RVP_MTX_*), inverted and/or transposed */
+static void MatrixRow(const struct SimRvpState *gl, ULONG which, ULONG row, ULONG flags, float *out)
+{
+    float m[16];
+    float inv[16];
+    const float *src = NULL;
+    ULONG c;
+
+    if (gl != NULL && which < 9)
+        src = gl->mtx[which];
+    for (c = 0; c < 16; c++)
+        m[c] = (src != NULL) ? src[c] : ((c % 5 == 0) ? 1.0f : 0.0f);
+    if (flags & RVP_MTXF_INVERSE)
+    {
+        Invert4(m, inv);
+        memcpy(m, inv, sizeof(m));
+    }
+    for (c = 0; c < 4; c++)
+        out[c] = (flags & RVP_MTXF_TRANSPOSE) ? m[row * 4 + c] : m[c * 4 + row];
+}
+
+LONG Sim_LoadRvp(struct Sim *s, const void *blob, ULONG size, const struct SimRvpState *gl)
+{
+    static ULONG st[2048];
+    ULONG ins[R2PVS_MAX_INST * 4];
+    ULONG par[R2PVS_MAX_PARAM * 4];
+    float vec[4];
+    struct Emit e;
+    ULONG ninstr, nparams, pos_end, nbind, nconst, text_len, outputs;
+    ULONG boff, coff, need, i, k, d0, d1, param, kind, a, b, sel;
+
+    if (size < RVP_HDR_SIZE)
+        return SIM_RVP_E_SIZE;
+    if (RVP_GET32(blob, 0) != RVP_MAGIC
+        || RVP_GET32(blob, 1) != (((unsigned long) RVP_VERSION << 16) | RVP_HDR_SIZE))
+        return SIM_RVP_E_MAGIC;
+    ninstr = RVP_HI(RVP_GET32(blob, 2));
+    nparams = RVP_LO(RVP_GET32(blob, 2));
+    pos_end = RVP_HI(RVP_GET32(blob, 3));
+    nbind = RVP_LO(RVP_GET32(blob, 3));
+    nconst = RVP_HI(RVP_GET32(blob, 4));
+    outputs = RVP_GET32(blob, 6);
+    text_len = RVP_GET32(blob, 7);
+    if (ninstr < 1 || ninstr > R2PVS_MAX_INST || nparams > R2PVS_MAX_PARAM || pos_end >= ninstr)
+        return SIM_RVP_E_COUNTS;
+    if (text_len > size)
+        return SIM_RVP_E_SIZE;
+    boff = RVP_HDR_SIZE / 4 + 4 * ninstr;           /* in dwords */
+    coff = boff + 2 * nbind;
+    need = 4 * (coff + 4 * nconst) + ((text_len + 3) & ~3UL);
+    if (size < need)
+        return SIM_RVP_E_SIZE;
+    for (i = 0; i < 4 * ninstr; i++)
+        ins[i] = RVP_GET32(blob, RVP_HDR_SIZE / 4 + i);
+    memset(par, 0, sizeof(par));
+    for (i = 0; i < nbind; i++)
+    {
+        d0 = RVP_GET32(blob, boff + 2 * i);
+        d1 = RVP_GET32(blob, boff + 2 * i + 1);
+        param = RVP_HI(d0);
+        kind = RVP_LO(d0);
+        a = RVP_HI(d1);
+        b = RVP_LO(d1);
+        if (param >= nparams)
+            return SIM_RVP_E_BIND;
+        vec[0] = vec[1] = vec[2] = vec[3] = 0.0f;
+        switch (kind)
+        {
+            case RVP_BIND_CONST:
+                if (a >= nconst || b != 0)
+                    return SIM_RVP_E_BIND;
+                for (k = 0; k < 4; k++)
+                    par[param * 4 + k] = RVP_GET32(blob, coff + 4 * a + k);
+                continue;
+            case RVP_BIND_LOCAL:
+            case RVP_BIND_ENV:
+                if (a >= 96 || b != 0)
+                    return SIM_RVP_E_BIND;
+                if (kind == RVP_BIND_LOCAL && gl != NULL && gl->local != NULL)
+                    memcpy(vec, gl->local + 4 * a, sizeof(vec));
+                if (kind == RVP_BIND_ENV && gl != NULL && gl->env != NULL)
+                    memcpy(vec, gl->env + 4 * a, sizeof(vec));
+                break;
+            case RVP_BIND_MATRIX:
+                if (a > RVP_MTX_TEXTURE0 + 5 || (b & ~0x3fUL) != 0 || (b & 0xfUL) > 3)
+                    return SIM_RVP_E_BIND;
+                MatrixRow(gl, a, b & 0xfUL, b & (RVP_MTXF_INVERSE | RVP_MTXF_TRANSPOSE), vec);
+                break;
+            default:
+                return SIM_RVP_E_BIND;
+        }
+        memcpy(&par[param * 4], vec, sizeof(vec));
+    }
+    e.p = st;
+    e.n = 0;
+    e.swap = s->swap;
+    EmVectors(&e, R2PVS_PROG0, ninstr < R2PVS_BANK_INST ? ninstr : R2PVS_BANK_INST, ins);
+    if (ninstr > R2PVS_BANK_INST)
+        EmVectors(&e, R2PVS_PROG1, ninstr - R2PVS_BANK_INST, ins + 4 * R2PVS_BANK_INST);
+    EmVectors(&e, R2PVS_PARAM0, nparams < R2PVS_BANK_PARAM ? nparams : R2PVS_BANK_PARAM, par);
+    if (nparams > R2PVS_BANK_PARAM)
+        EmVectors(&e, R2PVS_PARAM1, nparams - R2PVS_BANK_PARAM, par + 4 * R2PVS_BANK_PARAM);
+    EmReg(&e, R2PVS_VAP_PVS_CNTL_1, (0UL << R2PVS_CNTL_1_PROGRAM_START_SHIFT)
+          | (pos_end << R2PVS_CNTL_1_POS_END_SHIFT)
+          | ((ninstr - 1) << R2PVS_CNTL_1_PROGRAM_END_SHIFT));
+    EmReg(&e, R2PVS_VAP_PVS_CNTL_2, (0UL << R2PVS_CNTL_2_PARAM_OFFSET_SHIFT)
+          | (nparams << R2PVS_CNTL_2_PARAM_COUNT_SHIFT));
+    /* what the program writes, selected as Mesa's r200_run_tcl_render does */
+    sel = R_OUTPUT_XYZW;
+    if (outputs & RVP_OUT_COLOR0) sel |= R_OUTPUT_COLOR_0;
+    if (outputs & RVP_OUT_COLOR1) sel |= R_OUTPUT_COLOR_1;
+    if (outputs & RVP_OUT_FOGC) sel |= SIM_OUTPUT_DISCRETE_FOG;
+    if (outputs & RVP_OUT_PSIZE) sel |= SIM_OUTPUT_PT_SIZE;
+    for (i = 0; i < 6; i++)
+        if (outputs & (RVP_OUT_TEX0 << i))
+            sel |= R_OUTPUT_TEX_0 << i;
+    EmReg(&e, R_SE_TCL_OUTPUT_VTX_COMP_SEL, sel);
+    EmReg(&e, R2PVS_SE_VAP_CNTL, REG(s, R_SE_VAP_CNTL) | R_VAP_TCL_ENABLE
+          | R2PVS_VAP_PROG_VTX_SHADER_ENABLE);
+    Sim_Run(s, st, e.n);
+    return 0;
 }

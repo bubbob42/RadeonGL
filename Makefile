@@ -1129,23 +1129,30 @@ build/host/test_core: build/host/test_core.o build/host/simcp.o $(HOST_CORE_OBJS
 # The reference rasteriser (test/host/r200sim.c, concept 10.3): frames you
 # can look at, build/host/sim-*.ppm.
 build/host/test_sim: build/host/test_sim.o build/host/r200sim.o build/host/triscene.o build/host/texscene.o $(HOST_CORE_OBJS) $(HOST_R200_OBJS)
-	$(HOSTCC) $^ -o $@
+	$(HOSTCC) $^ -o $@ -lm
+
+# Vertex programs in the reference rasteriser (src/r200/r2pvs.h): every
+# operation, the faults, the RVP loader, frames drawn through a program
+# against the fixed-function ones, build/host/pvs-*.ppm
+build/host/test_pvs: build/host/test_pvs.o build/host/r200sim.o $(HOST_CORE_OBJS) $(HOST_R200_OBJS)
+	$(HOSTCC) $^ -o $@ -lm
 
 # GL 1.3 phase 1 (src/core/tex13.c): its registers and its pictures,
 # build/host/t13-*.ppm
 build/host/test_tex13: build/host/test_tex13.o build/host/r200sim.o $(HOST_CORE_OBJS) $(HOST_R200_OBJS)
-	$(HOSTCC) $^ -o $@
+	$(HOSTCC) $^ -o $@ -lm
 
 # r200view DUMP.r2d OUT.ppm: a GLQuake frame dumped by the library
 # (RadeonGLDump=N) rendered on the Mac.
 build/host/r200view: build/host/r200view.o build/host/r200sim.o
-	$(HOSTCC) $^ -o $@
+	$(HOSTCC) $^ -o $@ -lm
 
 .PHONY: test
-test: build/host/test_r200 build/host/test_core build/host/test_sim build/host/test_tex13 build/host/r200view build/host/test_flip build/host/test_prefs
+test: build/host/test_r200 build/host/test_core build/host/test_sim build/host/test_pvs build/host/test_tex13 build/host/r200view build/host/test_flip build/host/test_prefs
 	./build/host/test_r200
 	./build/host/test_core
 	./build/host/test_sim
+	./build/host/test_pvs
 	./build/host/test_tex13
 	./build/host/test_flip
 	./build/host/test_prefs
