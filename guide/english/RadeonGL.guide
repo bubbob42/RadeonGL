@@ -179,9 +179,13 @@ other programs draw:
     most the command processor fell behind: dwords sent and not yet read.
 
 @{b}Card memory@{ub}
-    How much of the card's memory Picasso96 has handed out, how much is
-    free, and the largest free block. Screens, windows and textures all
-    come from here.
+    How much of the card's memory Picasso96 has handed out (Used), how
+    much is free, and the largest free block. Screens, windows and
+    textures all come from here. RadeonGL names the programs on the card
+    and their share ("GLQuake 27.0 MB"; since 0.28), Others is what the
+    rest of the system holds (the Workbench screen, other programs), and
+    Did not fit counts the textures that found no room, with the program
+    (in bold: see @{" When something goes wrong " link Trouble}).
 
 @{b}Display@{ub}
     The front screen, its size, and the refresh and pixel clock the card
@@ -220,7 +224,10 @@ Started from a Shell, RadeonStat prints a line an interval instead:
     RadeonStat [INTERVAL=<seconds>] [COUNT=<lines>] [LOG=<file>] [GUI]
 
 COUNT stops after that many lines (otherwise Ctrl-C ends it), LOG
-writes the lines to a file as well, and GUI opens the window instead.
+writes the lines to a file as well, and GUI opens the window instead,
+with PUBSCREEN=<name> on that public screen. On a small screen (640 x 256
+in Topaz 8, say) the window is built more compactly so that all of it
+fits.
 @endnode
 
 @node Demos "The demos"
@@ -303,6 +310,14 @@ other minigl.library 29.
 Several programs can draw through RadeonGL at the same time, each on a
 screen of its own, in a window or into a bitmap (see
 @{" Limits of this version " link Limits}).
+
+@{b}A game has the card while its screen is in front@{ub} (since 0.28). A
+program on a screen of its own counts as a game. While its screen is in
+front, other programs get no new GL window or bitmap, and the ones they
+have keep their last picture (a notifier such as Herald then draws its
+cards without the Radeon). A game behind another screen draws nothing
+and runs on. Bring a screen to the front, the Workbench included, and its
+programs draw again. No program needs to change for this.
 @endnode
 
 @node Screen "The screen"
@@ -524,6 +539,11 @@ editor's Use sets a default over a saved value.
 
         SetEnv SAVE RadeonGLFlip csb
 
+@{b}RadeonGLVramRequester@{ub}  (default: on)
+    0 turns off the requester that says, when a program ends, that its
+    textures did not all fit in the card's memory (since 0.28). The log
+    and RadeonStat still say so.
+
 @{b}RadeonGLSupersample@{ub}  (default: off)
     2x2 draws a program on a screen of its own at twice the width and
     twice the height, and the Radeon filters each frame down onto the
@@ -555,21 +575,22 @@ editor's Use sets a default over a saved value.
 @{b}Speed@{ub}
 
 GLQuake for R200 68k, the RadeonGL edition of GLQuake for
-minigl.library (1.2, a separate archive): its timedemos (all frames, no
+minigl.library (1.9, a separate archive): its timedemos (all frames, no
 sound) on the test machine (A4000D, 68060 at 50 MHz on a CyberStorm MK
-II, Mediator, Radeon 9200, AmigaOS 3.2, Picasso96 3.6), RadeonGL 0.8
+II, Mediator, Radeon 9200, AmigaOS 3.2, Picasso96 3.6), RadeonGL 0.28
 with the command check off (RadeonGLCheck=0, as GLQuake's start window
-sets it) and vertical sync off, frames a second:
+sets it), two buffers and vertical sync off, 2 December 2026, frames a
+second:
 
     Demo   320 x 240   640 x 480   1280 x 720
-    demo1       33.5        32.5         32.9
-    demo2       30.6           -         26.0
-    demo3       28.9           -         27.5
+    demo1       34.8        33.8         34.2
+    demo2       29.8           -         29.1
+    demo3       29.3           -         28.0
 
-RadeonGL 0.11 runs GLQuake as fast as 0.9: demo1 at 320 x 240, without
-vertical sync and averaged over six load addresses, took 29.44 seconds
-against 29.39 -- less than where the library lands in memory moves a run
-on its own (about a tenth of a second), so a single run decides nothing.
+Where the game and the library land in memory moves a run by about a
+tenth of a second on its own, so each figure is the mean of three runs
+at different load addresses, and a single run decides nothing. The
+machine itself varies by a few per cent from one day to the next.
 
 Vertical sync (on in GLQuake by default) makes a frame wait for the
 beam: about 2% in play at 800 x 600.
@@ -661,8 +682,17 @@ To have no log at all:
     the Radeon's screen while a program draws. Quit them for the game.
 
 @{b}White or missing textures@{ub}
-    The texture memory is full (see @{" Limits " link Limits}); the log
-    counts the refused textures.
+    The texture memory is full (see @{" Limits " link Limits}). Since
+    0.28 a requester says so when the program ends: how many textures did
+    not fit, who holds the card's memory, and what to do -- a bigger
+    RadeonGLHeapMax when the card still has room, otherwise close other
+    programs on the Radeon. The log and RadeonStat (Did not fit) say the
+    same. SetEnv RadeonGLVramRequester 0 turns the requester off.
+
+@{b}A program gets no GL window while a game runs@{ub}
+    Intended (since 0.28): while a game's screen is in front, other
+    programs get no new GL context; its log says "busy" and names the
+    game. Bring the Workbench to the front, or start it after the game.
 @endnode
 
 @node Limits "Limits of this version"
@@ -843,6 +873,32 @@ was tested on real hardware.
 @prev Licences
 
 @{b}History@{ub}
+
+0.28 (2.12.2026)
+    * a game has the card while its screen is in front: while a program's
+      own screen is in front, other programs get no new GL window or
+      bitmap, and the ones they have keep their last picture; a game
+      behind another screen draws nothing and runs on. A notifier's card
+      can no longer take the Radeon from a game. No program needs to
+      change
+    * running out of video memory is told: a requester when the program
+      ends (how many textures did not fit, who holds the card's memory,
+      and what to do), a line in the log, and Did not fit in RadeonStat;
+      RadeonGLVramRequester 0 turns the requester off. The public port
+      (version 2) lists the programs on the card
+    * the preferences editor SYS:Prefs/RadeonGL (RadeonGLPrefs in the
+      drawer): the settings on four pages, Use and Save, presets, in
+      English and German; RadeonStat's Preferences... button starts it
+    * RadeonStat: the values in sunken fields, the programs on the card
+      and Others, Did not fit, PUBSCREEN, and a compact window on small
+      screens (640 x 256 in Topaz 8)
+    * fixed: glNewList with a name of 2^20 or more, and glGenLists of that
+      many, wrote past their table or never returned; they now report
+      GL_OUT_OF_MEMORY. A quadric deleted while a display list still
+      records it is kept until the lists go (a replay used freed memory).
+      Both found by the PiStorm3D project's review
+    * built with GCC 6.5 corrected for two code-generation faults.
+      Programs run as fast as with 0.27
 
 0.27 (1.12.2026)
     * a context made or deleted by another task of the program is freed:

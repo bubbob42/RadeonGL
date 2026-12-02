@@ -180,7 +180,25 @@ needs.
   last command list went to the card. Read it under `Forbid()` and copy
   what you need before `Permit()`; no port means RadeonGL is not loaded.
   A program that shares the card can stay off it while a game runs.
+  Version 2 (0.28) adds the programs on the card with their memory and
+  texture heap, and the textures that did not fit, with the program.
   `RglPort` (`src/probe/rglport.c`) shows it.
+- **A game has the card while its screen is in front (0.28):** a context
+  on a screen of its own counts as a game. While its screen is in front,
+  other programs' new window and bitmap contexts are refused (`NULL`, and
+  "busy" in their log), and the ones they have are held: a window keeps its
+  last picture, a bitmap's frames and reads report `GL_INVALID_OPERATION`
+  so its program can draw without the card (Herald does). With the
+  Workbench in front its GL programs draw, and games behind another screen
+  draw nothing and run on. The program's own further contexts are never
+  refused. No program needs to change; the game's log counts what was
+  refused and held.
+- **Running out of video memory is told (0.28):** when textures did not
+  fit, a requester at the program's end says how many, who holds the
+  card's memory, and what helps: a bigger `RadeonGLHeapMax` when the card
+  still has room, otherwise closing other programs on the Radeon
+  (`RadeonGLVramRequester=0` turns it off). The log has the count and the
+  frame of the first, RadeonStat shows it under Did not fit.
 - **Safety:** every command list is checked before the Radeon runs it
   (`RadeonGLCheck=0` turns it off for speed). A hung 3D engine is reset,
   in stages and by a watchdog in the vertical blank even when another
@@ -202,9 +220,18 @@ needs.
 - **RadeonStat:** what the card is doing, in a window on the Workbench
   (from its icon) or a line a second (from a Shell): how busy the engine,
   the 3D pipeline, the 2D engine and the command processor are, the
-  command queue, the card memory Picasso96 has handed out, the front
-  screen's measured refresh and pixel clock, and a busy history graph.
-  Read-only; its settings are the icon's Tool Types (`src/probe/rstat*.c`).
+  command queue, the card memory Picasso96 has handed out, the programs on
+  the card and what the rest of the system holds, textures that did not
+  fit, the front screen's measured refresh and pixel clock, and a busy
+  history graph. Read-only; its settings are the icon's Tool Types
+  (`src/probe/rstat*.c`), `PUBSCREEN` opens its window on another public
+  screen, and on a small one (640 x 256 in Topaz 8) the window is built
+  compactly so that all of it fits.
+- **The preferences editor (0.28):** `SYS:Prefs/RadeonGL` sets RadeonGL's
+  environment variables on four pages, each explained where the pointer
+  rests: Use, Save (with AmigaOS 3.2's ENV: link to ENVARC:), presets, a
+  list of test switches left set, English and German (`src/prefs/`).
+  `RadeonGL FROM <preset> USE` applies a preset from a script.
 
 ## Contexts
 
@@ -285,7 +312,10 @@ up on a freed message port. Leave the input loop when the context changed.
 ### Several at once
 
 Each program gets its own context and dispatch table; they take turns on
-the Radeon flush by flush (see [Features](#features)). Calls without a
+the Radeon flush by flush (see [Features](#features)). Since 0.28 a game
+(a context on a screen of its own) has the card while its screen is in
+front: other programs' contexts are refused or held then (see "A game has
+the card" in [Features](#features)). Calls without a
 context argument use the calling task's newest context. Texture memory:
 up to 16 MB for a screen context, 8 MB for a window or bitmap context
 unless `RadeonGLHeapMax` (2 to 32) says otherwise; above 16 MB only when the board has room, the size steps down until it fits.
@@ -335,26 +365,37 @@ accepted without effect). Not there yet:
 RadeonGL edition of GLQuake for `minigl.library` (a separate project and
 archive): its timedemos (all frames, no sound) on the test machine, an
 A4000D with a 68060 at 50 MHz on a CyberStorm MK II, Mediator, Radeon 9200,
-AmigaOS 3.2, Picasso96 3.6. GLQuake 1.7.1 (the release build), RadeonGL
-0.25 with its command check off (`RadeonGLCheck=0`, as GLQuake's start
-window sets it), two buffers, vertical sync off; 30 November 2026, each the
-mean of three runs at different load addresses (not after a fresh boot).
+AmigaOS 3.2, Picasso96 3.6. GLQuake 1.9 and RadeonGL 0.28 (the release
+builds), the command check off (`RadeonGLCheck=0`, as GLQuake's start
+window sets it), two buffers, vertical sync off; 2 December 2026 after a
+fresh boot, each the mean of three runs at different load addresses.
 Frames a second:
 
 | Demo | 320 x 240 | 640 x 480 | 1280 x 720 |
 |---|---:|---:|---:|
-| demo1 | 32.1 | 31.5 | 31.7 |
-| demo2 | 29.3 | | 28.6 |
-| demo3 | 28.0 | | 26.8 |
+| demo1 | 34.8 | 33.8 | 34.2 |
+| demo2 | 29.8 | | 29.1 |
+| demo3 | 29.3 | | 28.0 |
 
-RadeonGL 0.24 ran in the same series, the two alternating at each load
-address: every figure within half a per cent of 0.25's (on average 0.1%),
-so supersampling costs nothing while it is off. On 9 November (GLQuake 1.3,
-RadeonGL 0.11) the same table read demo1 33.0 / 32.2 / 31.1, demo2
-29.6 / 28.4, demo3 28.6 / 25.4: the machine itself varies by a few per cent
-from one session to the next (below).
+On 30 November (GLQuake 1.7.1, RadeonGL 0.25, not after a fresh boot) the
+same table read demo1 32.1 / 31.5 / 31.7, demo2 29.3 / 28.6, demo3
+28.0 / 26.8. Most of demo1's gain is GLQuake 1.9's face cull (by Dimitris
+"midwan" Panokostas): world faces wholly off the view's sides are no longer
+drawn, which took 7.3% off demo1's time in an interleaved A/B on one day.
+The rest of the difference is the day: the machine itself varies by a few
+per cent from one session to the next (below).
 
-**Supersampling** (0.25, `RadeonGLSupersample`, the same series): demo1
+Both programs of this table were built with GCC 6.5 corrected for two
+code-generation faults (a floating-point compare left out after a register
+move, two stores merged wrongly). Built with the old and with the corrected
+compiler, they ran demo1 at 320 x 240 in exactly the same time, 27.92
+seconds, averaged over six load addresses taken in turn.
+
+On 30 November RadeonGL 0.24 and 0.25 ran alternating at each load
+address: every figure within half a per cent (on average 0.1%), so
+supersampling costs nothing while it is off.
+
+**Supersampling** (0.25, `RadeonGLSupersample`, 30 November): demo1
 drawn at twice the size and filtered down. Where the 68060 sets the pace,
 the Radeon's extra work is nearly free:
 

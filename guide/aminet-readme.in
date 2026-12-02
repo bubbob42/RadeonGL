@@ -66,13 +66,17 @@ FEATURES
     sync, or three buffers without tearing
   * Or a window on the Workbench (the program's or one of its own), or
     straight into the program's bitmap, on 15-, 16- and 32-bit screens
-  * Several programs at once, each with its own context
+  * Several programs at once, each with its own context; a game on its
+    own screen has the card while its screen is in front
+  * Running out of video memory is told: a requester, the log, RadeonStat
   * Every command list checked before the Radeon runs it (can be turned
     off for speed); one Picasso96 lock a frame
-  * Installer, manuals in English and German, a card test, a card report
+  * Installer, manuals in English and German, a preferences editor
+    (SYS:Prefs/RadeonGL, English and German), a card test, a card report
     for bug reports, four demos
-  * RadeonStat: the card's engine load, command queue, card memory and
-    display, live in a window with a busy history (read-only)
+  * RadeonStat: the card's engine load, command queue, card memory with
+    the programs on the card, and display, live in a window with a busy
+    history (read-only)
 
 
 NOT IMPLEMENTED YET
@@ -90,18 +94,17 @@ All 205 functions of minigl.library 29.1 are there. Not yet:
 GLQUAKE BENCHMARKS
 
 GLQuake for R200 68k (game/shoot/GLQuakeR200, the RadeonGL edition of
-GLQuake for minigl.library, 1.2), its timedemos on the test machine
+GLQuake for minigl.library, 1.9), its timedemos on the test machine
 (A4000D, 68060 at 50 MHz on a CyberStorm MK II, Mediator, Radeon 9200,
-AmigaOS 3.2, Picasso96 3.6), RadeonGL 0.8, command check off
-(RadeonGLCheck=0), vertical sync off, frames a second:
+AmigaOS 3.2, Picasso96 3.6), RadeonGL 0.28, command check off
+(RadeonGLCheck=0), two buffers, vertical sync off, each the mean of
+three runs at different load addresses (2 December 2026), frames a
+second:
 
     Demo   320 x 240   640 x 480   1280 x 720
-    demo1       33.5        32.5         32.9
-    demo2       30.6           -         26.0
-    demo3       28.9           -         27.5
-
-RadeonGL 0.11 runs them as fast as 0.9 (demo1 at 320 x 240 without
-vsync, averaged over six load addresses: 29.44 seconds against 29.39).
+    demo1       34.8        33.8         34.2
+    demo2       29.8           -         29.1
+    demo3       29.3           -         28.0
 
 The Aminet source built for the 68060, on RadeonGL 0.6: demo1 24.4 /
 23.7 / 23.3, demo2 21.7 / - / 17.9, demo3 21.4 / - / 19.9. With the
@@ -153,6 +156,21 @@ the package (the installed drawer's Licences, and Source/LICENSE).
 
 
 HISTORY
+
+0.28 (2.12.2026)
+  - a game on its own screen has the card while its screen is in front:
+    other programs get no new GL window or bitmap then, and theirs keep
+    their last picture (a notifier can no longer take the card from a
+    game); no program needs to change
+  - running out of video memory is told: a requester at the program's end
+    (how many textures did not fit, who holds the card's memory, what to
+    do), the log, RadeonStat (RadeonGLVramRequester 0: no requester)
+  - the preferences editor SYS:Prefs/RadeonGL: four pages, Use and Save,
+    presets, English and German
+  - RadeonStat: the programs on the card, Did not fit, PUBSCREEN, a
+    compact window on 640 x 256 screens
+  - fixed: huge display-list names wrote past a table or hung; a quadric
+    deleted while a list still records it is kept until the lists go
 
 0.27 (1.12.2026)
   - a context made or deleted by another task of the program is freed (a

@@ -190,9 +190,14 @@ weiter, während andere Programme zeichnen:
     gelesene Dwords.
 
 @{b}Card memory@{ub}
-    Wie viel vom Kartenspeicher Picasso96 vergeben hat, wie viel frei ist
-    und der größte freie Block. Bildschirme, Fenster und Texturen kommen
-    alle von hier.
+    Wie viel vom Kartenspeicher Picasso96 vergeben hat (Used), wie viel
+    frei ist und der größte freie Block. Bildschirme, Fenster und
+    Texturen kommen alle von hier. RadeonGL nennt die Programme auf der
+    Karte und ihren Anteil ("GLQuake 27.0 MB"; seit 0.28), Others ist,
+    was der Rest des Systems belegt (der Workbench-Bildschirm, andere
+    Programme), und Did not fit zählt die Texturen, die keinen Platz
+    fanden, mit dem Programm (fett: siehe
+    @{" Wenn etwas nicht geht " link Trouble}).
 
 @{b}Display@{ub}
     Der vordere Bildschirm, seine Größe und die Bildwiederholrate und der
@@ -236,7 +241,9 @@ Intervall:
 
 COUNT hört nach so vielen Zeilen auf (sonst beendet Ctrl-C es), LOG
 schreibt die Zeilen auch in eine Datei, und GUI öffnet stattdessen das
-Fenster.
+Fenster, mit PUBSCREEN=<Name> auf diesem öffentlichen Bildschirm. Auf
+einem kleinen Bildschirm (etwa 640 x 256 mit Topaz 8) wird das Fenster
+kompakter gebaut, damit es ganz hineinpasst.
 @endnode
 
 @node Demos "Die Demos"
@@ -324,6 +331,15 @@ sind, öffnen sie wie jede andere minigl.library 29.
 Mehrere Programme können gleichzeitig über RadeonGL zeichnen, jedes auf
 einem eigenen Bildschirm, in einem Fenster oder in eine Bitmap (siehe
 @{" Grenzen dieser Version " link Limits}).
+
+@{b}Ein Spiel hat die Karte, solange sein Bildschirm vorn ist@{ub} (seit
+0.28). Ein Programm mit eigenem Bildschirm gilt als Spiel. Solange sein
+Bildschirm vorn ist, bekommen andere Programme kein neues GL-Fenster und
+keine neue Bitmap, und die, die sie haben, behalten ihr letztes Bild (ein
+Benachrichtiger wie Herald zeichnet seine Karten dann ohne die Radeon).
+Ein Spiel hinter einem anderen Bildschirm zeichnet nichts und läuft
+weiter. Holen Sie einen Bildschirm nach vorn, auch die Workbench, und
+seine Programme zeichnen wieder. Kein Programm muss dafür geändert werden.
 @endnode
 
 @node Screen "Der Bildschirm"
@@ -404,9 +420,8 @@ RadeonGL liest ein paar Umgebungsvariablen, wenn ein Programm seine
 Anzeige öffnet. Am einfachsten stellen Sie sie mit dem Einsteller ein,
 SYS:Prefs/RadeonGL (RadeonGLPrefs in der RadeonGL-Schublade): die
 Einstellungen unten auf vier Seiten, jede dort erklärt, wo der Mauszeiger
-ruht, Save (dauerhaft), Use (bis zum nächsten Neustart) und Cancel;
-Voreinstellungen über Project > Open und Save As (das Fenster ist noch
-englisch); und
+ruht, Sichern (dauerhaft), Benutzen (bis zum nächsten Neustart) und
+Abbrechen; Voreinstellungen über Projekt > Öffnen und Sichern als; und
 eine Liste der noch gesetzten Testschalter von RadeonGL mit einem Knopf,
 der sie entfernt. In einem Skript wendet RadeonGL FROM <Datei> USE (oder
 SAVE) eine Voreinstellung ohne Fenster an.
@@ -569,6 +584,11 @@ durchscheinen lässt, setzt der Einsteller mit Use so eine Vorgabe
 
         SetEnv SAVE RadeonGLFlip csb
 
+@{b}RadeonGLVramRequester@{ub}  (Vorgabe: an)
+    0 schaltet den Requester ab, der beim Ende eines Programms meldet,
+    dass nicht alle seine Texturen in den Kartenspeicher passten (seit
+    0.28). Protokoll und RadeonStat sagen es weiterhin.
+
 @{b}RadeonGLSupersample@{ub}  (Vorgabe: aus)
     2x2 zeichnet ein Programm mit eigenem Bildschirm in doppelter Breite
     und doppelter Höhe, und die Radeon rechnet jedes Bild auf den
@@ -602,23 +622,22 @@ durchscheinen lässt, setzt der Einsteller mit Use so eine Vorgabe
 @{b}Geschwindigkeit@{ub}
 
 GLQuake for R200 68k, die RadeonGL-Ausgabe von GLQuake für die
-minigl.library (1.2, ein eigenes Archiv): seine Timedemos (alle Bilder,
+minigl.library (1.9, ein eigenes Archiv): seine Timedemos (alle Bilder,
 ohne Ton) auf dem Testrechner (A4000D, 68060 bei 50 MHz auf einer
 CyberStorm MK II, Mediator, Radeon 9200, AmigaOS 3.2, Picasso96 3.6),
-RadeonGL 0.8 mit ausgeschalteter Prüfung (RadeonGLCheck=0, wie es das
-Startfenster von GLQuake setzt) und ohne vertikale Synchronisation,
-Bilder pro Sekunde:
+RadeonGL 0.28 mit ausgeschalteter Prüfung (RadeonGLCheck=0, wie es das
+Startfenster von GLQuake setzt), zwei Puffern und ohne vertikale
+Synchronisation, 2. Dezember 2026, Bilder pro Sekunde:
 
     Demo   320 x 240   640 x 480   1280 x 720
-    demo1       33,5        32,5         32,9
-    demo2       30,6           -         26,0
-    demo3       28,9           -         27,5
+    demo1       34,8        33,8         34,2
+    demo2       29,8           -         29,1
+    demo3       29,3           -         28,0
 
-RadeonGL 0.11 lässt GLQuake so schnell laufen wie 0.9: demo1 bei
-320 x 240, ohne vertikale Synchronisation und gemittelt über sechs
-Ladeadressen, brauchte 29,44 statt 29,39 Sekunden - weniger, als schon
-die Ladeadresse der Bibliothek einen Lauf verschiebt (etwa eine
-Zehntelsekunde); ein einzelner Lauf entscheidet also nichts.
+Schon die Ladeadresse von Spiel und Bibliothek verschiebt einen Lauf um
+etwa eine Zehntelsekunde; jeder Wert ist deshalb das Mittel aus drei
+Läufen an verschiedenen Ladeadressen, ein einzelner Lauf entscheidet
+nichts. Der Rechner selbst schwankt von Tag zu Tag um einige Prozent.
 
 Die vertikale Synchronisation (in GLQuake von Haus aus an) lässt jedes
 Bild auf den Strahl warten: etwa 2% beim Spielen bei 800 x 600.
@@ -716,8 +735,19 @@ Für gar kein Protokoll:
     Programm zeichnet. Beenden Sie sie für das Spiel.
 
 @{b}Weiße oder fehlende Texturen@{ub}
-    Der Texturspeicher ist voll (siehe @{" Grenzen " link Limits}); das
-    Protokoll zählt die abgewiesenen Texturen.
+    Der Texturspeicher ist voll (siehe @{" Grenzen " link Limits}). Seit
+    0.28 sagt das ein Requester, wenn das Programm endet: wie viele
+    Texturen nicht passten, wer den Kartenspeicher belegt und was zu tun
+    ist -- ein größeres RadeonGLHeapMax, wenn die Karte noch Platz hat,
+    sonst andere Programme auf der Radeon schließen. Das Protokoll und
+    RadeonStat (Did not fit) sagen dasselbe. SetEnv RadeonGLVramRequester
+    0 schaltet den Requester ab.
+
+@{b}Ein Programm bekommt kein GL-Fenster, während ein Spiel läuft@{ub}
+    So gewollt (seit 0.28): Solange der Bildschirm eines Spiels vorn ist,
+    bekommen andere Programme keinen neuen GL-Kontext; ihr Protokoll sagt
+    "busy" und nennt das Spiel. Holen Sie die Workbench nach vorn, oder
+    starten Sie es nach dem Spiel.
 @endnode
 
 @node Limits "Grenzen dieser Version"
@@ -911,6 +941,36 @@ Hardware getestet.
 @prev Licences
 
 @{b}Versionen@{ub}
+
+0.28 (2.12.2026)
+    * Ein Spiel hat die Karte, solange sein Bildschirm vorn ist: Solange
+      der eigene Bildschirm eines Programms vorn ist, bekommen andere
+      Programme kein neues GL-Fenster und keine neue Bitmap, und die, die
+      sie haben, behalten ihr letztes Bild; ein Spiel hinter einem
+      anderen Bildschirm zeichnet nichts und läuft weiter. Die Karte
+      eines Benachrichtigers kann einem Spiel die Radeon nicht mehr
+      nehmen. Kein Programm muss geändert werden
+    * Zu wenig Kartenspeicher wird gemeldet: ein Requester, wenn das
+      Programm endet (wie viele Texturen nicht passten, wer den
+      Kartenspeicher belegt und was zu tun ist), eine Zeile im Protokoll
+      und Did not fit in RadeonStat; RadeonGLVramRequester 0 schaltet den
+      Requester ab. Der öffentliche Port (Version 2) listet die Programme
+      auf der Karte
+    * Der Einsteller SYS:Prefs/RadeonGL (RadeonGLPrefs in der
+      Schublade): die Einstellungen auf vier Seiten, Benutzen und
+      Sichern, Voreinstellungen, auf Deutsch und Englisch; der Knopf
+      Preferences... in RadeonStat startet ihn
+    * RadeonStat: die Werte in vertieften Feldern, die Programme auf der
+      Karte und Others, Did not fit, PUBSCREEN und ein kompaktes Fenster
+      auf kleinen Bildschirmen (640 x 256 mit Topaz 8)
+    * Behoben: glNewList mit einem Namen ab 2^20 und glGenLists von so
+      vielen schrieben hinter ihre Tabelle oder kehrten nie zurück; jetzt
+      melden sie GL_OUT_OF_MEMORY. Eine Quadric, die gelöscht wird,
+      während eine Display-Liste sie noch aufzeichnet, bleibt, bis die
+      Listen gehen (ein Abspielen benutzte freigegebenen Speicher). Beides
+      gefunden beim Review des PiStorm3D-Projekts
+    * Übersetzt mit GCC 6.5, korrigiert um zwei Fehler in der
+      Codeerzeugung. Programme laufen so schnell wie mit 0.27
 
 0.27 (1.12.2026)
     * Ein Kontext, den eine andere Task des Programms anlegt oder

@@ -1,0 +1,62 @@
+; GLQuakeNullPixFC -- midwan's face cull (GLQuake facecull fe33d6d) against
+; GLQuake main f721fd3 on the null card: frames 150, 400, 700 of demo1 at
+; +host_framerate 0.03, each dumped, rendered on the Mac with r200view and
+; compared pixel by pixel (the cull drops only faces off the view: the
+; pictures must be identical). Binaries staged as DEV:Quake/GLQuakeFA (main)
+; and GLQuakeFF (facecull), removed afterwards. 2026-12-02.
+; LIMIT 900
+FailAt 1000
+Wait 12
+Stack 1000000
+Echo "=== GLQuakeNullPixFC ===" >DEV:Test/auto.log
+Delete >NIL: DEV:Test/nullb-#? DEV:Test/pixFC-#?
+Echo "--- A frame 150" >>DEV:Test/auto.log
+Run >NIL: Execute DEV:Test/RunNullB GLQuakeFA demo1 150 -anycpu +host_framerate 0.03
+Execute DEV:Test/WaitDone DEV:Test/nullb-demo1.done
+Search DEV:Test/nullb-demo1.log "rc=" >>DEV:Test/auto.log
+Search DEV:Test/nullb-demo1-lib.log "checker errors" >>DEV:Test/auto.log
+Search DEV:Test/nullb-demo1-lib.log "GL error pending" >>DEV:Test/auto.log
+Copy DEV:Test/nullb-demo1-f400.r2d DEV:Test/pixFC-A-150.r2d
+Delete >NIL: DEV:Test/nullb-#?
+Echo "--- F frame 150" >>DEV:Test/auto.log
+Run >NIL: Execute DEV:Test/RunNullB GLQuakeFF demo1 150 -anycpu +host_framerate 0.03
+Execute DEV:Test/WaitDone DEV:Test/nullb-demo1.done
+Search DEV:Test/nullb-demo1.log "rc=" >>DEV:Test/auto.log
+Search DEV:Test/nullb-demo1-lib.log "checker errors" >>DEV:Test/auto.log
+Search DEV:Test/nullb-demo1-lib.log "GL error pending" >>DEV:Test/auto.log
+Copy DEV:Test/nullb-demo1-f400.r2d DEV:Test/pixFC-F-150.r2d
+Delete >NIL: DEV:Test/nullb-#?
+Echo "--- A frame 400" >>DEV:Test/auto.log
+Run >NIL: Execute DEV:Test/RunNullB GLQuakeFA demo1 400 -anycpu +host_framerate 0.03
+Execute DEV:Test/WaitDone DEV:Test/nullb-demo1.done
+Search DEV:Test/nullb-demo1.log "rc=" >>DEV:Test/auto.log
+Search DEV:Test/nullb-demo1-lib.log "checker errors" >>DEV:Test/auto.log
+Search DEV:Test/nullb-demo1-lib.log "GL error pending" >>DEV:Test/auto.log
+Copy DEV:Test/nullb-demo1-f400.r2d DEV:Test/pixFC-A-400.r2d
+Delete >NIL: DEV:Test/nullb-#?
+Echo "--- F frame 400" >>DEV:Test/auto.log
+Run >NIL: Execute DEV:Test/RunNullB GLQuakeFF demo1 400 -anycpu +host_framerate 0.03
+Execute DEV:Test/WaitDone DEV:Test/nullb-demo1.done
+Search DEV:Test/nullb-demo1.log "rc=" >>DEV:Test/auto.log
+Search DEV:Test/nullb-demo1-lib.log "checker errors" >>DEV:Test/auto.log
+Search DEV:Test/nullb-demo1-lib.log "GL error pending" >>DEV:Test/auto.log
+Copy DEV:Test/nullb-demo1-f400.r2d DEV:Test/pixFC-F-400.r2d
+Delete >NIL: DEV:Test/nullb-#?
+Echo "--- A frame 700" >>DEV:Test/auto.log
+Run >NIL: Execute DEV:Test/RunNullB GLQuakeFA demo1 700 -anycpu +host_framerate 0.03
+Execute DEV:Test/WaitDone DEV:Test/nullb-demo1.done
+Search DEV:Test/nullb-demo1.log "rc=" >>DEV:Test/auto.log
+Search DEV:Test/nullb-demo1-lib.log "checker errors" >>DEV:Test/auto.log
+Search DEV:Test/nullb-demo1-lib.log "GL error pending" >>DEV:Test/auto.log
+Copy DEV:Test/nullb-demo1-f400.r2d DEV:Test/pixFC-A-700.r2d
+Delete >NIL: DEV:Test/nullb-#?
+Echo "--- F frame 700" >>DEV:Test/auto.log
+Run >NIL: Execute DEV:Test/RunNullB GLQuakeFF demo1 700 -anycpu +host_framerate 0.03
+Execute DEV:Test/WaitDone DEV:Test/nullb-demo1.done
+Search DEV:Test/nullb-demo1.log "rc=" >>DEV:Test/auto.log
+Search DEV:Test/nullb-demo1-lib.log "checker errors" >>DEV:Test/auto.log
+Search DEV:Test/nullb-demo1-lib.log "GL error pending" >>DEV:Test/auto.log
+Copy DEV:Test/nullb-demo1-f400.r2d DEV:Test/pixFC-F-700.r2d
+Delete >NIL: DEV:Test/nullb-#?
+Echo "=== done ===" >>DEV:Test/auto.log
+Echo >DEV:Test/AutoDone done
