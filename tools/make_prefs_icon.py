@@ -9,6 +9,10 @@ connector) above a slider, in the four stock Workbench pens (0 grey,
 RadeonStat's: "the card, set". Workbench highlights it by complementing.
 No Tool Types shipped; the Installer adds GUIDE (where RadeonGL.guide went).
 
+SUPERSEDED 2026-12-02: icons/radeonglprefs.info is now Mason's artwork
+(GlowIcon, stack 16384, no Tool Types); this placeholder generator refuses
+to overwrite it without --force.
+
     python3 -I tools/make_prefs_icon.py [out.info]
 """
 
@@ -67,8 +71,26 @@ def make():
     return c
 
 
+def keep_artwork(path):
+    """2026-12-02: the committed icon is Mason's artwork (GlowIcon images in
+    a FORM tail), not this generator's placeholder. Refuse to overwrite it
+    without --force."""
+    try:
+        data = open(path, "rb").read()
+    except OSError:
+        return False
+    if b"FORM" in data and "--force" not in sys.argv:
+        print("%s is Mason's artwork (it has GlowIcon images): not overwritten "
+              "(--force to replace it with the placeholder)" % path)
+        return True
+    return False
+
+
 def main():
-    out = sys.argv[1] if len(sys.argv) > 1 else "icons/radeonglprefs.info"
+    args = [a for a in sys.argv[1:] if a != "--force"]
+    out = args[0] if args else "icons/radeonglprefs.info"
+    if keep_artwork(out):
+        sys.exit(1)
     write_info(out, make(), do_type=WBTOOL, stack=16384)
     print("wrote %s" % out)
 
