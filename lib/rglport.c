@@ -25,6 +25,7 @@
 #include "card.h"
 #include "rglint.h"
 #include "rglport.h"
+#include "rglprog.h"
 
 extern struct Device *TimerBase;    /* card.c: set while a Radeon context is open */
 
@@ -61,6 +62,7 @@ void Port_Add(void)
     rgl_port.rp_Refused = 0;
     rgl_port.rp_RefusedBy[0] = 0;
     rgl_port.rp_NCtx = 0;
+    rgl_port.rp_Programs = RglProg_Iface();     /* version 3: dx81shaders.library's door */
     Forbid();
     if (FindPort((STRPTR) RGLPORT_NAME) == NULL)
     {

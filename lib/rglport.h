@@ -32,7 +32,7 @@
 #include <devices/timer.h>
 
 #define RGLPORT_NAME    "RadeonGL"
-#define RGLPORT_VERSION 2
+#define RGLPORT_VERSION 3
 #define RGLPORT_MAXCTX  8       /* version 2: contexts in rp_Ctx at most */
 
 /* Version 2 (2026-12-02, docs/concept-vram-2026-12.md): one context's video
@@ -64,6 +64,9 @@ struct RglPort
     char rp_RefusedBy[24];          /* the program of the last one, "" for none */
     ULONG rp_NCtx;                  /* entries in rp_Ctx (RGLPORT_MAXCTX at most) */
     struct RglPortCtx rp_Ctx[RGLPORT_MAXCTX];
+    /* version 3 (2026-12-03, branch dx81shaders): dx81shaders.library's
+     * PRIVATE interface (lib/rglprog.h) -- not for programs */
+    const void *rp_Programs;
 };
 
 #endif /* RADEONGL_RGLPORT_H */

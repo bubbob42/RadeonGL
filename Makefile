@@ -663,7 +663,7 @@ glquake glquake-data clean-glquake:
 
 # The GL core's modules (src/core): defined here, before the probe rules
 # that list them as prerequisites (those expand when the Makefile is read).
-CORE_MODULES    := core vram state matrix hwstate vertex texture get frame array light texgen fog arraylit compat polymode texview ucgrow tex13 arrayrun widelock extras ssaa
+CORE_MODULES    := core vram state matrix hwstate vertex texture get frame array light texgen fog arraylit compat polymode texview ucgrow tex13 arrayrun widelock extras ssaa vprog
 CORE_HDRS       := $(wildcard src/core/*.h)
 
 # --- Probes: the day-one tools for the real machine (docs/probes.md) --------
@@ -1223,12 +1223,14 @@ CORE_LATE  := light texgen fog arraylit compat polymode texview ucgrow tex13 arr
 # draws' locked fast path (widelock.c): growing tex13.o moved the library
 # objects behind it and cost GLQuake 0.4 % (ab_wide.sh); tex13.o keeps
 # 0.23's bytes, the fast path calls into it from here
-CORE_LAST  := widelock extras ssaa
+CORE_LAST  := widelock extras ssaa vprog
+# 2026-12-03, dx81shaders: vertex programs (vprog.c) behind everything of the core
 # 2026-11-30, likewise: glEnable's hook with GL_LINE_SMOOTH (rglsmooth.c),
 # supersampling's wrappers (rglss.c; its present: ssaa.c in CORE_LAST);
 # 2026-12-01: who may delete a context, what is left at the last close
 # (rglctx.c)
-LIB_LAST   := rglsmooth rglss rglctx rgldlfix
+LIB_LAST   := rglsmooth rglss rglctx rgldlfix rglprog
+# 2026-12-03, dx81shaders: vertex-program objects and dx81shaders.library's door (rglprog.c)
 # The dispatch object shrinks by a stub for every slot that becomes a hook
 # (the 29.1 calls of 2026-11-08: 708 bytes less), and the core in front of
 # core_vertex.o changed (hwstate.o +24, state.o -12). Its padding keeps
@@ -1301,7 +1303,7 @@ build/rgl/rgl_dispatch.c build/rgl/rgl_dispatch.h: $(MGL_DISPATCH) tools/gen_dis
 	    --prefix Rgl_ --direct Rgl_Unimpl --flags 0 --context '&Rgl_CurrentContext' --pad $(RGL_DISPATCH_PAD) \
 	    --include rgl.h --hooks $(RGL_HOOKS)
 
-build/rgl/%.o: lib/%.c lib/backend.h lib/rgl.h lib/rglint.h lib/rglport.h lib/rglview.h lib/rgltable.h lib/nullcard.h lib/card.h lib/cardflip.h lib/cardflip_sm.h build/rgl/rgl_dispatch.h $(CORE_HDRS) $(R200_HDRS) \
+build/rgl/%.o: lib/%.c lib/backend.h lib/rgl.h lib/rglint.h lib/rglport.h lib/rglprog.h lib/rglview.h lib/rgltable.h lib/nullcard.h lib/card.h lib/cardflip.h lib/cardflip_sm.h build/rgl/rgl_dispatch.h $(CORE_HDRS) $(R200_HDRS) \
                src/RadeonGL_rev.h
 	@mkdir -p build/rgl
 	$(GCC_CC) $(RGL_CFLAGS) -c $< -o $@
@@ -1344,7 +1346,7 @@ RGL030_LIB    := dist/Libs/RadeonGL030/minigl.library
 RGL030_CFLAGS := $(filter-out -DRGL_CPU_040,$(subst -m68060,-m68030,$(RGL_CFLAGS)))
 RGL030_OBJS   := $(patsubst build/rgl/%,build/rgl030/%,$(RGL_OBJS))
 
-build/rgl030/%.o: lib/%.c lib/backend.h lib/rgl.h lib/rglint.h lib/rglview.h lib/rgltable.h lib/nullcard.h lib/card.h lib/cardflip.h lib/cardflip_sm.h build/rgl/rgl_dispatch.h $(CORE_HDRS) \
+build/rgl030/%.o: lib/%.c lib/backend.h lib/rgl.h lib/rglint.h lib/rglport.h lib/rglprog.h lib/rglview.h lib/rgltable.h lib/nullcard.h lib/card.h lib/cardflip.h lib/cardflip_sm.h build/rgl/rgl_dispatch.h $(CORE_HDRS) \
                   $(R200_HDRS) src/RadeonGL_rev.h
 	@mkdir -p build/rgl030
 	$(GCC_CC) $(RGL030_CFLAGS) -c $< -o $@

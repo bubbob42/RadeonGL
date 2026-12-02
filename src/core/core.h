@@ -258,6 +258,38 @@ struct CoreMaterial
     float shininess;
 };
 
+/* --- dx81shaders: vertex programs (vprog.c, src/r200/r2pvs.h) ------------- */
+#define VP_MAX_INST   64            /* v1: the second instruction bank */
+#define VP_MAX_PARAM  96            /* v1: the second parameter bank */
+
+struct CoreVProg                    /* a program object (lib/rglprog.c owns it) */
+{
+    ULONG ninstr, nparams, pos_end, nbind, nconst;
+    ULONG inputs, outputs;          /* RVP_IN_*, RVP_OUT_* */
+    ULONG serial;                   /* new at every load: what the card holds is known by it */
+    ULONG loaded;                   /* a program was loaded into it */
+    ULONG local_ver;                /* new at every program.local change */
+    ULONG instr[VP_MAX_INST * 4];   /* the PVS dwords, parameters moved up a bank */
+    ULONG bind[VP_MAX_PARAM * 2];   /* RVP bindings */
+    float konst[VP_MAX_PARAM][4];
+    float local[VP_MAX_PARAM][4];   /* program.local[n] */
+};
+
+struct CoreVPState                  /* per context: Core.vp */
+{
+    struct CoreVProg *prog;         /* bound to GL_VERTEX_PROGRAM_ARB, or NULL */
+    ULONG enabled;                  /* glEnable(GL_VERTEX_PROGRAM_ARB) */
+    ULONG active;                   /* enabled, bound and loaded: the hooks send it */
+    ULONG env_ver;
+    float env[VP_MAX_PARAM][4];     /* program.env[n] */
+    /* what the card holds, lost at a rebase (sent_gen != rebase_gen) */
+    ULONG sent_gen, sent_serial, sent_vap;
+    ULONG p_serial, p_local, p_env, p_mv, p_proj, p_tex[6];
+    ULONG stat_uploads, stat_param_uploads;
+    ULONG pbuf[VP_MAX_PARAM * 4];   /* the parameters as sent */
+    float mvp[16];
+};
+
 struct CoreMat
 {
     float m[16];            /* column-major, as GL keeps it */
@@ -589,6 +621,10 @@ struct Core
      * the GLU quadrics hand their vertices here instead of drawing them
      * (compat.c) */
     struct CoreQSink *qsink;
+    /* 2026-12-03, dx81shaders (vprog.c): the vertex-program state, NULL
+     * until the context's first program call. LAST, so no field before it
+     * moves (GLQuake's hot fields keep their offsets). */
+    struct CoreVPState *vp;
 };
 
 struct PmWork;
@@ -617,6 +653,19 @@ void  Core_Error(struct Core *c, ULONG err);
 
 /* Emit every dirty register block (before a draw; tests call it too). */
 LONG  Core_Validate(struct Core *c);
+/* dx81shaders (vprog.c) */
+extern ULONG VProg_Bank0;                                   /* RadeonGLVProgBank0=1 */
+LONG  VProg_Load(struct CoreVProg *p, const UBYTE *blob, ULONG len, const char **why);
+struct CoreVPState *VProg_State(struct Core *c);           /* made at the first call */
+void  VProg_Free(struct Core *c);
+void  VProg_Bind(struct Core *c, struct CoreVProg *p);
+void  VProg_Enable(struct Core *c, ULONG on);
+void  VProg_Env(struct Core *c, ULONG i, const float *v);
+void  VProg_Local(struct CoreVProg *p, ULONG i, const float *v);
+ULONG VProg_Active(struct Core *c);
+LONG  VProg_Prepare(struct Core *c);                       /* before a draw while active */
+ULONG VProg_Rare(struct Core *c, ULONG d);                 /* Hw_Rare's end (light.c) */
+void  VProg_Extras(struct Core *c);                        /* Core_Extras' end (extras.c) */
 
 /* Room for the whole state and ndw dwords of draw packets, made BEFORE a
  * draw validates or computes an address: a flush -- and a frame the back

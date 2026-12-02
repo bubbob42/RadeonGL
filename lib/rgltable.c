@@ -68,6 +68,7 @@ extern const MGLDispatchTable MiniGLDispatchTable;
 
 #define TAB_LIT     1UL
 #define TAB_PM      2UL
+#define TAB_VP      4UL             /* a vertex program runs (dx81shaders, vprog.c) */
 #define TAB_UNKNOWN 0x80000000UL    /* a list's recorders changed slots */
 
 /* --- LIT ---------------------------------------------------------------------- */
@@ -160,13 +161,94 @@ static void Pm_GLDrawArrays(GLcontext context, GLenum mode, GLint first, GLsizei
     NOTE(c, "glDrawArrays", mode);
 }
 
+/* --- VP ------------------------------------------------------------------------ */
+/* 2026-12-03, dx81shaders: while a vertex program runs (Core.vp active),
+ * the draws send its state first (VProg_Prepare: SE_VAP_CNTL's program bit
+ * after a clear, the code after a rebase, parameters that changed), then
+ * go where they would go without it -- the PM hooks or the library's own */
+
+static void Vp_GLBegin(GLcontext context, GLenum mode)
+{
+    struct Core *c;
+
+    if ((c = (struct Core *) context) == NULL)
+        return;
+    VProg_Prepare(c);
+    if (c->pm_mask)
+        Rgltab_GLBegin(context, mode);
+    else
+        LIB.GLBegin(context, mode);
+}
+
+static void Vp_GLDrawElements(GLcontext context, GLenum mode, GLsizei count, GLenum type,
+                              const GLvoid *indices)
+{
+    struct Core *c;
+
+    if ((c = (struct Core *) context) == NULL)
+        return;
+    VProg_Prepare(c);
+    if (c->pm_mask)
+        Pm_GLDrawElements(context, mode, count, type, indices);
+    else
+        LIB.GLDrawElements(context, mode, count, type, indices);
+}
+
+static void Vp_GLDrawArrays(GLcontext context, GLenum mode, GLint first, GLsizei count)
+{
+    struct Core *c;
+
+    if ((c = (struct Core *) context) == NULL)
+        return;
+    VProg_Prepare(c);
+    if (c->pm_mask)
+        Pm_GLDrawArrays(context, mode, first, count);
+    else
+        LIB.GLDrawArrays(context, mode, first, count);
+}
+
+static void Vp_GLMultiDrawArrays(GLcontext context, GLenum mode, const GLint *first,
+                                 const GLsizei *count, GLsizei primcount)
+{
+    struct Core *c;
+
+    if ((c = (struct Core *) context) == NULL)
+        return;
+    VProg_Prepare(c);
+    LIB.GLMultiDrawArrays(context, mode, first, count, primcount);
+}
+
+static void Vp_MGLDrawMultitexBuffer(GLcontext context, GLenum bsrc, GLenum bdst, GLenum env)
+{
+    struct Core *c;
+
+    if ((c = (struct Core *) context) == NULL)
+        return;
+    VProg_Prepare(c);
+    LIB.MGLDrawMultitexBuffer(context, bsrc, bdst, env);
+}
+
+static void Vp_GLCallList(GLcontext context, GLuint list)
+{
+    struct Core *c;
+
+    if ((c = (struct Core *) context) == NULL)
+        return;
+    VProg_Prepare(c);               /* a list's runs draw through the core directly */
+    LIB.GLCallList(context, list);
+}
+
 /* --- the table ------------------------------------------------------------------ */
 
 /* The slots a list's recorders do not own (rgldlist.c): the array draws */
 static void AimArrays(MGLDispatchTable *t, ULONG want)
 {
-    t->GLDrawElements = (want & TAB_PM) ? Pm_GLDrawElements : LIB.GLDrawElements;
-    t->GLDrawArrays = (want & TAB_PM) ? Pm_GLDrawArrays : LIB.GLDrawArrays;
+    t->GLDrawElements = (want & TAB_VP) ? Vp_GLDrawElements
+                      : (want & TAB_PM) ? Pm_GLDrawElements : LIB.GLDrawElements;
+    t->GLDrawArrays = (want & TAB_VP) ? Vp_GLDrawArrays
+                    : (want & TAB_PM) ? Pm_GLDrawArrays : LIB.GLDrawArrays;
+    t->GLMultiDrawArrays = (want & TAB_VP) ? Vp_GLMultiDrawArrays : LIB.GLMultiDrawArrays;
+    t->MGLDrawMultitexBuffer = (want & TAB_VP) ? Vp_MGLDrawMultitexBuffer : LIB.MGLDrawMultitexBuffer;
 }
 
 static void Aim(MGLDispatchTable *t, ULONG want)
@@ -178,8 +260,9 @@ static void Aim(MGLDispatchTable *t, ULONG want)
     t->GLVertex3fv = lit ? Lit_GLVertex3fv : LIB.GLVertex3fv;
     t->GLNormal3f = lit ? Lit_GLNormal3f : LIB.GLNormal3f;
     t->GLNormal3fv = lit ? Lit_GLNormal3fv : LIB.GLNormal3fv;
-    t->GLBegin = (want & TAB_PM) ? Rgltab_GLBegin : LIB.GLBegin;
+    t->GLBegin = (want & TAB_VP) ? Vp_GLBegin : (want & TAB_PM) ? Rgltab_GLBegin : LIB.GLBegin;
     t->GLEnd = (want & TAB_PM) ? Rgltab_GLEnd : LIB.GLEnd;
+    t->GLCallList = (want & TAB_VP) ? Vp_GLCallList : LIB.GLCallList;
     AimArrays(t, want);
 }
 
@@ -193,7 +276,8 @@ static void Sync(struct Core *c)
     BOOL rec;
 
     r = (struct Rgl *) c;
-    want = (c->vnorm ? TAB_LIT : 0UL) | (c->pm_mask ? TAB_PM : 0UL);
+    want = (c->vnorm ? TAB_LIT : 0UL) | (c->pm_mask ? TAB_PM : 0UL)
+         | ((c->vp != NULL && c->vp->active) ? TAB_VP : 0UL);
     rec = Rgldl_Recording(r);
     if (!rec && want == r->tab_hooks)
         return;
