@@ -139,6 +139,8 @@ struct R2ChkState
     ULONG pvs_cntl1;        /* VAP_PVS_CNTL_1 */
     ULONG pvs_inst[4];      /* bit i of word i / 32: PVS instruction i (vector R2PVS_PROG0 + i,
                              * R2PVS_PROG1 + i - 64) last written with the program on */
+    ULONG pvs_pad[11];      /* 2026-12-03: 64 new bytes in all keep card.o at its size (struct
+                             * Card's inlined clears: hot_layout, MEASURED by the checker's agent) */
     ULONG pend_indx;        /* index count of a DRAW_INDX_2 awaiting its INDX_BUFFER */
     ULONG pend_cntl;
     ULONG pend_at;

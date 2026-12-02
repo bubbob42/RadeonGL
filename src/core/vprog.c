@@ -437,9 +437,12 @@ static void SendCode(struct Core *c, struct CoreVPState *s, const struct CoreVPr
     s->stat_uploads++;
 }
 
-/* Everything the card lacks of the bound program, in order: code and its
- * controls, parameters, the program bit. A flush inside (a rebase) took
- * what went before with the old frame: once more into the new one. */
+/* Everything the card lacks of the bound program, in Mesa's order (its
+ * SE_VAP_CNTL state goes out before the program): the program bit, then
+ * code and its controls, then parameters. The checker holds the core to it
+ * (r2check.c: an instruction upload counts only while the program bit is
+ * on). A flush inside (a rebase) took what went before with the old
+ * frame: once more into the new one. */
 static LONG Send(struct Core *c, struct CoreVPState *s)
 {
     const struct CoreVProg *p;
@@ -456,16 +459,16 @@ static LONG Send(struct Core *c, struct CoreVPState *s)
             s->sent_vap = 0;
             s->p_serial = 0;
         }
-        if (s->sent_serial != p->serial)
-            SendCode(c, s, p);
-        if (ParamsStale(c, s, p))
-            SendParams(c, s, p);
         if (!s->sent_vap)
         {
             R2E_VapCntl(c->cs, R_VAP_TCL_ENABLE | R2PVS_VAP_PROG_VTX_SHADER_ENABLE
                         | (9UL << R_VAP_VF_MAX_VTX_NUM_SHIFT));
             s->sent_vap = 1;
         }
+        if (s->sent_serial != p->serial)
+            SendCode(c, s, p);
+        if (ParamsStale(c, s, p))
+            SendParams(c, s, p);
         if (c->rebase_gen == gen)
         {
             s->sent_gen = gen;
