@@ -72,3 +72,17 @@ void Card_HeapWhy(struct Card *k, char *why, ULONG whylen, const char *what)
         Put(why, whylen, &pos, ")");
     }
 }
+
+/* 2026-12-02 (docs/concept-vram-2026-12.md): the board's memory, all, free
+ * and the largest free block -- a picture of the moment */
+void Card_BoardMem(struct Card *k, ULONG *total, ULONG *freemem, ULONG *largest)
+{
+    struct TagItem t[4];
+
+    *total = *freemem = *largest = 0;
+    t[0].ti_Tag = P96BD_TotalMemory;        t[0].ti_Data = (ULONG) total;
+    t[1].ti_Tag = P96BD_FreeMemory;         t[1].ti_Data = (ULONG) freemem;
+    t[2].ti_Tag = P96BD_LargestFreeMemory;  t[2].ti_Data = (ULONG) largest;
+    t[3].ti_Tag = TAG_DONE;                 t[3].ti_Data = 0;
+    p96GetBoardDataTagList(k->board, t);
+}

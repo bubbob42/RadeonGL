@@ -12,6 +12,7 @@
 #include "eclock.h"
 #include "mmio.h"
 #include "rstat.h"
+#include "rglport.h"         /* lib/: the Makefile adds it (2026-12-02) */
 
 #define R_PCI_MIRROR        0x0f00
 #define R_RBBM_STATUS       0x0e40
@@ -264,4 +265,59 @@ BOOL RStat_Front(struct RStatFront *f)
     f->title[i] = 0;
     UnlockIBase(il);
     return changed;
+}
+
+/* 2026-12-02: RadeonGL's port (lib/rglport.h, version 2), read under Forbid
+ * and copied before Permit, as the header asks. Simulated: one game. */
+void RStat_Programs(struct RStat *s, struct RStatProgs *p)
+{
+    struct RglPort *rp;
+    ULONG i, j;
+
+    p->there = 0;
+    p->version = 0;
+    p->n = 0;
+    p->ours = 0;
+    p->refused_all = 0;
+    p->refused_by[0] = 0;
+    if (s->sim)
+    {
+        p->there = 1;
+        p->version = 2;
+        p->n = 1;
+        for (j = 0; "GLQuake"[j] != 0; j++)
+            p->name[0][j] = "GLQuake"[j];
+        p->name[0][j] = 0;
+        p->bytes[0] = 27UL << 20;
+        p->refused[0] = 0;
+        p->ours = p->bytes[0];
+        return;
+    }
+    Forbid();
+    rp = (struct RglPort *) FindPort((STRPTR) RGLPORT_NAME);
+    if (rp != NULL)
+        p->version = rp->rp_Version;
+    if (rp != NULL && rp->rp_Version >= 2 && rp->rp_Size >= sizeof(struct RglPort))
+    {
+        p->there = 1;
+        p->refused_all = rp->rp_Refused;
+        for (j = 0; j < sizeof(p->refused_by) - 1 && rp->rp_RefusedBy[j] != 0; j++)
+            p->refused_by[j] = rp->rp_RefusedBy[j];
+        p->refused_by[j] = 0;
+        for (i = 0; i < rp->rp_NCtx && i < RGLPORT_MAXCTX; i++)
+        {
+            if (!rp->rp_Ctx[i].rc_Radeon)
+                continue;
+            p->ours += rp->rp_Ctx[i].rc_Bytes;
+            if (p->n >= RSTAT_PROGS)
+                continue;
+            for (j = 0; j < sizeof(p->name[0]) - 1 && rp->rp_Ctx[i].rc_Name[j] != 0; j++)
+                p->name[p->n][j] = rp->rp_Ctx[i].rc_Name[j];
+            p->name[p->n][j] = 0;
+            p->bytes[p->n] = rp->rp_Ctx[i].rc_Bytes;
+            p->refused[p->n] = rp->rp_Ctx[i].rc_Refused;
+            p->n++;
+        }
+    }
+    Permit();
 }

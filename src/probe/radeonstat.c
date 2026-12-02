@@ -39,7 +39,7 @@
 
 static const char ver[] = "$VER: RadeonStat 0.2 (08.11.2026)";
 
-#define TEMPLATE "INTERVAL/N,COUNT/N,LOG/K,GUI/S,SIMULATE/S"
+#define TEMPLATE "INTERVAL/N,COUNT/N,LOG/K,GUI/S,SIMULATE/S,PUBSCREEN/K"
 
 struct Args
 {
@@ -48,6 +48,7 @@ struct Args
     STRPTR log;
     LONG gui;
     LONG simulate;
+    STRPTR pubscreen;       /* 2026-12-02: the window on that public screen (default Workbench) */
 };
 
 struct IntuitionBase *IntuitionBase = NULL;
@@ -131,6 +132,7 @@ int main(void)
     args.log = NULL;
     args.gui = 0;
     args.simulate = 0;
+    args.pubscreen = NULL;
     wb = (BOOL) (((struct Process *) FindTask(NULL))->pr_CLI == 0);
     if (!wb)
     {
@@ -152,6 +154,7 @@ int main(void)
         RStatGui_ToolTypes(&cfg, wb ? _WBenchMsg : NULL);
         if (args.interval && *args.interval > 0)
             cfg.interval10 = (ULONG) *args.interval * 10;
+        cfg.pubscreen = (CONST_STRPTR) args.pubscreen;
         rc = RStatGui_Run(&s, &cfg, ver + 6);
     }
     else

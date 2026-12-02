@@ -1,0 +1,34 @@
+; GLPrioNull -- a game on a screen of its own has the Radeon to itself
+; (branch screen-priority, lib/rglread.c, 2026-12-02), on the null card:
+; GLPrio with the screen-priority library (every check PASS, rc 0), then
+; the control with RadeonGL main's library, which has no rule (port,
+; refuse, held, read must FAIL, rc 10 -- the test sees the difference).
+; RadeonGLPrioNull=1: the rule and the port count the null card's screen
+; context as a game; RadeonGLCard=n: the bitmap contexts on the null card.
+; Needs: DEV:GLSmoke/LibsPrio/minigl.library, DEV:GLSmoke/GLPrio (staged).
+; LIMIT 300
+FailAt 1000
+Wait 12
+Stack 100000
+SetEnv RadeonGLCard n
+SetEnv RadeonGLPrioNull 1
+Echo "=== GLPrio, the screen-priority library ===" >DEV:Test/auto.log
+Assign LIBS: DEV:GLSmoke/LibsPrio ADD
+SetEnv RadeonGLLog DEV:Test/prio-lib.log
+Version minigl.library >>DEV:Test/auto.log
+DEV:GLSmoke/GLPrio >>DEV:Test/auto.log
+Echo "rc=$RC" >>DEV:Test/auto.log
+Assign LIBS: DEV:GLSmoke/LibsPrio REMOVE
+Avail >NIL: FLUSH
+Echo "=== control: RadeonGL main (no rule) ===" >>DEV:Test/auto.log
+Assign LIBS: DEV:Libs/RadeonGL ADD
+SetEnv RadeonGLLog DEV:Test/prio-main.log
+Version minigl.library >>DEV:Test/auto.log
+DEV:GLSmoke/GLPrio >>DEV:Test/auto.log
+Echo "rc=$RC" >>DEV:Test/auto.log
+Assign LIBS: DEV:Libs/RadeonGL REMOVE
+UnSetEnv RadeonGLLog
+UnSetEnv RadeonGLCard
+UnSetEnv RadeonGLPrioNull
+Echo "=== done ===" >>DEV:Test/auto.log
+Echo >DEV:Test/AutoDone done

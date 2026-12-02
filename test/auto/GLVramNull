@@ -1,0 +1,37 @@
+; GLVramNull -- running out of video memory is told (branch screen-priority,
+; docs/concept-vram-2026-12.md), on the null card: GLVram with a 4 MB heap
+; (RadeonGLHeapMax=4) and the library with the video-memory signals (oom +
+; port PASS, rc 0; the log's end line "video memory: textures that did not
+; fit"; RglPort lists the counters), then the control with main's library
+; (no version 2 port: "port" FAILs, rc 10).
+; Needs: DEV:GLSmoke/LibsPrioV/minigl.library, DEV:GLSmoke/GLVram, DEV:GLSmoke/RglPort.
+; LIMIT 300
+FailAt 1000
+Wait 12
+Stack 100000
+SetEnv RadeonGLCard n
+SetEnv RadeonGLHeapMax 4
+Echo "=== GLVram, the library with the signals ===" >DEV:Test/auto.log
+Avail >NIL: FLUSH
+Assign LIBS: DEV:GLSmoke/LibsPrioV ADD
+SetEnv RadeonGLLog DEV:Test/vram-lib.log
+DEV:GLSmoke/GLVram >>DEV:Test/auto.log
+Echo "rc=$RC" >>DEV:Test/auto.log
+Echo "--- its log" >>DEV:Test/auto.log
+Search DEV:Test/vram-lib.log "video memory" >>DEV:Test/auto.log
+Search DEV:Test/vram-lib.log "allocations refused" >>DEV:Test/auto.log
+Echo "--- RglPort" >>DEV:Test/auto.log
+DEV:GLSmoke/RglPort >>DEV:Test/auto.log
+Assign LIBS: DEV:GLSmoke/LibsPrioV REMOVE
+Avail >NIL: FLUSH
+Echo "=== control: RadeonGL main ===" >>DEV:Test/auto.log
+Assign LIBS: DEV:Libs/RadeonGL ADD
+SetEnv RadeonGLLog DEV:Test/vram-main.log
+DEV:GLSmoke/GLVram >>DEV:Test/auto.log
+Echo "rc=$RC" >>DEV:Test/auto.log
+Assign LIBS: DEV:Libs/RadeonGL REMOVE
+UnSetEnv RadeonGLLog
+UnSetEnv RadeonGLCard
+UnSetEnv RadeonGLHeapMax
+Echo "=== done ===" >>DEV:Test/auto.log
+Echo >DEV:Test/AutoDone done

@@ -1,0 +1,29 @@
+; RadeonStatTopaz -- does RadeonStat's window (branch screen-priority: sunken
+; value fields, three more Card memory rows) fit the style guide's baseline,
+; a 640 x 256 screen in Topaz 8? TopazScr opens such a public screen and
+; reports every window on it (size, place, FITS / DOES NOT FIT); RadeonStat
+; runs there simulated (no Radeon in FS-UAE). After SECONDS TopazScr sends
+; RadeonStat a Ctrl-C and closes its screen.
+; Needs: DEV:GLSmoke/TopazScr, DEV:GLSmoke/RS/RadeonStat (staged).
+; LIMIT 200
+FailAt 1000
+Wait 12
+Echo "=== RadeonStatTopaz ===" >DEV:Test/auto.log
+Run >NIL: DEV:GLSmoke/TopazScr NAME=TopazTest SECONDS=14 HEIGHT=512 >DEV:Test/topaz-tall.out
+Wait 4
+Run >NIL: DEV:GLSmoke/RS/RadeonStat SIMULATE GUI PUBSCREEN=TopazTest >DEV:Test/rs-tall.out
+Wait 8
+DEV:Test/Grab 0 0 640 512 DEV:Test/rs-tall.ppm SCREEN=TopazTest
+Wait 18
+Type DEV:Test/topaz-tall.out >>DEV:Test/auto.log
+Run >NIL: DEV:GLSmoke/TopazScr NAME=TopazTest SECONDS=20 >DEV:Test/topaz.out
+Wait 4
+Run >NIL: DEV:GLSmoke/RS/RadeonStat SIMULATE GUI PUBSCREEN=TopazTest >DEV:Test/rs.out
+Wait 8
+DEV:Test/Grab 0 0 640 256 DEV:Test/rs-topaz.ppm SCREEN=TopazTest
+Wait 22
+Type DEV:Test/topaz.out >>DEV:Test/auto.log
+Echo "--- RadeonStat's output" >>DEV:Test/auto.log
+Type DEV:Test/rs.out >>DEV:Test/auto.log
+Echo "=== done ===" >>DEV:Test/auto.log
+Echo >DEV:Test/AutoDone done

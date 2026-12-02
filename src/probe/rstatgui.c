@@ -33,6 +33,7 @@
 #include <intuition/intuition.h>
 #include <intuition/screens.h>
 #include <intuition/gadgetclass.h>
+#include <intuition/imageclass.h>
 #include <libraries/gadtools.h>
 #include <classes/window.h>
 #include <gadgets/layout.h>
@@ -92,8 +93,12 @@ struct Library *UtilityBase = NULL;
 #define V_MODE      9
 #define V_CLOCK     10
 #define V_GRAPH     11
-#define V_N         12
+#define V_PROGS     12     /* 2026-12-02: RadeonGL's programs on the card (its port, v2) */
+#define V_OTHER     13     /* ... the rest of the board's use */
+#define V_VWARN     14     /* ... textures that did not fit, in bold */
+#define V_N         15
 
+#define VALUE_CHARS 27     /* the right column's values, one width (2026-12-02) */
 #define DVI_LIMIT   1100    /* pixel clock in 1/10 MHz above which DVI drops out (docs/radeon-card-dvi-clock.md) */
 
 static STRPTR intervalLabels[] = { (STRPTR) "0.5 s", (STRPTR) "1 s", (STRPTR) "2 s", (STRPTR) "5 s", NULL };
@@ -126,6 +131,7 @@ struct Gui
     ULONG perInterval, ticks;
     struct RStatFront front;
     struct RStatMode mode;
+    BOOL compact;               /* the layout for a small screen (Fits) */
 };
 
 /* --- text ----------------------------------------------------------------- */
@@ -249,11 +255,13 @@ static Object *View(struct Gui *g, ULONG kind, ULONG chars)
                      RSV_Kind, kind,
                      RSV_Chars, chars,
                      RSV_Font, (ULONG) g->dri->dri_Font,
+                     RSV_Compact, (ULONG) g->compact,
                      TAG_DONE);
 }
 
-/* a titled group of labelled rows, top-aligned */
-static void B_Group(struct Build *b, CONST_STRPTR title)
+/* a titled group of labelled rows, top-aligned, in a group frame (the user,
+ * 2026-12-02: the section bars did not work out, back to the frames) */
+static void B_Group(struct Build *b, struct Gui *g, CONST_STRPTR title)
 {
     B_Init(b);
     B_Tag(b, LAYOUT_Orientation, LAYOUT_ORIENT_VERT);
@@ -261,6 +269,8 @@ static void B_Group(struct Build *b, CONST_STRPTR title)
     B_Tag(b, LAYOUT_Label, (ULONG) title);
     B_Tag(b, LAYOUT_SpaceOuter, TRUE);
     B_Tag(b, LAYOUT_VertAlignment, LALIGN_TOP);
+    if (g->compact)
+        B_Tag(b, LAYOUT_InnerSpacing, 2);
 }
 
 /* a labelled row that keeps its own height */
@@ -275,7 +285,7 @@ static Object *EngineGroup(struct Gui *g)
 {
     struct Build b;
 
-    B_Group(&b, (CONST_STRPTR) "Engine");
+    B_Group(&b, g, (CONST_STRPTR) "Engine");
     B_Row(&b, g->view[V_BUSY] = View(g, RSVK_BAR, 12), (CONST_STRPTR) "Busy");
     B_Obj(&b, LAYOUT_AddChild, Spacer());
     B_Row(&b, g->view[V_3D] = View(g, RSVK_BAR, 12), (CONST_STRPTR) "3D");
@@ -292,10 +302,16 @@ static Object *MemoryGroup(struct Gui *g)
 {
     struct Build b;
 
-    B_Group(&b, (CONST_STRPTR) "Card memory");
-    B_Row(&b, g->view[V_USED] = View(g, RSVK_BAR, 17), (CONST_STRPTR) "Used");
-    B_Row(&b, g->view[V_FREE] = View(g, RSVK_TEXT, 10), (CONST_STRPTR) "Free");
-    B_Row(&b, g->view[V_LARGEST] = View(g, RSVK_TEXT, 10), (CONST_STRPTR) "Largest block");
+    B_Group(&b, g, (CONST_STRPTR) "Card memory");
+    /* 2026-12-02: every value VALUE_CHARS wide, in both boxes (the user:
+     * cut strings, the two boxes formatted alike); who holds the memory
+     * (docs/concept-vram-2026-12.md) in the last three rows */
+    B_Row(&b, g->view[V_USED] = View(g, RSVK_BAR, VALUE_CHARS), (CONST_STRPTR) "Used");
+    B_Row(&b, g->view[V_FREE] = View(g, RSVK_TEXT, VALUE_CHARS), (CONST_STRPTR) "Free");
+    B_Row(&b, g->view[V_LARGEST] = View(g, RSVK_TEXT, VALUE_CHARS), (CONST_STRPTR) "Largest block");
+    B_Row(&b, g->view[V_PROGS] = View(g, RSVK_TEXT, VALUE_CHARS), (CONST_STRPTR) "RadeonGL");
+    B_Row(&b, g->view[V_OTHER] = View(g, RSVK_TEXT, VALUE_CHARS), (CONST_STRPTR) "Others");
+    B_Row(&b, g->view[V_VWARN] = View(g, RSVK_TEXT, VALUE_CHARS), (CONST_STRPTR) "Did not fit");
     return B_Layout(&b);
 }
 
@@ -303,10 +319,10 @@ static Object *DisplayGroup(struct Gui *g)
 {
     struct Build b;
 
-    B_Group(&b, (CONST_STRPTR) "Display");
-    B_Row(&b, g->view[V_SCREEN] = View(g, RSVK_TEXT, 20), (CONST_STRPTR) "Screen");
-    B_Row(&b, g->view[V_MODE] = View(g, RSVK_TEXT, 20), (CONST_STRPTR) "Mode");
-    B_Row(&b, g->view[V_CLOCK] = View(g, RSVK_TEXT, 27), (CONST_STRPTR) "Pixel clock");
+    B_Group(&b, g, (CONST_STRPTR) "Display");
+    B_Row(&b, g->view[V_SCREEN] = View(g, RSVK_TEXT, VALUE_CHARS), (CONST_STRPTR) "Screen");
+    B_Row(&b, g->view[V_MODE] = View(g, RSVK_TEXT, VALUE_CHARS), (CONST_STRPTR) "Mode");
+    B_Row(&b, g->view[V_CLOCK] = View(g, RSVK_TEXT, VALUE_CHARS), (CONST_STRPTR) "Pixel clock");
     return B_Layout(&b);
 }
 
@@ -326,6 +342,8 @@ static Object *RightColumn(struct Gui *g)
     B_Init(&b);
     B_Tag(&b, LAYOUT_Orientation, LAYOUT_ORIENT_VERT);
     B_Tag(&b, LAYOUT_VertAlignment, LALIGN_TOP);
+    if (g->compact)
+        B_Tag(&b, LAYOUT_InnerSpacing, 2);
     B_Obj(&b, LAYOUT_AddChild, mem);
     B_Tag(&b, CHILD_WeightedHeight, 0);
     B_Obj(&b, LAYOUT_AddChild, disp);
@@ -350,7 +368,7 @@ static Object *HistoryGroup(struct Gui *g)
 
     B_Init(&b);
     B_Tag(&b, LAYOUT_Orientation, LAYOUT_ORIENT_VERT);
-    B_Tag(&b, LAYOUT_BevelStyle, BVS_GROUP);
+    B_Tag(&b, LAYOUT_BevelStyle, BVS_SBAR_VERT);     /* the user, 2026-12-02: a section bar here */
     B_Tag(&b, LAYOUT_Label, (ULONG) "Busy history");
     B_Tag(&b, LAYOUT_SpaceOuter, TRUE);
     B_Obj(&b, LAYOUT_AddChild, g->view[V_GRAPH] = View(g, RSVK_GRAPH, 24));
@@ -453,6 +471,8 @@ static Object *Root(struct Gui *g)
     B_Tag(&b, LAYOUT_Orientation, LAYOUT_ORIENT_VERT);
     B_Tag(&b, LAYOUT_SpaceOuter, TRUE);
     B_Tag(&b, LAYOUT_DeferLayout, TRUE);
+    if (g->compact)
+        B_Tag(&b, LAYOUT_InnerSpacing, 2);
     B_Obj(&b, LAYOUT_AddChild, TopRow(g));
     B_Tag(&b, CHILD_WeightedHeight, 0);
     B_Obj(&b, LAYOUT_AddChild, HistoryGroup(g));
@@ -461,13 +481,52 @@ static Object *Root(struct Gui *g)
     return B_Layout(&b);
 }
 
+/* The height of the sizing gadget in the bottom border (WA_SizeBBottom) */
+static LONG SizeHeight(struct Gui *g)
+{
+    Object *im;
+    LONG h;
+
+    im = NewObject(NULL, (STRPTR) SYSICLASS,
+                   SYSIA_DrawInfo, (ULONG) g->dri,
+                   SYSIA_Which, SIZEIMAGE,
+                   SYSIA_Size, (ULONG) ((g->scr->Flags & SCREENHIRES) ? SYSISIZE_MEDRES : SYSISIZE_LOWRES),
+                   TAG_DONE);
+    if (im == NULL)
+        return 11;
+    h = (LONG) ((struct Image *) im)->Height;
+    DisposeObject(im);
+    return h;
+}
+
+/* 2026-12-02: does the window fit the screen below its title bar? A
+ * 640 x 256 screen in Topaz 8 has 244 lines, the normal layout needs 302
+ * (test/auto/RadeonStatTopaz); there the compact one is built (MakeWindow). */
+static BOOL Fits(struct Gui *g, Object *root)
+{
+    struct LayoutLimits lim;
+    LONG need, room;
+
+    LayoutLimits((struct Gadget *) root, &lim, g->dri->dri_Font, g->scr);
+    need = (LONG) lim.MinHeight + g->scr->WBorTop + g->scr->Font->ta_YSize + 1 + SizeHeight(g);
+    room = (LONG) g->scr->Height - g->scr->BarHeight - 1;
+    return (BOOL) (need <= room);
+}
+
 static BOOL MakeWindow(struct Gui *g, const struct RStatGuiCfg *c)
 {
     struct TagItem t[24];
     Object *root;
     int n;
 
+    g->compact = FALSE;
     root = Root(g);
+    if (root != NULL && !Fits(g, root))
+    {
+        DisposeObject(root);
+        g->compact = TRUE;      /* tighter rows, a lower graph, the sizing gadget at the right */
+        root = Root(g);
+    }
     if (root == NULL)
         return FALSE;
     n = 0;
@@ -488,7 +547,7 @@ static BOOL MakeWindow(struct Gui *g, const struct RStatGuiCfg *c)
     t[n].ti_Tag = WA_DepthGadget;   t[n++].ti_Data = TRUE;
     t[n].ti_Tag = WA_CloseGadget;   t[n++].ti_Data = TRUE;
     t[n].ti_Tag = WA_SizeGadget;    t[n++].ti_Data = TRUE;
-    t[n].ti_Tag = WA_SizeBBottom;   t[n++].ti_Data = TRUE;
+    t[n].ti_Tag = g->compact ? WA_SizeBRight : WA_SizeBBottom; t[n++].ti_Data = TRUE;
     t[n].ti_Tag = WA_SmartRefresh;  t[n++].ti_Data = TRUE;  /* the graph scrolls inside the window */
     t[n].ti_Tag = WA_NewLookMenus;  t[n++].ti_Data = TRUE;
     t[n].ti_Tag = WA_IDCMP;         t[n++].ti_Data = IDCMP_RAWKEY;  /* the button's underscore key */
@@ -515,6 +574,80 @@ static void Bar(struct Gui *g, int v, ULONG pct)
     RSView_SetBar(g->view[v], g->w, pct * 10, (CONST_STRPTR) t);
 }
 
+/* 2026-12-02 (docs/concept-vram-2026-12.md): RadeonGL's programs on the
+ * card and the rest of the board's use (the port's version 2); a program
+ * whose textures did not fit, in bold */
+/* a program's name, at most 12 characters (the column's width) */
+static char *PutName(char *p, const char *name)
+{
+    ULONG i;
+
+    for (i = 0; name[i] != 0 && i < 12; i++)
+        *p++ = name[i];
+    *p = 0;
+    return p;
+}
+
+static void ShowPrograms(struct Gui *g, ULONG used)
+{
+    struct RStatProgs pr;
+    char t[48], *p, *q;
+    ULONG i, worst, len;
+
+    RStat_Programs(g->s, &pr);
+    if (!pr.there)
+    {
+        /* no port: RadeonGL not in memory; version 1 (0.13-0.27): no list */
+        RSView_SetText(g->view[V_PROGS], g->w,
+                       (CONST_STRPTR) (pr.version == 0 ? "not loaded" : "no list (older RadeonGL)"), NULL);
+        RSView_SetText(g->view[V_OTHER], g->w, (CONST_STRPTR) "-", NULL);
+        RSView_SetText(g->view[V_VWARN], g->w, (CONST_STRPTR) "-", NULL);
+        return;
+    }
+    /* "GLQuake 14.8, Herald 0.4 MB", whole names only: what does not fit
+     * in VALUE_CHARS becomes "+n" */
+    p = t;
+    *p = 0;
+    worst = RSTAT_PROGS;
+    for (i = 0; i < pr.n; i++)
+    {
+        char one[40];
+
+        q = one;
+        if (i != 0)
+            q = PutS(q, (CONST_STRPTR) ", ");
+        q = PutName(q, pr.name[i]);
+        q = PutS(q, (CONST_STRPTR) " ");
+        q = PutMB(q, pr.bytes[i]);
+        len = (ULONG) (p - t) + (ULONG) (q - one);
+        if (len + 7 > VALUE_CHARS)          /* room for " MB" and ", +n" */
+        {
+            p = PutS(p, (CONST_STRPTR) " MB, +");
+            PutU(p, pr.n - i);
+            break;
+        }
+        p = PutS(p, (CONST_STRPTR) one);
+        if (i + 1 == pr.n)
+            p = PutS(p, (CONST_STRPTR) " MB");
+    }
+    for (i = 0; i < pr.n; i++)
+        if (pr.refused[i] != 0 && (worst == RSTAT_PROGS || pr.refused[i] > pr.refused[worst]))
+            worst = i;
+    RSView_SetText(g->view[V_PROGS], g->w, (CONST_STRPTR) (pr.n == 0 ? "none" : t), NULL);
+    PutS(PutMB(t, used > pr.ours ? used - pr.ours : 0), (CONST_STRPTR) " MB");
+    RSView_SetText(g->view[V_OTHER], g->w, (CONST_STRPTR) t, NULL);
+    if (worst == RSTAT_PROGS)
+    {
+        RSView_SetText(g->view[V_VWARN], g->w, (CONST_STRPTR) "none", NULL);
+        return;
+    }
+    /* "39 textures, GLQuake", in bold */
+    p = PutU(t, pr.refused[worst]);
+    p = PutS(p, (CONST_STRPTR) (pr.refused[worst] == 1 ? " texture, " : " textures, "));
+    PutName(p, pr.name[worst]);
+    RSView_SetText(g->view[V_VWARN], g->w, (CONST_STRPTR) "", (CONST_STRPTR) t);
+}
+
 static void ShowMemory(struct Gui *g)
 {
     char t[40], *p;
@@ -531,6 +664,7 @@ static void ShowMemory(struct Gui *g)
     RSView_SetText(g->view[V_FREE], g->w, (CONST_STRPTR) t, NULL);
     PutS(PutMB(t, lg), (CONST_STRPTR) " MB");
     RSView_SetText(g->view[V_LARGEST], g->w, (CONST_STRPTR) t, NULL);
+    ShowPrograms(g, used);
 }
 
 /* The front screen; the card's mode is timed again only when it changed
@@ -829,7 +963,7 @@ int RStatGui_Run(struct RStat *s, const struct RStatGuiCfg *c, CONST_STRPTR vers
         Tell(NULL, (CONST_STRPTR) "The Workbench screen is not on a\nPicasso96 board.", 0);
         goto out;
     }
-    g->scr = LockPubScreen((CONST_STRPTR) "Workbench");
+    g->scr = LockPubScreen(c->pubscreen != NULL ? c->pubscreen : (CONST_STRPTR) "Workbench");
     if (g->scr == NULL)
         goto out;
     g->dri = GetScreenDrawInfo(g->scr);

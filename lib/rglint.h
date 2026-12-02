@@ -62,6 +62,22 @@ struct Rgl
      * buffer, held in rad.b[lb_index].lock; 0 = none */
     LONG lb_lock;
     ULONG lb_index;
+    /* a game has the card (rglread.c, 2026-12-02): counted in the game's
+     * context, the refusals of other programs' contexts; in another
+     * program's context, its frames and reads held back meanwhile */
+    ULONG prio_refused;
+    char prio_last[32];         /* ... the last refused program */
+    ULONG prio_held;
+    ULONG prio_reads;
+    ULONG prio_game;            /* a game: a screen of its own on the Radeon (the null card's
+                                 * too with RadeonGLPrioNull=1, for tests); the port counts these */
+    /* video memory (2026-12-02, docs/concept-vram-2026-12.md; rglread.c) */
+    char prio_name[24];         /* the program, for the port's list and the requester */
+    ULONG vram_seen;            /* core.heap.fails already looked at */
+    ULONG vram_shr;             /* ... the upload cache's shrinks (stat_uc_shrinks) */
+    ULONG vram_ucr;             /* ... its refused grows (stat_uc_refused) */
+    ULONG vram_tex;             /* textures that did not fit (not the retries) */
+    ULONG vram_first;           /* the frame of the first refusal + 1, 0 none */
 };
 
 /* rgl.c: every context, newest first (W3) */
@@ -71,11 +87,24 @@ extern struct Rgl *rgl_list;
 void Port_Add(void);
 void Port_Remove(void);
 void Port_Count(void);
+void Port_Live(struct Rgl *r);     /* 2026-12-02: its heap use in the snapshot */
+void Port_Refused(struct Rgl *r, ULONG n);  /* n more texture allocations refused */
+ULONG Port_List(char *out, ULONG len, ULONG *other);  /* "GLQuake 27.0 MB, ..."; the board's rest */
+void Rgl_VramLine(struct Rgl *r);  /* rgllog.c: the first refusal, at once */
 
 /* rgllog.c (linked behind the hot code): the delete log and a refusal */
 void Rgl_WriteLog(struct Rgl *r);
 void Rgl_ViewsAttach(struct Rgl *r);    /* cardview.c: R4, the back end's bitmap views */
 void Rgl_Refused(struct Rgl *r, const char *why);
+void Rgl_RefusedBusy(const char *path, const char *task);   /* 2026-12-02: a game had the card */
+/* rgl.c's dispatched creators, the hooks in front of them in rglread.c
+ * (2026-12-02: a game on a screen of its own has the card) */
+void *RglMake_Context(int offx, int offy, int w, int h);
+void *RglMake_FromWindow(struct Window *window);
+void *RglMake_FromBitMap(struct BitMap *bitmap);
+void *RglMake_FromID(GLint ID, GLint *w, GLint *h);
+void RglMake_ChooseWindowMode(GLboolean flag);
+void Prio_Reset(void);         /* the window wish is gone with its program's context */
 /* A context that could not be made after the card opened (2026-11-14,
  * Reflector's 8 MB report of 2026-11-08: a NULL without a word): why, in
  * the log only; step RGL_NOCTX_*, err a GL error or 0. The words live in

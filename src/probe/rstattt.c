@@ -75,6 +75,7 @@ void RStatGui_Defaults(struct RStatGuiCfg *c)
     c->interval10 = 10;
     c->left = -1;
     c->top = -1;
+    c->pubscreen = NULL;
 }
 
 void RStatGui_ToolTypes(struct RStatGuiCfg *c, struct WBStartup *wbs)

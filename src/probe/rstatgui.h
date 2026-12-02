@@ -15,6 +15,7 @@ struct RStatGuiCfg
 {
     ULONG interval10;       /* the update interval in 1/10 s: 5, 10, 20 or 50 */
     LONG left, top;         /* the window's place; -1: centred on the screen */
+    CONST_STRPTR pubscreen; /* the public screen for the window, NULL: Workbench (2026-12-02) */
 };
 
 void RStatGui_Defaults(struct RStatGuiCfg *c);
