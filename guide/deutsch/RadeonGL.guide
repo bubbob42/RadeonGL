@@ -639,6 +639,13 @@ etwa eine Zehntelsekunde; jeder Wert ist deshalb das Mittel aus drei
 Läufen an verschiedenen Ladeadressen, ein einzelner Lauf entscheidet
 nichts. Der Rechner selbst schwankt von Tag zu Tag um einige Prozent.
 
+Am 30. November (GLQuake 1.7.1, RadeonGL 0.25) lag demo1 bei 32,1 /
+31,5 / 31,7. Den größten Teil des Gewinns bringt GLQuake 1.9 mit dem
+Face Culling von Dimitris "midwan" Panokostas: Weltflächen, die ganz
+außerhalb der Bildränder liegen, werden nicht mehr gezeichnet; in einem
+abwechselnden A/B-Vergleich an einem Tag sparte das 7,3% der Zeit von
+demo1.
+
 Die vertikale Synchronisation (in GLQuake von Haus aus an) lässt jedes
 Bild auf den Strahl warten: etwa 2% beim Spielen bei 800 x 600.
 

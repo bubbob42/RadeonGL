@@ -592,6 +592,11 @@ tenth of a second on its own, so each figure is the mean of three runs
 at different load addresses, and a single run decides nothing. The
 machine itself varies by a few per cent from one day to the next.
 
+On 30 November (GLQuake 1.7.1, RadeonGL 0.25) demo1 read 32.1 / 31.5 /
+31.7. Most of that gain is GLQuake 1.9's face cull by Dimitris "midwan"
+Panokostas: world faces wholly off the view's sides are no longer drawn,
+which took 7.3% off demo1's time in an interleaved A/B on one day.
+
 Vertical sync (on in GLQuake by default) makes a frame wait for the
 beam: about 2% in play at 800 x 600.
 

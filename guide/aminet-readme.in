@@ -106,6 +106,10 @@ second:
     demo2       29.8           -         29.1
     demo3       29.3           -         28.0
 
+Most of demo1's gain over GLQuake 1.7.1 (32.1 / 31.5 / 31.7 on 30
+November) is GLQuake 1.9's face cull by Dimitris "midwan" Panokostas:
+world faces wholly off the view's sides are no longer drawn.
+
 The Aminet source built for the 68060, on RadeonGL 0.6: demo1 24.4 /
 23.7 / 23.3, demo2 21.7 / - / 17.9, demo3 21.4 / - / 19.9. With the
 command check on (as installed) slower: 0.4 took demo1 from 24.4 to
