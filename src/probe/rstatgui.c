@@ -92,7 +92,10 @@ struct Library *UtilityBase = NULL;
 #define V_MODE      9
 #define V_CLOCK     10
 #define V_GRAPH     11
-#define V_N         12
+#define V_PROGS     12     /* 2026-12-02: RadeonGL's programs on the card (its port, v2) */
+#define V_OTHER     13     /* ... the rest of the board's use */
+#define V_VWARN     14     /* ... textures that did not fit, in bold */
+#define V_N         15
 
 #define DVI_LIMIT   1100    /* pixel clock in 1/10 MHz above which DVI drops out (docs/radeon-card-dvi-clock.md) */
 
@@ -296,6 +299,10 @@ static Object *MemoryGroup(struct Gui *g)
     B_Row(&b, g->view[V_USED] = View(g, RSVK_BAR, 17), (CONST_STRPTR) "Used");
     B_Row(&b, g->view[V_FREE] = View(g, RSVK_TEXT, 10), (CONST_STRPTR) "Free");
     B_Row(&b, g->view[V_LARGEST] = View(g, RSVK_TEXT, 10), (CONST_STRPTR) "Largest block");
+    /* 2026-12-02 (docs/concept-vram-2026-12.md): who holds it */
+    B_Row(&b, g->view[V_PROGS] = View(g, RSVK_TEXT, 27), (CONST_STRPTR) "RadeonGL");
+    B_Row(&b, g->view[V_OTHER] = View(g, RSVK_TEXT, 10), (CONST_STRPTR) "Other programs");
+    B_Row(&b, g->view[V_VWARN] = View(g, RSVK_TEXT, 27), (CONST_STRPTR) "");
     return B_Layout(&b);
 }
 
@@ -515,6 +522,53 @@ static void Bar(struct Gui *g, int v, ULONG pct)
     RSView_SetBar(g->view[v], g->w, pct * 10, (CONST_STRPTR) t);
 }
 
+/* 2026-12-02 (docs/concept-vram-2026-12.md): RadeonGL's programs on the
+ * card and the rest of the board's use (the port's version 2); a program
+ * whose textures did not fit, in bold */
+static void ShowPrograms(struct Gui *g, ULONG used)
+{
+    struct RStatProgs pr;
+    char t[176], w[64], *p;
+    ULONG i, worst;
+
+    RStat_Programs(g->s, &pr);
+    if (!pr.there)
+    {
+        RSView_SetText(g->view[V_PROGS], g->w, (CONST_STRPTR) "none (RadeonGL not loaded, or older)", NULL);
+        RSView_SetText(g->view[V_OTHER], g->w, (CONST_STRPTR) "", NULL);
+        RSView_SetText(g->view[V_VWARN], g->w, (CONST_STRPTR) "", NULL);
+        return;
+    }
+    p = t;
+    *p = 0;
+    worst = RSTAT_PROGS;
+    for (i = 0; i < pr.n; i++)
+    {
+        if (i != 0)
+            p = PutS(p, (CONST_STRPTR) ", ");
+        p = PutS(p, (CONST_STRPTR) pr.name[i]);
+        p = PutS(p, (CONST_STRPTR) " ");
+        p = PutS(PutMB(p, pr.bytes[i]), (CONST_STRPTR) " MB");
+        if (pr.refused[i] != 0 && (worst == RSTAT_PROGS || pr.refused[i] > pr.refused[worst]))
+            worst = i;
+    }
+    if (pr.n == 0)
+        PutS(t, (CONST_STRPTR) "none");
+    RSView_SetText(g->view[V_PROGS], g->w, (CONST_STRPTR) t, NULL);
+    PutS(PutMB(t, used > pr.ours ? used - pr.ours : 0), (CONST_STRPTR) " MB");
+    RSView_SetText(g->view[V_OTHER], g->w, (CONST_STRPTR) t, NULL);
+    w[0] = 0;
+    if (worst != RSTAT_PROGS)
+    {
+        p = PutS(w, (CONST_STRPTR) "! ");
+        p = PutS(p, (CONST_STRPTR) pr.name[worst]);
+        p = PutS(p, (CONST_STRPTR) ": ");
+        p = PutU(p, pr.refused[worst]);
+        PutS(p, (CONST_STRPTR) " textures did not fit");
+    }
+    RSView_SetText(g->view[V_VWARN], g->w, (CONST_STRPTR) "", (CONST_STRPTR) w);
+}
+
 static void ShowMemory(struct Gui *g)
 {
     char t[40], *p;
@@ -531,6 +585,7 @@ static void ShowMemory(struct Gui *g)
     RSView_SetText(g->view[V_FREE], g->w, (CONST_STRPTR) t, NULL);
     PutS(PutMB(t, lg), (CONST_STRPTR) " MB");
     RSView_SetText(g->view[V_LARGEST], g->w, (CONST_STRPTR) t, NULL);
+    ShowPrograms(g, used);
 }
 
 /* The front screen; the card's mode is timed again only when it changed

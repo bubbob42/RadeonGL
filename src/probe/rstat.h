@@ -81,6 +81,22 @@ BOOL RStat_Mode(struct RStat *s, struct RStatMode *m);
 /* Card memory in bytes, as Picasso96 counts it */
 void RStat_Memory(struct RStat *s, ULONG *total, ULONG *fr, ULONG *lg);
 
+/* 2026-12-02 (docs/concept-vram-2026-12.md): RadeonGL's programs on the
+ * card, from its public port (version 2); there = 0 without one */
+#define RSTAT_PROGS 4
+struct RStatProgs
+{
+    ULONG there;            /* the port is there and has version 2 */
+    ULONG n;                /* programs on the Radeon below */
+    char name[RSTAT_PROGS][24];
+    ULONG bytes[RSTAT_PROGS];
+    ULONG refused[RSTAT_PROGS];
+    ULONG ours;             /* all of RadeonGL's on the board */
+    ULONG refused_all;      /* texture allocations refused since the library loaded */
+    char refused_by[24];
+};
+void RStat_Programs(struct RStat *s, struct RStatProgs *p);
+
 /* The front screen; TRUE when it is another one than f held */
 BOOL RStat_Front(struct RStatFront *f);
 

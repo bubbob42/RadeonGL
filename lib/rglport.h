@@ -32,7 +32,21 @@
 #include <devices/timer.h>
 
 #define RGLPORT_NAME    "RadeonGL"
-#define RGLPORT_VERSION 1
+#define RGLPORT_VERSION 2
+#define RGLPORT_MAXCTX  8       /* version 2: contexts in rp_Ctx at most */
+
+/* Version 2 (2026-12-02, docs/concept-vram-2026-12.md): one context's video
+ * memory, a snapshot (RadeonStat's Card memory box) */
+struct RglPortCtx
+{
+    char rc_Name[24];               /* the program (its command name, or its task's) */
+    UWORD rc_Kind;                  /* 0 a screen of its own (a game), 1 a window, 2 a bitmap */
+    UWORD rc_Radeon;                /* 1 on the Radeon, 0 the null card (nothing on the board) */
+    ULONG rc_Bytes;                 /* on the board: frame, depth, ring and texture heap */
+    ULONG rc_Heap;                  /* of them, the texture heap */
+    ULONG rc_HeapUsed;              /* ... used (now, give or take 50 frames) */
+    ULONG rc_Refused;               /* texture allocations it refused (the heap was full) */
+};
 
 struct RglPort
 {
@@ -45,6 +59,11 @@ struct RglPort
     ULONG rp_ScreenContexts;        /* of them, on a GL screen of their own: games */
     ULONG rp_Flushes;               /* flushes to the Radeon since the library loaded */
     struct EClockVal rp_LastFlush;  /* ReadEClock() at the last one; zero: none yet */
+    /* version 2: video memory */
+    ULONG rp_Refused;               /* texture allocations refused since the library loaded */
+    char rp_RefusedBy[24];          /* the program of the last one, "" for none */
+    ULONG rp_NCtx;                  /* entries in rp_Ctx (RGLPORT_MAXCTX at most) */
+    struct RglPortCtx rp_Ctx[RGLPORT_MAXCTX];
 };
 
 #endif /* RADEONGL_RGLPORT_H */

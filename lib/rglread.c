@@ -34,12 +34,20 @@
 #include "cardflip.h"
 #include <dos/dosextens.h>
 #include <intuition/intuitionbase.h>
+#include <intuition/intuition.h>
+#include <proto/intuition.h>
 
 extern struct IntuitionBase *IntuitionBase;
 
 /* a game on a screen of its own has the card (2026-12-02, at the end) */
 static BOOL Held(struct Rgl *r);
+static void TaskName(struct Task *t, char *out, ULONG size);
 static void HeldDrop(struct Rgl *r);
+/* video memory (2026-12-02, at the end) */
+static void VramRefused(struct Rgl *r);
+static BOOL VramAsk(void);
+static BOOL VramText(struct Rgl *r, char *msg, ULONG len);
+static void VramRequester(const char *msg);
 
 extern struct Library *P96Base;
 
@@ -751,6 +759,15 @@ void Hook_MGLSwitchDisplay(GLcontext context)
             Core_Error(&r->core, GL_INVALID_OPERATION);
         return;
     }
+    if (r != NULL)
+    {
+        /* 2026-12-02 (docs/concept-vram-2026-12.md): a texture that did not
+         * fit shows at the frame's end; the port's list every 64th frame */
+        if (r->core.heap.fails != r->vram_seen)
+            VramRefused(r);
+        else if ((r->frame & 63) == 0)
+            Port_Live(r);
+    }
     Rgl_SwitchDisplay(context);
 }
 
@@ -763,20 +780,29 @@ GLboolean Hook_MGLResizeContext(GLcontext context, GLsizei width, GLsizei height
 void Hook_MGLDeleteContext(GLcontext context)
 {
     struct Rgl *p;
+    BOOL tell;
+    char msg[480];
 
     /* only a context of the list: the body checks the rest */
     Forbid();
     for (p = rgl_list; p != NULL && p != (struct Rgl *) context; p = p->next)
         ;
     Permit();
+    tell = FALSE;
     if (p != NULL)
     {
         UnlockBack(p);
         if (Held(p))
             HeldDrop(p);    /* what it built never goes to the card on the way out */
+        /* a game whose textures did not fit: the requester after its screen
+         * has gone (2026-12-02, docs/concept-vram-2026-12.md) */
+        if (p->kind == CARD_KIND_SCREEN && p->real && p->core.heap.fails != 0 && VramAsk())
+            tell = VramText(p, msg, sizeof(msg));
     }
     Rgl_DeleteContext(context);
     Prio_Reset();           /* as rgl.c's window wish: what one program chose is not the next one's */
+    if (tell)
+        VramRequester(msg);
 }
 
 /* --- A game on a screen of its own has the Radeon to itself (2026-12-02) ---------------
@@ -814,18 +840,19 @@ static struct Rgl *GameElsewhere(struct Task *me)
 /* A new context on a screen of its own is a game when it is on the Radeon
  * (RadeonGLPrioNull=1: the null card's too, so the rule and the port can be
  * tested in FS-UAE); the port counts it from here */
-static void *Game(void *ctx)
+static void *Born(void *ctx)
 {
     struct Rgl *r;
     char flag[4];
 
     r = (struct Rgl *) ctx;
-    if (r == NULL || r->kind != CARD_KIND_SCREEN)
+    if (r == NULL)
         return ctx;
-    r->prio_game = r->real ? 1UL
-        : ((GetVar((STRPTR) "RadeonGLPrioNull", (STRPTR) flag, sizeof(flag), 0) > 0 && flag[0] == '1') ? 1UL : 0UL);
-    if (r->prio_game)
-        Port_Count();
+    TaskName(r->owner, r->prio_name, sizeof(r->prio_name));    /* the port's list (2026-12-02) */
+    if (r->kind == CARD_KIND_SCREEN)
+        r->prio_game = r->real ? 1UL
+            : ((GetVar((STRPTR) "RadeonGLPrioNull", (STRPTR) flag, sizeof(flag), 0) > 0 && flag[0] == '1') ? 1UL : 0UL);
+    Port_Count();
     return ctx;
 }
 
@@ -944,26 +971,129 @@ void *Hook_MGLCreateContext(int offx, int offy, int w, int h)
 {
     if (Refuse(prio_window ? CARD_KIND_WINDOW : CARD_KIND_SCREEN))
         return NULL;
-    return Game(RglMake_Context(offx, offy, w, h));
+    return Born(RglMake_Context(offx, offy, w, h));
 }
 
 void *Hook_MGLCreateContextFromWindow(struct Window *window)
 {
     if (window != NULL && Refuse(CARD_KIND_WINDOW))
         return NULL;
-    return RglMake_FromWindow(window);
+    return Born(RglMake_FromWindow(window));
 }
 
 void *Hook_MGLCreateContextFromBitMap(struct BitMap *bitmap)
 {
     if (bitmap != NULL && Refuse(CARD_KIND_BITMAP))
         return NULL;
-    return RglMake_FromBitMap(bitmap);
+    return Born(RglMake_FromBitMap(bitmap));
 }
 
 void *Hook_MGLCreateContextFromID(GLint ID, GLint *w, GLint *h)
 {
     if ((ULONG) ID == MGL_SM_WINDOWMODE && w != NULL && h != NULL && Refuse(CARD_KIND_WINDOW))
         return NULL;
-    return Game(RglMake_FromID(ID, w, h));
+    return Born(RglMake_FromID(ID, w, h));
+}
+
+/* --- Video memory: tell the user (2026-12-02, docs/concept-vram-2026-12.md) -------------
+ * The user: "we don't have a mechanism to signal to the user if the card is
+ * running out of vram". A texture that does not fit (core.heap.fails) is seen
+ * at the frame's end: the first one writes a line into the program's log at
+ * once, every one counts in the port (RadeonStat's warning). A game (a
+ * screen of its own) whose textures did not fit gets a requester when it
+ * deletes its context, after its screen has gone. RadeonGLVramRequester=0:
+ * no requester (tests). Nothing here runs in a frame that fits. */
+
+static void VramRefused(struct Rgl *r)
+{
+    ULONG n;
+
+    n = r->core.heap.fails - r->vram_seen;
+    r->vram_seen = r->core.heap.fails;
+    if (r->vram_first == 0)
+    {
+        r->vram_first = r->frame + 1;
+        Rgl_VramLine(r);
+    }
+    Port_Refused(r, n);
+}
+
+static BOOL VramAsk(void)
+{
+    char flag[4];
+
+    return (BOOL) !(GetVar((STRPTR) "RadeonGLVramRequester", (STRPTR) flag, sizeof(flag), 0) > 0
+                    && flag[0] == '0');
+}
+
+static void Cat(char *s, ULONG len, ULONG *pos, const char *t)
+{
+    while (*t != 0 && *pos + 1 < len)
+        s[(*pos)++] = *t++;
+    s[*pos] = 0;
+}
+
+static void CatU(char *s, ULONG len, ULONG *pos, ULONG v)
+{
+    char d[12];
+    int k;
+
+    k = 11;
+    d[k] = 0;
+    do
+    {
+        d[--k] = (char) ('0' + v % 10);
+        v /= 10;
+    } while (v != 0 && k > 0);
+    Cat(s, len, pos, &d[k]);
+}
+
+static void CatMB(char *s, ULONG len, ULONG *pos, ULONG bytes)
+{
+    ULONG t;
+
+    t = (bytes / 1024UL * 10UL + 512UL) / 1024UL;   /* tenths of a MB */
+    CatU(s, len, pos, t / 10);
+    Cat(s, len, pos, ".");
+    CatU(s, len, pos, t % 10);
+    Cat(s, len, pos, " MB");
+}
+
+static BOOL VramText(struct Rgl *r, char *msg, ULONG len)
+{
+    char list[200];
+    ULONG pos, ours, total, freemem, largest, other;
+
+    Card_BoardMem(&r->rad, &total, &freemem, &largest);
+    (void) Port_List(list, sizeof(list), &ours);
+    other = (total > freemem + ours) ? total - freemem - ours : 0;
+    pos = 0;
+    msg[0] = 0;
+    Cat(msg, len, &pos, r->prio_name[0] != 0 ? r->prio_name : "A program");
+    Cat(msg, len, &pos, " ran out of video memory:\n");
+    CatU(msg, len, &pos, r->core.heap.fails);
+    Cat(msg, len, &pos, r->core.heap.fails == 1 ? " texture did not fit on the card.\n\n"
+                                              : " textures did not fit on the card.\n\n");
+    Cat(msg, len, &pos, "On the card: ");
+    Cat(msg, len, &pos, list);
+    Cat(msg, len, &pos, ",\nother programs ");
+    CatMB(msg, len, &pos, other);
+    Cat(msg, len, &pos, ". Free ");
+    CatMB(msg, len, &pos, freemem);
+    Cat(msg, len, &pos, ", the largest block ");
+    CatMB(msg, len, &pos, largest);
+    Cat(msg, len, &pos, ".\n\nClose other programs that use the card,\nor start the game in a smaller mode.");
+    return TRUE;
+}
+
+static void VramRequester(const char *msg)
+{
+    struct EasyStruct es;
+
+    es.es_StructSize = sizeof(es);
+    es.es_Flags = 0;
+    es.es_Title = (UBYTE *) "RadeonGL";
+    es.es_TextFormat = (UBYTE *) "%s";
+    es.es_GadgetFormat = (UBYTE *) "OK";
+    EasyRequest(NULL, &es, NULL, (ULONG) msg);
 }

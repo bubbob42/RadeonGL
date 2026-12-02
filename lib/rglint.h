@@ -71,6 +71,10 @@ struct Rgl
     ULONG prio_reads;
     ULONG prio_game;            /* a game: a screen of its own on the Radeon (the null card's
                                  * too with RadeonGLPrioNull=1, for tests); the port counts these */
+    /* video memory (2026-12-02, docs/concept-vram-2026-12.md; rglread.c) */
+    char prio_name[24];         /* the program, for the port's list and the requester */
+    ULONG vram_seen;            /* core.heap.fails already reported */
+    ULONG vram_first;           /* the frame of the first refusal + 1, 0 none */
 };
 
 /* rgl.c: every context, newest first (W3) */
@@ -80,6 +84,10 @@ extern struct Rgl *rgl_list;
 void Port_Add(void);
 void Port_Remove(void);
 void Port_Count(void);
+void Port_Live(struct Rgl *r);     /* 2026-12-02: its heap use in the snapshot */
+void Port_Refused(struct Rgl *r, ULONG n);  /* n more texture allocations refused */
+ULONG Port_List(char *out, ULONG len, ULONG *other);  /* "GLQuake 27.0 MB, ..."; the board's rest */
+void Rgl_VramLine(struct Rgl *r);  /* rgllog.c: the first refusal, at once */
 
 /* rgllog.c (linked behind the hot code): the delete log and a refusal */
 void Rgl_WriteLog(struct Rgl *r);

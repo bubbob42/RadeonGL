@@ -185,6 +185,14 @@ static void PutPrio(struct LogOut *f, const struct Rgl *r)
         Put(f, r->prio_last);
         Put(f, "\n");
     }
+    if (r->vram_first != 0)
+    {
+        Put(f, "video memory: textures that did not fit: ");
+        PutU(f, r->core.heap.fails);
+        Put(f, ", the first at frame ");
+        PutU(f, r->vram_first - 1);
+        Put(f, "\n");
+    }
     if (r->prio_held != 0 || r->prio_reads != 0)
     {
         Put(f, "held back while a game on a screen of its own had the card: frames ");
@@ -512,6 +520,45 @@ void Rgl_NoContext(struct Rgl *r, ULONG step, ULONG err)
  * drawing without a word (Reflector, Herald). */
 /* 2026-12-02 (rglread.c): a context refused because a game on a screen of
  * its own had the card -- busy now, not broken; no requester */
+/* 2026-12-02 (docs/concept-vram-2026-12.md): the first texture that did not
+ * fit, at once -- appended to the program's log (the full log at the end
+ * replaces the file and repeats it) */
+void Rgl_VramLine(struct Rgl *r)
+{
+    BPTR fh;
+    struct FileHandle *h;
+    struct LogOut *f;
+    char why[120];
+
+    fh = Open((STRPTR) r->log, MODE_READWRITE);
+    if (fh == 0)
+        return;
+    h = BADDR(fh);
+    if (h->fh_Type == NULL)
+    {
+        Close(fh);
+        return;
+    }
+    (void) Seek(fh, 0, OFFSET_END);
+    log_out.fh = fh;
+    log_out.n = 0;
+    f = &log_out;
+    Put(f, "RadeonGL: video memory full at frame ");
+    PutU(f, r->frame);
+    Put(f, ": a texture did not fit (texture heap ");
+    PutU(f, r->core.heap.used >> 10);
+    Put(f, " of ");
+    PutU(f, r->core.heap.size >> 10);
+    Put(f, " KB used)");
+    if (r->real)
+    {
+        Card_HeapWhy(&r->rad, why, sizeof(why), "");
+        Put(f, why);
+    }
+    Put(f, "\n");
+    LogClose(f);
+}
+
 void Rgl_RefusedBusy(const char *path, const char *task)
 {
     BPTR fh;

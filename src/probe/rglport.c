@@ -21,7 +21,7 @@
 #include "eclock.h"
 #include "rglport.h"
 
-static const char ver[] = "$VER: RglPort 0.1 (13.11.2026)";
+static const char ver[] = "$VER: RglPort 0.2 (02.12.2026)";
 
 #define TEMPLATE "WATCH/S,SECONDS/N"
 
@@ -36,6 +36,11 @@ struct Seen
     ULONG flushes;
     ULONG last_lo;
     ULONG last_hi;
+    /* version 2 (2026-12-02): video memory */
+    ULONG refused;
+    char refused_by[24];
+    ULONG nctx;
+    struct RglPortCtx ctx[RGLPORT_MAXCTX];
 };
 
 static void Copy(char *d, const char *s, ULONG n)
@@ -64,6 +69,19 @@ static void Look(struct Seen *s)
         s->contexts = p->rp_Contexts;
         s->games = p->rp_ScreenContexts;
         s->flushes = p->rp_Flushes;
+        s->nctx = 0;
+        s->refused = 0;
+        s->refused_by[0] = 0;
+        if (p->rp_Version >= 2 && p->rp_Size >= sizeof(struct RglPort))
+        {
+            ULONG i;
+
+            s->refused = p->rp_Refused;
+            Copy(s->refused_by, p->rp_RefusedBy, sizeof(s->refused_by));
+            s->nctx = p->rp_NCtx;
+            for (i = 0; i < s->nctx && i < RGLPORT_MAXCTX; i++)
+                s->ctx[i] = p->rp_Ctx[i];
+        }
         s->last_lo = p->rp_LastFlush.ev_lo;
         s->last_hi = p->rp_LastFlush.ev_hi;
     }
@@ -122,6 +140,20 @@ int main(void)
     else
         Printf("(no timer.device)");
     Printf("\n");
+    if (s.version >= 2)
+    {
+        static const char *kinds[] = { "screen", "window", "bitmap" };
+
+        Printf("texture allocations refused (video memory full): %lu", s.refused);
+        if (s.refused != 0)
+            Printf(", the last by %s", (ULONG) s.refused_by);
+        Printf("\n");
+        for (i = 0; i < s.nctx && i < RGLPORT_MAXCTX; i++)
+            Printf("  %-20s %-6s %s %6lu KB (heap %lu KB, used %lu KB) refused %lu\n",
+                   (ULONG) s.ctx[i].rc_Name, (ULONG) kinds[s.ctx[i].rc_Kind < 3 ? s.ctx[i].rc_Kind : 0],
+                   (ULONG) (s.ctx[i].rc_Radeon ? "Radeon" : "null  "), s.ctx[i].rc_Bytes >> 10,
+                   s.ctx[i].rc_Heap >> 10, s.ctx[i].rc_HeapUsed >> 10, s.ctx[i].rc_Refused);
+    }
     if (args[0] != 0)
     {
         for (i = 0; i < n; i++)

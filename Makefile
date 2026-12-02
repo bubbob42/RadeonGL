@@ -830,6 +830,9 @@ dist/Probe/C/RomDump: build/probe/romdump.o
 
 # RglPort prints RadeonGL's public port (lib/rglport.h, Herald's R3)
 build/probe/rglport.o: PROBE_CFLAGS += -Ilib
+# 2026-12-02: RadeonStat reads the port's version 2 (its programs on the card)
+build/probe/rstat.o: PROBE_CFLAGS += -Ilib
+build/probe/rstat.o: lib/rglport.h
 dist/Probe/C/RglPort: build/probe/rglport.o build/probe/eclock.o
 	@mkdir -p dist/Probe/C
 	$(GCC_CC) -noixemul $^ -o $@ -lamiga
@@ -955,6 +958,8 @@ dist/Probe/C/RomDump_sasc: build/probe-sasc/romdump.o | $(VAMOSRC)
 	tools/slink-guard $@ 120 $(VAMOS_SLINK) slink FROM lib:c.o $(addprefix proj:,$^) TO proj:$@ LIB lib:sc.lib lib:amiga.lib
 
 build/probe-sasc/rglport.o: PROBE_SC_IDIRS += IDIR=proj:lib/
+build/probe-sasc/rstat.o: PROBE_SC_IDIRS += IDIR=proj:lib/
+build/probe-sasc/rstat.o: lib/rglport.h
 dist/Probe/C/RglPort_sasc: build/probe-sasc/rglport.o build/probe-sasc/eclock.o | $(VAMOSRC)
 	@mkdir -p dist/Probe/C
 	tools/slink-guard $@ 120 $(VAMOS_SLINK) slink FROM lib:c.o $(addprefix proj:,$^) TO proj:$@ LIB lib:sc.lib lib:amiga.lib
@@ -1396,6 +1401,7 @@ GLFOG := dist/GLSmoke/GLFog
 GLLINES := dist/GLSmoke/GLLines
 GLCTXTASK := dist/GLSmoke/GLCtxTask
 GLPRIO    := dist/GLSmoke/GLPrio
+GLVRAM    := dist/GLSmoke/GLVram
 GLLISTFIX := dist/GLSmoke/GLListFix
 GLALPHAZ := dist/GLSmoke/GLAlphaZ
 
@@ -1453,6 +1459,13 @@ $(GLPRIO): glsmoke/glprio.c lib/rglport.h
 	@mkdir -p dist/GLSmoke
 	$(GCC_CC) -std=gnu99 -noixemul -m68020 -O2 -Wall -Wextra -Wno-pointer-sign \
 	    -I$(MGL_SDK_INC) -o $@ glsmoke/glprio.c -Lsdk/minigl-29.1/lib -lminigl -lamiga
+
+# 2026-12-02: running out of video memory is told (lib/rglread.c, the
+# port's version 2): GL_OUT_OF_MEMORY, the port's counters
+$(GLVRAM): glsmoke/glvram.c lib/rglport.h
+	@mkdir -p dist/GLSmoke
+	$(GCC_CC) -std=gnu99 -noixemul -m68020 -O2 -Wall -Wextra -Wno-pointer-sign \
+	    -I$(MGL_SDK_INC) -o $@ glsmoke/glvram.c -Lsdk/minigl-29.1/lib -lminigl -lamiga
 
 $(GLALPHAZ): glsmoke/glalphaz.c
 	@mkdir -p dist/GLSmoke
@@ -1535,7 +1548,7 @@ $(GLGLUT): glsmoke/glglut.c
 	GCC_OBJDUMP=$(GCC_OBJDUMP) $(PYTHON) -I tools/check_fpu060.py $@
 
 .PHONY: glsmoke
-glsmoke: $(GLSMOKE) $(GLCOST) $(GLFILL) $(GLVIEW) $(GLGROW) $(GLMIX) $(GLFOG) $(GLLINES) $(GLCTXTASK) $(GLPRIO) $(GLLISTFIX) $(GLALPHAZ) $(GLMODES) $(GLWINDOW) $(GLLIGHT) $(GLCOMPAT) $(GLFILT) $(GLGLUT) $(RGL_LIB)
+glsmoke: $(GLSMOKE) $(GLCOST) $(GLFILL) $(GLVIEW) $(GLGROW) $(GLMIX) $(GLFOG) $(GLLINES) $(GLCTXTASK) $(GLPRIO) $(GLVRAM) $(GLLISTFIX) $(GLALPHAZ) $(GLMODES) $(GLWINDOW) $(GLLIGHT) $(GLCOMPAT) $(GLFILT) $(GLGLUT) $(RGL_LIB)
 	@mkdir -p dist/GLSmoke/Libs
 	@cp $(RGL_LIB) dist/GLSmoke/Libs/minigl.library
 	@printf '%s\n' '$(WB_ASSIGN_DEV)' > dist/GLSmoke/RunGLSmoke
