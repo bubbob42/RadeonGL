@@ -1147,19 +1147,28 @@ build/host/test_tex13: build/host/test_tex13.o build/host/r200sim.o $(HOST_CORE_
 build/host/test_fshader: build/host/test_fshader.o build/host/core_fshader.o
 	$(HOSTCC) $^ -o $@
 
+# ATI_fragment_shader's pixel pipeline in the reference rasteriser
+# (src/r200/r2afs.h): every operation and modifier, the two passes,
+# dependent reads, the image loader, frames against the fixed-function
+# ones, build/host/afs-*.ppm
+build/host/test_afs: build/host/test_afs.o build/host/r200sim.o $(HOST_CORE_OBJS) $(HOST_R200_OBJS)
+	$(HOSTCC) $^ -o $@ -lm
+
 # r200view DUMP.r2d OUT.ppm: a GLQuake frame dumped by the library
 # (RadeonGLDump=N) rendered on the Mac.
 build/host/r200view: build/host/r200view.o build/host/r200sim.o
 	$(HOSTCC) $^ -o $@ -lm
 
 .PHONY: test
-test: build/host/test_r200 build/host/test_core build/host/test_sim build/host/test_pvs build/host/test_tex13 build/host/test_fshader build/host/r200view build/host/test_flip build/host/test_prefs
+test: build/host/test_r200 build/host/test_core build/host/test_sim build/host/test_pvs build/host/test_tex13 build/host/test_fshader build/host/test_afs build/host/r200view build/host/test_flip build/host/test_prefs
 	./build/host/test_r200
 	./build/host/test_core
 	./build/host/test_sim
 	./build/host/test_pvs
 	./build/host/test_tex13
 	./build/host/test_fshader
+
+	./build/host/test_afs
 	./build/host/test_flip
 	./build/host/test_prefs
 	$(PYTHON) -I tools/test_vpcompile.py

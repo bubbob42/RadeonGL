@@ -10,6 +10,11 @@
  * mask. What it cannot show is where the real chip reads a register
  * differently from Mesa and Linux, which is what it is built from.
  *
+ * The pixel pipeline (2026-12-03, src/r200/r2afs.h): the combiner's full
+ * instruction set in slots 0..15, ATI_fragment_shader's two passes, pass-
+ * through coordinates and dependent texture reads (Sim_Shade, Sim_LoadAfs
+ * below).
+ *
  * Simplifications, on purpose: nearest-texel sampling at level 0 (or the
  * level the triangle's size suggests), no mip filtering between levels,
  * no lines or points wider than one pixel, lines without the diamond rule
@@ -157,5 +162,50 @@ struct SimRvpState
  * and PROG_VTX_SHADER_ENABLE. gl may be NULL. Returns 0, or SIM_RVP_E_*
  * with nothing sent. */
 LONG Sim_LoadRvp(struct Sim *s, const void *blob, ULONG size, const struct SimRvpState *gl);
+
+/* --- The pixel pipeline (src/r200/r2afs.h) -----------------------------------
+ *
+ * Every fragment runs the texture units and combiner slots PP_CNTL and
+ * PP_CNTL_X enable, as ATI_fragment_shader drives them: one pass (units
+ * TEX_n, slots 0..7) or, with MULTI_PASS_ENABLE, two (units PPX_TEX_n and
+ * slots 8..15, then units TEX_n -- dependent reads among them -- and slots
+ * 0..7). RadeonGL's fixed-function GL_COMBINE use is the one-pass case.
+ * The model and what it assumes: r200sim.c, "The pixel pipeline". */
+
+struct SimFragIn
+{
+    float col[4];               /* the primary colour (DIFFUSE) */
+    float spec[4];              /* the secondary colour (SPECULAR) */
+    float st[6][3];             /* the six interpolated coordinate sets: s, t, r */
+};
+
+struct SimFragOut
+{
+    float out[4];               /* the fragment's colour: R0 after the last pass */
+    float reg[6][4];            /* R0..R5 after the last pass */
+    float pass1[6][4];          /* R0..R5 after the first pass (MULTI_PASS only; else zeros) */
+};
+
+/* One fragment through the pixel pipeline with the simulated card's
+ * registers and textures, without rasterising: what Frag would colour it
+ * before the alpha test, blending and the colour buffer's rounding. */
+void Sim_Shade(struct Sim *s, const struct SimFragIn *in, struct SimFragOut *res);
+
+struct R2AfsImage;
+
+#define SIM_AFS_E_PASSES    (-1)    /* passes not 1 or 2, or more than 8 instructions in a pass */
+#define SIM_AFS_E_BITS      (-2)    /* a field holds bits outside what the image owns */
+#define SIM_AFS_E_ENABLES   (-3)    /* PP_CNTL's MULTI_PASS / TEX_BLEND or PP_CNTL_X's PFS_INST
+                                     * do not match passes and ninst (Mesa's layout) */
+
+/* Load a compiled shader's register image into the simulated card the way
+ * the core sends it, through Sim_Run: PP_TFACTOR_0..7; the instructions
+ * (one pass: slots 0..; two: pass 0 to slots 8.., pass 1 to slots 0..);
+ * per unit TXFORMAT (its ST_ROUTE and LOOKUP_DISABLE bits replaced, the
+ * rest kept), TXFORMAT_X (TEXCOORD kind replaced) and TXMULTI_CTL;
+ * PP_CNTL_X (PFS_INST, PPX_TEX, PPX_OUTPUT_REG replaced); RE_CNTL's
+ * STQn_D3D bits; PP_CNTL (MULTI_PASS, TEX_BLEND_n and TEX_n replaced).
+ * Returns 0, or SIM_AFS_E_* with nothing sent. */
+LONG Sim_LoadAfs(struct Sim *s, const struct R2AfsImage *img);
 
 #endif
