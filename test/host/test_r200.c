@@ -15,6 +15,7 @@
 #include "r2pm4.h"
 #include "r200reg.h"
 #include "r2pvs.h"
+#include "r2afs.h"
 #include "simcp.h"
 
 /* --- A fake VRAM map ----------------------------------------------------------- */
@@ -1246,7 +1247,8 @@ static void test_checker_hardening(void)
             | (8UL << R_TXFORMAT_HEIGHT_SHIFT), 0, 0, 0, TEX_GPU | 4);
     CHECK_INT(HardRun(&cs), R2CE_VALUE);
 
-    /* PP_CNTL_X's second-pass lookups */
+    /* PP_CNTL_X: first-pass units without a first pass's instructions (its
+     * rules: test_checker_afs) */
     HardSetup(&cs);
     R2E_Reg(&cs, R_PP_CNTL_X, 0x3f);
     CHECK_INT(HardRun(&cs), R2CE_VALUE);
@@ -1738,6 +1740,606 @@ static void test_checker_pvs(void)
     CHECK(strcmp(R2Chk_ErrorName(R2CE_PROGRAM), "unknown") != 0);
 }
 
+/* --- ATI_fragment_shader's registers (dx81shaders, r2afs.h) ------------------- */
+
+#define AFS_GL_TEXTURE0 0x84c0UL
+#define AFS_SAMPLE      1           /* glSampleMapATI */
+#define AFS_PASS        2           /* glPassTexCoordATI */
+
+/* the setup instruction of one REG_n in one pass */
+struct AfsSetup
+{
+    ULONG op;           /* 0, AFS_SAMPLE, AFS_PASS */
+    ULONG src;          /* AFS_GL_TEXTURE0 + n or R2AFS_GL_REG_0_ATI + n */
+    ULONG swizzle;      /* R2AFS_GL_SWIZZLE_* */
+};
+
+/* the textures bound: 256 x 256 ARGB8888, one level, 256 KB apart */
+#define AFS_TEX(u)      (TEX_GPU + (ULONG) (u) * 0x40000UL)
+#define AFS_FMT         (R_TXFORMAT_ARGB8888 | (8UL << R_TXFORMAT_WIDTH_SHIFT) | (8UL << R_TXFORMAT_HEIGHT_SHIFT))
+
+static void AfsSet(struct AfsSetup *s, ULONG op, ULONG src, ULONG swizzle)
+{
+    s->op = op;
+    s->src = src;
+    s->swizzle = swizzle;
+}
+
+static int AfsStr(ULONG swizzle)
+{
+    return swizzle == R2AFS_GL_SWIZZLE_STR_ATI || swizzle == R2AFS_GL_SWIZZLE_STQ_ATI;
+}
+
+/* A compiled shader's register image (r2afs.h) as Mesa's r200UpdateFSRouting
+ * computes it, line by line (r200_fragshader.c; 2D textures; bound: bit n =
+ * a texture on unit n), its slots filled with ninst[pass] instructions and
+ * its eight constants. */
+static void AfsImage(struct R2AfsImage *im, ULONG passes, ULONG ninst0, ULONG ninst1,
+                     struct AfsSetup setup[2][6], ULONG bound)
+{
+    ULONG reg;
+    ULONG n;
+    ULONG p;
+    ULONG i;
+    ULONG multi;
+    ULONG coord;
+
+    memset(im, 0, sizeof(*im));
+    im->passes = passes;
+    im->ninst[0] = ninst0;
+    im->ninst[1] = ninst1;
+    n = passes < 2 ? ninst0 : ninst1;
+    im->pp_cntl = n == 8 ? 0xffUL << (R200_TEX_BLEND_0_ENABLE_SHIFT - 1)
+                         : (0xffUL >> (8 - n)) << R200_TEX_BLEND_0_ENABLE_SHIFT;
+    if (passes < 2)
+    {
+        for (reg = 0; reg < 6; reg++)
+        {
+            if (!setup[0][reg].op)
+                continue;
+            im->txformat[reg] = (setup[0][reg].src - AFS_GL_TEXTURE0) << R200_TXFORMAT_ST_ROUTE_SHIFT;
+            if (setup[0][reg].op == AFS_PASS)
+            {
+                im->txformat[reg] |= R200_TXFORMAT_LOOKUP_DISABLE;
+                im->txformat_x[reg] = AfsStr(setup[0][reg].swizzle) ? R200_TEXCOORD_VOLUME : R200_TEXCOORD_PROJ;
+                im->pp_cntl |= R_TEX_0_ENABLE << reg;
+            }
+            else
+                im->txformat_x[reg] = AfsStr(setup[0][reg].swizzle) ? R200_TEXCOORD_NONPROJ : R200_TEXCOORD_PROJ;
+            if (bound & (1UL << reg))
+                im->pp_cntl |= R_TEX_0_ENABLE << reg;
+        }
+    }
+    else
+    {
+        im->pp_cntl |= R200_MULTI_PASS_ENABLE;
+        im->pp_cntl_x = (0xffUL >> (8 - ninst0)) << R200_PPX_FPS_INST0_ENABLE_SHIFT;
+        for (reg = 0; reg < 6; reg++)           /* the first pass */
+        {
+            multi = 0;
+            if (setup[0][reg].op)
+            {
+                multi = (setup[0][reg].src - AFS_GL_TEXTURE0) << R200_PASS1_ST_ROUTE_SHIFT;
+                if (setup[0][reg].op == AFS_PASS)
+                {
+                    multi |= R200_PASS1_TXFORMAT_LOOKUP_DISABLE;
+                    multi |= AfsStr(setup[0][reg].swizzle) ? R200_PASS1_TEXCOORD_VOLUME : R200_PASS1_TEXCOORD_PROJ;
+                    im->pp_cntl_x |= R200_PPX_TEX_0_ENABLE << reg;
+                }
+                else
+                    multi |= AfsStr(setup[0][reg].swizzle) ? R200_PASS1_TEXCOORD_NONPROJ : R200_PASS1_TEXCOORD_PROJ;
+                if (bound & (1UL << reg))
+                    im->pp_cntl_x |= R200_PPX_TEX_0_ENABLE << reg;
+            }
+            im->txmulti[reg] = multi;
+        }
+        for (reg = 0; reg < 6; reg++)           /* the second */
+        {
+            if (!setup[1][reg].op)
+                continue;
+            coord = setup[1][reg].src;
+            if (setup[1][reg].op == AFS_PASS)
+            {
+                /* Mesa ORs VOLUME in first: VOLUME | PROJ is PROJ */
+                im->txformat[reg] = R200_TXFORMAT_LOOKUP_DISABLE;
+                im->txformat_x[reg] = R200_TEXCOORD_VOLUME
+                                    | (AfsStr(setup[1][reg].swizzle) ? R200_TEXCOORD_VOLUME : R200_TEXCOORD_PROJ);
+                im->pp_cntl |= R_TEX_0_ENABLE << reg;
+            }
+            else
+                im->txformat_x[reg] = AfsStr(setup[1][reg].swizzle) ? R200_TEXCOORD_NONPROJ : R200_TEXCOORD_PROJ;
+            if (coord >= R2AFS_GL_REG_0_ATI)
+            {
+                im->txmulti[reg] |= (coord - R2AFS_GL_REG_0_ATI + 2) << R200_PASS2_COORDS_REG_SHIFT;
+                im->pp_cntl_x |= 1UL << (R200_PPX_OUTPUT_REG_0_SHIFT + coord - R2AFS_GL_REG_0_ATI);
+            }
+            else
+                im->txformat[reg] |= (coord - AFS_GL_TEXTURE0) << R200_TXFORMAT_ST_ROUTE_SHIFT;
+            if (bound & (1UL << reg))
+                im->pp_cntl |= R_TEX_0_ENABLE << reg;
+        }
+    }
+    for (p = 0; p < 2; p++)
+        for (reg = 0; reg < 6; reg++)
+            if (setup[p][reg].op == AFS_SAMPLE && (bound & (1UL << reg)))
+                im->samples |= 1UL << reg;
+    /* the arithmetic (not the checker's business): REG_0 = REG_0 * REG_1 + 0 */
+    for (p = 0; p < passes; p++)
+        for (i = 0; i < im->ninst[p]; i++)
+        {
+            im->blend[p][i][0] = R200_TXC_ARG_A_R0_COLOR | R200_TXC_ARG_B_R1_COLOR | R200_TXC_OP_MADD;
+            im->blend[p][i][1] = R200_TXC_CLAMP_0_1 | R200_TXC_OUTPUT_REG_R0;
+            im->blend[p][i][2] = R200_TXA_ARG_A_R0_ALPHA | R200_TXA_ARG_B_R1_ALPHA | R200_TXA_OP_MADD;
+            im->blend[p][i][3] = R200_TXA_CLAMP_0_1 | R200_TXA_OUTPUT_REG_R0;
+        }
+    for (i = 0; i < R2AFS_CONSTS; i++)
+        im->tfactor[i] = 0x80402010UL + i;
+}
+
+/* The image sent in Mesa's atom order (r200_state_init.c: ctx, tex, cst,
+ * afs, atf): PP_CNTL; a bound unit's texture under the routing bits, an
+ * unbound routed unit's routing registers alone (no TXOFFSET, ever);
+ * PP_CNTL_X; the slots -- the last pass at 0.., a two-pass shader's first
+ * at 8.. (0x2f80) --; PP_TFACTOR_0..7. */
+static void AfsSend(struct R2Cs *cs, const struct R2AfsImage *im, ULONG bound)
+{
+    struct R2Tex t;
+    ULONG v[R2AFS_CONSTS];      /* the image's unsigned long is 64 bits on the host */
+    ULONG u;
+    ULONG p;
+    ULONG i;
+    ULONG k;
+
+    R2E_Reg(cs, R_PP_CNTL, im->pp_cntl);
+    for (u = 0; u < 6; u++)
+    {
+        if (bound & (1UL << u))
+        {
+            memset(&t, 0, sizeof(t));
+            t.format = AFS_FMT | im->txformat[u];
+            t.format_x = R_LOD_BIAS_CORRECTION | im->txformat_x[u];
+            t.multi = im->txmulti[u];
+            t.offset = AFS_TEX(u);
+            R2E_Texture(cs, u, &t);
+        }
+        else if ((im->txformat[u] | im->txformat_x[u] | im->txmulti[u]) != 0)
+        {
+            R2E_Reg(cs, R_PP_TXFORMAT_0 + u * R_PP_TXUNIT_STRIDE, im->txformat[u]);
+            R2E_Reg(cs, R_PP_TXFORMAT_X_0 + u * R_PP_TXUNIT_STRIDE, im->txformat_x[u]);
+            R2E_Reg(cs, R_PP_TXMULTI_CTL_0 + u * R_PP_TXUNIT_STRIDE, im->txmulti[u]);
+        }
+    }
+    R2E_Reg(cs, R_PP_CNTL_X, im->pp_cntl_x);
+    for (p = 0; p < im->passes; p++)
+        for (i = 0; i < im->ninst[p]; i++)
+        {
+            for (k = 0; k < 4; k++)
+                v[k] = im->blend[p][i][k];
+            R2E_Regs(cs, R200_PP_TXCBLEND_0 + 16 * (i + (p + 1 < im->passes ? 8 : 0)), 4, v);
+        }
+    for (k = 0; k < R2AFS_CONSTS; k++)
+        v[k] = im->tfactor[k];
+    R2E_Regs(cs, R200_PP_TFACTOR_0, R2AFS_CONSTS, v);
+}
+
+/* A frame's state, the image, a draw: the checker's verdict (err.at: the
+ * draw's dword when *at is set) */
+static LONG AfsDraw(const struct R2AfsImage *im, ULONG bound, struct R2ChkError *err, ULONG *at)
+{
+    struct R2Cs cs;
+
+    HardSetup(&cs);
+    AfsSend(&cs, im, bound);
+    if (at != NULL)
+        *at = (ULONG) (cs.ptr - hb);
+    HardTri(&cs);
+    return PvsRun(&cs, err);
+}
+
+/* Image B below: REG_0 = texture coordinate 0 passed (STR), REG_1 = texture
+ * 1 (an offset map); pass 1 (slot 8): REG_0 = REG_0 + REG_1; then REG_2 =
+ * texture 2 read at REG_0 -- the dependent read --, pass 2 (slot 0): REG_0 =
+ * REG_2. Units 1 and 2 have textures, unit 0 none. */
+static void AfsTwoPass(struct R2AfsImage *im)
+{
+    struct AfsSetup setup[2][6];
+
+    memset(setup, 0, sizeof(setup));
+    AfsSet(&setup[0][0], AFS_PASS, AFS_GL_TEXTURE0, R2AFS_GL_SWIZZLE_STR_ATI);
+    AfsSet(&setup[0][1], AFS_SAMPLE, AFS_GL_TEXTURE0 + 1, R2AFS_GL_SWIZZLE_STR_ATI);
+    AfsSet(&setup[1][2], AFS_SAMPLE, R2AFS_GL_REG_0_ATI, R2AFS_GL_SWIZZLE_STR_ATI);
+    AfsImage(im, 2, 1, 1, setup, 0x6);
+}
+
+/* One register write after a frame's state (no draw) */
+#define AfsReg PvsReg
+
+static void test_checker_afs(void)
+{
+    struct AfsSetup setup[2][6];
+    struct R2AfsImage im;
+    struct R2Cs cs;
+    struct R2ChkState st;
+    struct R2ChkError err;
+    struct R2Tex t;
+    ULONG *p;
+    ULONG at;
+    ULONG u;
+    ULONG i;
+    ULONG bad;
+    LONG e;
+
+    /* --- the images: what passes ------------------------------------------ */
+
+    /* A: one pass, two textures: REG_0 = texture 0 (STR), REG_1 = texture 1
+     * (STQ_DQ: projective); two instructions in slots 0 and 1 */
+    memset(setup, 0, sizeof(setup));
+    AfsSet(&setup[0][0], AFS_SAMPLE, AFS_GL_TEXTURE0, R2AFS_GL_SWIZZLE_STR_ATI);
+    AfsSet(&setup[0][1], AFS_SAMPLE, AFS_GL_TEXTURE0 + 1, R2AFS_GL_SWIZZLE_STQ_DQ_ATI);
+    AfsImage(&im, 1, 2, 0, setup, 0x3);
+    CHECK_HEX(im.pp_cntl, R_TEX_0_ENABLE | (R_TEX_0_ENABLE << 1) | R200_TEX_BLEND_0_ENABLE
+                          | R200_TEX_BLEND_1_ENABLE);
+    CHECK_HEX(im.pp_cntl_x, 0);
+    CHECK_HEX(im.txformat[0], R200_TXFORMAT_ST_ROUTE_STQ0);
+    CHECK_HEX(im.txformat[1], R200_TXFORMAT_ST_ROUTE_STQ1);
+    CHECK_HEX(im.txformat_x[0], R200_TEXCOORD_NONPROJ);
+    CHECK_HEX(im.txformat_x[1], R200_TEXCOORD_PROJ);
+    CHECK_HEX(im.txmulti[0] | im.txmulti[1], 0);
+    e = AfsDraw(&im, 0x3, &err, NULL);
+    CHECK_INT(e, R2CE_OK);
+    if (e != R2CE_OK)
+        printf("  afs A: %s what 0x%lx value 0x%lx\n", R2Chk_ErrorName(e),
+               (unsigned long) err.what, (unsigned long) err.value);
+    /* ... with a passed coordinate on unit 3 that has no texture (TXFORMAT
+     * LOOKUP_DISABLE, VOLUME): TEX_3_ENABLE without a texture */
+    AfsSet(&setup[0][3], AFS_PASS, AFS_GL_TEXTURE0 + 3, R2AFS_GL_SWIZZLE_STQ_ATI);
+    AfsImage(&im, 1, 2, 0, setup, 0x3);
+    CHECK_HEX(im.pp_cntl & (R_TEX_0_ENABLE << 3), R_TEX_0_ENABLE << 3);
+    CHECK_HEX(im.txformat[3], R200_TXFORMAT_ST_ROUTE_STQ3 | R200_TXFORMAT_LOOKUP_DISABLE);
+    CHECK_HEX(im.txformat_x[3], R200_TEXCOORD_VOLUME);
+    CHECK_INT(AfsDraw(&im, 0x3, &err, NULL), R2CE_OK);
+    /* the largest one-pass shader: eight instructions (TEX_BLEND_7 is bit 11) */
+    AfsImage(&im, 1, 8, 0, setup, 0x3);
+    CHECK_HEX(im.pp_cntl & R200_TEX_BLEND_ENABLE_MASK, R200_TEX_BLEND_ENABLE_MASK);
+    CHECK_INT(AfsDraw(&im, 0x3, &err, NULL), R2CE_OK);
+
+    /* B: two passes, a passed coordinate and a dependent read */
+    AfsTwoPass(&im);
+    CHECK_HEX(im.pp_cntl, R200_MULTI_PASS_ENABLE | R200_TEX_BLEND_0_ENABLE | R200_TEX_2_ENABLE);
+    CHECK_HEX(im.pp_cntl_x, R200_PPX_PFS_INST0_ENABLE | R200_PPX_TEX_0_ENABLE | R200_PPX_TEX_1_ENABLE
+                            | R200_PPX_OUTPUT_REG_0);
+    CHECK_HEX(im.txmulti[0], R200_PASS1_TXFORMAT_LOOKUP_DISABLE | R200_PASS1_TEXCOORD_VOLUME
+                             | R200_PASS1_ST_ROUTE_STQ0);
+    CHECK_HEX(im.txmulti[1], R200_PASS1_TEXCOORD_NONPROJ | R200_PASS1_ST_ROUTE_STQ1);
+    CHECK_HEX(im.txmulti[2], R200_PASS2_COORDS_REG_0);
+    CHECK_HEX(im.txformat[2], 0);
+    CHECK_HEX(im.txformat_x[2], R200_TEXCOORD_NONPROJ);
+    CHECK_HEX(im.samples, 0x6);
+    HardSetup(&cs);
+    AfsSend(&cs, &im, 0x6);
+    HardTri(&cs);
+    R2Chk_Reset(&st);
+    e = CheckBuf(hb, (ULONG) (cs.ptr - hb), 0, 0, &st, &err);
+    CHECK_INT(e, R2CE_OK);
+    if (e != R2CE_OK)
+        printf("  afs B: %s what 0x%lx value 0x%lx\n", R2Chk_ErrorName(e),
+               (unsigned long) err.what, (unsigned long) err.value);
+    CHECK_INT(st.draws, 1);
+    CHECK_HEX(st.pp_cntl_x, im.pp_cntl_x);
+    CHECK_HEX(st.txmulti, 0x01);                /* unit 0's first pass reads nothing */
+    CHECK(st.have & R2CHK_HAVE_PPX);
+    CHECK(!(st.have & R2CHK_HAVE_PPCNTL));      /* off the fixed function's test */
+    /* PP_CNTL_X before PP_CNTL: Mesa's order is not the checker's business */
+    HardSetup(&cs);
+    R2E_Reg(&cs, R_PP_CNTL_X, im.pp_cntl_x);
+    AfsSend(&cs, &im, 0x6);
+    HardTri(&cs);
+    CHECK_INT(PvsRun(&cs, &err), R2CE_OK);
+    /* bound in one flush, drawn in the next (the state keeps it) */
+    HardSetup(&cs);
+    AfsSend(&cs, &im, 0x6);
+    R2Chk_Reset(&st);
+    CHECK_INT(CheckBuf(hb, (ULONG) (cs.ptr - hb), 0, 0, &st, &err), R2CE_OK);
+    R2Cs_InitBuffer(&cs, hb, 8192, 0);
+    HardTri(&cs);
+    CHECK_INT(CheckBuf(hb, (ULONG) (cs.ptr - hb), 0, 0, &st, &err), R2CE_OK);
+    CHECK_INT(st.draws, 1);
+    /* with a vertex program: both of CheckShaders' halves */
+    HardSetup(&cs);
+    PvsBind(&cs, 4, 3, 2);
+    AfsSend(&cs, &im, 0x6);
+    HardTri(&cs);
+    CHECK_INT(PvsRun(&cs, &err), R2CE_OK);
+    HardSetup(&cs);
+    PvsVap(&cs, 1);
+    R2E_Reg(&cs, R2PVS_VAP_PVS_CNTL_1, PVS_CNTL1(0, 3, 3));
+    R2E_Reg(&cs, R2PVS_VAP_PVS_CNTL_2, PVS_CNTL2(0, 2));
+    AfsSend(&cs, &im, 0x6);
+    HardTri(&cs);
+    CHECK_INT(PvsRun(&cs, &err), R2CE_PROGRAM);    /* the program's instructions never came */
+
+    /* C: everything at once: pass 1 samples six textures, pass 2 reads all
+     * six again at REG_0..5, eight instructions each */
+    memset(setup, 0, sizeof(setup));
+    for (u = 0; u < 6; u++)
+    {
+        AfsSet(&setup[0][u], AFS_SAMPLE, AFS_GL_TEXTURE0 + u, R2AFS_GL_SWIZZLE_STR_ATI);
+        AfsSet(&setup[1][u], AFS_SAMPLE, R2AFS_GL_REG_0_ATI + u, R2AFS_GL_SWIZZLE_STR_ATI);
+    }
+    AfsImage(&im, 2, 8, 8, setup, 0x3f);
+    CHECK_HEX(im.pp_cntl, R200_MULTI_PASS_ENABLE | R200_TEX_BLEND_ENABLE_MASK | R200_TEX_ENABLE_MASK);
+    CHECK_HEX(im.pp_cntl_x, R200_PPX_TEX_ENABLE_MASK | R200_PPX_OUTPUT_REG_MASK | R200_PPX_PFS_INST_ENABLE_MASK);
+    CHECK_HEX(im.txmulti[5], R200_PASS1_ST_ROUTE_STQ5 | R200_PASS2_COORDS_REG_5);
+    e = AfsDraw(&im, 0x3f, &err, NULL);
+    CHECK_INT(e, R2CE_OK);
+    if (e != R2CE_OK)
+        printf("  afs C: %s what 0x%lx value 0x%lx\n", R2Chk_ErrorName(e),
+               (unsigned long) err.what, (unsigned long) err.value);
+
+    /* --- the first pass's textures ----------------------------------------- */
+
+    /* B with unit 0's first pass sampling (no PASS1 lookup disable): unit 0
+     * has no texture */
+    AfsTwoPass(&im);
+    im.txmulti[0] &= ~(ULONG) R200_PASS1_TXFORMAT_LOOKUP_DISABLE;
+    CHECK_INT(AfsDraw(&im, 0x6, &err, &at), R2CE_TEXTURE);
+    CHECK_INT(err.at, at);
+    CHECK_HEX(err.what, R_PP_TXOFFSET_0);
+    CHECK_INT(err.value, 0);
+    /* B with unit 1's texture too big for where it lies */
+    AfsTwoPass(&im);
+    HardSetup(&cs);
+    AfsSend(&cs, &im, 0x6);
+    R2E_Reg(&cs, R_PP_TXOFFSET_0 + R_PP_TXOFFSET_STRIDE, TEX_GPU + TEX_SIZE - 0x100);
+    HardTri(&cs);
+    CHECK_INT(PvsRun(&cs, &err), R2CE_TEXTURE);
+    CHECK_HEX(err.what, R_PP_TXOFFSET_0 + R_PP_TXOFFSET_STRIDE);
+    CHECK_HEX(err.value, 256 * 256 * 4);
+    /* ... of a format the checker does not know */
+    HardSetup(&cs);
+    AfsSend(&cs, &im, 0x6);
+    R2E_Reg(&cs, R_PP_TXFORMAT_0 + R_PP_TXUNIT_STRIDE, 0x1f | (8UL << 8) | (8UL << 12));
+    HardTri(&cs);
+    CHECK_INT(PvsRun(&cs, &err), R2CE_FORMAT);
+    CHECK_HEX(err.what, R_PP_TXFORMAT_0 + R_PP_TXUNIT_STRIDE);
+    /* a unit's two lookup bits are each its own pass's: unit 1 without a
+     * texture but PPX_TEX_1 on, its TXFORMAT saying LOOKUP_DISABLE (the
+     * second pass's bit) -- the first pass still reads; PASS1's bit then
+     * passes it (Mesa's T0 workaround sets PPX_TEX_1 so) */
+    AfsTwoPass(&im);
+    im.pp_cntl_x |= R200_PPX_TEX_1_ENABLE;
+    im.txformat[1] = R200_TXFORMAT_LOOKUP_DISABLE;
+    CHECK_INT(AfsDraw(&im, 0x4, &err, NULL), R2CE_TEXTURE);
+    CHECK_HEX(err.what, R_PP_TXOFFSET_0 + R_PP_TXOFFSET_STRIDE);
+    im.txmulti[1] |= R200_PASS1_TXFORMAT_LOOKUP_DISABLE;
+    CHECK_INT(AfsDraw(&im, 0x4, &err, NULL), R2CE_OK);
+    /* the other way round: unit 2's second pass samples without a texture,
+     * its PASS1 bit set does not excuse it */
+    AfsTwoPass(&im);
+    im.txmulti[2] |= R200_PASS1_TXFORMAT_LOOKUP_DISABLE;
+    CHECK_INT(AfsDraw(&im, 0x2, &err, NULL), R2CE_TEXTURE);
+    CHECK_HEX(err.what, R_PP_TXOFFSET_0 + 2 * R_PP_TXOFFSET_STRIDE);
+    im.txformat[2] |= R200_TXFORMAT_LOOKUP_DISABLE;
+    CHECK_INT(AfsDraw(&im, 0x2, &err, NULL), R2CE_OK);
+    /* a first pass reading a cube map (its own coordinate kind): faces 1..5 */
+    AfsTwoPass(&im);
+    im.txmulti[1] = (im.txmulti[1] & ~(ULONG) R200_PASS1_TEXCOORD_MASK) | R200_PASS1_TEXCOORD_CUBIC_ENV;
+    CHECK_INT(AfsDraw(&im, 0x6, &err, NULL), R2CE_TEXTURE);
+    CHECK_HEX(err.what, R_PP_TXOFFSET_0 + R_PP_TXOFFSET_STRIDE + 4);
+    HardSetup(&cs);
+    AfsSend(&cs, &im, 0x6);
+    for (i = 1; i <= 5; i++)
+        R2E_Reg(&cs, R_PP_TXOFFSET_0 + R_PP_TXOFFSET_STRIDE + 4 * i, AFS_TEX(1) + i * 0x40000UL);
+    HardTri(&cs);
+    CHECK_INT(PvsRun(&cs, &err), R2CE_OK);
+    /* the cube's coordinate kind on another unit's register says nothing
+     * about unit 1 */
+    AfsTwoPass(&im);
+    im.txmulti[3] = R200_PASS1_TEXCOORD_CUBIC_ENV;
+    CHECK_INT(AfsDraw(&im, 0x6, &err, NULL), R2CE_OK);
+
+    /* --- PP_CNTL and PP_CNTL_X agree at the draw ----------------------------- */
+
+    /* two passes without a first one */
+    AfsTwoPass(&im);
+    im.pp_cntl_x = 0;
+    CHECK_INT(AfsDraw(&im, 0x6, &err, &at), R2CE_VALUE);
+    CHECK_INT(err.at, at);
+    CHECK_HEX(err.what, R_PP_CNTL_X);
+    /* a first pass in a one-pass draw */
+    AfsTwoPass(&im);
+    im.pp_cntl &= ~(ULONG) R200_MULTI_PASS_ENABLE;
+    CHECK_INT(AfsDraw(&im, 0x6, &err, &at), R2CE_VALUE);
+    CHECK_INT(err.at, at);
+    CHECK_HEX(err.what, R_PP_CNTL);
+    /* back to the fixed function in Mesa's order (PP_CNTL, the units'
+     * routing and TXMULTI_CTL 0, PP_CNTL_X 0), then a draw */
+    AfsTwoPass(&im);
+    HardSetup(&cs);
+    AfsSend(&cs, &im, 0x6);
+    HardTri(&cs);
+    R2E_Reg(&cs, R_PP_CNTL, R_TEX_BLEND_0_ENABLE | R_TEX_0_ENABLE);
+    memset(&t, 0, sizeof(t));
+    t.format = AFS_FMT;
+    t.offset = AFS_TEX(0);
+    R2E_Texture(&cs, 0, &t);
+    R2E_Reg(&cs, R_PP_TXMULTI_CTL_0 + R_PP_TXUNIT_STRIDE, 0);
+    R2E_Reg(&cs, R_PP_TXMULTI_CTL_0 + 2 * R_PP_TXUNIT_STRIDE, 0);
+    R2E_Reg(&cs, R_PP_CNTL_X, 0);
+    HardTri(&cs);
+    R2Chk_Reset(&st);
+    CHECK_INT(CheckBuf(hb, (ULONG) (cs.ptr - hb), 0, 0, &st, &err), R2CE_OK);
+    CHECK_INT(st.draws, 2);
+    CHECK(st.have & R2CHK_HAVE_PPCNTL);
+    CHECK(!(st.have & R2CHK_HAVE_PPX));
+    CHECK_HEX(st.txmulti, 0);
+    /* ... with a draw before PP_CNTL_X went back to 0 */
+    AfsTwoPass(&im);
+    HardSetup(&cs);
+    AfsSend(&cs, &im, 0x6);
+    R2E_Reg(&cs, R_PP_CNTL, R_TEX_BLEND_0_ENABLE);
+    HardTri(&cs);
+    CHECK_INT(PvsRun(&cs, &err), R2CE_VALUE);
+    CHECK_HEX(err.what, R_PP_CNTL);
+    /* a fresh state: PP_CNTL_X never written counts as 0, as it always
+     * did (the frame's state without R2E_RasterDefaults' PP_CNTL_X 0);
+     * two passes then want one */
+    HardSetup(&cs);
+    bad = 1;
+    for (i = 0; i + 1 < (ULONG) (cs.ptr - hb); i++)
+        if (hb[i] == R2_PKT0(R_PP_CNTL_X, 0))
+        {
+            hb[i] = hb[i + 1] = R2_PKT2;
+            bad = 0;
+        }
+    CHECK_INT(bad, 0);
+    HardTri(&cs);
+    CHECK_INT(PvsRun(&cs, &err), R2CE_OK);
+    HardSetup(&cs);
+    R2E_Reg(&cs, R_PP_CNTL, R200_MULTI_PASS_ENABLE | R_TEX_BLEND_0_ENABLE);
+    HardTri(&cs);
+    CHECK_INT(PvsRun(&cs, &err), R2CE_VALUE);
+    CHECK_HEX(err.what, R_PP_CNTL_X);
+    /* the slow path still wants the vertex set-up */
+    {
+        static ULONG w[64];
+
+        AfsTwoPass(&im);
+        R2Cs_InitBuffer(&cs, w, 64, 0);
+        R2E_Reg(&cs, R_PP_CNTL, im.pp_cntl);
+        R2E_Reg(&cs, R_PP_CNTL_X, im.pp_cntl_x);
+        HardTri(&cs);
+        R2Chk_Reset(&st);
+        CHECK_INT(CheckBuf(w, (ULONG) (cs.ptr - w), 0, 0, &st, &err), R2CE_FORMAT);
+        R2Cs_InitBuffer(&cs, w, 64, 0);
+        R2E_Reg(&cs, R_PP_CNTL_X, im.pp_cntl_x);
+        R2E_Reg(&cs, R_SE_VAP_CNTL, PVS_VAP);
+        R2E_VertexFormat(&cs, FMT0_XYZC, 0, 0, 0, R_OUTPUT_XYZW | R_OUTPUT_COLOR_0);
+        HardTri(&cs);
+        R2Chk_Reset(&st);
+        CHECK_INT(CheckBuf(w, (ULONG) (cs.ptr - w), 0, 0, &st, &err), R2CE_FORMAT);  /* no PP_CNTL */
+    }
+
+    /* --- PP_CNTL_X's values ---------------------------------------------------- */
+    CHECK_INT(AfsReg(R_PP_CNTL_X, 0), R2CE_OK);
+    CHECK_INT(AfsReg(R_PP_CNTL_X, R200_PPX_PFS_INST0_ENABLE), R2CE_OK);
+    CHECK_INT(AfsReg(R_PP_CNTL_X, R200_PPX_TEX_ENABLE_MASK | R200_PPX_OUTPUT_REG_MASK
+                                  | R200_PPX_PFS_INST_ENABLE_MASK), R2CE_OK);
+    bad = 0;
+    for (i = 1; i <= 8; i++)                    /* every run from INST0 */
+        if (AfsReg(R_PP_CNTL_X, (0xffUL >> (8 - i)) << R200_PPX_FPS_INST0_ENABLE_SHIFT
+                                | R200_PPX_TEX_2_ENABLE) != R2CE_OK)
+            bad++;
+    CHECK_INT(bad, 0);
+    bad = 0;
+    for (i = 20; i < 32; i++)                   /* the bits above */
+        if (AfsReg(R_PP_CNTL_X, R200_PPX_PFS_INST0_ENABLE | (1UL << i)) != R2CE_VALUE)
+            bad++;
+    CHECK_INT(bad, 0);
+    CHECK_INT(AfsReg(R_PP_CNTL_X, R200_PPX_PFS_INST0_ENABLE | R200_PPX_PFS_INST2_ENABLE), R2CE_VALUE);
+    CHECK_INT(AfsReg(R_PP_CNTL_X, R200_PPX_PFS_INST1_ENABLE), R2CE_VALUE);
+    CHECK_INT(AfsReg(R_PP_CNTL_X, R200_PPX_PFS_INST7_ENABLE), R2CE_VALUE);
+    CHECK_INT(AfsReg(R_PP_CNTL_X, R200_PPX_TEX_0_ENABLE), R2CE_VALUE);          /* no instruction */
+    CHECK_INT(AfsReg(R_PP_CNTL_X, R200_PPX_OUTPUT_REG_0), R2CE_VALUE);
+    /* PP_CNTL: MULTI_PASS_ENABLE is a draw's question, not a write's */
+    CHECK_INT(AfsReg(R_PP_CNTL, R200_MULTI_PASS_ENABLE | R200_TEX_BLEND_ENABLE_MASK), R2CE_OK);
+
+    /* --- PP_TXMULTI_CTL_n ------------------------------------------------------ */
+    bad = 0;
+    for (u = 0; u < 6; u++)
+    {
+        if (AfsReg(R_PP_TXMULTI_CTL_0 + u * R_PP_TXUNIT_STRIDE, 0) != R2CE_OK)
+            bad++;
+        if (AfsReg(R_PP_TXMULTI_CTL_0 + u * R_PP_TXUNIT_STRIDE, R200_PASS1_TXFORMAT_LOOKUP_DISABLE
+                   | R200_PASS1_TEXCOORD_PROJ | R200_PASS1_ST_ROUTE_STQ5 | R200_PASS2_COORDS_REG_5) != R2CE_OK)
+            bad++;
+        for (i = 0; i < 8; i++)                 /* coordinate kinds: Mesa's four */
+            if (AfsReg(R_PP_TXMULTI_CTL_0 + u * R_PP_TXUNIT_STRIDE, i << 1)
+                != (i <= 3 ? R2CE_OK : R2CE_VALUE))
+                bad++;
+        for (i = 0; i < 8; i++)                 /* ST routes 0..5 */
+            if (AfsReg(R_PP_TXMULTI_CTL_0 + u * R_PP_TXUNIT_STRIDE, i << R200_PASS1_ST_ROUTE_SHIFT)
+                != (i <= 5 ? R2CE_OK : R2CE_VALUE))
+                bad++;
+        for (i = 0; i < 8; i++)                 /* the second pass's REG_0..5 (2..7) or none */
+            if (AfsReg(R_PP_TXMULTI_CTL_0 + u * R_PP_TXUNIT_STRIDE, i << R200_PASS2_COORDS_REG_SHIFT)
+                != (i != 1 ? R2CE_OK : R2CE_VALUE))
+                bad++;
+        for (i = 7; i < 32; i++)                /* nothing else */
+            if ((i < 24 || i > 26)
+                && AfsReg(R_PP_TXMULTI_CTL_0 + u * R_PP_TXUNIT_STRIDE, 1UL << i) != R2CE_VALUE)
+                bad++;
+    }
+    CHECK_INT(bad, 0);
+
+    /* --- PP_TXFORMAT_X: Mesa's kinds, volume only one slice deep ------------- */
+    bad = 0;
+    for (i = 0; i < 8; i++)
+        if (AfsReg(R_PP_TXFORMAT_X_0 + 3 * R_PP_TXUNIT_STRIDE, R_LOD_BIAS_CORRECTION | (i << 16))
+            != (i <= 3 ? R2CE_OK : R2CE_VALUE))
+            bad++;
+    CHECK_INT(bad, 0);
+    CHECK_INT(AfsReg(R_PP_TXFORMAT_X_0, R200_TEXCOORD_VOLUME | 1), R2CE_VALUE);   /* depth 2 */
+    /* a volume of depth 1 samples a 2D texture's bytes: the same checks */
+    HardSetup(&cs);
+    HardTex(&cs, 0, AFS_FMT, R200_TEXCOORD_VOLUME, 0, 0, AFS_TEX(0));
+    CHECK_INT(HardRun(&cs), R2CE_OK);
+    HardSetup(&cs);
+    HardTex(&cs, 0, AFS_FMT, R200_TEXCOORD_VOLUME, 0, 0, TEX_GPU + TEX_SIZE - 0x100);
+    CHECK_INT(HardRun(&cs), R2CE_TEXTURE);
+
+    /* --- PP_TXFORMAT: ST routes and LOOKUP_DISABLE; the fixed function -------- */
+    /* a passed coordinate (LOOKUP_DISABLE) needs no texture, as before */
+    HardSetup(&cs);
+    R2E_Reg(&cs, R_PP_TXFORMAT_0 + 4 * R_PP_TXUNIT_STRIDE, R200_TXFORMAT_ST_ROUTE_STQ5
+                                                         | R200_TXFORMAT_LOOKUP_DISABLE);
+    R2E_Reg(&cs, R_PP_CNTL, R_TEX_BLEND_0_ENABLE | (R_TEX_0_ENABLE << 4));
+    HardTri(&cs);
+    CHECK_INT(HardRun(&cs), R2CE_OK);
+    /* ... and without it, no texture there: refused, as before */
+    HardSetup(&cs);
+    R2E_Reg(&cs, R_PP_TXFORMAT_0 + 4 * R_PP_TXUNIT_STRIDE, R200_TXFORMAT_ST_ROUTE_STQ5);
+    R2E_Reg(&cs, R_PP_CNTL, R_TEX_BLEND_0_ENABLE | (R_TEX_0_ENABLE << 4));
+    HardTri(&cs);
+    CHECK_INT(HardRun(&cs), R2CE_TEXTURE);
+    /* the fixed function's units as hwvalid.h sends them: route u,
+     * TXMULTI_CTL 0, a texture each, all six on */
+    HardSetup(&cs);
+    for (u = 0; u < 6; u++)
+    {
+        memset(&t, 0, sizeof(t));
+        t.format = AFS_FMT | (u << R_TXFORMAT_ST_ROUTE_SHIFT);
+        t.format_x = R_LOD_BIAS_CORRECTION;
+        t.offset = AFS_TEX(u);
+        R2E_Texture(&cs, u, &t);
+    }
+    R2E_Reg(&cs, R_PP_CNTL_X, 0);
+    R2E_Reg(&cs, R_PP_CNTL, R_TEX_BLEND_0_ENABLE | R200_TEX_ENABLE_MASK);
+    HardTri(&cs);
+    R2Chk_Reset(&st);
+    CHECK_INT(CheckBuf(hb, (ULONG) (cs.ptr - hb), 0, 0, &st, &err), R2CE_OK);
+    CHECK_INT(st.draws, 1);
+    CHECK(st.have & R2CHK_HAVE_PPCNTL);
+
+    /* --- PP_TFACTOR_0..7 and the slots: any value ---------------------------- */
+    HardSetup(&cs);
+    for (i = 0; i < R2AFS_CONSTS; i++)
+        R2E_Reg(&cs, R200_PP_TFACTOR_0 + 4 * i, 0xffffffffUL - i);
+    p = cs.ptr;
+    p[0] = R2_PKT0(R200_PP_TFACTOR_0, R2AFS_CONSTS - 1);      /* and as one run */
+    for (i = 0; i < R2AFS_CONSTS; i++)
+        p[1 + i] = i * 0x01010101UL;
+    cs.ptr = p + 1 + R2AFS_CONSTS;
+    HardTri(&cs);
+    CHECK_INT(HardRun(&cs), R2CE_OK);
+    CHECK(R2Chk_RegName(R200_PP_TFACTOR_6) != NULL);
+    CHECK(R2Chk_RegName(R200_PP_TFACTOR_7) != NULL);
+    CHECK(R2Chk_RegName(R200_PP_TFACTOR_0 - 4) == NULL);
+    CHECK_INT(AfsReg(R200_PP_TFACTOR_0 - 4, 0), R2CE_REG);
+    CHECK(R2Chk_RegName(R200_PP_TXMULTI_CTL_5) != NULL);
+    CHECK(R2Chk_RegName(R200_PP_CNTL_X) != NULL);
+}
+
 /* The panning tear's wait (2026-11-14, lib/cardflip.c BeamPacket and
  * CardFlip_Beam): built byte-reversed into exactly four dwords, the vsync
  * copy's own pair; the checker passes it alone (BeamPacket runs it so on
@@ -1827,6 +2429,7 @@ int main(void)
     test_rejects();
     test_checker_hardening();
     test_checker_pvs();
+    test_checker_afs();
     test_beam_wait();
     test_ring_basic();
     RingStress(1, 97, 0, 0, "swap, NOP filler, slow GPU");
