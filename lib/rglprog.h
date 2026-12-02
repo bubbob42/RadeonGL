@@ -20,7 +20,7 @@
 #include <exec/types.h>
 
 #define RGLPROG_MAGIC   0x52475031UL    /* 'RGP1' */
-#define RGLPROG_VERSION 1
+#define RGLPROG_VERSION 2       /* 2: ATI_fragment_shader */
 
 /* ARB_vertex_program (registry.khronos.org ARB_vertex_program.txt) */
 #define RGLP_VERTEX_PROGRAM_ARB                 0x8620UL
@@ -40,6 +40,7 @@
 /* RadeonGL's own: a program compiled on the host (tools/vpcompile.py, the
  * RVP blob of src/r200/r2pvs.h) as glProgramStringARB's format */
 #define RGLP_PROGRAM_FORMAT_RVP_RGL             0x52474c20UL
+#define RGLP_FRAGMENT_SHADER_ATI                0x8920UL
 
 struct RglProgIface
 {
@@ -57,6 +58,18 @@ struct RglProgIface
     ULONG (*IsProgram)(ULONG id);
     void (*GetProgramiv)(ULONG target, ULONG pname, LONG *params);
     const char *(*ErrorString)(void);
+    /* version 2 (2026-12-03): ATI_fragment_shader; the ops' arguments as
+     * argc x (arg, rep, mod) */
+    ULONG (*GenFragmentShaders)(ULONG range);
+    void (*BindFragmentShader)(ULONG id);
+    void (*DeleteFragmentShader)(ULONG id);
+    void (*BeginFragmentShader)(void);
+    void (*EndFragmentShader)(void);
+    void (*PassTexCoord)(ULONG dst, ULONG coord, ULONG swizzle);
+    void (*SampleMap)(ULONG dst, ULONG interp, ULONG swizzle);
+    void (*ColorFragmentOp)(ULONG op, ULONG dst, ULONG mask, ULONG mod, ULONG argc, const ULONG *args);
+    void (*AlphaFragmentOp)(ULONG op, ULONG dst, ULONG mod, ULONG argc, const ULONG *args);
+    void (*SetFragmentShaderConstant)(ULONG dst, const float *v);
 };
 
 /* minigl.library's side (lib/rglprog.c) */

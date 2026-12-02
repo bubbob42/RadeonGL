@@ -33,6 +33,19 @@ ULONG dxsIsProgramARB(ULONG program);
 VOID dxsGetProgramivARB(ULONG target, ULONG pname, LONG * params);
 CONST_STRPTR dxsGetProgramErrorStringARB(void);
 
+/* ATI_fragment_shader (2026-12-03); the ops take their arguments as an array */
+/* of argc x (arg, rep, mod) -- dx81shaders.h has the ATI-shaped macros */
+ULONG dxsGenFragmentShadersATI(ULONG range);
+VOID dxsBindFragmentShaderATI(ULONG id);
+VOID dxsDeleteFragmentShaderATI(ULONG id);
+VOID dxsBeginFragmentShaderATI(void);
+VOID dxsEndFragmentShaderATI(void);
+VOID dxsPassTexCoordATI(ULONG dst, ULONG coord, ULONG swizzle);
+VOID dxsSampleMapATI(ULONG dst, ULONG interp, ULONG swizzle);
+VOID dxsColorFragmentOpATI(ULONG op, ULONG dst, ULONG dstMask, ULONG dstMod, ULONG argc, CONST ULONG * args);
+VOID dxsAlphaFragmentOpATI(ULONG op, ULONG dst, ULONG dstMod, ULONG argc, CONST ULONG * args);
+VOID dxsSetFragmentShaderConstantATI(ULONG dst, CONST FLOAT * value);
+
 #ifdef __cplusplus
 }
 #endif /* __cplusplus */

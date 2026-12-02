@@ -1,0 +1,54 @@
+; GLFProgNull -- ATI_fragment_shader (dx81shaders, 2026-12-03) on the null
+; card: GLFProg with the library just built, the checker's verdict on every
+; packet, frame dumps for the host (build/host/r200view; RadeonGLDump=N
+; records the (N+1)th frame): dump 1 S1 (texture x primary), 2 S2 (constant
+; magenta), 3 S3 (two passes, dependent read), 4 S4 (dependent read, s+0.5),
+; 5 S5 (DOT3), 6 disabled (= the fixed function). Then GLVProg once more
+; (vertex programs: no regression). Needs: gmake glsmoke.
+; LIMIT 300
+FailAt 1000
+Wait 12
+Echo "=== machine ===" >DEV:Test/auto.log
+CPU >>DEV:Test/auto.log
+Delete >NIL: DEV:Test/fp#?
+Avail >NIL: FLUSH
+Assign LIBS: DEV:GLSmoke/Libs ADD
+Version minigl.library >>DEV:Test/auto.log
+Version dx81shaders.library >>DEV:Test/auto.log
+Echo "=== GLFProg, dump 1 (S1) ===" >>DEV:Test/auto.log
+SetEnv RadeonGLLog DEV:Test/fp-lib.log
+SetEnv RadeonGLDump 1
+SetEnv RadeonGLDumpFile DEV:Test/fp-f1.r2d
+DEV:GLSmoke/GLFProg >>DEV:Test/auto.log
+Echo "rc=$RC" >>DEV:Test/auto.log
+SetEnv RadeonGLLog NIL:
+SetEnv RadeonGLDump 2
+SetEnv RadeonGLDumpFile DEV:Test/fp-f2.r2d
+DEV:GLSmoke/GLFProg >NIL:
+SetEnv RadeonGLDump 3
+SetEnv RadeonGLDumpFile DEV:Test/fp-f3.r2d
+DEV:GLSmoke/GLFProg >NIL:
+SetEnv RadeonGLDump 4
+SetEnv RadeonGLDumpFile DEV:Test/fp-f4.r2d
+DEV:GLSmoke/GLFProg >NIL:
+SetEnv RadeonGLDump 5
+SetEnv RadeonGLDumpFile DEV:Test/fp-f5.r2d
+DEV:GLSmoke/GLFProg >NIL:
+SetEnv RadeonGLDump 6
+SetEnv RadeonGLDumpFile DEV:Test/fp-f6.r2d
+DEV:GLSmoke/GLFProg >NIL:
+UnSetEnv RadeonGLDump
+UnSetEnv RadeonGLDumpFile
+Echo "=== GLVProg (no regression) ===" >>DEV:Test/auto.log
+SetEnv RadeonGLLog DEV:Test/fp-vp-lib.log
+DEV:GLSmoke/GLVProg >>DEV:Test/auto.log
+Echo "rc=$RC" >>DEV:Test/auto.log
+UnSetEnv RadeonGLLog
+Assign LIBS: DEV:GLSmoke/Libs REMOVE
+Echo "=== the library's logs ===" >>DEV:Test/auto.log
+Search DEV:Test/fp-lib.log "GL error" >>DEV:Test/auto.log
+Search DEV:Test/fp-lib.log "checker" >>DEV:Test/auto.log
+Search DEV:Test/fp-vp-lib.log "checker" >>DEV:Test/auto.log
+List DEV:Test/fp#?.r2d >>DEV:Test/auto.log
+Echo "=== done ===" >>DEV:Test/auto.log
+Echo >DEV:Test/AutoDone done

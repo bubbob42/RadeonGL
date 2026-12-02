@@ -29,6 +29,7 @@
 #include "core.h"
 #include "coreint.h"
 #include "glconst.h"
+#include "fshader.h"                /* ATI_fragment_shader: the shader objects */
 
 #define TABLES 16                   /* contexts with programs at once */
 
@@ -36,6 +37,12 @@ struct ProgName
 {
     ULONG id;
     struct CoreVProg *p;            /* NULL: generated, not yet bound */
+};
+
+struct FsName
+{
+    ULONG id;
+    struct CoreFShader *f;          /* NULL: generated, not yet bound */
 };
 
 struct ProgTable
@@ -47,6 +54,11 @@ struct ProgTable
     ULONG bound;                    /* the name bound to GL_VERTEX_PROGRAM_ARB */
     LONG err_pos;                   /* GL_PROGRAM_ERROR_POSITION_ARB */
     char err[100];                  /* GL_PROGRAM_ERROR_STRING_ARB */
+    /* ATI_fragment_shader (2026-12-03): its own names (glGenFragmentShadersATI) */
+    struct FsName *fs;
+    ULONG fs_n, fs_cap;
+    ULONG fs_next;
+    ULONG fs_bound;                 /* the name bound, 0 = the fixed function */
 };
 
 static struct ProgTable tables[TABLES];
@@ -127,6 +139,10 @@ static struct ProgTable *Table(struct Rgl *r, BOOL make)
         free_t->bound = 0;
         free_t->err_pos = -1;
         free_t->err[0] = 0;
+        free_t->fs = NULL;
+        free_t->fs_n = free_t->fs_cap = 0;
+        free_t->fs_next = 1;
+        free_t->fs_bound = 0;
         t = free_t;
     }
     Permit();
@@ -400,7 +416,7 @@ static void I_Enable(ULONG cap, ULONG on)
 
     if ((r = Ctx()) == NULL)
         return;
-    if (cap != RGLP_VERTEX_PROGRAM_ARB)
+    if (cap != RGLP_VERTEX_PROGRAM_ARB && cap != RGLP_FRAGMENT_SHADER_ATI)
     {
         SetError(&r->core, GL_INVALID_ENUM, on ? "glEnable" : "glDisable");
         return;
@@ -423,7 +439,10 @@ static void I_Enable(ULONG cap, ULONG on)
         return;
     }
     Rgltab_Arm(&r->core);           /* the table follows the state from now on */
-    VProg_Enable(&r->core, on);
+    if (cap == RGLP_FRAGMENT_SHADER_ATI)
+        VProg_FsEnable(&r->core, on);
+    else
+        VProg_Enable(&r->core, on);
 }
 
 static ULONG I_IsProgram(ULONG id)
@@ -498,6 +517,336 @@ static const char *I_ErrorString(void)
     return t->err;
 }
 
+/* --- ATI_fragment_shader ------------------------------------------------------- */
+
+static struct FsName *FsFind(struct ProgTable *t, ULONG id)
+{
+    ULONG i;
+
+    for (i = 0; i < t->fs_n; i++)
+        if (t->fs[i].id == id)
+            return &t->fs[i];
+    return NULL;
+}
+
+static struct FsName *FsAdd(struct ProgTable *t, ULONG id)
+{
+    struct FsName *n;
+    ULONG cap, i;
+
+    if (t->fs_n == t->fs_cap)
+    {
+        cap = t->fs_cap ? t->fs_cap * 2 : 16;
+        n = (struct FsName *) AllocVec(cap * sizeof(*n), MEMF_ANY | MEMF_CLEAR);
+        if (n == NULL)
+            return NULL;
+        for (i = 0; i < t->fs_n; i++)
+            n[i] = t->fs[i];
+        if (t->fs != NULL)
+            FreeVec(t->fs);
+        t->fs = n;
+        t->fs_cap = cap;
+    }
+    n = &t->fs[t->fs_n++];
+    n->id = id;
+    n->f = NULL;
+    return n;
+}
+
+/* The bound shader being defined (between Begin and End), or NULL */
+static struct CoreFShader *FsOpen(struct ProgTable *t)
+{
+    struct FsName *n;
+
+    if (t == NULL || t->fs_bound == 0 || (n = FsFind(t, t->fs_bound)) == NULL || n->f == NULL)
+        return NULL;
+    return FShader_Compiling(n->f) ? n->f : NULL;
+}
+
+static struct CoreFShader *FsBound(struct ProgTable *t)
+{
+    struct FsName *n;
+
+    if (t == NULL || t->fs_bound == 0 || (n = FsFind(t, t->fs_bound)) == NULL)
+        return NULL;
+    return n->f;
+}
+
+static void FsNote(struct Core *c, ULONG e, const char *where)
+{
+    if (e != 0)
+        SetError(c, e, where);
+}
+
+static ULONG I_GenFragmentShaders(ULONG range)
+{
+    struct Rgl *r;
+    struct ProgTable *t;
+    ULONG first, i;
+
+    if ((r = Ctx()) == NULL)
+        return 0;
+    if (range == 0)
+    {
+        SetError(&r->core, GL_INVALID_VALUE, "glGenFragmentShadersATI");
+        return 0;
+    }
+    if ((t = Table(r, TRUE)) == NULL)
+    {
+        SetError(&r->core, GL_OUT_OF_MEMORY, "glGenFragmentShadersATI");
+        return 0;
+    }
+    if (FsOpen(t) != NULL)
+    {
+        SetError(&r->core, GL_INVALID_OPERATION, "glGenFragmentShadersATI");
+        return 0;
+    }
+    /* range consecutive unused names */
+    first = t->fs_next;
+    for (i = 0; i < range; i++)
+        if (FsFind(t, first + i) != NULL)
+        {
+            first = first + i + 1;
+            i = (ULONG) -1;         /* start over after the taken one */
+        }
+    for (i = 0; i < range; i++)
+        if (FsAdd(t, first + i) == NULL)
+        {
+            SetError(&r->core, GL_OUT_OF_MEMORY, "glGenFragmentShadersATI");
+            return 0;
+        }
+    t->fs_next = first + range;
+    return first;
+}
+
+static void I_BindFragmentShader(ULONG id)
+{
+    struct Rgl *r;
+    struct ProgTable *t;
+    struct FsName *n;
+
+    if ((r = Ctx()) == NULL)
+        return;
+    t = Table(r, TRUE);
+    if (t == NULL)
+    {
+        SetError(&r->core, GL_OUT_OF_MEMORY, "glBindFragmentShaderATI");
+        return;
+    }
+    if (FsOpen(t) != NULL)
+    {
+        SetError(&r->core, GL_INVALID_OPERATION, "glBindFragmentShaderATI");
+        return;
+    }
+    if (id == 0)
+    {
+        t->fs_bound = 0;
+        if (r->core.vp != NULL)
+            VProg_FsBind(&r->core, NULL);
+        return;
+    }
+    n = FsFind(t, id);
+    if (n == NULL && (n = FsAdd(t, id)) == NULL)
+    {
+        SetError(&r->core, GL_OUT_OF_MEMORY, "glBindFragmentShaderATI");
+        return;
+    }
+    if (n->f == NULL)
+    {
+        n->f = (struct CoreFShader *) AllocVec(sizeof(struct CoreFShader), MEMF_ANY | MEMF_CLEAR);
+        if (n->f == NULL)
+        {
+            SetError(&r->core, GL_OUT_OF_MEMORY, "glBindFragmentShaderATI");
+            return;
+        }
+        FShader_Init(n->f);
+    }
+    if (VProg_State(&r->core) == NULL)
+    {
+        SetError(&r->core, GL_OUT_OF_MEMORY, "glBindFragmentShaderATI");
+        return;
+    }
+    t->fs_bound = id;
+    VProg_FsBind(&r->core, n->f);
+}
+
+static void I_DeleteFragmentShader(ULONG id)
+{
+    struct Rgl *r;
+    struct ProgTable *t;
+    ULONG i;
+
+    if ((r = Ctx()) == NULL || id == 0 || (t = Table(r, FALSE)) == NULL)
+        return;
+    if (FsOpen(t) != NULL)
+    {
+        SetError(&r->core, GL_INVALID_OPERATION, "glDeleteFragmentShaderATI");
+        return;
+    }
+    for (i = 0; i < t->fs_n; i++)
+        if (t->fs[i].id == id)
+        {
+            if (t->fs_bound == id)
+            {
+                t->fs_bound = 0;    /* deleting the bound one binds 0 */
+                VProg_FsBind(&r->core, NULL);
+            }
+            if (t->fs[i].f != NULL)
+                FreeVec(t->fs[i].f);
+            t->fs[i] = t->fs[--t->fs_n];
+            return;
+        }
+}
+
+static void I_BeginFragmentShader(void)
+{
+    struct Rgl *r;
+    struct CoreFShader *f;
+
+    if ((r = Ctx()) == NULL)
+        return;
+    f = FsBound(Table(r, FALSE));
+    if (f == NULL)
+    {
+        SetError(&r->core, GL_INVALID_OPERATION, "glBeginFragmentShaderATI");
+        return;
+    }
+    FsNote(&r->core, FShader_Begin(f), "glBeginFragmentShaderATI");
+}
+
+static void I_EndFragmentShader(void)
+{
+    struct Rgl *r;
+    struct CoreFShader *f;
+
+    if ((r = Ctx()) == NULL)
+        return;
+    f = FsBound(Table(r, FALSE));
+    if (f == NULL)
+    {
+        SetError(&r->core, GL_INVALID_OPERATION, "glEndFragmentShaderATI");
+        return;
+    }
+    FsNote(&r->core, FShader_End(f), "glEndFragmentShaderATI");
+    VProg_FsChanged(&r->core);      /* compile again; an ended shader now counts */
+}
+
+static void I_PassTexCoord(ULONG dst, ULONG coord, ULONG swizzle)
+{
+    struct Rgl *r;
+    struct CoreFShader *f;
+
+    if ((r = Ctx()) == NULL)
+        return;
+    f = FsBound(Table(r, FALSE));
+    if (f == NULL)
+    {
+        SetError(&r->core, GL_INVALID_OPERATION, "glPassTexCoordATI");
+        return;
+    }
+    FsNote(&r->core, FShader_PassTexCoord(f, dst, coord, swizzle), "glPassTexCoordATI");
+}
+
+static void I_SampleMap(ULONG dst, ULONG interp, ULONG swizzle)
+{
+    struct Rgl *r;
+    struct CoreFShader *f;
+
+    if ((r = Ctx()) == NULL)
+        return;
+    f = FsBound(Table(r, FALSE));
+    if (f == NULL)
+    {
+        SetError(&r->core, GL_INVALID_OPERATION, "glSampleMapATI");
+        return;
+    }
+    FsNote(&r->core, FShader_SampleMap(f, dst, interp, swizzle), "glSampleMapATI");
+}
+
+/* the front's argument array: argc x (arg, rep, mod) */
+static ULONG Args(struct CoreFSArg *a, ULONG argc, const ULONG *args)
+{
+    ULONG i;
+
+    if (args == NULL || argc < 1 || argc > 3)
+        return 0;
+    for (i = 0; i < argc; i++)
+    {
+        a[i].index = args[i * 3];
+        a[i].rep = args[i * 3 + 1];
+        a[i].mod = args[i * 3 + 2];
+    }
+    return argc;
+}
+
+static void I_ColorFragmentOp(ULONG op, ULONG dst, ULONG mask, ULONG mod, ULONG argc, const ULONG *args)
+{
+    struct Rgl *r;
+    struct CoreFShader *f;
+    struct CoreFSArg a[3];
+
+    if ((r = Ctx()) == NULL)
+        return;
+    f = FsBound(Table(r, FALSE));
+    if (f == NULL)
+    {
+        SetError(&r->core, GL_INVALID_OPERATION, "glColorFragmentOpATI");
+        return;
+    }
+    if (Args(a, argc, args) == 0)
+    {
+        SetError(&r->core, GL_INVALID_VALUE, "glColorFragmentOpATI");
+        return;
+    }
+    FsNote(&r->core, FShader_ColorOp(f, op, dst, mask, mod, argc, a), "glColorFragmentOpATI");
+}
+
+static void I_AlphaFragmentOp(ULONG op, ULONG dst, ULONG mod, ULONG argc, const ULONG *args)
+{
+    struct Rgl *r;
+    struct CoreFShader *f;
+    struct CoreFSArg a[3];
+
+    if ((r = Ctx()) == NULL)
+        return;
+    f = FsBound(Table(r, FALSE));
+    if (f == NULL)
+    {
+        SetError(&r->core, GL_INVALID_OPERATION, "glAlphaFragmentOpATI");
+        return;
+    }
+    if (Args(a, argc, args) == 0)
+    {
+        SetError(&r->core, GL_INVALID_VALUE, "glAlphaFragmentOpATI");
+        return;
+    }
+    FsNote(&r->core, FShader_AlphaOp(f, op, dst, mod, argc, a), "glAlphaFragmentOpATI");
+}
+
+static void I_SetFragmentShaderConstant(ULONG dst, const float *v)
+{
+    struct Rgl *r;
+    struct CoreFShader *f;
+    struct CoreVPState *s;
+
+    if ((r = Ctx()) == NULL || v == NULL)
+        return;
+    f = FsOpen(Table(r, FALSE));
+    if (f != NULL)
+    {
+        /* inside Begin/End: the shader's own constant */
+        FsNote(&r->core, FShader_SetConstant(f, dst, v), "glSetFragmentShaderConstantATI");
+        return;
+    }
+    if ((s = VProg_State(&r->core)) == NULL)
+    {
+        SetError(&r->core, GL_OUT_OF_MEMORY, "glSetFragmentShaderConstantATI");
+        return;
+    }
+    FsNote(&r->core, FShader_SetGlobalConstant(&s->fs_global[0][0], dst, v), "glSetFragmentShaderConstantATI");
+    VProg_FsChanged(&r->core);      /* the image holds the constants */
+}
+
 static const struct RglProgIface iface =
 {
     RGLPROG_MAGIC,
@@ -513,7 +862,17 @@ static const struct RglProgIface iface =
     I_Enable,
     I_IsProgram,
     I_GetProgramiv,
-    I_ErrorString
+    I_ErrorString,
+    I_GenFragmentShaders,
+    I_BindFragmentShader,
+    I_DeleteFragmentShader,
+    I_BeginFragmentShader,
+    I_EndFragmentShader,
+    I_PassTexCoord,
+    I_SampleMap,
+    I_ColorFragmentOp,
+    I_AlphaFragmentOp,
+    I_SetFragmentShaderConstant
 };
 
 const struct RglProgIface *RglProg_Iface(void)
@@ -538,6 +897,16 @@ void RglProg_Free(void *rgl)
         Drop(t, t->n - 1);
     if (t->names != NULL)
         FreeVec(t->names);
+    while (t->fs_n > 0)
+    {
+        t->fs_n--;
+        if (t->fs[t->fs_n].f != NULL)
+            FreeVec(t->fs[t->fs_n].f);
+    }
+    if (t->fs != NULL)
+        FreeVec(t->fs);
+    t->fs = NULL;
+    t->fs_cap = 0;
     Forbid();
     t->names = NULL;
     t->cap = 0;

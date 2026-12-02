@@ -64,4 +64,44 @@ typedef ULONG _sfdc_vararg;
       LP0(0x5a, CONST_STRPTR, dxsGetProgramErrorStringARB ,\
       , DX81SHADERS_BASE_NAME)
 
+#define dxsGenFragmentShadersATI(___range) \
+      LP1(0x60, ULONG, dxsGenFragmentShadersATI , ULONG, ___range, d0,\
+      , DX81SHADERS_BASE_NAME)
+
+#define dxsBindFragmentShaderATI(___id) \
+      LP1NR(0x66, dxsBindFragmentShaderATI , ULONG, ___id, d0,\
+      , DX81SHADERS_BASE_NAME)
+
+#define dxsDeleteFragmentShaderATI(___id) \
+      LP1NR(0x6c, dxsDeleteFragmentShaderATI , ULONG, ___id, d0,\
+      , DX81SHADERS_BASE_NAME)
+
+#define dxsBeginFragmentShaderATI() \
+      LP0NR(0x72, dxsBeginFragmentShaderATI ,\
+      , DX81SHADERS_BASE_NAME)
+
+#define dxsEndFragmentShaderATI() \
+      LP0NR(0x78, dxsEndFragmentShaderATI ,\
+      , DX81SHADERS_BASE_NAME)
+
+#define dxsPassTexCoordATI(___dst, ___coord, ___swizzle) \
+      LP3NR(0x7e, dxsPassTexCoordATI , ULONG, ___dst, d0, ULONG, ___coord, d1, ULONG, ___swizzle, d2,\
+      , DX81SHADERS_BASE_NAME)
+
+#define dxsSampleMapATI(___dst, ___interp, ___swizzle) \
+      LP3NR(0x84, dxsSampleMapATI , ULONG, ___dst, d0, ULONG, ___interp, d1, ULONG, ___swizzle, d2,\
+      , DX81SHADERS_BASE_NAME)
+
+#define dxsColorFragmentOpATI(___op, ___dst, ___dstMask, ___dstMod, ___argc, ___args) \
+      LP6NR(0x8a, dxsColorFragmentOpATI , ULONG, ___op, d0, ULONG, ___dst, d1, ULONG, ___dstMask, d2, ULONG, ___dstMod, d3, ULONG, ___argc, d4, CONST ULONG *, ___args, a0,\
+      , DX81SHADERS_BASE_NAME)
+
+#define dxsAlphaFragmentOpATI(___op, ___dst, ___dstMod, ___argc, ___args) \
+      LP5NR(0x90, dxsAlphaFragmentOpATI , ULONG, ___op, d0, ULONG, ___dst, d1, ULONG, ___dstMod, d2, ULONG, ___argc, d3, CONST ULONG *, ___args, a0,\
+      , DX81SHADERS_BASE_NAME)
+
+#define dxsSetFragmentShaderConstantATI(___dst, ___value) \
+      LP2NR(0x96, dxsSetFragmentShaderConstantATI , ULONG, ___dst, d0, CONST FLOAT *, ___value, a0,\
+      , DX81SHADERS_BASE_NAME)
+
 #endif /* !_INLINE_DX81SHADERS_H */

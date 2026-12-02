@@ -228,6 +228,63 @@ static const char *L_GetProgramErrorString(void)
     return ip->ErrorString();
 }
 
+/* ATI_fragment_shader (2026-12-03, interface version 2) */
+static ULONG L_GenFragmentShaders(register ULONG range __asm("d0"))
+{
+    return ip->GenFragmentShaders(range);
+}
+
+static void L_BindFragmentShader(register ULONG id __asm("d0"))
+{
+    ip->BindFragmentShader(id);
+}
+
+static void L_DeleteFragmentShader(register ULONG id __asm("d0"))
+{
+    ip->DeleteFragmentShader(id);
+}
+
+static void L_BeginFragmentShader(void)
+{
+    ip->BeginFragmentShader();
+}
+
+static void L_EndFragmentShader(void)
+{
+    ip->EndFragmentShader();
+}
+
+static void L_PassTexCoord(register ULONG dst __asm("d0"), register ULONG coord __asm("d1"),
+                           register ULONG swizzle __asm("d2"))
+{
+    ip->PassTexCoord(dst, coord, swizzle);
+}
+
+static void L_SampleMap(register ULONG dst __asm("d0"), register ULONG interp __asm("d1"),
+                        register ULONG swizzle __asm("d2"))
+{
+    ip->SampleMap(dst, interp, swizzle);
+}
+
+static void L_ColorFragmentOp(register ULONG op __asm("d0"), register ULONG dst __asm("d1"),
+                              register ULONG mask __asm("d2"), register ULONG mod __asm("d3"),
+                              register ULONG argc __asm("d4"), register const ULONG *args __asm("a0"))
+{
+    ip->ColorFragmentOp(op, dst, mask, mod, argc, args);
+}
+
+static void L_AlphaFragmentOp(register ULONG op __asm("d0"), register ULONG dst __asm("d1"),
+                              register ULONG mod __asm("d2"), register ULONG argc __asm("d3"),
+                              register const ULONG *args __asm("a0"))
+{
+    ip->AlphaFragmentOp(op, dst, mod, argc, args);
+}
+
+static void L_SetFragmentShaderConstant(register ULONG dst __asm("d0"), register const float *v __asm("a0"))
+{
+    ip->SetFragmentShaderConstant(dst, v);
+}
+
 static const APTR LibVectors[] =
 {
     (APTR) LibOpen,
@@ -245,6 +302,16 @@ static const APTR LibVectors[] =
     (APTR) L_IsProgram,                 /* -78 */
     (APTR) L_GetProgramiv,              /* -84 */
     (APTR) L_GetProgramErrorString,     /* -90 */
+    (APTR) L_GenFragmentShaders,        /* -96 */
+    (APTR) L_BindFragmentShader,        /* -102 */
+    (APTR) L_DeleteFragmentShader,      /* -108 */
+    (APTR) L_BeginFragmentShader,       /* -114 */
+    (APTR) L_EndFragmentShader,         /* -120 */
+    (APTR) L_PassTexCoord,              /* -126 */
+    (APTR) L_SampleMap,                 /* -132 */
+    (APTR) L_ColorFragmentOp,           /* -138 */
+    (APTR) L_AlphaFragmentOp,           /* -144 */
+    (APTR) L_SetFragmentShaderConstant, /* -150 */
     (APTR) -1
 };
 

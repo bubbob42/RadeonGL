@@ -162,7 +162,7 @@ static void Pm_GLDrawArrays(GLcontext context, GLenum mode, GLint first, GLsizei
 }
 
 /* --- VP ------------------------------------------------------------------------ */
-/* 2026-12-03, dx81shaders: while a vertex program runs (Core.vp active),
+/* 2026-12-03, dx81shaders: while a vertex program or a fragment shader runs,
  * the draws send its state first (VProg_Prepare: SE_VAP_CNTL's program bit
  * after a clear, the code after a rebase, parameters that changed), then
  * go where they would go without it -- the PM hooks or the library's own */
@@ -277,7 +277,7 @@ static void Sync(struct Core *c)
 
     r = (struct Rgl *) c;
     want = (c->vnorm ? TAB_LIT : 0UL) | (c->pm_mask ? TAB_PM : 0UL)
-         | ((c->vp != NULL && c->vp->active) ? TAB_VP : 0UL);
+         | ((c->vp != NULL && (c->vp->active || c->vp->fs_active)) ? TAB_VP : 0UL);
     rec = Rgldl_Recording(r);
     if (!rec && want == r->tab_hooks)
         return;

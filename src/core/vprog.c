@@ -41,6 +41,7 @@
 #include "r200reg.h"
 #include "r2emit.h"
 #include "r2pvs.h"
+#include "fshader.h"                /* ATI_fragment_shader: FShader_Compile */
 
 ULONG VProg_Bank0 = 0;              /* RadeonGLVProgBank0=1: Mesa's placement */
 
@@ -317,7 +318,7 @@ void VProg_Local(struct CoreVProg *p, ULONG i, const float *v)
 
 ULONG VProg_Active(struct Core *c)
 {
-    return (c->vp != NULL && c->vp->active) ? 1UL : 0UL;
+    return (c->vp != NULL && (c->vp->active || c->vp->fs_active)) ? 1UL : 0UL;
 }
 
 /* --- sending it -------------------------------------------------------------- */
@@ -482,17 +483,25 @@ static LONG Send(struct Core *c, struct CoreVPState *s)
 /* Before a draw while a program runs (lib/rgltable.c's VP hooks): the
  * core's state first -- it may write SE_VAP_CNTL without the program bit --
  * then what the program needs */
+static void FsPrepare(struct Core *c, struct CoreVPState *s, ULONG d);
+
 LONG VProg_Prepare(struct Core *c)
 {
     struct CoreVPState *s;
+    ULONG d;
 
     s = c->vp;
-    if (s == NULL || !s->active)
+    if (s == NULL || !(s->active || s->fs_active))
         return R2_OK;
-    if (c->dirty & (D_VAP | D_INIT))
+    d = c->dirty;
+    if (d & (D_VAP | D_INIT))
         s->sent_vap = 0;
     Core_Validate(c);
-    return Send(c, s);
+    if (s->active)
+        Send(c, s);
+    if (s->fs_active)
+        FsPrepare(c, s, d);
+    return c->cs->error;
 }
 
 /* From Hw_Rare (light.c), at the end of the core's state block: after a
@@ -503,13 +512,18 @@ ULONG VProg_Rare(struct Core *c, ULONG d)
     struct CoreVPState *s;
 
     s = c->vp;
-    if (s == NULL || !s->active)
+    if (s == NULL || !(s->active || s->fs_active))
         return d;
-    if (d & (D_VAP | D_INIT))
-        s->sent_vap = 0;
-    if ((d & D_ALL) == D_ALL)
-        s->sent_gen = ~c->rebase_gen;   /* everything again */
-    Send(c, s);
+    if (s->active)
+    {
+        if (d & (D_VAP | D_INIT))
+            s->sent_vap = 0;
+        if ((d & D_ALL) == D_ALL)
+            s->sent_gen = ~c->rebase_gen;   /* everything again */
+        Send(c, s);
+    }
+    if (s->fs_active)
+        FsPrepare(c, s, d | D_INIT);    /* the block just wrote the pixel side: all again */
     return d;
 }
 
@@ -544,4 +558,182 @@ void VProg_Extras(struct Core *c)
         c->x_vdw = 3;
         c->x_fmt0 = R_VTX_N0;
     }
+}
+
+/* --- ATI_fragment_shader: sending a compiled shader -------------------------------
+ * The image (r2afs.h) owns, while it runs: the combiner slots 0..15, PP_CNTL's
+ * texture, blend and multi-pass bits, PP_CNTL_X, each unit's routing bits in
+ * PP_TXFORMAT (ST_ROUTE, LOOKUP_DISABLE), its coordinate kind in PP_TXFORMAT_X,
+ * PP_TXMULTI_CTL and the constants PP_TFACTOR_0..7. The core's own state block
+ * keeps writing the rest of those registers (filters, sizes, offsets of the
+ * units the program enabled) and, when its dirty bits say so, its own values
+ * of the shader's ones too: VProg_Prepare sends the image again after
+ * Core_Validate whenever the block touched the pixel side. What the image
+ * writes goes into the core's shadows, so the block sends its own values only
+ * when its own state changes; disabling forgets them, and the block sends the
+ * fixed function's pixel side again at the next draw.
+ * v1: 2D textures; a unit the shader samples must be enabled (glEnable
+ * GL_TEXTURE_2D) and bound, as the core sends its texture registers only then.
+ */
+
+#define D_TEXALL (0x3fUL * D_TEX0)
+#define FS_OWNED_PPCNTL (R200_TEX_ENABLE_MASK | R200_TEX_BLEND_ENABLE_MASK | R200_MULTI_PASS_ENABLE)
+
+static void FsCompile(struct Core *c, struct CoreVPState *s)
+{
+    ULONG units;
+
+    units = Core_UnitsOn(c);
+    if (s->fs_cmp_ver == s->fs_src_ver && s->fs_mask == units && s->fs_serial != 0)
+        return;
+    FShader_Compile(s->fs_src, &s->fs_global[0][0], units, &s->fs_img);
+    s->fs_cmp_ver = s->fs_src_ver;
+    s->fs_mask = units;
+    s->fs_serial++;
+    if (s->fs_serial == 0)
+        s->fs_serial = 1;
+}
+
+static void FsSend(struct Core *c, struct CoreVPState *s)
+{
+    const struct R2AfsImage *im;
+    ULONG v[4];
+    ULONG tf[R2AFS_CONSTS];
+    ULONG u, k, slot, pass, base, fx, ppc;
+
+    im = &s->fs_img;
+    /* the pixel pipe's routing must not change under pixels in flight (the
+     * R200 hang, hwvalid.h): wait for the 3D engine first */
+    R2E_Reg(c->cs, R_WAIT_UNTIL, R_WAIT_3D_IDLECLEAN);
+    for (u = 0; u < R2AFS_UNITS && u < CORE_UNITS; u++)
+    {
+        if (im->txformat[u] == 0 && im->txformat_x[u] == 0 && im->txmulti[u] == 0
+            && !(im->samples & (1UL << u)))
+            continue;
+        base = c->hw_tex[u][1];
+        fx = c->hw_tex[u][2];
+        if (base == 0xffffffffUL)
+            base = 0;               /* forgotten: no texture of the core's here */
+        if (fx == 0xffffffffUL)
+            fx = R_LOD_BIAS_CORRECTION;
+        v[0] = (base & ~(ULONG) (R200_TXFORMAT_ST_ROUTE_MASK | R200_TXFORMAT_LOOKUP_DISABLE)) | (ULONG) im->txformat[u];
+        v[1] = (fx & ~(ULONG) R200_TEXCOORD_MASK) | (ULONG) im->txformat_x[u];
+        R2E_Regs(c->cs, R_PP_TXFORMAT_0 + u * R_PP_TXUNIT_STRIDE, 2, v);
+        R2E_Reg(c->cs, R200_PP_TXMULTI_CTL_0 + u * R_PP_TXUNIT_STRIDE, im->txmulti[u]);
+        c->hw_tex[u][1] = v[0];
+        c->hw_tex[u][2] = v[1];
+        c->hw_tex[u][5] = im->txmulti[u];
+    }
+    /* the arithmetic: the last pass in slots 0.., a first pass in 8.. */
+    for (pass = 0; pass < im->passes && pass < R2AFS_PASSES; pass++)
+        for (k = 0; k < im->ninst[pass] && k < R2AFS_INST; k++)
+        {
+            /* fshader.c: one pass in blend[0] (slots 0..), two passes:
+             * blend[0] the first (slots 8..), blend[1] the last (slots 0..) */
+            slot = (pass == im->passes - 1) ? k : 8 + k;
+            for (u = 0; u < 4; u++)
+                v[u] = (ULONG) im->blend[pass][k][u];   /* r2afs.h: unsigned long */
+            R2E_Regs(c->cs, R_PP_TXCBLEND_0 + slot * R_PP_TXBLEND_STRIDE, 4, v);
+            if (slot < CORE_UNITS)
+                for (u = 0; u < 4; u++)
+                    c->hw_comb[slot][u] = v[u];
+        }
+    for (u = 0; u < R2AFS_CONSTS; u++)
+        tf[u] = (ULONG) im->tfactor[u];
+    R2E_Regs(c->cs, R200_PP_TFACTOR_0, R2AFS_CONSTS, tf);
+    for (u = 0; u < CORE_UNITS && u < R2AFS_CONSTS; u++)
+        c->hw_tfs[u] = tf[u];
+    R2E_Reg(c->cs, R200_PP_CNTL_X, im->pp_cntl_x);
+    ppc = c->hw_ppcntl;
+    if (ppc == 0xffffffffUL)
+        ppc = 0;
+    ppc = (ppc & ~FS_OWNED_PPCNTL) | im->pp_cntl;
+    R2E_Reg(c->cs, R_PP_CNTL, ppc);
+    c->hw_ppcntl = ppc;
+    s->fs_sent_serial = s->fs_serial;
+    s->fs_sent_gen = c->rebase_gen;
+}
+
+/* After Core_Validate (d: the dirty bits before it): again when the state
+ * block touched the pixel side, after a rebase, or for a new image */
+static void FsPrepare(struct Core *c, struct CoreVPState *s, ULONG d)
+{
+    FsCompile(c, s);
+    if (s->fs_sent_serial == s->fs_serial && s->fs_sent_gen == c->rebase_gen
+        && !(d & (D_PPCNTL | D_COMBINE | D_INIT | D_TEXALL)))
+        return;
+    FsSend(c, s);
+}
+
+/* Off: PP_CNTL_X back to 0 (the core never writes it), the core's pixel-side
+ * shadows forgotten -- its block sends the fixed function's values again */
+static void FsOff(struct Core *c)
+{
+    ULONG u, k;
+
+    R2E_Reg(c->cs, R_WAIT_UNTIL, R_WAIT_3D_IDLECLEAN);
+    R2E_Reg(c->cs, R200_PP_CNTL_X, 0);
+    c->hw_ppcntl = 0xffffffffUL;
+    for (u = 0; u < CORE_UNITS; u++)
+    {
+        c->hw_tex[u][1] = 0xffffffffUL;
+        c->hw_tex[u][2] = 0xffffffffUL;
+        c->hw_tex[u][5] = 0xffffffffUL;
+        c->hw_tfs[u] = 0xffffffffUL;
+        for (k = 0; k < 4; k++)
+            c->hw_comb[u][k] = 0xffffffffUL;
+    }
+    c->dirty |= D_PPCNTL | D_COMBINE | D_TEXALL;
+}
+
+static void FsUpdate(struct Core *c, struct CoreVPState *s)
+{
+    ULONG on;
+
+    /* a shader counts once it was ended (fshader.c: valid, not compiling) */
+    on = (s->fs_enabled && s->fs_src != NULL && s->fs_src->valid && !s->fs_src->compiling) ? 1UL : 0UL;
+    if (on == s->fs_active)
+        return;
+    s->fs_active = on;
+    s->fs_sent_serial = 0;
+    if (!on)
+        FsOff(c);
+    if (core_state_hook != NULL)
+        core_state_hook(c);         /* the task's table: the VP group (lib/rgltable.c) */
+}
+
+void VProg_FsBind(struct Core *c, const struct CoreFShader *f)
+{
+    struct CoreVPState *s;
+
+    s = VProg_State(c);
+    if (s == NULL)
+        return;
+    if (s->fs_active && f != s->fs_src)
+        FsOff(c);                   /* the old one's registers forgotten */
+    s->fs_src = f;
+    s->fs_src_ver++;
+    s->fs_active = 0;
+    FsUpdate(c, s);
+}
+
+void VProg_FsEnable(struct Core *c, ULONG on)
+{
+    struct CoreVPState *s;
+
+    s = VProg_State(c);
+    if (s == NULL)
+        return;
+    s->fs_enabled = on ? 1UL : 0UL;
+    FsUpdate(c, s);
+}
+
+/* The bound shader was redefined (End), or a global constant changed:
+ * compile again before the next draw; a shader just ended may now count */
+void VProg_FsChanged(struct Core *c)
+{
+    if (c->vp == NULL)
+        return;
+    c->vp->fs_src_ver++;
+    FsUpdate(c, c->vp);
 }

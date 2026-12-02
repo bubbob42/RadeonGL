@@ -663,7 +663,7 @@ glquake glquake-data clean-glquake:
 
 # The GL core's modules (src/core): defined here, before the probe rules
 # that list them as prerequisites (those expand when the Makefile is read).
-CORE_MODULES    := core vram state matrix hwstate vertex texture get frame array light texgen fog arraylit compat polymode texview ucgrow tex13 arrayrun widelock extras ssaa vprog
+CORE_MODULES    := core vram state matrix hwstate vertex texture get frame array light texgen fog arraylit compat polymode texview ucgrow tex13 arrayrun widelock extras ssaa vprog fshader
 CORE_HDRS       := $(wildcard src/core/*.h)
 
 # --- Probes: the day-one tools for the real machine (docs/probes.md) --------
@@ -1237,7 +1237,7 @@ CORE_LATE  := light texgen fog arraylit compat polymode texview ucgrow tex13 arr
 # draws' locked fast path (widelock.c): growing tex13.o moved the library
 # objects behind it and cost GLQuake 0.4 % (ab_wide.sh); tex13.o keeps
 # 0.23's bytes, the fast path calls into it from here
-CORE_LAST  := widelock extras ssaa vprog
+CORE_LAST  := widelock extras ssaa vprog fshader
 # 2026-12-03, dx81shaders: vertex programs (vprog.c) behind everything of the core
 # 2026-11-30, likewise: glEnable's hook with GL_LINE_SMOOTH (rglsmooth.c),
 # supersampling's wrappers (rglss.c; its present: ssaa.c in CORE_LAST);
@@ -1443,6 +1443,7 @@ TOPAZSCR  := dist/GLSmoke/TopazScr
 GLLISTFIX := dist/GLSmoke/GLListFix
 GLALPHAZ := dist/GLSmoke/GLAlphaZ
 GLVPROG := dist/GLSmoke/GLVProg
+GLFPROG := dist/GLSmoke/GLFProg
 
 # 2026-11-14: R4, GL_RGL_bitmap_view checked on the card (pixels back)
 $(GLVIEW): glsmoke/glview.c lib/rglview.h
@@ -1523,6 +1524,12 @@ $(GLVPROG): glsmoke/glvprog.c src/r200/r2pvs.h lib/dxs/dx81shaders.h lib/dxs/inc
 	@mkdir -p dist/GLSmoke
 	$(GCC_CC) -std=gnu99 -noixemul -m68020 -m68881 -O2 -Wall -Wextra -Wno-pointer-sign \
 	    -I$(MGL_SDK_INC) -Ilib/dxs/include -Ilib/dxs -Isrc/r200 -Ibuild/glsmoke -o $@ glsmoke/glvprog.c -Lsdk/minigl-29.1/lib -lminigl -lamiga
+
+# 2026-12-03, dx81shaders: ATI_fragment_shader through dx81shaders.library
+$(GLFPROG): glsmoke/glfprog.c lib/dxs/dx81shaders.h lib/dxs/include/proto/dx81shaders.h
+	@mkdir -p dist/GLSmoke
+	$(GCC_CC) -std=gnu99 -noixemul -m68020 -m68881 -O2 -Wall -Wextra -Wno-pointer-sign \
+	    -I$(MGL_SDK_INC) -Ilib/dxs/include -Ilib/dxs -o $@ glsmoke/glfprog.c -Lsdk/minigl-29.1/lib -lminigl -lamiga
 
 $(GLALPHAZ): glsmoke/glalphaz.c
 	@mkdir -p dist/GLSmoke
@@ -1605,7 +1612,7 @@ $(GLGLUT): glsmoke/glglut.c
 	GCC_OBJDUMP=$(GCC_OBJDUMP) $(PYTHON) -I tools/check_fpu060.py $@
 
 .PHONY: glsmoke
-glsmoke: $(GLSMOKE) $(GLCOST) $(GLFILL) $(GLVIEW) $(GLGROW) $(GLMIX) $(GLFOG) $(GLLINES) $(GLCTXTASK) $(GLPRIO) $(GLVRAM) $(TOPAZSCR) $(GLLISTFIX) $(GLALPHAZ) $(GLVPROG) $(GLMODES) $(GLWINDOW) $(GLLIGHT) $(GLCOMPAT) $(GLFILT) $(GLGLUT) $(RGL_LIB) $(DXS_LIB)
+glsmoke: $(GLSMOKE) $(GLCOST) $(GLFILL) $(GLVIEW) $(GLGROW) $(GLMIX) $(GLFOG) $(GLLINES) $(GLCTXTASK) $(GLPRIO) $(GLVRAM) $(TOPAZSCR) $(GLLISTFIX) $(GLALPHAZ) $(GLVPROG) $(GLFPROG) $(GLMODES) $(GLWINDOW) $(GLLIGHT) $(GLCOMPAT) $(GLFILT) $(GLGLUT) $(RGL_LIB) $(DXS_LIB)
 	@mkdir -p dist/GLSmoke/Libs
 	@cp $(RGL_LIB) dist/GLSmoke/Libs/minigl.library
 	@cp $(DXS_LIB) dist/GLSmoke/Libs/dx81shaders.library

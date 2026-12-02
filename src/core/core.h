@@ -259,6 +259,8 @@ struct CoreMaterial
 };
 
 /* --- dx81shaders: vertex programs (vprog.c, src/r200/r2pvs.h) ------------- */
+#include "r2afs.h"                  /* struct R2AfsImage: the fragment shader's registers */
+struct CoreFShader;                 /* fshader.c */
 #define VP_MAX_INST   64            /* v1: the second instruction bank */
 #define VP_MAX_PARAM  96            /* v1: the second parameter bank */
 
@@ -288,6 +290,18 @@ struct CoreVPState                  /* per context: Core.vp */
     ULONG stat_uploads, stat_param_uploads;
     ULONG pbuf[VP_MAX_PARAM * 4];   /* the parameters as sent */
     float mvp[16];
+    /* ATI_fragment_shader (2026-12-03, vprog.c; the shader itself:
+     * src/core/fshader.c, owned by lib/rglprog.c) */
+    const struct CoreFShader *fs_src;   /* bound, or NULL */
+    ULONG fs_enabled;               /* glEnable(GL_FRAGMENT_SHADER_ATI) */
+    ULONG fs_active;                /* enabled, bound and ended: the hooks send it */
+    ULONG fs_src_ver;               /* new at every redefinition of the bound shader */
+    ULONG fs_cmp_ver;               /* the version the image was compiled from */
+    ULONG fs_mask;                  /* the textured units it was compiled for */
+    ULONG fs_serial;                /* new at every compile */
+    ULONG fs_sent_serial, fs_sent_gen;
+    float fs_global[8][4];          /* glSetFragmentShaderConstantATI outside a shader */
+    struct R2AfsImage fs_img;       /* the compiled registers */
 };
 
 struct CoreMat
@@ -662,7 +676,10 @@ void  VProg_Bind(struct Core *c, struct CoreVProg *p);
 void  VProg_Enable(struct Core *c, ULONG on);
 void  VProg_Env(struct Core *c, ULONG i, const float *v);
 void  VProg_Local(struct CoreVProg *p, ULONG i, const float *v);
-ULONG VProg_Active(struct Core *c);
+ULONG VProg_Active(struct Core *c);                        /* a vertex program or a fragment shader runs */
+void  VProg_FsBind(struct Core *c, const struct CoreFShader *f);  /* NULL: none */
+void  VProg_FsEnable(struct Core *c, ULONG on);
+void  VProg_FsChanged(struct Core *c);                     /* the bound shader was redefined */
 LONG  VProg_Prepare(struct Core *c);                       /* before a draw while active */
 ULONG VProg_Rare(struct Core *c, ULONG d);                 /* Hw_Rare's end (light.c) */
 void  VProg_Extras(struct Core *c);                        /* Core_Extras' end (extras.c) */

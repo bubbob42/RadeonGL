@@ -16,4 +16,16 @@ dxsDisable(cap)(d0)
 dxsIsProgramARB(program)(d0)
 dxsGetProgramivARB(target,pname,params)(d0,d1,a0)
 dxsGetProgramErrorStringARB()()
+* ATI_fragment_shader (2026-12-03); the ops take their arguments as an array
+ of argc x (arg, rep, mod) -- dx81shaders.h has the ATI-shaped macros
+dxsGenFragmentShadersATI(range)(d0)
+dxsBindFragmentShaderATI(id)(d0)
+dxsDeleteFragmentShaderATI(id)(d0)
+dxsBeginFragmentShaderATI()()
+dxsEndFragmentShaderATI()()
+dxsPassTexCoordATI(dst,coord,swizzle)(d0,d1,d2)
+dxsSampleMapATI(dst,interp,swizzle)(d0,d1,d2)
+dxsColorFragmentOpATI(op,dst,dstMask,dstMod,argc,args)(d0,d1,d2,d3,d4,a0)
+dxsAlphaFragmentOpATI(op,dst,dstMod,argc,args)(d0,d1,d2,d3,a0)
+dxsSetFragmentShaderConstantATI(dst,value)(d0,a0)
 ##end

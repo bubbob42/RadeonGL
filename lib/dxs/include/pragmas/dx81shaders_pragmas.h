@@ -93,5 +93,65 @@
 #ifdef __CLIB_PRAGMA_AMICALL
  #pragma amicall(DX81ShadersBase, 0x5a, dxsGetProgramErrorStringARB())
 #endif /* __CLIB_PRAGMA_AMICALL */
+#ifdef __CLIB_PRAGMA_LIBCALL
+ #pragma libcall DX81ShadersBase dxsGenFragmentShadersATI 60 001
+#endif /* __CLIB_PRAGMA_LIBCALL */
+#ifdef __CLIB_PRAGMA_AMICALL
+ #pragma amicall(DX81ShadersBase, 0x60, dxsGenFragmentShadersATI(d0))
+#endif /* __CLIB_PRAGMA_AMICALL */
+#ifdef __CLIB_PRAGMA_LIBCALL
+ #pragma libcall DX81ShadersBase dxsBindFragmentShaderATI 66 001
+#endif /* __CLIB_PRAGMA_LIBCALL */
+#ifdef __CLIB_PRAGMA_AMICALL
+ #pragma amicall(DX81ShadersBase, 0x66, dxsBindFragmentShaderATI(d0))
+#endif /* __CLIB_PRAGMA_AMICALL */
+#ifdef __CLIB_PRAGMA_LIBCALL
+ #pragma libcall DX81ShadersBase dxsDeleteFragmentShaderATI 6c 001
+#endif /* __CLIB_PRAGMA_LIBCALL */
+#ifdef __CLIB_PRAGMA_AMICALL
+ #pragma amicall(DX81ShadersBase, 0x6c, dxsDeleteFragmentShaderATI(d0))
+#endif /* __CLIB_PRAGMA_AMICALL */
+#ifdef __CLIB_PRAGMA_LIBCALL
+ #pragma libcall DX81ShadersBase dxsBeginFragmentShaderATI 72 00
+#endif /* __CLIB_PRAGMA_LIBCALL */
+#ifdef __CLIB_PRAGMA_AMICALL
+ #pragma amicall(DX81ShadersBase, 0x72, dxsBeginFragmentShaderATI())
+#endif /* __CLIB_PRAGMA_AMICALL */
+#ifdef __CLIB_PRAGMA_LIBCALL
+ #pragma libcall DX81ShadersBase dxsEndFragmentShaderATI 78 00
+#endif /* __CLIB_PRAGMA_LIBCALL */
+#ifdef __CLIB_PRAGMA_AMICALL
+ #pragma amicall(DX81ShadersBase, 0x78, dxsEndFragmentShaderATI())
+#endif /* __CLIB_PRAGMA_AMICALL */
+#ifdef __CLIB_PRAGMA_LIBCALL
+ #pragma libcall DX81ShadersBase dxsPassTexCoordATI 7e 21003
+#endif /* __CLIB_PRAGMA_LIBCALL */
+#ifdef __CLIB_PRAGMA_AMICALL
+ #pragma amicall(DX81ShadersBase, 0x7e, dxsPassTexCoordATI(d0,d1,d2))
+#endif /* __CLIB_PRAGMA_AMICALL */
+#ifdef __CLIB_PRAGMA_LIBCALL
+ #pragma libcall DX81ShadersBase dxsSampleMapATI 84 21003
+#endif /* __CLIB_PRAGMA_LIBCALL */
+#ifdef __CLIB_PRAGMA_AMICALL
+ #pragma amicall(DX81ShadersBase, 0x84, dxsSampleMapATI(d0,d1,d2))
+#endif /* __CLIB_PRAGMA_AMICALL */
+#ifdef __CLIB_PRAGMA_LIBCALL
+ #pragma libcall DX81ShadersBase dxsColorFragmentOpATI 8a 84321006
+#endif /* __CLIB_PRAGMA_LIBCALL */
+#ifdef __CLIB_PRAGMA_AMICALL
+ #pragma amicall(DX81ShadersBase, 0x8a, dxsColorFragmentOpATI(d0,d1,d2,d3,d4,a0))
+#endif /* __CLIB_PRAGMA_AMICALL */
+#ifdef __CLIB_PRAGMA_LIBCALL
+ #pragma libcall DX81ShadersBase dxsAlphaFragmentOpATI 90 8321005
+#endif /* __CLIB_PRAGMA_LIBCALL */
+#ifdef __CLIB_PRAGMA_AMICALL
+ #pragma amicall(DX81ShadersBase, 0x90, dxsAlphaFragmentOpATI(d0,d1,d2,d3,a0))
+#endif /* __CLIB_PRAGMA_AMICALL */
+#ifdef __CLIB_PRAGMA_LIBCALL
+ #pragma libcall DX81ShadersBase dxsSetFragmentShaderConstantATI 96 8002
+#endif /* __CLIB_PRAGMA_LIBCALL */
+#ifdef __CLIB_PRAGMA_AMICALL
+ #pragma amicall(DX81ShadersBase, 0x96, dxsSetFragmentShaderConstantATI(d0,a0))
+#endif /* __CLIB_PRAGMA_AMICALL */
 
 #endif /* PRAGMAS_DX81SHADERS_PRAGMAS_H */
