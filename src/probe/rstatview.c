@@ -44,6 +44,7 @@ struct RSVData
     UBYTE chars;
     UBYTE drawn;            /* a GM_RENDER set pens and font */
     UBYTE stale;            /* the graph missed an update: draw all at the next */
+    UBYTE compact;          /* RSV_Compact: a small screen */
     UWORD value;            /* gauge: 0-1000 */
     WORD shownFill;         /* gauge: the filled pixels on the window */
     char text[TEXTMAX], shown[TEXTMAX];
@@ -134,12 +135,15 @@ static void Recessed(struct RastPort *rp, UWORD *pens, struct Box *b)
 
 /* 2026-12-02 (the user: labels and values apart): a text value in a sunken
  * field as the bars have, its text two pixels in from the frame */
-static void Inner(struct Box *b)
+static void Inner(struct RSVData *d, struct Box *b)
 {
+    WORD m;
+
+    m = (WORD) (d->compact ? 1 : 2);    /* the compact field is 2 lines lower */
     b->x0 = (WORD) (b->x0 + 4);
     b->x1 = (WORD) (b->x1 - 4);
-    b->y0 = (WORD) (b->y0 + 2);
-    b->y1 = (WORD) (b->y1 - 2);
+    b->y0 = (WORD) (b->y0 + m);
+    b->y1 = (WORD) (b->y1 - m);
 }
 
 static WORD FillWidth(struct RSVData *d, struct Box *b)
@@ -278,7 +282,7 @@ static void Render(struct Gadget *g, struct RSVData *d, struct RastPort *rp)
     {
         Recessed(rp, d->pens, &b);
         Fill(rp, d->pens[BACKGROUNDPEN], (WORD) (b.x0 + 2), (WORD) (b.y0 + 1), (WORD) (b.x1 - 2), (WORD) (b.y1 - 1));
-        Inner(&b);
+        Inner(d, &b);
         DrawText(rp, d, &b);
     }
     else
@@ -309,18 +313,20 @@ static ULONG Domain(struct RSVData *d, struct gpDomain *gpd)
 
     tf = FontOf(d, gpd->gpd_GInfo);
     w = (WORD) (d->chars * tf->tf_XSize);
+    /* compact (a small screen, 2026-12-02): frame and text only, the graph
+     * two text lines high */
     if (d->kind == RSVK_BAR)
     {
         w = (WORD) (w + 8);
-        h = (WORD) (tf->tf_YSize + 4);
+        h = (WORD) (tf->tf_YSize + (d->compact ? 2 : 4));
     }
     else if (d->kind == RSVK_TEXT)
     {
         w = (WORD) (w + 8);             /* the field's frame and margin */
-        h = (WORD) (tf->tf_YSize + 4);
+        h = (WORD) (tf->tf_YSize + (d->compact ? 2 : 4));
     }
     else
-        h = (WORD) (tf->tf_YSize * 4 + 2);
+        h = (WORD) (tf->tf_YSize * (d->compact ? 2 : 4) + 2);
     if (gpd->gpd_Which == GDOMAIN_MAXIMUM)
     {
         w = 16383;
@@ -352,6 +358,7 @@ DISP_QUAL ULONG RSView_Dispatch(REG(a0, Class *cl), REG(a2, Object *o), REG(a1, 
         d->kind = (UBYTE) GetTagData(RSV_Kind, RSVK_TEXT, ops->ops_AttrList);
         d->chars = (UBYTE) GetTagData(RSV_Chars, 8, ops->ops_AttrList);
         d->font = (struct TextFont *) GetTagData(RSV_Font, 0, ops->ops_AttrList);
+        d->compact = (UBYTE) (GetTagData(RSV_Compact, FALSE, ops->ops_AttrList) ? 1 : 0);
         d->drawn = 0;
         d->stale = 1;
         d->value = 0;
@@ -457,7 +464,7 @@ void RSView_SetText(Object *o, struct Window *win, CONST_STRPTR text, CONST_STRP
     if (!Begin(win, d, &rp))
         return;
     GetBox((struct Gadget *) o, &b);
-    Inner(&b);
+    Inner(d, &b);
     DrawText(&rp, d, &b);
     UnlockLayerRom(win->WLayer);
 }

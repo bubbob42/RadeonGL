@@ -22,6 +22,7 @@
 #define RSV_Kind    (RSV_Dummy + 1)     /* RSVK_: what the gadget shows (OM_NEW) */
 #define RSV_Chars   (RSV_Dummy + 2)     /* its least width in characters (OM_NEW) */
 #define RSV_Font    (RSV_Dummy + 3)     /* struct TextFont *: the screen's font (OM_NEW) */
+#define RSV_Compact (RSV_Dummy + 4)     /* BOOL: fields 2 lines lower, the graph 2 text lines high (OM_NEW) */
 
 #define RSVK_BAR    0   /* a gauge with its value centred on it */
 #define RSVK_TEXT   1   /* a value, left-aligned, an optional bold tail */

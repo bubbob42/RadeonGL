@@ -1402,6 +1402,7 @@ GLLINES := dist/GLSmoke/GLLines
 GLCTXTASK := dist/GLSmoke/GLCtxTask
 GLPRIO    := dist/GLSmoke/GLPrio
 GLVRAM    := dist/GLSmoke/GLVram
+TOPAZSCR  := dist/GLSmoke/TopazScr
 GLLISTFIX := dist/GLSmoke/GLListFix
 GLALPHAZ := dist/GLSmoke/GLAlphaZ
 
@@ -1466,6 +1467,13 @@ $(GLVRAM): glsmoke/glvram.c lib/rglport.h
 	@mkdir -p dist/GLSmoke
 	$(GCC_CC) -std=gnu99 -noixemul -m68020 -O2 -Wall -Wextra -Wno-pointer-sign \
 	    -I$(MGL_SDK_INC) -o $@ glsmoke/glvram.c -Lsdk/minigl-29.1/lib -lminigl -lamiga
+
+# 2026-12-02: a 640 x 256 Topaz 8 public screen for window budget tests
+# (test/auto/RadeonStatTopaz); no GL
+$(TOPAZSCR): glsmoke/topazscr.c
+	@mkdir -p dist/GLSmoke
+	$(GCC_CC) -std=gnu99 -noixemul -m68000 -Os -Wall -Wextra -Wno-pointer-sign \
+	    -o $@ glsmoke/topazscr.c -lamiga
 
 $(GLALPHAZ): glsmoke/glalphaz.c
 	@mkdir -p dist/GLSmoke
@@ -1548,7 +1556,7 @@ $(GLGLUT): glsmoke/glglut.c
 	GCC_OBJDUMP=$(GCC_OBJDUMP) $(PYTHON) -I tools/check_fpu060.py $@
 
 .PHONY: glsmoke
-glsmoke: $(GLSMOKE) $(GLCOST) $(GLFILL) $(GLVIEW) $(GLGROW) $(GLMIX) $(GLFOG) $(GLLINES) $(GLCTXTASK) $(GLPRIO) $(GLVRAM) $(GLLISTFIX) $(GLALPHAZ) $(GLMODES) $(GLWINDOW) $(GLLIGHT) $(GLCOMPAT) $(GLFILT) $(GLGLUT) $(RGL_LIB)
+glsmoke: $(GLSMOKE) $(GLCOST) $(GLFILL) $(GLVIEW) $(GLGROW) $(GLMIX) $(GLFOG) $(GLLINES) $(GLCTXTASK) $(GLPRIO) $(GLVRAM) $(TOPAZSCR) $(GLLISTFIX) $(GLALPHAZ) $(GLMODES) $(GLWINDOW) $(GLLIGHT) $(GLCOMPAT) $(GLFILT) $(GLGLUT) $(RGL_LIB)
 	@mkdir -p dist/GLSmoke/Libs
 	@cp $(RGL_LIB) dist/GLSmoke/Libs/minigl.library
 	@printf '%s\n' '$(WB_ASSIGN_DEV)' > dist/GLSmoke/RunGLSmoke
