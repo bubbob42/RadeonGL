@@ -300,6 +300,7 @@ struct CoreVPState                  /* per context: Core.vp */
     ULONG fs_mask;                  /* the textured units it was compiled for */
     ULONG fs_serial;                /* new at every compile */
     ULONG fs_sent_serial, fs_sent_gen;
+    ULONG fs_quiet;                 /* a clear or present runs: the shader stays off (VProg_Quiet) */
     float fs_global[8][4];          /* glSetFragmentShaderConstantATI outside a shader */
     struct R2AfsImage fs_img;       /* the compiled registers */
 };
@@ -680,6 +681,7 @@ ULONG VProg_Active(struct Core *c);                        /* a vertex program o
 void  VProg_FsBind(struct Core *c, const struct CoreFShader *f);  /* NULL: none */
 void  VProg_FsEnable(struct Core *c, ULONG on);
 void  VProg_FsChanged(struct Core *c);                     /* the bound shader was redefined */
+void  VProg_Quiet(struct Core *c, ULONG on);               /* around a clear or present (lib/rgltable.c) */
 LONG  VProg_Prepare(struct Core *c);                       /* before a draw while active */
 ULONG VProg_Rare(struct Core *c, ULONG d);                 /* Hw_Rare's end (light.c) */
 void  VProg_Extras(struct Core *c);                        /* Core_Extras' end (extras.c) */

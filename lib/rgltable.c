@@ -228,6 +228,29 @@ static void Vp_MGLDrawMultitexBuffer(GLcontext context, GLenum bsrc, GLenum bdst
     LIB.MGLDrawMultitexBuffer(context, bsrc, bdst, env);
 }
 
+/* the core's own drawing: a shader's first pass off around it (VProg_Quiet) */
+static void Vp_GLClear(GLcontext context, GLbitfield mask)
+{
+    struct Core *c;
+
+    if ((c = (struct Core *) context) == NULL)
+        return;
+    VProg_Quiet(c, 1);
+    LIB.GLClear(context, mask);
+    VProg_Quiet(c, 0);
+}
+
+static void Vp_MGLSwitchDisplay(GLcontext context)
+{
+    struct Core *c;
+
+    if ((c = (struct Core *) context) == NULL)
+        return;
+    VProg_Quiet(c, 1);
+    LIB.MGLSwitchDisplay(context);
+    VProg_Quiet(c, 0);
+}
+
 static void Vp_GLCallList(GLcontext context, GLuint list)
 {
     struct Core *c;
@@ -263,6 +286,8 @@ static void Aim(MGLDispatchTable *t, ULONG want)
     t->GLBegin = (want & TAB_VP) ? Vp_GLBegin : (want & TAB_PM) ? Rgltab_GLBegin : LIB.GLBegin;
     t->GLEnd = (want & TAB_PM) ? Rgltab_GLEnd : LIB.GLEnd;
     t->GLCallList = (want & TAB_VP) ? Vp_GLCallList : LIB.GLCallList;
+    t->GLClear = (want & TAB_VP) ? Vp_GLClear : LIB.GLClear;
+    t->MGLSwitchDisplay = (want & TAB_VP) ? Vp_MGLSwitchDisplay : LIB.MGLSwitchDisplay;
     AimArrays(t, want);
 }
 

@@ -484,6 +484,7 @@ static LONG Send(struct Core *c, struct CoreVPState *s)
  * core's state first -- it may write SE_VAP_CNTL without the program bit --
  * then what the program needs */
 static void FsPrepare(struct Core *c, struct CoreVPState *s, ULONG d);
+static ULONG FsRefresh(struct Core *c, struct CoreVPState *s);
 
 LONG VProg_Prepare(struct Core *c)
 {
@@ -493,6 +494,8 @@ LONG VProg_Prepare(struct Core *c)
     s = c->vp;
     if (s == NULL || !(s->active || s->fs_active))
         return R2_OK;
+    if (s->fs_active)
+        c->dirty |= FsRefresh(c, s);
     d = c->dirty;
     if (d & (D_VAP | D_INIT))
         s->sent_vap = 0;
@@ -522,7 +525,7 @@ ULONG VProg_Rare(struct Core *c, ULONG d)
             s->sent_gen = ~c->rebase_gen;   /* everything again */
         Send(c, s);
     }
-    if (s->fs_active)
+    if (s->fs_active && !s->fs_quiet)
         FsPrepare(c, s, d | D_INIT);    /* the block just wrote the pixel side: all again */
     return d;
 }
@@ -654,6 +657,31 @@ static void FsSend(struct Core *c, struct CoreVPState *s)
     s->fs_sent_gen = c->rebase_gen;
 }
 
+/* Before Core_Validate: the shader compiled for the units that have a
+ * texture now, and those of its units whose texture registers the core has
+ * forgotten (every clear and present calls Hw_Forget, but marks only PP_CNTL
+ * and the combiners dirty: the card keeps the texture registers, the shadows
+ * read 0xffffffff) sent again by the core's block -- FsSend merges its
+ * routing bits into those values. MEASURED 2026-12-03 in a null-card dump
+ * (GLFProg S1): without this the first draw after a clear sent TXFORMAT 0. */
+static ULONG FsRefresh(struct Core *c, struct CoreVPState *s)
+{
+    const struct R2AfsImage *im;
+    ULONG units, u, d;
+
+    FsCompile(c, s);
+    im = &s->fs_img;
+    units = Core_UnitsOn(c);
+    d = 0;
+    for (u = 0; u < R2AFS_UNITS && u < CORE_UNITS; u++)
+        if ((units & (1UL << u))
+            && (im->txformat[u] != 0 || im->txformat_x[u] != 0 || im->txmulti[u] != 0
+                || (im->samples & (1UL << u)) || (im->pp_cntl & (R_TEX_0_ENABLE << u)))
+            && (c->hw_tex[u][1] == 0xffffffffUL || c->hw_tex[u][2] == 0xffffffffUL))
+            d |= D_TEX0 << u;
+    return d;
+}
+
 /* After Core_Validate (d: the dirty bits before it): again when the state
  * block touched the pixel side, after a rebase, or for a new image */
 static void FsPrepare(struct Core *c, struct CoreVPState *s, ULONG d)
@@ -730,6 +758,33 @@ void VProg_FsEnable(struct Core *c, ULONG on)
 
 /* The bound shader was redefined (End), or a global constant changed:
  * compile again before the next draw; a shader just ended may now count */
+/* Around the core's own drawing -- a clear, the present -- which sets a
+ * one-pass PP_CNTL of its own: a shader's first pass (PP_CNTL_X) must not be
+ * on then (a first pass without MULTI_PASS; Mesa never sends it, its clears
+ * run with the shader's routing off). On: PP_CNTL_X 0, and VProg_Rare does
+ * not send the shader inside the clear's state block. Off: the next draw
+ * sends it all again. MEASURED 2026-12-03 in null-card dumps (r200sim: a
+ * first pass at every clear pixel). */
+void VProg_Quiet(struct Core *c, ULONG on)
+{
+    struct CoreVPState *s;
+
+    s = c->vp;
+    if (s == NULL || !s->fs_active)
+        return;
+    if (on)
+    {
+        R2E_Reg(c->cs, R_WAIT_UNTIL, R_WAIT_3D_IDLECLEAN);
+        R2E_Reg(c->cs, R200_PP_CNTL_X, 0);
+        s->fs_quiet = 1;
+    }
+    else
+    {
+        s->fs_quiet = 0;
+        s->fs_sent_serial = 0;
+    }
+}
+
 void VProg_FsChanged(struct Core *c)
 {
     if (c->vp == NULL)
