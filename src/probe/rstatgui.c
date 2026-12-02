@@ -361,7 +361,7 @@ static Object *HistoryGroup(struct Gui *g)
 
     B_Init(&b);
     B_Tag(&b, LAYOUT_Orientation, LAYOUT_ORIENT_VERT);
-    B_Tag(&b, LAYOUT_BevelStyle, BVS_GROUP);
+    B_Tag(&b, LAYOUT_BevelStyle, BVS_SBAR_VERT);     /* the user, 2026-12-02: a section bar here */
     B_Tag(&b, LAYOUT_Label, (ULONG) "Busy history");
     B_Tag(&b, LAYOUT_SpaceOuter, TRUE);
     B_Obj(&b, LAYOUT_AddChild, g->view[V_GRAPH] = View(g, RSVK_GRAPH, 24));
