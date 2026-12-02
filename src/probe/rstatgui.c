@@ -97,6 +97,7 @@ struct Library *UtilityBase = NULL;
 #define V_VWARN     14     /* ... textures that did not fit, in bold */
 #define V_N         15
 
+#define VALUE_CHARS 27     /* the right column's values, one width (2026-12-02) */
 #define DVI_LIMIT   1100    /* pixel clock in 1/10 MHz above which DVI drops out (docs/radeon-card-dvi-clock.md) */
 
 static STRPTR intervalLabels[] = { (STRPTR) "0.5 s", (STRPTR) "1 s", (STRPTR) "2 s", (STRPTR) "5 s", NULL };
@@ -296,13 +297,15 @@ static Object *MemoryGroup(struct Gui *g)
     struct Build b;
 
     B_Group(&b, (CONST_STRPTR) "Card memory");
-    B_Row(&b, g->view[V_USED] = View(g, RSVK_BAR, 17), (CONST_STRPTR) "Used");
-    B_Row(&b, g->view[V_FREE] = View(g, RSVK_TEXT, 10), (CONST_STRPTR) "Free");
-    B_Row(&b, g->view[V_LARGEST] = View(g, RSVK_TEXT, 10), (CONST_STRPTR) "Largest block");
-    /* 2026-12-02 (docs/concept-vram-2026-12.md): who holds it */
-    B_Row(&b, g->view[V_PROGS] = View(g, RSVK_TEXT, 27), (CONST_STRPTR) "RadeonGL");
-    B_Row(&b, g->view[V_OTHER] = View(g, RSVK_TEXT, 10), (CONST_STRPTR) "Other programs");
-    B_Row(&b, g->view[V_VWARN] = View(g, RSVK_TEXT, 27), (CONST_STRPTR) "");
+    /* 2026-12-02: every value VALUE_CHARS wide, in both boxes (the user:
+     * cut strings, the two boxes formatted alike); who holds the memory
+     * (docs/concept-vram-2026-12.md) in the last three rows */
+    B_Row(&b, g->view[V_USED] = View(g, RSVK_BAR, VALUE_CHARS), (CONST_STRPTR) "Used");
+    B_Row(&b, g->view[V_FREE] = View(g, RSVK_TEXT, VALUE_CHARS), (CONST_STRPTR) "Free");
+    B_Row(&b, g->view[V_LARGEST] = View(g, RSVK_TEXT, VALUE_CHARS), (CONST_STRPTR) "Largest block");
+    B_Row(&b, g->view[V_PROGS] = View(g, RSVK_TEXT, VALUE_CHARS), (CONST_STRPTR) "RadeonGL");
+    B_Row(&b, g->view[V_OTHER] = View(g, RSVK_TEXT, VALUE_CHARS), (CONST_STRPTR) "Others");
+    B_Row(&b, g->view[V_VWARN] = View(g, RSVK_TEXT, VALUE_CHARS), (CONST_STRPTR) "Did not fit");
     return B_Layout(&b);
 }
 
@@ -311,9 +314,9 @@ static Object *DisplayGroup(struct Gui *g)
     struct Build b;
 
     B_Group(&b, (CONST_STRPTR) "Display");
-    B_Row(&b, g->view[V_SCREEN] = View(g, RSVK_TEXT, 20), (CONST_STRPTR) "Screen");
-    B_Row(&b, g->view[V_MODE] = View(g, RSVK_TEXT, 20), (CONST_STRPTR) "Mode");
-    B_Row(&b, g->view[V_CLOCK] = View(g, RSVK_TEXT, 27), (CONST_STRPTR) "Pixel clock");
+    B_Row(&b, g->view[V_SCREEN] = View(g, RSVK_TEXT, VALUE_CHARS), (CONST_STRPTR) "Screen");
+    B_Row(&b, g->view[V_MODE] = View(g, RSVK_TEXT, VALUE_CHARS), (CONST_STRPTR) "Mode");
+    B_Row(&b, g->view[V_CLOCK] = View(g, RSVK_TEXT, VALUE_CHARS), (CONST_STRPTR) "Pixel clock");
     return B_Layout(&b);
 }
 
@@ -525,48 +528,75 @@ static void Bar(struct Gui *g, int v, ULONG pct)
 /* 2026-12-02 (docs/concept-vram-2026-12.md): RadeonGL's programs on the
  * card and the rest of the board's use (the port's version 2); a program
  * whose textures did not fit, in bold */
+/* a program's name, at most 12 characters (the column's width) */
+static char *PutName(char *p, const char *name)
+{
+    ULONG i;
+
+    for (i = 0; name[i] != 0 && i < 12; i++)
+        *p++ = name[i];
+    *p = 0;
+    return p;
+}
+
 static void ShowPrograms(struct Gui *g, ULONG used)
 {
     struct RStatProgs pr;
-    char t[176], w[64], *p;
-    ULONG i, worst;
+    char t[48], *p, *q;
+    ULONG i, worst, len;
 
     RStat_Programs(g->s, &pr);
     if (!pr.there)
     {
-        RSView_SetText(g->view[V_PROGS], g->w, (CONST_STRPTR) "none (RadeonGL not loaded, or older)", NULL);
-        RSView_SetText(g->view[V_OTHER], g->w, (CONST_STRPTR) "", NULL);
-        RSView_SetText(g->view[V_VWARN], g->w, (CONST_STRPTR) "", NULL);
+        /* no port: RadeonGL not in memory; version 1 (0.13-0.27): no list */
+        RSView_SetText(g->view[V_PROGS], g->w,
+                       (CONST_STRPTR) (pr.version == 0 ? "not loaded" : "no list (older RadeonGL)"), NULL);
+        RSView_SetText(g->view[V_OTHER], g->w, (CONST_STRPTR) "-", NULL);
+        RSView_SetText(g->view[V_VWARN], g->w, (CONST_STRPTR) "-", NULL);
         return;
     }
+    /* "GLQuake 14.8, Herald 0.4 MB", whole names only: what does not fit
+     * in VALUE_CHARS becomes "+n" */
     p = t;
     *p = 0;
     worst = RSTAT_PROGS;
     for (i = 0; i < pr.n; i++)
     {
+        char one[40];
+
+        q = one;
         if (i != 0)
-            p = PutS(p, (CONST_STRPTR) ", ");
-        p = PutS(p, (CONST_STRPTR) pr.name[i]);
-        p = PutS(p, (CONST_STRPTR) " ");
-        p = PutS(PutMB(p, pr.bytes[i]), (CONST_STRPTR) " MB");
+            q = PutS(q, (CONST_STRPTR) ", ");
+        q = PutName(q, pr.name[i]);
+        q = PutS(q, (CONST_STRPTR) " ");
+        q = PutMB(q, pr.bytes[i]);
+        len = (ULONG) (p - t) + (ULONG) (q - one);
+        if (len + 7 > VALUE_CHARS)          /* room for " MB" and ", +n" */
+        {
+            p = PutS(p, (CONST_STRPTR) " MB, +");
+            p = PutU(p, pr.n - i);
+            break;
+        }
+        p = PutS(p, (CONST_STRPTR) one);
+        if (i + 1 == pr.n)
+            p = PutS(p, (CONST_STRPTR) " MB");
+    }
+    for (i = 0; i < pr.n; i++)
         if (pr.refused[i] != 0 && (worst == RSTAT_PROGS || pr.refused[i] > pr.refused[worst]))
             worst = i;
-    }
-    if (pr.n == 0)
-        PutS(t, (CONST_STRPTR) "none");
-    RSView_SetText(g->view[V_PROGS], g->w, (CONST_STRPTR) t, NULL);
+    RSView_SetText(g->view[V_PROGS], g->w, (CONST_STRPTR) (pr.n == 0 ? "none" : t), NULL);
     PutS(PutMB(t, used > pr.ours ? used - pr.ours : 0), (CONST_STRPTR) " MB");
     RSView_SetText(g->view[V_OTHER], g->w, (CONST_STRPTR) t, NULL);
-    w[0] = 0;
-    if (worst != RSTAT_PROGS)
+    if (worst == RSTAT_PROGS)
     {
-        p = PutS(w, (CONST_STRPTR) "! ");
-        p = PutS(p, (CONST_STRPTR) pr.name[worst]);
-        p = PutS(p, (CONST_STRPTR) ": ");
-        p = PutU(p, pr.refused[worst]);
-        PutS(p, (CONST_STRPTR) " textures did not fit");
+        RSView_SetText(g->view[V_VWARN], g->w, (CONST_STRPTR) "none", NULL);
+        return;
     }
-    RSView_SetText(g->view[V_VWARN], g->w, (CONST_STRPTR) "", (CONST_STRPTR) w);
+    /* "39 textures, GLQuake", in bold */
+    p = PutU(t, pr.refused[worst]);
+    p = PutS(p, (CONST_STRPTR) (pr.refused[worst] == 1 ? " texture, " : " textures, "));
+    PutName(p, pr.name[worst]);
+    RSView_SetText(g->view[V_VWARN], g->w, (CONST_STRPTR) "", (CONST_STRPTR) t);
 }
 
 static void ShowMemory(struct Gui *g)

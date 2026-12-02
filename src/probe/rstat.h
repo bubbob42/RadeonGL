@@ -87,6 +87,7 @@ void RStat_Memory(struct RStat *s, ULONG *total, ULONG *fr, ULONG *lg);
 struct RStatProgs
 {
     ULONG there;            /* the port is there and has version 2 */
+    ULONG version;          /* its version, 0 no port (RadeonGL not loaded) */
     ULONG n;                /* programs on the Radeon below */
     char name[RSTAT_PROGS][24];
     ULONG bytes[RSTAT_PROGS];

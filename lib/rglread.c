@@ -876,10 +876,17 @@ static void TaskName(struct Task *t, char *out, ULONG size)
         cli = (struct CommandLineInterface *) BADDR(pr->pr_CLI);
         if (cli != NULL && cli->cli_CommandName != 0)
         {
+            ULONG from;
+
+            /* the file part only: "DEV:GLSmoke/GLVram" is GLVram (2026-12-02,
+             * RadeonStat's column) */
             b = (const UBYTE *) BADDR(cli->cli_CommandName);
             n = b[0];
-            for (i = 0; i < n && i < size - 1; i++)
-                out[i] = (char) b[i + 1];
+            for (from = 0, i = 0; i < n; i++)
+                if (b[i + 1] == ':' || b[i + 1] == '/')
+                    from = i + 1;
+            for (i = 0; from + i < n && i < size - 1; i++)
+                out[i] = (char) b[from + i + 1];
             out[i] = 0;
             if (i != 0)
                 return;

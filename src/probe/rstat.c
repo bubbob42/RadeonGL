@@ -275,6 +275,7 @@ void RStat_Programs(struct RStat *s, struct RStatProgs *p)
     ULONG i, j;
 
     p->there = 0;
+    p->version = 0;
     p->n = 0;
     p->ours = 0;
     p->refused_all = 0;
@@ -282,6 +283,7 @@ void RStat_Programs(struct RStat *s, struct RStatProgs *p)
     if (s->sim)
     {
         p->there = 1;
+        p->version = 2;
         p->n = 1;
         for (j = 0; "GLQuake"[j] != 0; j++)
             p->name[0][j] = "GLQuake"[j];
@@ -293,6 +295,8 @@ void RStat_Programs(struct RStat *s, struct RStatProgs *p)
     }
     Forbid();
     rp = (struct RglPort *) FindPort((STRPTR) RGLPORT_NAME);
+    if (rp != NULL)
+        p->version = rp->rp_Version;
     if (rp != NULL && rp->rp_Version >= 2 && rp->rp_Size >= sizeof(struct RglPort))
     {
         p->there = 1;
