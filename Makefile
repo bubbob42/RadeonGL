@@ -1589,6 +1589,7 @@ $(GLGLUT): glsmoke/glglut.c
 glsmoke: $(GLSMOKE) $(GLCOST) $(GLFILL) $(GLVIEW) $(GLGROW) $(GLMIX) $(GLFOG) $(GLLINES) $(GLCTXTASK) $(GLPRIO) $(GLVRAM) $(TOPAZSCR) $(GLLISTFIX) $(GLALPHAZ) $(GLVPROG) $(GLMODES) $(GLWINDOW) $(GLLIGHT) $(GLCOMPAT) $(GLFILT) $(GLGLUT) $(RGL_LIB)
 	@mkdir -p dist/GLSmoke/Libs
 	@cp $(RGL_LIB) dist/GLSmoke/Libs/minigl.library
+	@cp $(DXS_LIB) dist/GLSmoke/Libs/dx81shaders.library
 	@printf '%s\n' '$(WB_ASSIGN_DEV)' > dist/GLSmoke/RunGLSmoke
 	@printf 'echo "GLSmoke: 300 frames through minigl.library (RadeonGL), then the frame rate."\n' >> dist/GLSmoke/RunGLSmoke
 	@printf 'Avail >NIL: FLUSH\n' >> dist/GLSmoke/RunGLSmoke
@@ -1648,7 +1649,7 @@ dist/Test/ScreenInfo: test/amiga/screeninfo.c
 	$(GCC_CC) $(GCC_CFLAGS) -noixemul -s $< -o $@ -lamiga
 
 .PHONY: autotest
-autotest: $(AUTOTEST_CONFIG) dist/Test/Grab dist/Test/InputPoke dist/Test/ScreenInfo $(RGL_LIB)
+autotest: $(AUTOTEST_CONFIG) dist/Test/Grab dist/Test/InputPoke dist/Test/ScreenInfo $(RGL_LIB) $(DXS_LIB)
 	@test -n "$(T)" || { echo "usage: gmake autotest T=<name in test/auto>"; exit 2; }
 	@test -f fsuae/local/autotest-System-040.hdf || { echo "no fsuae/local/autotest-System-040.hdf -- see tools/autotest.sh"; exit 2; }
 	@# 2026-11-14: the GLSmoke tests load DEV:GLSmoke/Libs, which only
@@ -1656,6 +1657,7 @@ autotest: $(AUTOTEST_CONFIG) dist/Test/Grab dist/Test/InputPoke dist/Test/Screen
 	@# on a day-old library. Every autotest now copies the current one.
 	@mkdir -p dist/GLSmoke/Libs
 	@cp $(RGL_LIB) dist/GLSmoke/Libs/minigl.library
+	@cp $(DXS_LIB) dist/GLSmoke/Libs/dx81shaders.library
 	@mkdir -p dist/Test
 	@cp test/auto/RunOne test/auto/RunCensus test/auto/RunNull test/auto/RunNullX test/auto/RunNullB test/auto/RunPlayB test/auto/RunNullTime test/auto/RunAB test/auto/WaitDone test/auto/InstallClicks test/auto/InstallClicksMsg test/auto/InstallCheck test/auto/ShowDrawers.rexx dist/Test/
 	tools/autotest.sh $(AUTOTEST_CONFIG) $(T)
