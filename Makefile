@@ -1586,7 +1586,7 @@ $(GLGLUT): glsmoke/glglut.c
 	GCC_OBJDUMP=$(GCC_OBJDUMP) $(PYTHON) -I tools/check_fpu060.py $@
 
 .PHONY: glsmoke
-glsmoke: $(GLSMOKE) $(GLCOST) $(GLFILL) $(GLVIEW) $(GLGROW) $(GLMIX) $(GLFOG) $(GLLINES) $(GLCTXTASK) $(GLPRIO) $(GLVRAM) $(TOPAZSCR) $(GLLISTFIX) $(GLALPHAZ) $(GLVPROG) $(GLMODES) $(GLWINDOW) $(GLLIGHT) $(GLCOMPAT) $(GLFILT) $(GLGLUT) $(RGL_LIB)
+glsmoke: $(GLSMOKE) $(GLCOST) $(GLFILL) $(GLVIEW) $(GLGROW) $(GLMIX) $(GLFOG) $(GLLINES) $(GLCTXTASK) $(GLPRIO) $(GLVRAM) $(TOPAZSCR) $(GLLISTFIX) $(GLALPHAZ) $(GLVPROG) $(GLMODES) $(GLWINDOW) $(GLLIGHT) $(GLCOMPAT) $(GLFILT) $(GLGLUT) $(RGL_LIB) $(DXS_LIB)
 	@mkdir -p dist/GLSmoke/Libs
 	@cp $(RGL_LIB) dist/GLSmoke/Libs/minigl.library
 	@cp $(DXS_LIB) dist/GLSmoke/Libs/dx81shaders.library
