@@ -6,11 +6,13 @@
  * A thin front: its own vectors (r200shaders_lib.sfd), so no MiniGL
  * dispatch table grows or clashes, and OpenLibrary fails cleanly on every
  * system that is not RadeonGL -- the program then draws without. The
- * program state lives in RadeonGL (src/core/vprog.c, lib/rglprog.c): at
- * the first open this library opens minigl.library (and keeps it open, so
- * it stays loaded), finds RadeonGL's public port under Forbid and takes
- * its private interface (lib/rglprog.h) only when port version, magic,
- * interface version and size all match. Any other pairing: LibOpen fails.
+ * program state lives in RadeonGL (src/core/vprog.c, lib/rglprog.c): every
+ * open of this library opens minigl.library once more in the opener's own
+ * task, and every close closes it there again (minigl counts opens per
+ * task and frees a task's contexts at that task's last close). The first
+ * open finds RadeonGL's public port under Forbid and takes its private
+ * interface (lib/rglprog.h) only when port version, magic, interface
+ * version and size all match. Any other pairing: LibOpen fails.
  *
  * Built with GCC like minigl.library (-nostdlib, no startup code); no
  * floating point here (the 68020 build serves every CPU).
@@ -103,47 +105,51 @@ static BPTR LibExpunge(register struct R2sBase *base __asm("a6"));
 
 static struct R2sBase *LibOpen(register struct R2sBase *base __asm("a6"))
 {
+    struct Library *mgl;
+
     base->lib.lib_OpenCnt++;        /* held while minigl.library opens (it may Wait) */
     base->lib.lib_Flags &= (UBYTE) ~LIBF_DELEXP;
-    if (base->ip == NULL)
+    /* Each opener opens minigl.library itself, here in its own task, and its
+     * LibClose closes it in the same task. A single open shared by all
+     * openers was counted against the first opener's task and closed in the
+     * last closer's, so minigl freed a running program's contexts and
+     * dispatch table (audit lib-1, lib-12). */
+    mgl = OpenLibrary((STRPTR) "minigl.library", 29);
+    if (mgl != NULL && base->ip == NULL)
     {
-        if (base->minigl == NULL)
-            base->minigl = OpenLibrary((STRPTR) "minigl.library", 29);
-        if (base->minigl != NULL)
-            base->ip = Handshake();
-        if (base->ip == NULL)
-        {
-            if (base->minigl != NULL && base->lib.lib_OpenCnt == 1)
-            {
-                CloseLibrary(base->minigl);
-                base->minigl = NULL;
-            }
-            base->lib.lib_OpenCnt--;
-            return NULL;            /* not RadeonGL, or another release of it */
-        }
+        base->ip = Handshake();
         ip = base->ip;
     }
+    if (mgl == NULL || base->ip == NULL)
+    {
+        if (mgl != NULL)
+            CloseLibrary(mgl);
+        base->lib.lib_OpenCnt--;
+        return NULL;                /* not RadeonGL, or another release of it */
+    }
+    base->minigl = mgl;             /* the same base for every opener */
     return base;
 }
 
 static BPTR LibClose(register struct R2sBase *base __asm("a6"))
 {
+    struct Library *mgl;
+
     if (base->lib.lib_OpenCnt)
         base->lib.lib_OpenCnt--;
+    mgl = base->minigl;
     if (base->lib.lib_OpenCnt == 0)
     {
         /* the last one: RadeonGL may go now (its contexts were the
          * programs' owners and went with them) */
         base->ip = NULL;
         ip = NULL;
-        if (base->minigl != NULL)
-        {
-            CloseLibrary(base->minigl);
-            base->minigl = NULL;
-        }
-        if (base->lib.lib_Flags & LIBF_DELEXP)
-            return LibExpunge(base);
+        base->minigl = NULL;
     }
+    if (mgl != NULL)
+        CloseLibrary(mgl);          /* this closer's own open, in its own task */
+    if (base->lib.lib_OpenCnt == 0 && (base->lib.lib_Flags & LIBF_DELEXP))
+        return LibExpunge(base);
     return 0;
 }
 
