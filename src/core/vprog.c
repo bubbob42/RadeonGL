@@ -483,6 +483,7 @@ static void Update(struct Core *c, struct CoreVPState *s, ULONG force)
         if (!on)
         {
             c->dirty |= D_VAP;      /* SE_VAP_CNTL without the program bit (ValidateOnce) */
+            c->dirty |= D_MATRIX | D_LIGHT | D_TEXGEN;  /* held while it ran (HoldFixed) */
             if (s->b0_used)
             {
                 /* RadeonGLVProgBank0=1: the program sat on the fixed
@@ -739,6 +740,21 @@ static void FsFormat(struct Core *c, struct CoreVPState *s, ULONG units);
  * parameters, the image, RE_CNTL, the output format and the waits */
 #define VP_SEND_MAX 1024
 
+/* While a program runs the core does not send its own TCL matrices, lights
+ * and texgen matrices: they live in vector memory bank 0 (r2pvs.h), and
+ * written there between two draws, with SE_VAP_CNTL's program bit on, they
+ * stop the CP under a program with temporaries (MEASURED 2026-12-03,
+ * GLBench's Aquarium on Hamiller: a glPushMatrix/glMultMatrixf between the
+ * objects' draws stopped it, program.local changes between them did not;
+ * at a present, a clear's end or a rebase the core writes them with the
+ * program bit off, which is safe). The dirty bits come back when the
+ * program goes (Update): the versions still differ, so they are sent. */
+static void HoldFixed(struct Core *c, struct CoreVPState *s)
+{
+    if (s->active)
+        c->dirty &= ~(D_MATRIX | D_LIGHT | D_TEXGEN);
+}
+
 /* An immediate draw's dwords at most (vertex.c Core_Begin's reserve) */
 static ULONG DrawDw(struct Core *c, ULONG units)
 {
@@ -785,6 +801,7 @@ ULONG VProg_Prepare(struct Core *c)
     }
     if (!(s->active || s->fs_active))
         return 0;
+    HoldFixed(c, s);
     units = Core_UnitsOn(c);
     /* v1 fetches a unit's coordinates only while the unit has a texture:
      * a program that carries another unit's into an output that is used
@@ -1183,6 +1200,7 @@ void VProg_Quiet(struct Core *c, ULONG on)
         return;
     if (on)
     {
+        HoldFixed(c, s);            /* the clear validates with the program bit still on */
         if (s->fs_active)
         {
             R2E_Reg(c->cs, R_WAIT_UNTIL, R_WAIT_3D_IDLECLEAN);

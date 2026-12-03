@@ -826,6 +826,70 @@ static void test_reenable(void)
     VProg_Free(&core);
 }
 
+/* Vector-memory writes into [lo, hi) between two stream positions */
+static ULONG VecWrites(const ULONG *a, const ULONG *b, ULONG lo, ULONG hi)
+{
+    ULONG h, reg, n, k, v, count;
+
+    count = 0;
+    while (a < b)
+    {
+        h = cs.swap ? R2Cs_Swap32(*a) : *a;
+        if ((h >> 30) == 0)
+        {
+            reg = (h & 0x7fffUL) << 2;
+            n = ((h >> 16) & 0x3fffUL) + 1;
+            for (k = 0; k < n && (h & 0x8000UL) == 0; k++)
+                if (reg + 4 * k == R_SE_TCL_VECTOR_INDX_REG)
+                {
+                    v = cs.swap ? R2Cs_Swap32(a[1 + k]) : a[1 + k];
+                    if ((v & 0xffffUL) >= lo && (v & 0xffffUL) < hi)
+                        count++;
+                }
+            a += 1 + n;
+        }
+        else if ((h >> 30) == 3)
+            a += 2 + ((h >> 16) & 0x3fffUL);
+        else
+            a++;
+    }
+    return count;
+}
+
+/* A matrix change between two draws of a running program sends the
+ * program's parameters, but not the core's own MVP into bank 0 (0x080-
+ * 0x0a3): written there with the program bit on, it stopped the CP on the
+ * card under a program with temporaries (GLBench's Aquarium, 2026-12-03).
+ * Switched off, the fixed function gets its matrices again. */
+static void test_holdfixed(void)
+{
+    ULONG size;
+    ULONG *mark;
+
+    Fresh();
+    SceneState();
+    memset(&prog_a, 0, sizeof(prog_a));
+    size = ProgA();
+    Use(&prog_a, size);
+    Tri(1, 0.0f);
+    mark = cs.ptr;
+    Core_PushMatrix(&core);
+    Core_Translatef(&core, 0.3f, 0.0f, 0.0f);
+    Tri(1, 0.0f);
+    Core_PopMatrix(&core);
+    Tri(1, 0.0f);
+    CHECK_INT(VecWrites(mark, cs.ptr, 0x080, 0x0a4), 0);
+    CHECK(VecWrites(mark, cs.ptr, 0x100, 0x160) >= 2);    /* its parameters, twice */
+    mark = cs.ptr;
+    VProg_Enable(&core, 0);
+    Tri(0, 0.0f);
+    CHECK(VecWrites(mark, cs.ptr, R_VS_MATRIX_2_MVP, R_VS_MATRIX_2_MVP + 4) >= 1);
+    Render(Streamed(), "holdfixed");
+    CHECK_INT(sim.pvs_vertices, 9);
+    Checked((ULONG) (cs.ptr - stream), "holdfixed");
+    VProg_Free(&core);
+}
+
 /* --- fragment shaders ----------------------------------------------------------- */
 
 static struct CoreFShader fs;
@@ -958,6 +1022,7 @@ int main(void)
     test_texinput();
     test_bank0off();
     test_reenable();
+    test_holdfixed();
     test_stq();
     test_fsbind();
     test_cube();
