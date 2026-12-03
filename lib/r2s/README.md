@@ -1,4 +1,4 @@
-# dx81shaders.library
+# r200shaders.library
 
 Vertex programs and fragment shaders on the ATI R200 (Radeon 8500, 9000,
 9100, 9200) for MiniGL programs, through RadeonGL. Its calls are those of
@@ -14,7 +14,7 @@ dispatch table stays as it is. On any system that is not RadeonGL
 (PiStorm3D's MiniGL, Warp3D's MiniGL), `OpenLibrary()` fails, and the
 program draws without shaders.
 
-**Status:** branch `dx81shaders` (December 2026), not released yet.
+**Status:** branch `r200shaders` (December 2026), not released yet.
 
 ## Using it
 
@@ -22,13 +22,13 @@ Open the library after the MiniGL context exists, from the task that
 draws:
 
 ```c
-#include <proto/dx81shaders.h>
-#include <dx81shaders.h>
+#include <proto/r200shaders.h>
+#include <r200shaders.h>
 
-struct Library *DX81ShadersBase;
+struct Library *R200ShadersBase;
 
-DX81ShadersBase = OpenLibrary(DX81SHADERS_NAME, DX81SHADERS_VERSION);
-if (DX81ShadersBase == NULL)
+R200ShadersBase = OpenLibrary(R200SHADERS_NAME, R200SHADERS_VERSION);
+if (R200ShadersBase == NULL)
 {
     /* not RadeonGL, or another RadeonGL release: draw without */
 }
@@ -36,7 +36,7 @@ if (DX81ShadersBase == NULL)
 
 The calls act on the calling task's current context, like GL calls.
 Errors go to `glGetError()`. For a refused program,
-`dxsGetProgramErrorStringARB()` says why.
+`r2sGetProgramErrorStringARB()` says why.
 
 ### Vertex programs
 
@@ -52,14 +52,14 @@ python3 tools/vpcompile.py prog.vp -o prog.rvp --disasm   # with a listing
 ```c
 ULONG prog;
 
-dxsGenProgramsARB(1, &prog);
-dxsBindProgramARB(GL_VERTEX_PROGRAM_ARB, prog);
-dxsProgramStringARB(GL_VERTEX_PROGRAM_ARB, GL_PROGRAM_FORMAT_RVP_RGL,
+r2sGenProgramsARB(1, &prog);
+r2sBindProgramARB(GL_VERTEX_PROGRAM_ARB, prog);
+r2sProgramStringARB(GL_VERTEX_PROGRAM_ARB, GL_PROGRAM_FORMAT_RVP_RGL,
                     sizeof(PROG), PROG);
-dxsProgramLocalParameter4fvARB(GL_VERTEX_PROGRAM_ARB, 0, values);
-dxsEnable(GL_VERTEX_PROGRAM_ARB);
+r2sProgramLocalParameter4fvARB(GL_VERTEX_PROGRAM_ARB, 0, values);
+r2sEnable(GL_VERTEX_PROGRAM_ARB);
 /* draw as usual: glBegin/glEnd, glDrawArrays, glDrawElements, glCallList */
-dxsDisable(GL_VERTEX_PROGRAM_ARB);
+r2sDisable(GL_VERTEX_PROGRAM_ARB);
 ```
 
 v1 limits:
@@ -86,16 +86,16 @@ Fragment shaders take the extension's calls directly; there is nothing to
 compile. Op1 to Op3 are macros over one array call:
 
 ```c
-GLuint s = dxsGenFragmentShadersATI(1);
+GLuint s = r2sGenFragmentShadersATI(1);
 
-dxsBindFragmentShaderATI(s);
-dxsBeginFragmentShaderATI();
-dxsSampleMapATI(GL_REG_0_ATI, GL_TEXTURE0_ARB, GL_SWIZZLE_STR_ATI);
-dxsColorFragmentOp2ATI(GL_MUL_ATI, GL_REG_0_ATI, GL_NONE, GL_NONE,
+r2sBindFragmentShaderATI(s);
+r2sBeginFragmentShaderATI();
+r2sSampleMapATI(GL_REG_0_ATI, GL_TEXTURE0_ARB, GL_SWIZZLE_STR_ATI);
+r2sColorFragmentOp2ATI(GL_MUL_ATI, GL_REG_0_ATI, GL_NONE, GL_NONE,
                        GL_REG_0_ATI, GL_NONE, GL_NONE,
                        GL_PRIMARY_COLOR_ARB, GL_NONE, GL_NONE);
-dxsEndFragmentShaderATI();
-dxsEnable(GL_FRAGMENT_SHADER_ATI);
+r2sEndFragmentShaderATI();
+r2sEnable(GL_FRAGMENT_SHADER_ATI);
 ```
 
 v1 limits:
@@ -108,12 +108,12 @@ v1 limits:
 
 ## Inside
 
-- `dxsshell.c` is the library. It opens `minigl.library` and takes
+- `r2sshell.c` is the library. It opens `minigl.library` and takes
   RadeonGL's private interface (`lib/rglprog.h`) from the public port
   (`lib/rglport.h`, version 3). It does so only when the port version,
   magic, interface version and size all match exactly.
-- `dx81shaders_lib.sfd` is the source of the client headers
-  (`gmake dxs-headers` runs sfdc).
+- `r200shaders_lib.sfd` is the source of the client headers
+  (`gmake r2s-headers` runs sfdc).
 - The work happens in RadeonGL:
   - `src/core/vprog.c` sends both kinds of shader.
   - `src/core/fshader.c` compiles the fragment shader calls into register

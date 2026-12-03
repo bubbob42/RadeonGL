@@ -1,5 +1,5 @@
 /*
- * fshader.h -- ATI_fragment_shader on the R200 (dx81shaders phase 4,
+ * fshader.h -- ATI_fragment_shader on the R200 (r200shaders phase 4,
  * docs/concept-shaders-2026-11.md; the register contract is
  * src/r200/r2afs.h). Pure C89, no allocation, no OS calls: the caller
  * owns every struct.

@@ -1,7 +1,7 @@
 /*
  * fshader.c -- ATI_fragment_shader on the R200: the API's calls recorded
  * as Mesa records them, and the register image Mesa's r200 driver makes
- * of them (dx81shaders phase 4, 2026-12-03; docs/concept-shaders-2026-11.md,
+ * of them (r200shaders phase 4, 2026-12-03; docs/concept-shaders-2026-11.md,
  * contract src/r200/r2afs.h, declarations fshader.h).
  *
  * THE REFERENCE is Mesa amber, line for line:

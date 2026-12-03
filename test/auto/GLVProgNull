@@ -1,4 +1,4 @@
-; GLVProgNull -- vertex programs (dx81shaders, 2026-12-03) on the null card:
+; GLVProgNull -- vertex programs (r200shaders, 2026-12-03) on the null card:
 ; GLVProg with the library just built, the checker's verdict on every
 ; packet (radeongl.log), and frame dumps for the host (build/host/r200view
 ; renders them through r200sim's PVS interpreter). RadeonGLDump=N records
@@ -17,7 +17,7 @@ Delete >NIL: DEV:Test/vp#?
 Avail >NIL: FLUSH
 Assign LIBS: DEV:GLSmoke/Libs ADD
 Version minigl.library >>DEV:Test/auto.log
-Version dx81shaders.library >>DEV:Test/auto.log
+Version r200shaders.library >>DEV:Test/auto.log
 Echo "=== GLVProg (bank 1), dump 1 (program A) ===" >>DEV:Test/auto.log
 SetEnv RadeonGLLog DEV:Test/vp-lib.log
 SetEnv RadeonGLDump 1

@@ -1,11 +1,11 @@
 /*
  * r2afs.h -- the R200's pixel pipeline as ATI_fragment_shader drives it:
- * the contract between the parts written separately on branch dx81shaders
+ * the contract between the parts written separately on branch r200shaders
  * (2026-12-03; docs/concept-shaders-2026-11.md, phase 4):
  *   src/core/fshader.c     ATI_fragment_shader's calls -> a register image
  *   test/host/r200sim.c    runs the two passes on the host (pixel tests)
  *   src/r200/r2check.c     lets the shader's registers through
- *   src/core + lib         sends a bound shader (dx81shaders.library)
+ *   src/core + lib         sends a bound shader (r200shaders.library)
  * The register meanings are Mesa's (r200_reg.h, r200_fragshader.c, Mesa
  * amber); the definitions below are copied from r200_reg.h unchanged,
  * under its licence:

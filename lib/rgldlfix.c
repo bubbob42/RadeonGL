@@ -119,7 +119,7 @@ void Rgldl_Free(struct Rgl *r)
     struct Kept *k;
     struct Kept *mine;
 
-    RglProg_Free(r);                /* dx81shaders: its vertex programs (rglprog.c) */
+    RglProg_Free(r);                /* r200shaders: its vertex programs (rglprog.c) */
     Rgldl_FreeBase(r);
     mine = NULL;
     Forbid();

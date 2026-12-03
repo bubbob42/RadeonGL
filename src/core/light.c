@@ -718,7 +718,7 @@ ULONG Hw_Rare(struct Core *c, ULONG d)
     if (d & D_FOG)
         Fog_Emit(c);
     if (c->vp != NULL)
-        d = VProg_Rare(c, d);       /* dx81shaders: a running program back after a rebase (vprog.c) */
+        d = VProg_Rare(c, d);       /* r200shaders: a running program back after a rebase (vprog.c) */
     return d;
 }
 

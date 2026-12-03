@@ -1,6 +1,6 @@
 /*
- * glvprog.c -- GLVProg: R200 vertex programs through dx81shaders.library
- * (2026-12-03, branch dx81shaders; docs/concept-shaders-2026-11.md,
+ * glvprog.c -- GLVProg: R200 vertex programs through r200shaders.library
+ * (2026-12-03, branch r200shaders; docs/concept-shaders-2026-11.md,
  * phase 1: the probe).
  *
  * Programs hand-assembled here with src/r200/r2pvs.h's macros, the way
@@ -42,8 +42,8 @@
 #include <proto/exec.h>
 #include <proto/dos.h>
 #include <proto/minigl.h>
-#include <proto/dx81shaders.h>
-#include <dx81shaders.h>
+#include <proto/r200shaders.h>
+#include <r200shaders.h>
 #include "r2pvs.h"
 #include "vp_transform.h"           /* build/glsmoke: tools/vpcompile.py --c-array */
 #include "vp_keyblend.h"
@@ -53,7 +53,7 @@ static const char ver[] = "$VER: GLVProg 0.1 (03.12.2026)";
 #define W 320
 #define H 240
 
-struct Library *DX81ShadersBase;
+struct Library *R200ShadersBase;
 
 static int fails;
 static int pixels_seen;
@@ -296,15 +296,15 @@ int main(void)
         MiniGLClose();
         return 20;
     }
-    DX81ShadersBase = OpenLibrary((STRPTR) DX81SHADERS_NAME, DX81SHADERS_VERSION);
-    if (DX81ShadersBase == NULL)
+    R200ShadersBase = OpenLibrary((STRPTR) R200SHADERS_NAME, R200SHADERS_VERSION);
+    if (R200ShadersBase == NULL)
     {
-        PutStr("GLVProg: no dx81shaders.library (or not this RadeonGL's)\n");
+        PutStr("GLVProg: no r200shaders.library (or not this RadeonGL's)\n");
         mglDeleteContext();
         MiniGLClose();
         return 20;
     }
-    Printf("GLVProg: %s\n", (LONG) DX81ShadersBase->lib_IdString);
+    Printf("GLVProg: %s\n", (LONG) R200ShadersBase->lib_IdString);
     for (i = 0; i < 3; i++)
         Build(i);
     Setup();
@@ -320,36 +320,36 @@ int main(void)
     mglSwitchDisplay();
     ErrCheck("fixed function");
 
-    dxsGetProgramivARB(GL_VERTEX_PROGRAM_ARB, GL_MAX_PROGRAM_NATIVE_INSTRUCTIONS_ARB, &maxi);
+    r2sGetProgramivARB(GL_VERTEX_PROGRAM_ARB, GL_MAX_PROGRAM_NATIVE_INSTRUCTIONS_ARB, &maxi);
     Printf("max native instructions: %ld\n", maxi);
-    dxsGenProgramsARB(5, prog);
+    r2sGenProgramsARB(5, prog);
     for (i = 0; i < 3; i++)
     {
-        dxsBindProgramARB(GL_VERTEX_PROGRAM_ARB, prog[i]);
-        dxsProgramStringARB(GL_VERTEX_PROGRAM_ARB, GL_PROGRAM_FORMAT_RVP_RGL, (LONG) blob_len[i], blob[i]);
+        r2sBindProgramARB(GL_VERTEX_PROGRAM_ARB, prog[i]);
+        r2sProgramStringARB(GL_VERTEX_PROGRAM_ARB, GL_PROGRAM_FORMAT_RVP_RGL, (LONG) blob_len[i], blob[i]);
         e = glGetError();
         if (e != GL_NO_ERROR)
         {
-            Printf("load %ld: FAIL 0x%04lx: %s\n", (LONG) i, (LONG) e, (LONG) dxsGetProgramErrorStringARB());
+            Printf("load %ld: FAIL 0x%04lx: %s\n", (LONG) i, (LONG) e, (LONG) r2sGetProgramErrorStringARB());
             fails++;
         }
     }
-    dxsBindProgramARB(GL_VERTEX_PROGRAM_ARB, prog[3]);
-    dxsProgramStringARB(GL_VERTEX_PROGRAM_ARB, GL_PROGRAM_FORMAT_RVP_RGL, (LONG) sizeof(vp_transform), vp_transform);
-    dxsBindProgramARB(GL_VERTEX_PROGRAM_ARB, prog[4]);
-    dxsProgramStringARB(GL_VERTEX_PROGRAM_ARB, GL_PROGRAM_FORMAT_RVP_RGL, (LONG) sizeof(vp_keyblend), vp_keyblend);
-    dxsProgramLocalParameter4fvARB(GL_VERTEX_PROGRAM_ARB, 0, kb_t);
-    dxsProgramLocalParameter4fvARB(GL_VERTEX_PROGRAM_ARB, 1, kb_light);
+    r2sBindProgramARB(GL_VERTEX_PROGRAM_ARB, prog[3]);
+    r2sProgramStringARB(GL_VERTEX_PROGRAM_ARB, GL_PROGRAM_FORMAT_RVP_RGL, (LONG) sizeof(vp_transform), vp_transform);
+    r2sBindProgramARB(GL_VERTEX_PROGRAM_ARB, prog[4]);
+    r2sProgramStringARB(GL_VERTEX_PROGRAM_ARB, GL_PROGRAM_FORMAT_RVP_RGL, (LONG) sizeof(vp_keyblend), vp_keyblend);
+    r2sProgramLocalParameter4fvARB(GL_VERTEX_PROGRAM_ARB, 0, kb_t);
+    r2sProgramLocalParameter4fvARB(GL_VERTEX_PROGRAM_ARB, 1, kb_light);
     e = glGetError();
     if (e != GL_NO_ERROR)
     {
-        Printf("load compiled: FAIL 0x%04lx: %s\n", (LONG) e, (LONG) dxsGetProgramErrorStringARB());
+        Printf("load compiled: FAIL 0x%04lx: %s\n", (LONG) e, (LONG) r2sGetProgramErrorStringARB());
         fails++;
     }
 
     /* A: what the fixed function draws */
-    dxsBindProgramARB(GL_VERTEX_PROGRAM_ARB, prog[0]);
-    dxsEnable(GL_VERTEX_PROGRAM_ARB);
+    r2sBindProgramARB(GL_VERTEX_PROGRAM_ARB, prog[0]);
+    r2sEnable(GL_VERTEX_PROGRAM_ARB);
     Clear();
     Quad(1.0f);
     Sample(px);
@@ -358,7 +358,7 @@ int main(void)
     ErrCheck("A");
 
     /* B: magenta */
-    dxsBindProgramARB(GL_VERTEX_PROGRAM_ARB, prog[1]);
+    r2sBindProgramARB(GL_VERTEX_PROGRAM_ARB, prog[1]);
     Clear();
     Quad(1.0f);
     Sample(px);
@@ -382,12 +382,12 @@ int main(void)
     ErrCheck("B 3000");
 
     /* B through a display list (made without a program, replayed with it) */
-    dxsDisable(GL_VERTEX_PROGRAM_ARB);
+    r2sDisable(GL_VERTEX_PROGRAM_ARB);
     list = glGenLists(1);
     glNewList(list, GL_COMPILE);
     Quad(1.0f);
     glEndList();
-    dxsEnable(GL_VERTEX_PROGRAM_ARB);
+    r2sEnable(GL_VERTEX_PROGRAM_ARB);
     Clear();
     glCallList(list);
     Sample(px);
@@ -397,7 +397,7 @@ int main(void)
     ErrCheck("B list");
 
     /* C: the normal (0.25, 0.5, 1) as the colour */
-    dxsBindProgramARB(GL_VERTEX_PROGRAM_ARB, prog[2]);
+    r2sBindProgramARB(GL_VERTEX_PROGRAM_ARB, prog[2]);
     Clear();
     Quad(1.0f);
     Sample(px);
@@ -406,7 +406,7 @@ int main(void)
     ErrCheck("C");
 
     /* D: compiled transform.vp */
-    dxsBindProgramARB(GL_VERTEX_PROGRAM_ARB, prog[3]);
+    r2sBindProgramARB(GL_VERTEX_PROGRAM_ARB, prog[3]);
     Clear();
     Quad(1.0f);
     Sample(px);
@@ -415,7 +415,7 @@ int main(void)
     ErrCheck("D");
 
     /* E: compiled keyblend.vp */
-    dxsBindProgramARB(GL_VERTEX_PROGRAM_ARB, prog[4]);
+    r2sBindProgramARB(GL_VERTEX_PROGRAM_ARB, prog[4]);
     Clear();
     QuadKB(1.0f);
     Sample(px);
@@ -424,7 +424,7 @@ int main(void)
     ErrCheck("E");
 
     /* off: the fixed function again */
-    dxsDisable(GL_VERTEX_PROGRAM_ARB);
+    r2sDisable(GL_VERTEX_PROGRAM_ARB);
     Clear();
     Quad(1.0f);
     Sample(px);
@@ -434,23 +434,23 @@ int main(void)
 
     /* refusals */
     blob[0][0] = 0x12345678UL;
-    dxsBindProgramARB(GL_VERTEX_PROGRAM_ARB, prog[0]);
-    dxsProgramStringARB(GL_VERTEX_PROGRAM_ARB, GL_PROGRAM_FORMAT_RVP_RGL, (LONG) blob_len[0], blob[0]);
+    r2sBindProgramARB(GL_VERTEX_PROGRAM_ARB, prog[0]);
+    r2sProgramStringARB(GL_VERTEX_PROGRAM_ARB, GL_PROGRAM_FORMAT_RVP_RGL, (LONG) blob_len[0], blob[0]);
     e = glGetError();
     Printf("%-46s %s (%s)\n", (LONG) "a broken blob refused", (LONG) (e == GL_INVALID_OPERATION ? "PASS" : "FAIL"),
-           (LONG) dxsGetProgramErrorStringARB());
+           (LONG) r2sGetProgramErrorStringARB());
     if (e != GL_INVALID_OPERATION)
         fails++;
-    dxsProgramStringARB(GL_VERTEX_PROGRAM_ARB, GL_PROGRAM_FORMAT_ASCII_ARB, 10, (APTR) "!!ARBvp1.0");
+    r2sProgramStringARB(GL_VERTEX_PROGRAM_ARB, GL_PROGRAM_FORMAT_ASCII_ARB, 10, (APTR) "!!ARBvp1.0");
     e = glGetError();
     Printf("%-46s %s (%s)\n", (LONG) "ASCII refused (v1)", (LONG) (e == GL_INVALID_OPERATION ? "PASS" : "FAIL"),
-           (LONG) dxsGetProgramErrorStringARB());
+           (LONG) r2sGetProgramErrorStringARB());
     if (e != GL_INVALID_OPERATION)
         fails++;
 
-    dxsBindProgramARB(GL_VERTEX_PROGRAM_ARB, 0);
-    dxsDeleteProgramsARB(5, prog);
-    CloseLibrary(DX81ShadersBase);
+    r2sBindProgramARB(GL_VERTEX_PROGRAM_ARB, 0);
+    r2sDeleteProgramsARB(5, prog);
+    CloseLibrary(R200ShadersBase);
     mglDeleteContext();
     MiniGLClose();
 

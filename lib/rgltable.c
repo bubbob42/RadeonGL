@@ -68,7 +68,7 @@ extern const MGLDispatchTable MiniGLDispatchTable;
 
 #define TAB_LIT     1UL
 #define TAB_PM      2UL
-#define TAB_VP      4UL             /* a vertex program runs (dx81shaders, vprog.c) */
+#define TAB_VP      4UL             /* a vertex program runs (r200shaders, vprog.c) */
 #define TAB_UNKNOWN 0x80000000UL    /* a list's recorders changed slots */
 
 /* --- LIT ---------------------------------------------------------------------- */
@@ -162,7 +162,7 @@ static void Pm_GLDrawArrays(GLcontext context, GLenum mode, GLint first, GLsizei
 }
 
 /* --- VP ------------------------------------------------------------------------ */
-/* 2026-12-03, dx81shaders: while a vertex program or a fragment shader runs,
+/* 2026-12-03, r200shaders: while a vertex program or a fragment shader runs,
  * the draws send its state first (VProg_Prepare: SE_VAP_CNTL's program bit
  * after a clear, the code after a rebase, parameters that changed), then
  * go where they would go without it -- the PM hooks or the library's own */

@@ -45,7 +45,7 @@ void Core_Extras(struct Core *c)
     c->x_se = c->wide_line ? (1UL << 20) : 0;       /* WIDELINE_ENABLE */
     c->x_eye = ((c->enables & (EN_LIGHTING | EN_FOG)) || c->tg_eyepos) ? 1UL : 0UL;
     if (c->vp != NULL)
-        VProg_Extras(c);            /* dx81shaders: a running program's outputs and inputs (vprog.c) */
+        VProg_Extras(c);            /* r200shaders: a running program's outputs and inputs (vprog.c) */
 }
 
 /* GL_LINE_SMOOTH: the R200 antialiases lines itself -- PP_CNTL's

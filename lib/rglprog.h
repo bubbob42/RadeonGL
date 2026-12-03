@@ -1,10 +1,11 @@
 /*
  * rglprog.h -- the PRIVATE interface between minigl.library (RadeonGL) and
- * dx81shaders.library, its front for vertex programs (2026-12-03, branch
- * dx81shaders; docs/concept-shaders-2026-11.md, option A2).
+ * r200shaders.library, its front for vertex programs and fragment shaders
+ * (2026-12-03, branch r200shaders; docs/concept-shaders-2026-11.md, option
+ * A2).
  *
- * Not for programs: a program opens dx81shaders.library and calls its
- * vectors (include/proto/dx81shaders.h). The front finds this table
+ * Not for programs: a program opens r200shaders.library and calls its
+ * vectors (include/proto/r200shaders.h). The front finds this table
  * through RadeonGL's public port (rglport.h, rp_Programs, version 3) and
  * takes it only when magic, version and size match exactly -- the two
  * libraries ship together, and the front refuses any other pairing.

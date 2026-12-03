@@ -1,45 +1,46 @@
 /*
- * dx81shaders.h -- dx81shaders.library: vertex programs on the ATI R200
- * (Radeon 8500/9000/9100/9200) through RadeonGL (2026-12-03, v1).
+ * r200shaders.h -- r200shaders.library: vertex programs and fragment shaders
+ * on the ATI R200 (Radeon 8500/9000/9100/9200) through RadeonGL (2026-12-03,
+ * v1).
  *
  * The calls are ARB_vertex_program's, as library vectors (proto/
- * dx81shaders.h), acting on the calling task's current MiniGL context:
+ * r200shaders.h), acting on the calling task's current MiniGL context:
  *
- *     struct Library *DX81ShadersBase;
+ *     struct Library *R200ShadersBase;
  *     ULONG prog;
  *
- *     DX81ShadersBase = OpenLibrary("dx81shaders.library", 1);
- *     if (DX81ShadersBase != NULL)        (NULL: not RadeonGL, or another
+ *     R200ShadersBase = OpenLibrary("r200shaders.library", 1);
+ *     if (R200ShadersBase != NULL)        (NULL: not RadeonGL, or another
  *     {                                    RadeonGL release: draw without)
- *         dxsGenProgramsARB(1, &prog);
- *         dxsBindProgramARB(GL_VERTEX_PROGRAM_ARB, prog);
- *         dxsProgramStringARB(GL_VERTEX_PROGRAM_ARB, GL_PROGRAM_FORMAT_RVP_RGL,
+ *         r2sGenProgramsARB(1, &prog);
+ *         r2sBindProgramARB(GL_VERTEX_PROGRAM_ARB, prog);
+ *         r2sProgramStringARB(GL_VERTEX_PROGRAM_ARB, GL_PROGRAM_FORMAT_RVP_RGL,
  *                             sizeof(blob), blob);
- *         dxsProgramLocalParameter4fvARB(GL_VERTEX_PROGRAM_ARB, 0, v);
- *         dxsEnable(GL_VERTEX_PROGRAM_ARB);
+ *         r2sProgramLocalParameter4fvARB(GL_VERTEX_PROGRAM_ARB, 0, v);
+ *         r2sEnable(GL_VERTEX_PROGRAM_ARB);
  *         ... draw as usual: glBegin/glEnd, glDrawArrays, glDrawElements ...
- *         dxsDisable(GL_VERTEX_PROGRAM_ARB);
+ *         r2sDisable(GL_VERTEX_PROGRAM_ARB);
  *     }
  *
  * ATI_fragment_shader (the pixel side) works the same way: up to two passes
  * of up to 8 instructions, 6 texture reads a pass, dependent reads in the
  * second pass, 8 constants (8 bits a component):
  *
- *     s = dxsGenFragmentShadersATI(1);
- *     dxsBindFragmentShaderATI(s);
- *     dxsBeginFragmentShaderATI();
- *     dxsSampleMapATI(GL_REG_0_ATI, GL_TEXTURE0_ARB, GL_SWIZZLE_STR_ATI);
- *     dxsColorFragmentOp2ATI(GL_MUL_ATI, GL_REG_0_ATI, GL_NONE, GL_NONE,
+ *     s = r2sGenFragmentShadersATI(1);
+ *     r2sBindFragmentShaderATI(s);
+ *     r2sBeginFragmentShaderATI();
+ *     r2sSampleMapATI(GL_REG_0_ATI, GL_TEXTURE0_ARB, GL_SWIZZLE_STR_ATI);
+ *     r2sColorFragmentOp2ATI(GL_MUL_ATI, GL_REG_0_ATI, GL_NONE, GL_NONE,
  *         GL_REG_0_ATI, GL_NONE, GL_NONE, GL_PRIMARY_COLOR_ARB, GL_NONE, GL_NONE);
- *     dxsEndFragmentShaderATI();
- *     dxsEnable(GL_FRAGMENT_SHADER_ATI);
+ *     r2sEndFragmentShaderATI();
+ *     r2sEnable(GL_FRAGMENT_SHADER_ATI);
  *
  * v1: 2D textures; a unit the shader samples must have its texture enabled
  * (glEnable(GL_TEXTURE_2D) on that unit) and bound; texture coordinates
  * reach the shader for the units that have a texture enabled.
  *
  * Open it AFTER the MiniGL context exists, from the task that draws.
- * Errors go to glGetError(); dxsGetProgramErrorStringARB() says why a
+ * Errors go to glGetError(); r2sGetProgramErrorStringARB() says why a
  * program was refused.
  *
  * v1 PROGRAMS are compiled on the host from ARB_vertex_program text:
@@ -52,8 +53,8 @@
  * calls; a list replayed while a program runs uses it.
  */
 
-#ifndef DX81SHADERS_H
-#define DX81SHADERS_H
+#ifndef R200SHADERS_H
+#define R200SHADERS_H
 
 #include <exec/types.h>
 
@@ -124,38 +125,38 @@
 #endif
 
 /* The extension's op calls, shaped as ATI_fragment_shader names them, on the
- * library's array form (dxsColorFragmentOpATI / dxsAlphaFragmentOpATI) */
-#define dxsColorFragmentOp1ATI(op, dst, mask, mod, a1, r1, m1) \
-    do { ULONG _dxa[3]; _dxa[0] = (a1); _dxa[1] = (r1); _dxa[2] = (m1); \
-         dxsColorFragmentOpATI((op), (dst), (mask), (mod), 1, _dxa); } while (0)
-#define dxsColorFragmentOp2ATI(op, dst, mask, mod, a1, r1, m1, a2, r2, m2) \
-    do { ULONG _dxa[6]; _dxa[0] = (a1); _dxa[1] = (r1); _dxa[2] = (m1); \
-         _dxa[3] = (a2); _dxa[4] = (r2); _dxa[5] = (m2); \
-         dxsColorFragmentOpATI((op), (dst), (mask), (mod), 2, _dxa); } while (0)
-#define dxsColorFragmentOp3ATI(op, dst, mask, mod, a1, r1, m1, a2, r2, m2, a3, r3, m3) \
-    do { ULONG _dxa[9]; _dxa[0] = (a1); _dxa[1] = (r1); _dxa[2] = (m1); \
-         _dxa[3] = (a2); _dxa[4] = (r2); _dxa[5] = (m2); \
-         _dxa[6] = (a3); _dxa[7] = (r3); _dxa[8] = (m3); \
-         dxsColorFragmentOpATI((op), (dst), (mask), (mod), 3, _dxa); } while (0)
-#define dxsAlphaFragmentOp1ATI(op, dst, mod, a1, r1, m1) \
-    do { ULONG _dxa[3]; _dxa[0] = (a1); _dxa[1] = (r1); _dxa[2] = (m1); \
-         dxsAlphaFragmentOpATI((op), (dst), (mod), 1, _dxa); } while (0)
-#define dxsAlphaFragmentOp2ATI(op, dst, mod, a1, r1, m1, a2, r2, m2) \
-    do { ULONG _dxa[6]; _dxa[0] = (a1); _dxa[1] = (r1); _dxa[2] = (m1); \
-         _dxa[3] = (a2); _dxa[4] = (r2); _dxa[5] = (m2); \
-         dxsAlphaFragmentOpATI((op), (dst), (mod), 2, _dxa); } while (0)
-#define dxsAlphaFragmentOp3ATI(op, dst, mod, a1, r1, m1, a2, r2, m2, a3, r3, m3) \
-    do { ULONG _dxa[9]; _dxa[0] = (a1); _dxa[1] = (r1); _dxa[2] = (m1); \
-         _dxa[3] = (a2); _dxa[4] = (r2); _dxa[5] = (m2); \
-         _dxa[6] = (a3); _dxa[7] = (r3); _dxa[8] = (m3); \
-         dxsAlphaFragmentOpATI((op), (dst), (mod), 3, _dxa); } while (0)
+ * library's array form (r2sColorFragmentOpATI / r2sAlphaFragmentOpATI) */
+#define r2sColorFragmentOp1ATI(op, dst, mask, mod, a1, r1, m1) \
+    do { ULONG _r2a[3]; _r2a[0] = (a1); _r2a[1] = (r1); _r2a[2] = (m1); \
+         r2sColorFragmentOpATI((op), (dst), (mask), (mod), 1, _r2a); } while (0)
+#define r2sColorFragmentOp2ATI(op, dst, mask, mod, a1, r1, m1, a2, r2, m2) \
+    do { ULONG _r2a[6]; _r2a[0] = (a1); _r2a[1] = (r1); _r2a[2] = (m1); \
+         _r2a[3] = (a2); _r2a[4] = (r2); _r2a[5] = (m2); \
+         r2sColorFragmentOpATI((op), (dst), (mask), (mod), 2, _r2a); } while (0)
+#define r2sColorFragmentOp3ATI(op, dst, mask, mod, a1, r1, m1, a2, r2, m2, a3, r3, m3) \
+    do { ULONG _r2a[9]; _r2a[0] = (a1); _r2a[1] = (r1); _r2a[2] = (m1); \
+         _r2a[3] = (a2); _r2a[4] = (r2); _r2a[5] = (m2); \
+         _r2a[6] = (a3); _r2a[7] = (r3); _r2a[8] = (m3); \
+         r2sColorFragmentOpATI((op), (dst), (mask), (mod), 3, _r2a); } while (0)
+#define r2sAlphaFragmentOp1ATI(op, dst, mod, a1, r1, m1) \
+    do { ULONG _r2a[3]; _r2a[0] = (a1); _r2a[1] = (r1); _r2a[2] = (m1); \
+         r2sAlphaFragmentOpATI((op), (dst), (mod), 1, _r2a); } while (0)
+#define r2sAlphaFragmentOp2ATI(op, dst, mod, a1, r1, m1, a2, r2, m2) \
+    do { ULONG _r2a[6]; _r2a[0] = (a1); _r2a[1] = (r1); _r2a[2] = (m1); \
+         _r2a[3] = (a2); _r2a[4] = (r2); _r2a[5] = (m2); \
+         r2sAlphaFragmentOpATI((op), (dst), (mod), 2, _r2a); } while (0)
+#define r2sAlphaFragmentOp3ATI(op, dst, mod, a1, r1, m1, a2, r2, m2, a3, r3, m3) \
+    do { ULONG _r2a[9]; _r2a[0] = (a1); _r2a[1] = (r1); _r2a[2] = (m1); \
+         _r2a[3] = (a2); _r2a[4] = (r2); _r2a[5] = (m2); \
+         _r2a[6] = (a3); _r2a[7] = (r3); _r2a[8] = (m3); \
+         r2sAlphaFragmentOpATI((op), (dst), (mod), 3, _r2a); } while (0)
 
 /* a program compiled by tools/vpcompile.py (an RVP blob) */
 #ifndef GL_PROGRAM_FORMAT_RVP_RGL
 #define GL_PROGRAM_FORMAT_RVP_RGL               0x52474c20
 #endif
 
-#define DX81SHADERS_NAME    "dx81shaders.library"
-#define DX81SHADERS_VERSION 1
+#define R200SHADERS_NAME    "r200shaders.library"
+#define R200SHADERS_VERSION 1
 
-#endif /* DX81SHADERS_H */
+#endif /* R200SHADERS_H */

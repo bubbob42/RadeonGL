@@ -1,9 +1,9 @@
 /*
- * dxsshell.c -- dx81shaders.library: the front for vertex programs on the
- * R200 (2026-12-03, branch dx81shaders; docs/concept-shaders-2026-11.md,
+ * r2sshell.c -- r200shaders.library: the front for vertex programs and
+ * fragment shaders on the R200 (2026-12-03, branch r200shaders; docs/concept-shaders-2026-11.md,
  * option A2).
  *
- * A thin front: its own vectors (dx81shaders_lib.sfd), so no MiniGL
+ * A thin front: its own vectors (r200shaders_lib.sfd), so no MiniGL
  * dispatch table grows or clashes, and OpenLibrary fails cleanly on every
  * system that is not RadeonGL -- the program then draws without. The
  * program state lives in RadeonGL (src/core/vprog.c, lib/rglprog.c): at
@@ -27,11 +27,11 @@
 #include "rglport.h"
 #include "rglprog.h"
 
-#define LIBNAME  "dx81shaders.library"
+#define LIBNAME  "r200shaders.library"
 #define VERSION  1
 #define REVISION 0
 
-struct DxsBase
+struct R2sBase
 {
     struct Library lib;
     BPTR segList;
@@ -46,21 +46,21 @@ LONG LibNoExec(void)
 }
 
 static const char LibName[] = LIBNAME;
-static const char LibId[] = "dx81shaders.library 1.0 (3.12.2026) vertex programs for RadeonGL";
+static const char LibId[] = "r200shaders.library 1.0 (3.12.2026) shaders for RadeonGL";
 /* the $VER of the file itself (global: the linker keeps it) */
-const char DxsVersion[] = "$VER: dx81shaders.library 1.0 (3.12.2026)";
+const char R2sVersion[] = "$VER: r200shaders.library 1.0 (3.12.2026)";
 
 struct ExecBase *SysBase = NULL;
 static const struct RglProgIface *ip;      /* while open: never NULL in a vector */
 
-static void FreeBase(struct DxsBase *base)
+static void FreeBase(struct R2sBase *base)
 {
     FreeMem((UBYTE *) base - base->lib.lib_NegSize,
             (ULONG) (base->lib.lib_NegSize + base->lib.lib_PosSize));
 }
 
-static struct DxsBase *LibInit(
-    register struct DxsBase *base __asm("d0"),
+static struct R2sBase *LibInit(
+    register struct R2sBase *base __asm("d0"),
     register BPTR seglist __asm("a0"),
     register struct ExecBase *sysbase __asm("a6"))
 {
@@ -99,9 +99,9 @@ static const struct RglProgIface *Handshake(void)
     return i;
 }
 
-static BPTR LibExpunge(register struct DxsBase *base __asm("a6"));
+static BPTR LibExpunge(register struct R2sBase *base __asm("a6"));
 
-static struct DxsBase *LibOpen(register struct DxsBase *base __asm("a6"))
+static struct R2sBase *LibOpen(register struct R2sBase *base __asm("a6"))
 {
     base->lib.lib_OpenCnt++;        /* held while minigl.library opens (it may Wait) */
     base->lib.lib_Flags &= (UBYTE) ~LIBF_DELEXP;
@@ -126,7 +126,7 @@ static struct DxsBase *LibOpen(register struct DxsBase *base __asm("a6"))
     return base;
 }
 
-static BPTR LibClose(register struct DxsBase *base __asm("a6"))
+static BPTR LibClose(register struct R2sBase *base __asm("a6"))
 {
     if (base->lib.lib_OpenCnt)
         base->lib.lib_OpenCnt--;
@@ -147,7 +147,7 @@ static BPTR LibClose(register struct DxsBase *base __asm("a6"))
     return 0;
 }
 
-static BPTR LibExpunge(register struct DxsBase *base __asm("a6"))
+static BPTR LibExpunge(register struct R2sBase *base __asm("a6"))
 {
     BPTR seg;
 
@@ -167,7 +167,7 @@ static ULONG LibReserved(void)
     return 0;
 }
 
-/* --- the vectors (dx81shaders_lib.sfd) -------------------------------------- */
+/* --- the vectors (r200shaders_lib.sfd) -------------------------------------- */
 
 static void L_GenPrograms(register LONG n __asm("d0"), register ULONG *ids __asm("a0"))
 {
@@ -323,7 +323,7 @@ static const struct
     APTR init;
 } InitTable =
 {
-    sizeof(struct DxsBase),
+    sizeof(struct R2sBase),
     LibVectors,
     NULL,
     (APTR) LibInit

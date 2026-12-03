@@ -1142,7 +1142,7 @@ build/host/test_pvs: build/host/test_pvs.o build/host/r200sim.o $(HOST_CORE_OBJS
 build/host/test_tex13: build/host/test_tex13.o build/host/r200sim.o $(HOST_CORE_OBJS) $(HOST_R200_OBJS)
 	$(HOSTCC) $^ -o $@ -lm
 
-# ATI_fragment_shader (src/core/fshader.c, dx81shaders phase 4): the API's
+# ATI_fragment_shader (src/core/fshader.c, r200shaders phase 4): the API's
 # state machine and errors, the register images word for word against Mesa
 build/host/test_fshader: build/host/test_fshader.o build/host/core_fshader.o
 	$(HOSTCC) $^ -o $@
@@ -1247,13 +1247,13 @@ CORE_LATE  := light texgen fog arraylit compat polymode texview ucgrow tex13 arr
 # objects behind it and cost GLQuake 0.4 % (ab_wide.sh); tex13.o keeps
 # 0.23's bytes, the fast path calls into it from here
 CORE_LAST  := widelock extras ssaa vprog fshader
-# 2026-12-03, dx81shaders: vertex programs (vprog.c) behind everything of the core
+# 2026-12-03, r200shaders: vertex programs (vprog.c) behind everything of the core
 # 2026-11-30, likewise: glEnable's hook with GL_LINE_SMOOTH (rglsmooth.c),
 # supersampling's wrappers (rglss.c; its present: ssaa.c in CORE_LAST);
 # 2026-12-01: who may delete a context, what is left at the last close
 # (rglctx.c)
 LIB_LAST   := rglsmooth rglss rglctx rgldlfix rglprog
-# 2026-12-03, dx81shaders: vertex-program objects and dx81shaders.library's door (rglprog.c)
+# 2026-12-03, r200shaders: vertex-program objects and r200shaders.library's door (rglprog.c)
 # The dispatch object shrinks by a stub for every slot that becomes a hook
 # (the 29.1 calls of 2026-11-08: 708 bytes less), and the core in front of
 # core_vertex.o changed (hwstate.o +24, state.o -12). Its padding keeps
@@ -1358,26 +1358,27 @@ hot-layout-ref: $(RGL_LIB)
 .PHONY: rgl-lib
 rgl-lib: $(RGL_LIB)
 
-# --- dx81shaders.library: the front for vertex programs (lib/dxs, 2026-12-03,
-# branch dx81shaders). Its own vectors (lib/dxs/dx81shaders_lib.sfd; client
-# headers by sfdc: `gmake dxs-headers`), no floating point: one 68020 build
+# --- r200shaders.library: the front for vertex programs and fragment shaders
+# (lib/r2s, 2026-12-03, branch r200shaders; named dx81shaders.library until
+# the user's rename the same day). Its own vectors (lib/r2s/r200shaders_lib.sfd; client
+# headers by sfdc: `gmake r2s-headers`), no floating point: one 68020 build
 # for every CPU. It takes RadeonGL's private interface (lib/rglprog.h)
 # through the public port (lib/rglport.h, version 3).
-DXS_LIB    := dist/Libs/RadeonGL/dx81shaders.library
-DXS_CFLAGS := -Wall -Wextra -Wno-pointer-sign -Werror=implicit-function-declaration -O2 \
-              -fomit-frame-pointer -fno-builtin -m68020 -noixemul -Ilib -Ilib/dxs
-$(DXS_LIB): lib/dxs/dxsshell.c lib/rglport.h lib/rglprog.h
+R2S_LIB    := dist/Libs/RadeonGL/r200shaders.library
+R2S_CFLAGS := -Wall -Wextra -Wno-pointer-sign -Werror=implicit-function-declaration -O2 \
+              -fomit-frame-pointer -fno-builtin -m68020 -noixemul -Ilib -Ilib/r2s
+$(R2S_LIB): lib/r2s/r2sshell.c lib/rglport.h lib/rglprog.h
 	@mkdir -p $(dir $@)
-	$(GCC_CC) $(DXS_CFLAGS) -nostdlib -nostartfiles -nodefaultlibs -o $@ lib/dxs/dxsshell.c -lgcc
-rgl-lib: $(DXS_LIB)
-.PHONY: dxs-lib dxs-headers
-dxs-lib: $(DXS_LIB)
-dxs-headers: lib/dxs/dx81shaders_lib.sfd
-	cd lib/dxs && $(PREFIX)/bin/sfdc --mode=clib --target=m68k-amigaos -o include/clib/dx81shaders_protos.h dx81shaders_lib.sfd
-	cd lib/dxs && $(PREFIX)/bin/sfdc --mode=proto --target=m68k-amigaos -o include/proto/dx81shaders.h dx81shaders_lib.sfd
-	cd lib/dxs && $(PREFIX)/bin/sfdc --mode=macros --target=m68k-amigaos -o include/inline/dx81shaders.h dx81shaders_lib.sfd
-	cd lib/dxs && $(PREFIX)/bin/sfdc --mode=pragmas --target=m68k-amigaos -o include/pragmas/dx81shaders_pragmas.h dx81shaders_lib.sfd
-	cd lib/dxs && $(PREFIX)/bin/sfdc --mode=fd -o dx81shaders_lib.fd dx81shaders_lib.sfd
+	$(GCC_CC) $(R2S_CFLAGS) -nostdlib -nostartfiles -nodefaultlibs -o $@ lib/r2s/r2sshell.c -lgcc
+rgl-lib: $(R2S_LIB)
+.PHONY: r2s-lib r2s-headers
+r2s-lib: $(R2S_LIB)
+r2s-headers: lib/r2s/r200shaders_lib.sfd
+	cd lib/r2s && $(PREFIX)/bin/sfdc --mode=clib --target=m68k-amigaos -o include/clib/r200shaders_protos.h r200shaders_lib.sfd
+	cd lib/r2s && $(PREFIX)/bin/sfdc --mode=proto --target=m68k-amigaos -o include/proto/r200shaders.h r200shaders_lib.sfd
+	cd lib/r2s && $(PREFIX)/bin/sfdc --mode=macros --target=m68k-amigaos -o include/inline/r200shaders.h r200shaders_lib.sfd
+	cd lib/r2s && $(PREFIX)/bin/sfdc --mode=pragmas --target=m68k-amigaos -o include/pragmas/r200shaders_pragmas.h r200shaders_lib.sfd
+	cd lib/r2s && $(PREFIX)/bin/sfdc --mode=fd -o r200shaders_lib.fd r200shaders_lib.sfd
 
 # --- The 68020/68030 build (with a 68881/68882) ------------------------------
 # The same sources for a CPU whose FPU lacks the 68040's single- and double-
@@ -1523,22 +1524,22 @@ $(TOPAZSCR): glsmoke/topazscr.c
 	$(GCC_CC) -std=gnu99 -noixemul -m68000 -Os -Wall -Wextra -Wno-pointer-sign \
 	    -o $@ glsmoke/topazscr.c -lamiga
 
-# 2026-12-03, dx81shaders: vertex programs through dx81shaders.library (the probe)
+# 2026-12-03, r200shaders: vertex programs through r200shaders.library (the probe)
 build/glsmoke/vp_%.h: shaders/vp/%.vp tools/vpcompile.py src/r200/r2pvs.h
 	@mkdir -p build/glsmoke
 	$(PYTHON) -I tools/vpcompile.py $< -o $@ --c-array vp_$*
 
-$(GLVPROG): glsmoke/glvprog.c src/r200/r2pvs.h lib/dxs/dx81shaders.h lib/dxs/include/proto/dx81shaders.h \
+$(GLVPROG): glsmoke/glvprog.c src/r200/r2pvs.h lib/r2s/r200shaders.h lib/r2s/include/proto/r200shaders.h \
             build/glsmoke/vp_transform.h build/glsmoke/vp_keyblend.h
 	@mkdir -p dist/GLSmoke
 	$(GCC_CC) -std=gnu99 -noixemul -m68020 -m68881 -O2 -Wall -Wextra -Wno-pointer-sign \
-	    -I$(MGL_SDK_INC) -Ilib/dxs/include -Ilib/dxs -Isrc/r200 -Ibuild/glsmoke -o $@ glsmoke/glvprog.c -Lsdk/minigl-29.1/lib -lminigl -lamiga
+	    -I$(MGL_SDK_INC) -Ilib/r2s/include -Ilib/r2s -Isrc/r200 -Ibuild/glsmoke -o $@ glsmoke/glvprog.c -Lsdk/minigl-29.1/lib -lminigl -lamiga
 
-# 2026-12-03, dx81shaders: ATI_fragment_shader through dx81shaders.library
-$(GLFPROG): glsmoke/glfprog.c lib/dxs/dx81shaders.h lib/dxs/include/proto/dx81shaders.h
+# 2026-12-03, r200shaders: ATI_fragment_shader through r200shaders.library
+$(GLFPROG): glsmoke/glfprog.c lib/r2s/r200shaders.h lib/r2s/include/proto/r200shaders.h
 	@mkdir -p dist/GLSmoke
 	$(GCC_CC) -std=gnu99 -noixemul -m68020 -m68881 -O2 -Wall -Wextra -Wno-pointer-sign \
-	    -I$(MGL_SDK_INC) -Ilib/dxs/include -Ilib/dxs -o $@ glsmoke/glfprog.c -Lsdk/minigl-29.1/lib -lminigl -lamiga
+	    -I$(MGL_SDK_INC) -Ilib/r2s/include -Ilib/r2s -o $@ glsmoke/glfprog.c -Lsdk/minigl-29.1/lib -lminigl -lamiga
 
 $(GLALPHAZ): glsmoke/glalphaz.c
 	@mkdir -p dist/GLSmoke
@@ -1621,10 +1622,10 @@ $(GLGLUT): glsmoke/glglut.c
 	GCC_OBJDUMP=$(GCC_OBJDUMP) $(PYTHON) -I tools/check_fpu060.py $@
 
 .PHONY: glsmoke
-glsmoke: $(GLSMOKE) $(GLCOST) $(GLFILL) $(GLVIEW) $(GLGROW) $(GLMIX) $(GLFOG) $(GLLINES) $(GLCTXTASK) $(GLPRIO) $(GLVRAM) $(TOPAZSCR) $(GLLISTFIX) $(GLALPHAZ) $(GLVPROG) $(GLFPROG) $(GLMODES) $(GLWINDOW) $(GLLIGHT) $(GLCOMPAT) $(GLFILT) $(GLGLUT) $(RGL_LIB) $(DXS_LIB)
+glsmoke: $(GLSMOKE) $(GLCOST) $(GLFILL) $(GLVIEW) $(GLGROW) $(GLMIX) $(GLFOG) $(GLLINES) $(GLCTXTASK) $(GLPRIO) $(GLVRAM) $(TOPAZSCR) $(GLLISTFIX) $(GLALPHAZ) $(GLVPROG) $(GLFPROG) $(GLMODES) $(GLWINDOW) $(GLLIGHT) $(GLCOMPAT) $(GLFILT) $(GLGLUT) $(RGL_LIB) $(R2S_LIB)
 	@mkdir -p dist/GLSmoke/Libs
 	@cp $(RGL_LIB) dist/GLSmoke/Libs/minigl.library
-	@cp $(DXS_LIB) dist/GLSmoke/Libs/dx81shaders.library
+	@cp $(R2S_LIB) dist/GLSmoke/Libs/r200shaders.library
 	@printf '%s\n' '$(WB_ASSIGN_DEV)' > dist/GLSmoke/RunGLSmoke
 	@printf 'echo "GLSmoke: 300 frames through minigl.library (RadeonGL), then the frame rate."\n' >> dist/GLSmoke/RunGLSmoke
 	@printf 'Avail >NIL: FLUSH\n' >> dist/GLSmoke/RunGLSmoke
@@ -1684,7 +1685,7 @@ dist/Test/ScreenInfo: test/amiga/screeninfo.c
 	$(GCC_CC) $(GCC_CFLAGS) -noixemul -s $< -o $@ -lamiga
 
 .PHONY: autotest
-autotest: $(AUTOTEST_CONFIG) dist/Test/Grab dist/Test/InputPoke dist/Test/ScreenInfo $(RGL_LIB) $(DXS_LIB)
+autotest: $(AUTOTEST_CONFIG) dist/Test/Grab dist/Test/InputPoke dist/Test/ScreenInfo $(RGL_LIB) $(R2S_LIB)
 	@test -n "$(T)" || { echo "usage: gmake autotest T=<name in test/auto>"; exit 2; }
 	@test -f fsuae/local/autotest-System-040.hdf || { echo "no fsuae/local/autotest-System-040.hdf -- see tools/autotest.sh"; exit 2; }
 	@# 2026-11-14: the GLSmoke tests load DEV:GLSmoke/Libs, which only
@@ -1692,7 +1693,7 @@ autotest: $(AUTOTEST_CONFIG) dist/Test/Grab dist/Test/InputPoke dist/Test/Screen
 	@# on a day-old library. Every autotest now copies the current one.
 	@mkdir -p dist/GLSmoke/Libs
 	@cp $(RGL_LIB) dist/GLSmoke/Libs/minigl.library
-	@cp $(DXS_LIB) dist/GLSmoke/Libs/dx81shaders.library
+	@cp $(R2S_LIB) dist/GLSmoke/Libs/r200shaders.library
 	@mkdir -p dist/Test
 	@cp test/auto/RunOne test/auto/RunCensus test/auto/RunNull test/auto/RunNullX test/auto/RunNullB test/auto/RunPlayB test/auto/RunNullTime test/auto/RunAB test/auto/WaitDone test/auto/InstallClicks test/auto/InstallClicksMsg test/auto/InstallCheck test/auto/ShowDrawers.rexx dist/Test/
 	tools/autotest.sh $(AUTOTEST_CONFIG) $(T)

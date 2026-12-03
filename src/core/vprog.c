@@ -1,5 +1,5 @@
 /*
- * vprog.c -- R200 vertex programs (dx81shaders, 2026-12-03;
+ * vprog.c -- R200 vertex programs (r200shaders, 2026-12-03;
  * docs/concept-shaders-2026-11.md). A program compiled on the host
  * (tools/vpcompile.py: an RVP blob, src/r200/r2pvs.h) runs in the TCL's
  * programmable vertex stream (PVS) in place of the fixed-function

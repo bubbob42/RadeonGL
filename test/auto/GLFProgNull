@@ -1,4 +1,4 @@
-; GLFProgNull -- ATI_fragment_shader (dx81shaders, 2026-12-03) on the null
+; GLFProgNull -- ATI_fragment_shader (r200shaders, 2026-12-03) on the null
 ; card: GLFProg with the library just built, the checker's verdict on every
 ; packet, frame dumps for the host (build/host/r200view; RadeonGLDump=N
 ; records the (N+1)th frame): dump 1 S1 (texture x primary), 2 S2 (constant
@@ -14,7 +14,7 @@ Delete >NIL: DEV:Test/fp#?
 Avail >NIL: FLUSH
 Assign LIBS: DEV:GLSmoke/Libs ADD
 Version minigl.library >>DEV:Test/auto.log
-Version dx81shaders.library >>DEV:Test/auto.log
+Version r200shaders.library >>DEV:Test/auto.log
 Echo "=== GLFProg, dump 1 (S1) ===" >>DEV:Test/auto.log
 SetEnv RadeonGLLog DEV:Test/fp-lib.log
 SetEnv RadeonGLDump 1

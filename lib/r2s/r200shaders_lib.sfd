@@ -1,0 +1,34 @@
+==id $Id: r200shaders_lib.sfd,v 1.0 2026/12/03 RadeonGL Exp $
+* "r200shaders.library" -- vertex programs and fragment shaders on the R200
+* through RadeonGL (ARB_vertex_program's calls, programs compiled with
+* tools/vpcompile.py; ATI_fragment_shader's calls)
+==base _R200ShadersBase
+==basetype struct Library *
+==libname r200shaders.library
+==bias 30
+==public
+==include <exec/types.h>
+VOID r2sGenProgramsARB(LONG n, ULONG * programs) (d0,a0)
+VOID r2sDeleteProgramsARB(LONG n, CONST ULONG * programs) (d0,a0)
+VOID r2sBindProgramARB(ULONG target, ULONG program) (d0,d1)
+VOID r2sProgramStringARB(ULONG target, ULONG format, LONG len, CONST_APTR string) (d0,d1,d2,a0)
+VOID r2sProgramEnvParameter4fvARB(ULONG target, ULONG index, CONST FLOAT * params) (d0,d1,a0)
+VOID r2sProgramLocalParameter4fvARB(ULONG target, ULONG index, CONST FLOAT * params) (d0,d1,a0)
+VOID r2sEnable(ULONG cap) (d0)
+VOID r2sDisable(ULONG cap) (d0)
+ULONG r2sIsProgramARB(ULONG program) (d0)
+VOID r2sGetProgramivARB(ULONG target, ULONG pname, LONG * params) (d0,d1,a0)
+CONST_STRPTR r2sGetProgramErrorStringARB() ()
+* ATI_fragment_shader (2026-12-03); the ops take their arguments as an array
+* of argc x (arg, rep, mod) -- r200shaders.h has the ATI-shaped macros
+ULONG r2sGenFragmentShadersATI(ULONG range) (d0)
+VOID r2sBindFragmentShaderATI(ULONG id) (d0)
+VOID r2sDeleteFragmentShaderATI(ULONG id) (d0)
+VOID r2sBeginFragmentShaderATI() ()
+VOID r2sEndFragmentShaderATI() ()
+VOID r2sPassTexCoordATI(ULONG dst, ULONG coord, ULONG swizzle) (d0,d1,d2)
+VOID r2sSampleMapATI(ULONG dst, ULONG interp, ULONG swizzle) (d0,d1,d2)
+VOID r2sColorFragmentOpATI(ULONG op, ULONG dst, ULONG dstMask, ULONG dstMod, ULONG argc, CONST ULONG * args) (d0,d1,d2,d3,d4,a0)
+VOID r2sAlphaFragmentOpATI(ULONG op, ULONG dst, ULONG dstMod, ULONG argc, CONST ULONG * args) (d0,d1,d2,d3,a0)
+VOID r2sSetFragmentShaderConstantATI(ULONG dst, CONST FLOAT * value) (d0,a0)
+==end

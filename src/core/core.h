@@ -258,7 +258,7 @@ struct CoreMaterial
     float shininess;
 };
 
-/* --- dx81shaders: vertex programs (vprog.c, src/r200/r2pvs.h) ------------- */
+/* --- r200shaders: vertex programs (vprog.c, src/r200/r2pvs.h) ------------- */
 #include "r2afs.h"                  /* struct R2AfsImage: the fragment shader's registers */
 struct CoreFShader;                 /* fshader.c */
 #define VP_MAX_INST   64            /* v1: the second instruction bank */
@@ -636,7 +636,7 @@ struct Core
      * the GLU quadrics hand their vertices here instead of drawing them
      * (compat.c) */
     struct CoreQSink *qsink;
-    /* 2026-12-03, dx81shaders (vprog.c): the vertex-program state, NULL
+    /* 2026-12-03, r200shaders (vprog.c): the vertex-program state, NULL
      * until the context's first program call. LAST, so no field before it
      * moves (GLQuake's hot fields keep their offsets). */
     struct CoreVPState *vp;
@@ -668,7 +668,7 @@ void  Core_Error(struct Core *c, ULONG err);
 
 /* Emit every dirty register block (before a draw; tests call it too). */
 LONG  Core_Validate(struct Core *c);
-/* dx81shaders (vprog.c) */
+/* r200shaders (vprog.c) */
 extern ULONG VProg_Bank0;                                   /* RadeonGLVProgBank0=1 */
 LONG  VProg_Load(struct CoreVProg *p, const UBYTE *blob, ULONG len, const char **why);
 struct CoreVPState *VProg_State(struct Core *c);           /* made at the first call */

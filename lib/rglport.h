@@ -64,7 +64,7 @@ struct RglPort
     char rp_RefusedBy[24];          /* the program of the last one, "" for none */
     ULONG rp_NCtx;                  /* entries in rp_Ctx (RGLPORT_MAXCTX at most) */
     struct RglPortCtx rp_Ctx[RGLPORT_MAXCTX];
-    /* version 3 (2026-12-03, branch dx81shaders): dx81shaders.library's
+    /* version 3 (2026-12-03, branch r200shaders): r200shaders.library's
      * PRIVATE interface (lib/rglprog.h) -- not for programs */
     const void *rp_Programs;
 };

@@ -1,6 +1,6 @@
 /*
  * glfprog.c -- GLFProg: ATI_fragment_shader on the R200 through
- * dx81shaders.library (2026-12-03, branch dx81shaders; phase 4).
+ * r200shaders.library (2026-12-03, branch r200shaders; phase 4).
  *
  * A quad over a 2 x 2 checker texture (red | blue / blue | red, nearest),
  * colour (0.5, 0.5, 0.5), sampled at four points well inside the cells:
@@ -26,8 +26,8 @@
 #include <proto/exec.h>
 #include <proto/dos.h>
 #include <proto/minigl.h>
-#include <proto/dx81shaders.h>
-#include <dx81shaders.h>
+#include <proto/r200shaders.h>
+#include <r200shaders.h>
 
 static const char ver[] = "$VER: GLFProg 0.1 (03.12.2026)";
 
@@ -41,7 +41,7 @@ static const char ver[] = "$VER: GLFProg 0.1 (03.12.2026)";
 #define W 320
 #define H 240
 
-struct Library *DX81ShadersBase;
+struct Library *R200ShadersBase;
 
 static int fails;
 static int pixels_seen;
@@ -163,15 +163,15 @@ int main(void)
         MiniGLClose();
         return 20;
     }
-    DX81ShadersBase = OpenLibrary((STRPTR) DX81SHADERS_NAME, DX81SHADERS_VERSION);
-    if (DX81ShadersBase == NULL)
+    R200ShadersBase = OpenLibrary((STRPTR) R200SHADERS_NAME, R200SHADERS_VERSION);
+    if (R200ShadersBase == NULL)
     {
-        PutStr("GLFProg: no dx81shaders.library (or not this RadeonGL's)\n");
+        PutStr("GLFProg: no r200shaders.library (or not this RadeonGL's)\n");
         mglDeleteContext();
         MiniGLClose();
         return 20;
     }
-    Printf("GLFProg: %s\n", (LONG) DX81ShadersBase->lib_IdString);
+    Printf("GLFProg: %s\n", (LONG) R200ShadersBase->lib_IdString);
     glViewport(0, 0, W, H);
     glMatrixMode(GL_PROJECTION);
     glLoadIdentity();
@@ -203,57 +203,57 @@ int main(void)
     ErrCheck("fixed function", GL_NO_ERROR);
 
     /* S1: texture x primary */
-    s = dxsGenFragmentShadersATI(5);
-    dxsBindFragmentShaderATI(s);
-    dxsBeginFragmentShaderATI();
-    dxsSampleMapATI(GL_REG_0_ATI, GL_TEXTURE0_ARB, GL_SWIZZLE_STR_ATI);
-    dxsColorFragmentOp2ATI(GL_MUL_ATI, GL_REG_0_ATI, GL_NONE, GL_NONE,
+    s = r2sGenFragmentShadersATI(5);
+    r2sBindFragmentShaderATI(s);
+    r2sBeginFragmentShaderATI();
+    r2sSampleMapATI(GL_REG_0_ATI, GL_TEXTURE0_ARB, GL_SWIZZLE_STR_ATI);
+    r2sColorFragmentOp2ATI(GL_MUL_ATI, GL_REG_0_ATI, GL_NONE, GL_NONE,
                            GL_REG_0_ATI, GL_NONE, GL_NONE, GL_PRIMARY_COLOR_ARB, GL_NONE, GL_NONE);
-    dxsAlphaFragmentOp2ATI(GL_MUL_ATI, GL_REG_0_ATI, GL_NONE,
+    r2sAlphaFragmentOp2ATI(GL_MUL_ATI, GL_REG_0_ATI, GL_NONE,
                            GL_REG_0_ATI, GL_NONE, GL_NONE, GL_PRIMARY_COLOR_ARB, GL_NONE, GL_NONE);
-    dxsEndFragmentShaderATI();
+    r2sEndFragmentShaderATI();
     ErrCheck("S1 defined", GL_NO_ERROR);
-    dxsEnable(GL_FRAGMENT_SHADER_ATI);
+    r2sEnable(GL_FRAGMENT_SHADER_ATI);
     Frame(px);
     Verdict("S1 texture x primary = GL_MODULATE", SameAs(px, ff));
     ErrCheck("S1", GL_NO_ERROR);
 
     /* S2: a constant */
-    dxsBindFragmentShaderATI(s + 1);
-    dxsBeginFragmentShaderATI();
-    dxsSetFragmentShaderConstantATI(GL_CON_0_ATI, magenta);
-    dxsColorFragmentOp1ATI(GL_MOV_ATI, GL_REG_0_ATI, GL_NONE, GL_NONE, GL_CON_0_ATI, GL_NONE, GL_NONE);
-    dxsEndFragmentShaderATI();
+    r2sBindFragmentShaderATI(s + 1);
+    r2sBeginFragmentShaderATI();
+    r2sSetFragmentShaderConstantATI(GL_CON_0_ATI, magenta);
+    r2sColorFragmentOp1ATI(GL_MOV_ATI, GL_REG_0_ATI, GL_NONE, GL_NONE, GL_CON_0_ATI, GL_NONE, GL_NONE);
+    r2sEndFragmentShaderATI();
     Frame(px);
     Verdict("S2 constant (magenta)", Is(px[0], 255, 0, 255) && Is(px[1], 255, 0, 255)
             && Is(px[2], 255, 0, 255) && Is(px[3], 255, 0, 255));
     ErrCheck("S2", GL_NO_ERROR);
 
     /* S3: two passes, a dependent read at the same coordinates */
-    dxsBindFragmentShaderATI(s + 2);
-    dxsBeginFragmentShaderATI();
-    dxsPassTexCoordATI(GL_REG_1_ATI, GL_TEXTURE0_ARB, GL_SWIZZLE_STR_ATI);
-    dxsColorFragmentOp1ATI(GL_MOV_ATI, GL_REG_1_ATI, GL_NONE, GL_NONE, GL_REG_1_ATI, GL_NONE, GL_NONE);
-    dxsSampleMapATI(GL_REG_0_ATI, GL_REG_1_ATI, GL_SWIZZLE_STR_ATI);
-    dxsColorFragmentOp2ATI(GL_MUL_ATI, GL_REG_0_ATI, GL_NONE, GL_NONE,
+    r2sBindFragmentShaderATI(s + 2);
+    r2sBeginFragmentShaderATI();
+    r2sPassTexCoordATI(GL_REG_1_ATI, GL_TEXTURE0_ARB, GL_SWIZZLE_STR_ATI);
+    r2sColorFragmentOp1ATI(GL_MOV_ATI, GL_REG_1_ATI, GL_NONE, GL_NONE, GL_REG_1_ATI, GL_NONE, GL_NONE);
+    r2sSampleMapATI(GL_REG_0_ATI, GL_REG_1_ATI, GL_SWIZZLE_STR_ATI);
+    r2sColorFragmentOp2ATI(GL_MUL_ATI, GL_REG_0_ATI, GL_NONE, GL_NONE,
                            GL_REG_0_ATI, GL_NONE, GL_NONE, GL_PRIMARY_COLOR_ARB, GL_NONE, GL_NONE);
-    dxsEndFragmentShaderATI();
+    r2sEndFragmentShaderATI();
     ErrCheck("S3 defined", GL_NO_ERROR);
     Frame(px);
     Verdict("S3 two passes, dependent read = GL_MODULATE", SameAs(px, ff));
     ErrCheck("S3", GL_NO_ERROR);
 
     /* S4: the coordinates moved half the texture in s */
-    dxsBindFragmentShaderATI(s + 3);
-    dxsBeginFragmentShaderATI();
-    dxsSetFragmentShaderConstantATI(GL_CON_1_ATI, shift);
-    dxsPassTexCoordATI(GL_REG_1_ATI, GL_TEXTURE0_ARB, GL_SWIZZLE_STR_ATI);
-    dxsColorFragmentOp2ATI(GL_ADD_ATI, GL_REG_1_ATI, GL_RED_BIT_ATI | GL_GREEN_BIT_ATI, GL_NONE,
+    r2sBindFragmentShaderATI(s + 3);
+    r2sBeginFragmentShaderATI();
+    r2sSetFragmentShaderConstantATI(GL_CON_1_ATI, shift);
+    r2sPassTexCoordATI(GL_REG_1_ATI, GL_TEXTURE0_ARB, GL_SWIZZLE_STR_ATI);
+    r2sColorFragmentOp2ATI(GL_ADD_ATI, GL_REG_1_ATI, GL_RED_BIT_ATI | GL_GREEN_BIT_ATI, GL_NONE,
                            GL_REG_1_ATI, GL_NONE, GL_NONE, GL_CON_1_ATI, GL_NONE, GL_NONE);
-    dxsSampleMapATI(GL_REG_0_ATI, GL_REG_1_ATI, GL_SWIZZLE_STR_ATI);
-    dxsColorFragmentOp2ATI(GL_MUL_ATI, GL_REG_0_ATI, GL_NONE, GL_NONE,
+    r2sSampleMapATI(GL_REG_0_ATI, GL_REG_1_ATI, GL_SWIZZLE_STR_ATI);
+    r2sColorFragmentOp2ATI(GL_MUL_ATI, GL_REG_0_ATI, GL_NONE, GL_NONE,
                            GL_REG_0_ATI, GL_NONE, GL_NONE, GL_PRIMARY_COLOR_ARB, GL_NONE, GL_NONE);
-    dxsEndFragmentShaderATI();
+    r2sEndFragmentShaderATI();
     Frame(px);
     Verdict("S4 dependent read, s + 0.5: cells swapped",
             Is(px[0], ff[1][0], ff[1][1], ff[1][2]) && Is(px[1], ff[0][0], ff[0][1], ff[0][2])
@@ -261,38 +261,38 @@ int main(void)
     ErrCheck("S4", GL_NO_ERROR);
 
     /* S5: DOT3 with bias and 2x */
-    dxsBindFragmentShaderATI(s + 4);
-    dxsBeginFragmentShaderATI();
-    dxsSetFragmentShaderConstantATI(GL_CON_2_ATI, d1);
-    dxsSetFragmentShaderConstantATI(GL_CON_3_ATI, d2);
-    dxsColorFragmentOp2ATI(GL_DOT3_ATI, GL_REG_0_ATI, GL_NONE, GL_NONE,
+    r2sBindFragmentShaderATI(s + 4);
+    r2sBeginFragmentShaderATI();
+    r2sSetFragmentShaderConstantATI(GL_CON_2_ATI, d1);
+    r2sSetFragmentShaderConstantATI(GL_CON_3_ATI, d2);
+    r2sColorFragmentOp2ATI(GL_DOT3_ATI, GL_REG_0_ATI, GL_NONE, GL_NONE,
                            GL_CON_2_ATI, GL_NONE, GL_BIAS_BIT_ATI | GL_2X_BIT_ATI,
                            GL_CON_3_ATI, GL_NONE, GL_BIAS_BIT_ATI | GL_2X_BIT_ATI);
-    dxsEndFragmentShaderATI();
+    r2sEndFragmentShaderATI();
     Frame(px);
     Verdict("S5 DOT3 bias 2x (grey 128)", Is(px[0], 128, 128, 128) && Is(px[3], 128, 128, 128));
     ErrCheck("S5", GL_NO_ERROR);
 
     /* off */
-    dxsDisable(GL_FRAGMENT_SHADER_ATI);
+    r2sDisable(GL_FRAGMENT_SHADER_ATI);
     Frame(px);
     Verdict("disabled = GL_MODULATE again", SameAs(px, ff));
     ErrCheck("disabled", GL_NO_ERROR);
 
     /* refusals */
-    dxsColorFragmentOp1ATI(GL_MOV_ATI, GL_REG_0_ATI, GL_NONE, GL_NONE, GL_CON_0_ATI, GL_NONE, GL_NONE);
+    r2sColorFragmentOp1ATI(GL_MOV_ATI, GL_REG_0_ATI, GL_NONE, GL_NONE, GL_CON_0_ATI, GL_NONE, GL_NONE);
     ErrCheck("an op outside Begin/End refused", GL_INVALID_OPERATION);
-    dxsBindFragmentShaderATI(s);
-    dxsBeginFragmentShaderATI();
-    dxsBeginFragmentShaderATI();
+    r2sBindFragmentShaderATI(s);
+    r2sBeginFragmentShaderATI();
+    r2sBeginFragmentShaderATI();
     ErrCheck("Begin inside Begin refused", GL_INVALID_OPERATION);
-    dxsEndFragmentShaderATI();
+    r2sEndFragmentShaderATI();
     glGetError();
 
-    dxsBindFragmentShaderATI(0);
+    r2sBindFragmentShaderATI(0);
     for (x = 0; x < 5; x++)
-        dxsDeleteFragmentShaderATI(s + x);
-    CloseLibrary(DX81ShadersBase);
+        r2sDeleteFragmentShaderATI(s + x);
+    CloseLibrary(R200ShadersBase);
     mglDeleteContext();
     MiniGLClose();
     PutStr(fails ? "GLFProg: FAIL\n" : (pixels_seen ? "GLFProg: PASS\n" : "GLFProg: PASS (errors only: no pixels)\n"));

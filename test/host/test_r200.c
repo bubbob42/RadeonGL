@@ -1357,7 +1357,7 @@ static void test_checker_hardening(void)
     CHECK_INT(HardRun(&cs), R2CE_INDX);
 }
 
-/* --- Vertex programs (dx81shaders, r2pvs.h) and the second combiner pass ------- */
+/* --- Vertex programs (r200shaders, r2pvs.h) and the second combiner pass ------- */
 
 /* filler for instructions and parameters (the checker does not read
  * them): the whole vector memory */
@@ -1740,7 +1740,7 @@ static void test_checker_pvs(void)
     CHECK(strcmp(R2Chk_ErrorName(R2CE_PROGRAM), "unknown") != 0);
 }
 
-/* --- ATI_fragment_shader's registers (dx81shaders, r2afs.h) ------------------- */
+/* --- ATI_fragment_shader's registers (r200shaders, r2afs.h) ------------------- */
 
 #define AFS_GL_TEXTURE0 0x84c0UL
 #define AFS_SAMPLE      1           /* glSampleMapATI */

@@ -1,6 +1,6 @@
 /*
  * rglprog.c -- vertex-program objects and the private interface that
- * dx81shaders.library calls (rglprog.h; 2026-12-03, branch dx81shaders).
+ * r200shaders.library calls (rglprog.h; 2026-12-03, branch r200shaders).
  *
  * Program objects belong to a context (MiniGL has no shared lists). Their
  * names and storage live here, in a small table per context; the program

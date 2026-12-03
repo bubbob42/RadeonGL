@@ -2,13 +2,13 @@
  * r2pvs.h -- the R200's programmable vertex stream (PVS): the instruction
  * encoding, its memory and control registers, and the format of a vertex
  * program compiled on the host (docs/concept-shaders-2026-11.md, branch
- * dx81shaders, 2026-12-03).
+ * r200shaders, 2026-12-03).
  *
  * The CONTRACT between four parts that are written separately:
  *   tools/vpcompile.py        ARB_vertex_program text -> an RVP blob
  *   test/host/r200sim.c       runs PVS programs on the host (pixel tests)
  *   src/r200/r2check.c        lets program and parameter uploads through
- *   src/core + lib            sends a bound program, dx81shaders.library
+ *   src/core + lib            sends a bound program, r200shaders.library
  * Change it only together with all four.
  *
  * The encoding macros and constants are Mesa's (src/mesa/drivers/dri/r200/
