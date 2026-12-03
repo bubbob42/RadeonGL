@@ -1039,9 +1039,9 @@ class Base(unittest.TestCase):
     def check_body(self, body, **kw):
         return self.check(frame(body), **kw)
 
-    def assertError(self, text, line, fragment):
+    def assertError(self, text, line, fragment, full_banks=False):
         with self.assertRaises(vpc.CompileError) as cm:
-            vpc.compile_program(text)
+            vpc.compile_program(text, full_banks=full_banks)
         e = cm.exception
         self.assertIn(fragment, e.msg)
         self.assertEqual(e.line, line, 'line of %r' % e.msg)
@@ -1460,10 +1460,34 @@ class TestTricky(Base):
             return ('!!ARBvp1.0\nTEMP t;\nMOV t, vertex.position;\n' +
                     'ADD t, t, program.local[1];\n' * (n - 2) +
                     'MOV result.position, t;\nEND\n')
-        b = Blob(vpc.compile_program(prog(128)).blob())
+        # RVP v1 (the default): what minigl.library loads (audit vpc-5)
+        b = Blob(vpc.compile_program(prog(64)).blob())
+        self.assertEqual(b.ninstr, 64)
+        self.assertEqual(H['RVP_V1_MAX_INST'], 64)
+        # the 65th instruction is the last MOV, on line 3 + 63 + 1
+        self.assertError(prog(65), 67, 'more than 64 hardware')
+        # the hardware's banks, asked for
+        b = Blob(vpc.compile_program(prog(128), full_banks=True).blob())
         self.assertEqual(b.ninstr, 128)
         # the 129th instruction is the last MOV, on line 3 + 127 + 1
-        self.assertError(prog(129), 131, 'more than 128 hardware')
+        self.assertError(prog(129), 131, 'more than 128 hardware',
+                         full_banks=True)
+
+    def test_parameter_limit(self):
+        def prog(n):
+            # n distinct literals: one parameter vector and one hardware
+            # instruction each (a second parameter source costs a copy)
+            return ('!!ARBvp1.0\nTEMP t;\nMOV t, vertex.position;\n' +
+                    ''.join('ADD t, t, {%d.0, 0, 0, 0};\n' % (i + 1)
+                            for i in range(n)) +
+                    'MOV result.position, t;\nEND\n')
+        self.assertEqual(H['RVP_V1_MAX_PARAM'], 96)
+        b = Blob(vpc.compile_program(prog(62)).blob())
+        self.assertEqual((b.ninstr, b.nparams), (64, 62))
+        # in v1 the 64 instructions run out before the 96 parameters
+        self.assertError(prog(63), 3 + 63 + 1, 'more than 64 hardware')
+        b = Blob(vpc.compile_program(prog(97), full_banks=True).blob())
+        self.assertEqual(b.nparams, 97)
 
 
 # ===========================================================================

@@ -45,6 +45,10 @@
 
 ULONG VProg_Bank0 = 0;              /* RadeonGLVProgBank0=1: Mesa's placement */
 
+/* the core's limits are the RVP contract's (r2pvs.h; the compiler holds
+ * programs to it, audit vpc-5): a negative array size if they part */
+typedef char VProg_LimitsMatch[(VP_MAX_INST == RVP_V1_MAX_INST && VP_MAX_PARAM == RVP_V1_MAX_PARAM) ? 1 : -1];
+
 #define BANK_INST   64              /* where v1 programs start (bank 1) */
 #define BANK_PARAM  96
 
@@ -131,11 +135,120 @@ static ULONG MoveParam(ULONG src, ULONG add)
     return (src & ~R2PVS_IN_INDEX_MASK) | (((idx + add) << R2PVS_IN_INDEX_SHIFT) & R2PVS_IN_INDEX_MASK);
 }
 
+/* How many sources an opcode reads, 0 for one v1 never emits (r200sim.c's
+ * PvsOperands; ARL is refused: no relative addressing in v1) */
+static ULONG Operands(ULONG op)
+{
+    switch (op)
+    {
+        case R2PVS_OP_DOT: case R2PVS_OP_MUL: case R2PVS_OP_ADD: case R2PVS_OP_DST:
+        case R2PVS_OP_MAX: case R2PVS_OP_MIN: case R2PVS_OP_SGE: case R2PVS_OP_SLT:
+            return 2;
+        case R2PVS_OP_MAD: case R2PVS_OP_MAD_2:
+            return 3;
+        case R2PVS_OP_FRC: case R2PVS_OP_EXP: case R2PVS_OP_LOG: case R2PVS_OP_EXP_E:
+        case R2PVS_OP_LIT: case R2PVS_OP_POW: case R2PVS_OP_RCP: case R2PVS_OP_RSQ:
+        case R2PVS_OP_EX2: case R2PVS_OP_LG2:
+            return 1;
+    }
+    return 0;
+}
+
+/* One source an operation reads: TMP 0..11, a fetched input the header
+ * names, a parameter of the program's own, no relative address (bit 4),
+ * every selector X..ONE (audit vcore-7, test-5, vpc-4) */
+static ULONG SrcOk(ULONG src, ULONG inputs, ULONG nparams)
+{
+    ULONG idx, k, sel;
+
+    if (src & 0xe0000000UL)
+        return 0;
+    for (k = 0; k < 4; k++)
+    {
+        sel = (src >> (R2PVS_IN_X_SHIFT + 3 * k)) & R2PVS_SEL_MASK;
+        if (sel > R2PVS_SEL_ONE)
+            return 0;
+    }
+    idx = (src & R2PVS_IN_INDEX_MASK) >> R2PVS_IN_INDEX_SHIFT;
+    switch (src & R2PVS_IN_CLASS_MASK)
+    {
+        case R2PVS_IN_CLASS_TMP:
+            return idx < R2PVS_MAX_TEMPS;
+        case R2PVS_IN_CLASS_PARAM:
+            return idx < nparams;
+        case R2PVS_IN_CLASS_ATTR:
+            if (idx == R2PVS_IN_POS)
+                return (inputs & RVP_IN_POS) != 0;
+            if (idx == R2PVS_IN_NORMAL)
+                return (inputs & RVP_IN_NORMAL) != 0;
+            if (idx == R2PVS_IN_COLOR0)
+                return (inputs & RVP_IN_COLOR0) != 0;
+            if (idx >= R2PVS_IN_TEX0 && idx < R2PVS_IN_TEX0 + 6)
+                return (inputs & (RVP_IN_TEX0 << (idx - R2PVS_IN_TEX0))) != 0;
+            return 0;
+    }
+    return 0;
+}
+
+/* The instructions: opcodes, destinations against the header's outputs,
+ * sources, and the position written by pos_end and not after it */
+static const char *CheckCode(const UBYTE *b, ULONG off, ULONG ninstr, ULONG pos_end,
+                             ULONG inputs, ULONG outputs, ULONG nparams)
+{
+    ULONG i, k, w, op, n, cls, idx, out, pos_at;
+
+    pos_at = 0xffffffffUL;
+    for (i = 0; i < ninstr; i++)
+    {
+        w = RVP_GET32(b, off + i * 4);
+        op = w & 0xffUL;
+        n = Operands(op);
+        if (n == 0 || (w & 0xff0c0000UL))
+            return "an instruction v1 does not take";
+        cls = w & R2PVS_OUT_CLASS_MASK;
+        idx = (w & R2PVS_OUT_INDEX_MASK) >> R2PVS_OUT_INDEX_SHIFT;
+        out = 0;
+        if (cls == R2PVS_OUT_CLASS_TMP)
+        {
+            if (idx >= R2PVS_MAX_TEMPS)
+                return "a temporary past the twelve";
+        }
+        else if (cls == R2PVS_OUT_CLASS_POS && idx == 0)
+        {
+            out = RVP_OUT_POS;
+            if (i > pos_end)
+                return "the position written after its end";
+            pos_at = i;
+        }
+        else if (cls == R2PVS_OUT_CLASS_COLOR && idx < 2)
+            out = idx ? RVP_OUT_COLOR1 : RVP_OUT_COLOR0;
+        else if (cls == R2PVS_OUT_CLASS_TEXC && idx < 6)
+            out = RVP_OUT_TEX0 << idx;
+        else if (cls == R2PVS_OUT_CLASS_FOGC && idx == 0)
+            out = RVP_OUT_FOGC;
+        else if (cls == R2PVS_OUT_CLASS_POINTSIZE && idx == 0)
+            out = RVP_OUT_PSIZE;
+        else
+            return "an output v1 does not write";
+        if (out != 0 && !(outputs & out))
+            return "an output the header does not name";
+        for (k = 0; k < n; k++)
+            if (!SrcOk(RVP_GET32(b, off + i * 4 + 1 + k), inputs, nparams))
+                return "a source register out of range";
+    }
+    if (pos_at == 0xffffffffUL)
+        return "the program must read and write the position";
+    return NULL;
+}
+
+/* The whole blob is checked before anything goes into p: a refused load
+ * leaves the program object as it was, as ARB_vertex_program says (audit
+ * lib-5, vcore-6, vpc-3). */
 LONG VProg_Load(struct CoreVProg *p, const UBYTE *b, ULONG len, const char **why)
 {
     ULONG w, ninstr, nparams, pos_end, nbind, nconst, inputs, outputs, text;
     ULONG need, i, k, kind, a, row, add;
-    ULONG off;
+    ULONG off, boff;
 
     *why = NULL;
     if (b == NULL || len < RVP_HDR_SIZE || RVP_GET32(b, 0) != RVP_MAGIC)
@@ -183,27 +296,31 @@ LONG VProg_Load(struct CoreVProg *p, const UBYTE *b, ULONG len, const char **why
         *why = "the program reads an input v1 does not fetch";
         return -1;
     }
+    if (outputs & ~(RVP_OUT_POS | RVP_OUT_COLOR0 | RVP_OUT_COLOR1 | RVP_OUT_FOGC | RVP_OUT_PSIZE
+                    | (0x3fUL * RVP_OUT_TEX0)))
+    {
+        *why = "the program writes an output v1 does not take";
+        return -1;
+    }
+    /* sizes in dwords; the text's length compared without a sum that can
+     * wrap (audit vpc-2, vcore-7) */
     need = RVP_HDR_SIZE / 4 + ninstr * 4 + nbind * 2 + nconst * 4;
-    if (len < need * 4 + text)
+    if (len / 4 < need || text > len - need * 4)
     {
         *why = "the blob is shorter than its header says";
         return -1;
     }
-    add = VProg_Bank0 ? 0 : BANK_PARAM;
     off = RVP_HDR_SIZE / 4;
-    for (i = 0; i < ninstr; i++)
-    {
-        p->instr[i * 4 + 0] = RVP_GET32(b, off + i * 4);
-        for (k = 1; k < 4; k++)
-            p->instr[i * 4 + k] = MoveParam(RVP_GET32(b, off + i * 4 + k), add);
-    }
-    off += ninstr * 4;
+    *why = CheckCode(b, off, ninstr, pos_end, inputs, outputs, nparams);
+    if (*why != NULL)
+        return -1;
+    boff = off + ninstr * 4;
     for (i = 0; i < nbind; i++)
     {
-        w = RVP_GET32(b, off + i * 2);
+        w = RVP_GET32(b, boff + i * 2);
         kind = RVP_LO(w);
-        a = RVP_HI(RVP_GET32(b, off + i * 2 + 1));
-        row = RVP_LO(RVP_GET32(b, off + i * 2 + 1));
+        a = RVP_HI(RVP_GET32(b, boff + i * 2 + 1));
+        row = RVP_LO(RVP_GET32(b, boff + i * 2 + 1));
         if (RVP_HI(w) >= nparams || kind < RVP_BIND_CONST || kind > RVP_BIND_MATRIX
             || (kind == RVP_BIND_CONST && a >= nconst)
             || ((kind == RVP_BIND_LOCAL || kind == RVP_BIND_ENV) && a >= VP_MAX_PARAM)
@@ -212,13 +329,43 @@ LONG VProg_Load(struct CoreVProg *p, const UBYTE *b, ULONG len, const char **why
             *why = "a parameter binding out of range";
             return -1;
         }
-        p->bind[i * 2] = w;
-        p->bind[i * 2 + 1] = RVP_GET32(b, off + i * 2 + 1);
     }
-    off += nbind * 2;
+    /* all of it good: into the object */
+    add = VProg_Bank0 ? 0 : BANK_PARAM;
+    for (i = 0; i < ninstr; i++)
+    {
+        p->instr[i * 4 + 0] = RVP_GET32(b, off + i * 4);
+        for (k = 1; k < 4; k++)
+            p->instr[i * 4 + k] = MoveParam(RVP_GET32(b, off + i * 4 + k), add);
+    }
+    for (i = 0; i < nbind; i++)
+    {
+        p->bind[i * 2] = RVP_GET32(b, boff + i * 2);
+        p->bind[i * 2 + 1] = RVP_GET32(b, boff + i * 2 + 1);
+    }
+    off = boff + nbind * 2;
     for (i = 0; i < nconst; i++)
         for (k = 0; k < 4; k++)
             p->konst[i][k] = BitsF(RVP_GET32(b, off + i * 4 + k));
+    /* the temporaries it uses (GL_PROGRAM_TEMPORARIES_ARB) */
+    p->ntemps = 0;
+    for (i = 0; i < ninstr * 4; i++)
+    {
+        w = RVP_GET32(b, RVP_HDR_SIZE / 4 + i);
+        if ((i & 3) == 0)
+            k = ((w & R2PVS_OUT_CLASS_MASK) == R2PVS_OUT_CLASS_TMP)
+              ? ((w & R2PVS_OUT_INDEX_MASK) >> R2PVS_OUT_INDEX_SHIFT) + 1 : 0;
+        else
+            k = ((w & R2PVS_IN_CLASS_MASK) == R2PVS_IN_CLASS_TMP)
+              ? ((w & R2PVS_IN_INDEX_MASK) >> R2PVS_IN_INDEX_SHIFT) + 1 : 0;
+        if (k > p->ntemps && k <= R2PVS_MAX_TEMPS)
+            p->ntemps = k;
+    }
+    p->texm_mask = 0;
+    for (i = 0; i < nbind; i++)
+        if (RVP_LO(p->bind[i * 2]) == RVP_BIND_MATRIX
+            && RVP_HI(p->bind[i * 2 + 1]) >= RVP_MTX_TEXTURE0)
+            p->texm_mask |= 1UL << (RVP_HI(p->bind[i * 2 + 1]) - RVP_MTX_TEXTURE0);
     p->ninstr = ninstr;
     p->nparams = nparams;
     p->pos_end = pos_end;
@@ -226,6 +373,7 @@ LONG VProg_Load(struct CoreVProg *p, const UBYTE *b, ULONG len, const char **why
     p->nconst = nconst;
     p->inputs = inputs;
     p->outputs = outputs;
+    p->length = len;
     p->serial++;
     if (p->serial == 0)
         p->serial = 1;
@@ -249,6 +397,16 @@ void VProg_Free(struct Core *c)
     c->vp = NULL;
 }
 
+/* The task's dispatch table follows the state (lib/rgltable.c's Sync): the
+ * VP group while a program or a shader is ENABLED -- it runs, or its draws
+ * are refused with GL_INVALID_OPERATION (audit lib-7, vcore-8). Sync
+ * compares, so a call without a change costs a test. */
+static void Hook(struct Core *c)
+{
+    if (core_state_hook != NULL)
+        core_state_hook(c);         /* the task's table: the VP group (lib/rgltable.c) */
+}
+
 /* active follows enabled, the bound program and whether it was loaded;
  * when it changes the vertex format, COMP_SEL and SE_VAP_CNTL follow */
 static void Update(struct Core *c, struct CoreVPState *s, ULONG force)
@@ -256,16 +414,26 @@ static void Update(struct Core *c, struct CoreVPState *s, ULONG force)
     ULONG on;
 
     on = (s->enabled && s->prog != NULL && s->prog->loaded) ? 1UL : 0UL;
-    if (on == s->active && !force)
-        return;
-    s->active = on;
-    s->sent_vap = 0;
-    Core_UpdateVnorm(c);            /* vnorm from the state, then Core_Extras: VProg_Extras */
-    c->dirty |= D_VTXFMT;
-    if (!on)
-        c->dirty |= D_VAP;          /* SE_VAP_CNTL without the program bit (ValidateOnce) */
-    if (core_state_hook != NULL)
-        core_state_hook(c);         /* the task's table: the VP group (lib/rgltable.c) */
+    if (on != s->active || force)
+    {
+        s->active = on;
+        s->sent_vap = 0;
+        Core_UpdateVnorm(c);        /* vnorm from the state, then Core_Extras: VProg_Extras */
+        c->dirty |= D_VTXFMT;
+        if (!on)
+        {
+            c->dirty |= D_VAP;      /* SE_VAP_CNTL without the program bit (ValidateOnce) */
+            if (s->b0_used)
+            {
+                /* RadeonGLVProgBank0=1: the program sat on the fixed
+                 * function's matrices and lights (r2pvs.h): all of the
+                 * TCL's state again, as at a present (audit vcore-10) */
+                c->dirty |= D_INIT;
+                s->b0_used = 0;
+            }
+        }
+    }
+    Hook(c);
 }
 
 void VProg_Bind(struct Core *c, struct CoreVProg *p)
@@ -275,6 +443,8 @@ void VProg_Bind(struct Core *c, struct CoreVProg *p)
     s = VProg_State(c);
     if (s == NULL)
         return;
+    if (p != s->prog)
+        s->sent_serial = 0;         /* serials count per object: another one's code (audit vcore-2) */
     s->prog = p;
     s->p_serial = 0;                /* the parameters again */
     Update(c, s, 1);                /* another program: other inputs and outputs */
@@ -321,6 +491,11 @@ ULONG VProg_Active(struct Core *c)
     return (c->vp != NULL && (c->vp->active || c->vp->fs_active)) ? 1UL : 0UL;
 }
 
+ULONG VProg_Enabled(struct Core *c)
+{
+    return (c->vp != NULL && (c->vp->enabled || c->vp->fs_enabled)) ? 1UL : 0UL;
+}
+
 /* --- sending it -------------------------------------------------------------- */
 
 static const float *MatrixOf(struct Core *c, ULONG which)
@@ -365,17 +540,26 @@ static void MatrixRow(struct Core *c, ULONG which, ULONG rowflags, float *out)
             out[k] = m[k * 4 + row];
 }
 
-/* The parameters' sources changed since they were sent? */
+/* The parameters' sources changed since they were sent? The texture
+ * matrices carry no version (matrix.c sets D_TEXGEN alone: GLQuake's hot
+ * code stays as it is), so a program that binds one keeps a copy of it and
+ * compares (audit vcore-3) */
 static ULONG ParamsStale(struct Core *c, struct CoreVPState *s, const struct CoreVProg *p)
 {
-    ULONG u;
+    const ULONG *m;
+    ULONG u, k;
 
     if (s->p_serial != p->serial || s->p_local != p->local_ver || s->p_env != s->env_ver
         || s->p_mv != c->mv[c->mv_top].ver || s->p_proj != c->proj[c->proj_top].ver)
         return 1;
     for (u = 0; u < CORE_UNITS && u < 6; u++)
-        if (s->p_tex[u] != c->texm[u][c->tex_top[u]].ver)
-            return 1;
+        if (p->texm_mask & (1UL << u))
+        {
+            m = (const ULONG *) (const void *) c->texm[u][c->tex_top[u]].m;
+            for (k = 0; k < 16; k++)
+                if (m[k] != s->p_texm[u][k])
+                    return 1;
+        }
     return 0;
 }
 
@@ -419,7 +603,9 @@ static void SendParams(struct Core *c, struct CoreVPState *s, const struct CoreV
     s->p_mv = c->mv[c->mv_top].ver;
     s->p_proj = c->proj[c->proj_top].ver;
     for (i = 0; i < CORE_UNITS && i < 6; i++)
-        s->p_tex[i] = c->texm[i][c->tex_top[i]].ver;
+        if (p->texm_mask & (1UL << i))
+            for (k = 0; k < 16; k++)
+                s->p_texm[i][k] = ((const ULONG *) (const void *) c->texm[i][c->tex_top[i]].m)[k];
     s->stat_param_uploads++;
 }
 
@@ -470,6 +656,8 @@ static LONG Send(struct Core *c, struct CoreVPState *s)
             SendCode(c, s, p);
         if (ParamsStale(c, s, p))
             SendParams(c, s, p);
+        if (VProg_Bank0)
+            s->b0_used = 1;         /* on the fixed function's memory (Update) */
         if (c->rebase_gen == gen)
         {
             s->sent_gen = gen;
@@ -480,31 +668,94 @@ static LONG Send(struct Core *c, struct CoreVPState *s)
     return c->cs->error;
 }
 
-/* Before a draw while a program runs (lib/rgltable.c's VP hooks): the
- * core's state first -- it may write SE_VAP_CNTL without the program bit --
- * then what the program needs */
+/* Before a draw while a program runs (lib/rgltable.c's VP hooks, the
+ * display-list replay, GLU's quadrics): the core's state first -- it may
+ * write SE_VAP_CNTL without the program bit -- then what the program needs */
 static void FsPrepare(struct Core *c, struct CoreVPState *s, ULONG d);
 static ULONG FsRefresh(struct Core *c, struct CoreVPState *s);
+static void FsFormat(struct Core *c, struct CoreVPState *s, ULONG units);
 
-LONG VProg_Prepare(struct Core *c)
+/* The program and the shader at most: VAP, code and its controls,
+ * parameters, the image, RE_CNTL, the output format and the waits */
+#define VP_SEND_MAX 1024
+
+/* An immediate draw's dwords at most (vertex.c Core_Begin's reserve) */
+static ULONG DrawDw(struct Core *c, ULONG units)
+{
+    ULONG dw;
+
+    dw = 4 + c->x_vdw + ((units & 1) ? 2UL : 0UL) + ((units & 2) ? 2UL : 0UL);
+    if (c->wide_on)
+        dw = Tex13_Dw(c, units);
+    return 2 + dw * (CORE_IMMD_VERTS + 1);
+}
+
+ULONG VProg_Prepare(struct Core *c)
 {
     struct CoreVPState *s;
-    ULONG d;
+    ULONG d, units;
 
     s = c->vp;
-    if (s == NULL || !(s->active || s->fs_active))
-        return R2_OK;
+    /* inside glBegin/glEnd nothing goes out: R2E_ImmdOpen keeps cs->ptr at
+     * the open packet's header, and every write would land on the vertices
+     * (audit vcore-1); what is pending goes at the next draw */
+    if (s == NULL || IN_BEGIN(c))
+        return 0;
+    /* enabled but not valid: GL_INVALID_OPERATION, nothing drawn (audit
+     * lib-7, vcore-8; Mesa's _mesa_valid_to_render) */
+    if ((s->enabled && !s->active) || (s->fs_enabled && !s->fs_active))
+    {
+        Core_Error(c, GL_INVALID_OPERATION);
+        return 1;
+    }
+    if (!(s->active || s->fs_active))
+        return 0;
+    units = Core_UnitsOn(c);
+    /* v1 fetches a unit's coordinates only while the unit has a texture:
+     * a program reading another set would read a register no vertex fills
+     * (audit vpc-6; lib/r2s/README.md) */
+    if (s->active && (s->prog->inputs & (0x3fUL * RVP_IN_TEX0) & ~(units * RVP_IN_TEX0)))
+    {
+        Core_Error(c, GL_INVALID_OPERATION);
+        return 1;
+    }
+    /* room for all of it and the draw: the draw's own reserve
+     * (CORE_ROOM) must not flush between this state and its vertices
+     * (audit vcore-11) -- the hot path's CORE_STATE_MAX stays as it is */
+    (void) R2_ROOM(c->cs, 2 * CORE_STATE_MAX + VP_SEND_MAX + DrawDw(c, units));
     if (s->fs_active)
         c->dirty |= FsRefresh(c, s);
     d = c->dirty;
     if (d & (D_VAP | D_INIT))
         s->sent_vap = 0;
+    /* the R200 hang (hwvalid.h, compat.c): the core's block below may switch
+     * a unit or routing the shader uses, which Compat_HangWait cannot see
+     * (it counts the core's units): wait for blended pixels first (audit
+     * fcore-2) */
+    if (s->fs_active && (d & ~D_VTXFMT) && ((c->enables & EN_BLEND) || c->blend_since))
+    {
+        R2E_Reg(c->cs, R_WAIT_UNTIL, R_WAIT_3D_IDLE);
+        c->blend_since = 0;
+    }
+    s->rare_emit = c->stat_state_emits - 1;     /* no block yet */
     Core_Validate(c);
     if (s->active)
         Send(c, s);
+    /* the vertex format here, before the shader's RE_CNTL and output
+     * format: the draw's own Hw_VertexFormat then finds nothing to do */
+    if (units != c->hw_units || (c->dirty & D_VTXFMT))
+        s->out1_lost = 1;           /* the core's output format goes out again */
+    Hw_VertexFormat(c, units);
     if (s->fs_active)
-        FsPrepare(c, s, d);
-    return c->cs->error;
+    {
+        /* VProg_Rare sent the whole image at the end of this very block:
+         * nothing left of d (audit fcore-8) */
+        if (s->rare_emit != c->stat_state_emits || s->fs_sent_serial != s->fs_serial
+            || s->fs_sent_gen != c->rebase_gen)
+            FsPrepare(c, s, d);
+        FsFormat(c, s, units);
+    }
+    return 0;
 }
 
 /* From Hw_Rare (light.c), at the end of the core's state block: after a
@@ -526,7 +777,10 @@ ULONG VProg_Rare(struct Core *c, ULONG d)
         Send(c, s);
     }
     if (s->fs_active && !s->fs_quiet)
+    {
         FsPrepare(c, s, d | D_INIT);    /* the block just wrote the pixel side: all again */
+        s->rare_emit = c->stat_state_emits;
+    }
     return d;
 }
 
@@ -582,22 +836,31 @@ void VProg_Extras(struct Core *c)
 #define D_TEXALL (0x3fUL * D_TEX0)
 #define FS_OWNED_PPCNTL (R200_TEX_ENABLE_MASK | R200_TEX_BLEND_ENABLE_MASK | R200_MULTI_PASS_ENABLE)
 
+/* what FsSend writes again: all of it, or the parts the core's block wrote */
+#define FS_ALL      0x80000000UL
+
 static void FsCompile(struct Core *c, struct CoreVPState *s)
 {
-    ULONG units;
+    ULONG units, cube;
 
     units = Core_UnitsOn(c);
-    if (s->fs_cmp_ver == s->fs_src_ver && s->fs_mask == units && s->fs_serial != 0)
+    cube = units & c->cube_on;
+    if (s->fs_cmp_ver == s->fs_src_ver && s->fs_mask == units && s->fs_cube == cube
+        && s->fs_serial != 0)
         return;
-    FShader_Compile(s->fs_src, &s->fs_global[0][0], units, &s->fs_img);
+    FShader_Compile(s->fs_src, &s->fs_global[0][0], units, cube, &s->fs_img);
     s->fs_cmp_ver = s->fs_src_ver;
     s->fs_mask = units;
+    s->fs_cube = cube;
     s->fs_serial++;
     if (s->fs_serial == 0)
         s->fs_serial = 1;
 }
 
-static void FsSend(struct Core *c, struct CoreVPState *s)
+/* The image, or of it what the core's block overwrote (what: FS_ALL, else
+ * D_TEXn / D_COMBINE / D_PPCNTL bits): a texture bind sends its unit's three
+ * registers again, not the whole image with a wait (audit fcore-8). */
+static void FsSend(struct Core *c, struct CoreVPState *s, ULONG what)
 {
     const struct R2AfsImage *im;
     ULONG v[4];
@@ -606,12 +869,20 @@ static void FsSend(struct Core *c, struct CoreVPState *s)
 
     im = &s->fs_img;
     /* the pixel pipe's routing must not change under pixels in flight (the
-     * R200 hang, hwvalid.h): wait for the 3D engine first */
-    R2E_Reg(c->cs, R_WAIT_UNTIL, R_WAIT_3D_IDLECLEAN);
+     * R200 hang, hwvalid.h): a whole image (passes, routing) always waits
+     * for the 3D engine, as it did when measured; a part only while
+     * blended pixels may be in flight, the core's own rule */
+    if ((what & FS_ALL) || (c->enables & EN_BLEND) || c->blend_since)
+    {
+        R2E_Reg(c->cs, R_WAIT_UNTIL, R_WAIT_3D_IDLECLEAN);
+        c->blend_since = 0;
+    }
     for (u = 0; u < R2AFS_UNITS && u < CORE_UNITS; u++)
     {
         if (im->txformat[u] == 0 && im->txformat_x[u] == 0 && im->txmulti[u] == 0
             && !(im->samples & (1UL << u)))
+            continue;
+        if (!(what & (FS_ALL | (D_TEX0 << u))))
             continue;
         base = c->hw_tex[u][1];
         fx = c->hw_tex[u][2];
@@ -627,34 +898,47 @@ static void FsSend(struct Core *c, struct CoreVPState *s)
         c->hw_tex[u][2] = v[1];
         c->hw_tex[u][5] = im->txmulti[u];
     }
-    /* the arithmetic: the last pass in slots 0.., a first pass in 8.. */
-    for (pass = 0; pass < im->passes && pass < R2AFS_PASSES; pass++)
-        for (k = 0; k < im->ninst[pass] && k < R2AFS_INST; k++)
-        {
-            /* fshader.c: one pass in blend[0] (slots 0..), two passes:
-             * blend[0] the first (slots 8..), blend[1] the last (slots 0..) */
-            slot = (pass == im->passes - 1) ? k : 8 + k;
-            for (u = 0; u < 4; u++)
-                v[u] = (ULONG) im->blend[pass][k][u];   /* r2afs.h: unsigned long */
-            R2E_Regs(c->cs, R_PP_TXCBLEND_0 + slot * R_PP_TXBLEND_STRIDE, 4, v);
-            if (slot < CORE_UNITS)
+    if (what & (FS_ALL | D_COMBINE))
+    {
+        /* the arithmetic: the last pass in slots 0.., a first pass in 8..;
+         * the core's combiners write slots below CORE_UNITS and TFACTOR */
+        for (pass = 0; pass < im->passes && pass < R2AFS_PASSES; pass++)
+            for (k = 0; k < im->ninst[pass] && k < R2AFS_INST; k++)
+            {
+                /* fshader.c: one pass in blend[0] (slots 0..), two passes:
+                 * blend[0] the first (slots 8..), blend[1] the last (slots 0..) */
+                slot = (pass == im->passes - 1) ? k : 8 + k;
+                if (!(what & FS_ALL) && slot >= CORE_UNITS)
+                    continue;
                 for (u = 0; u < 4; u++)
-                    c->hw_comb[slot][u] = v[u];
-        }
-    for (u = 0; u < R2AFS_CONSTS; u++)
-        tf[u] = (ULONG) im->tfactor[u];
-    R2E_Regs(c->cs, R200_PP_TFACTOR_0, R2AFS_CONSTS, tf);
-    for (u = 0; u < CORE_UNITS && u < R2AFS_CONSTS; u++)
-        c->hw_tfs[u] = tf[u];
-    R2E_Reg(c->cs, R200_PP_CNTL_X, im->pp_cntl_x);
-    ppc = c->hw_ppcntl;
-    if (ppc == 0xffffffffUL)
-        ppc = 0;
-    ppc = (ppc & ~FS_OWNED_PPCNTL) | im->pp_cntl;
-    R2E_Reg(c->cs, R_PP_CNTL, ppc);
-    c->hw_ppcntl = ppc;
-    s->fs_sent_serial = s->fs_serial;
-    s->fs_sent_gen = c->rebase_gen;
+                    v[u] = (ULONG) im->blend[pass][k][u];   /* r2afs.h: unsigned long */
+                R2E_Regs(c->cs, R_PP_TXCBLEND_0 + slot * R_PP_TXBLEND_STRIDE, 4, v);
+                if (slot < CORE_UNITS)
+                    for (u = 0; u < 4; u++)
+                        c->hw_comb[slot][u] = v[u];
+            }
+        for (u = 0; u < R2AFS_CONSTS; u++)
+            tf[u] = (ULONG) im->tfactor[u];
+        R2E_Regs(c->cs, R200_PP_TFACTOR_0, R2AFS_CONSTS, tf);
+        for (u = 0; u < CORE_UNITS && u < R2AFS_CONSTS; u++)
+            c->hw_tfs[u] = tf[u];
+    }
+    if (what & FS_ALL)
+        R2E_Reg(c->cs, R200_PP_CNTL_X, im->pp_cntl_x);
+    if (what & (FS_ALL | D_PPCNTL))
+    {
+        ppc = c->hw_ppcntl;
+        if (ppc == 0xffffffffUL)
+            ppc = 0;
+        ppc = (ppc & ~FS_OWNED_PPCNTL) | im->pp_cntl;
+        R2E_Reg(c->cs, R_PP_CNTL, ppc);
+        c->hw_ppcntl = ppc;
+    }
+    if (what & FS_ALL)
+    {
+        s->fs_sent_serial = s->fs_serial;
+        s->fs_sent_gen = c->rebase_gen;
+    }
 }
 
 /* Before Core_Validate: the shader compiled for the units that have a
@@ -682,20 +966,60 @@ static ULONG FsRefresh(struct Core *c, struct CoreVPState *s)
     return d;
 }
 
-/* After Core_Validate (d: the dirty bits before it): again when the state
- * block touched the pixel side, after a rebase, or for a new image */
+/* After Core_Validate (d: the dirty bits before it): all of it for a new
+ * image or after a rebase or D_INIT, else what the state block touched */
 static void FsPrepare(struct Core *c, struct CoreVPState *s, ULONG d)
 {
     FsCompile(c, s);
-    if (s->fs_sent_serial == s->fs_serial && s->fs_sent_gen == c->rebase_gen
-        && !(d & (D_PPCNTL | D_COMBINE | D_INIT | D_TEXALL)))
+    if (s->fs_sent_serial != s->fs_serial || s->fs_sent_gen != c->rebase_gen || (d & D_INIT))
+        FsSend(c, s, FS_ALL);
+    else if (d & (D_PPCNTL | D_COMBINE | D_TEXALL))
+        FsSend(c, s, d & (D_PPCNTL | D_COMBINE | D_TEXALL));
+}
+
+/* After the vertex format (VProg_Prepare): RE_CNTL's STQn_D3D for the
+ * coordinate sets the image reads with an STR-type swizzle, merged with the
+ * cube units' (Tex13_ReCntl's), and four coordinates out of TCL for those
+ * sets -- TCL fills r = 0, q = 1 for a set the vertices carry two of, a
+ * vertex program writes its own r (audit test-1, fcore-4; Mesa always sends
+ * four, the RadeonGLTc4 probe measured it). Hw_VertexFormat's own RE_CNTL
+ * (Tex13_ReCntl) and output format come first, so these stay for the draw. */
+static void FsFormat(struct Core *c, struct CoreVPState *s, ULONG units)
+{
+    ULONG d3d, fmt1, out1, u, k;
+
+    d3d = 0;
+    for (u = 0; u < CORE_UNITS; u++)
+        if (((units & c->cube_on) | s->fs_img.stq_d3d) & (1UL << u))
+            d3d |= R_VTX_STQ0_D3D << (2 * u);
+    if (d3d != c->hw_stq_d3d)
+    {
+        R2E_Reg(c->cs, R_RE_CNTL, R_PERSPECTIVE_ENABLE | R_SCISSOR_ENABLE | d3d);
+        c->hw_stq_d3d = d3d;
+    }
+    fmt1 = ((units & 1) ? 2UL : 0UL) | ((units & 2) ? 2UL << 3 : 0UL);
+    if (c->wide_on)
+        fmt1 = Tex13_Fmt1(c, units);
+    out1 = fmt1;
+    for (u = 0; u < CORE_UNITS; u++)
+    {
+        k = (fmt1 >> (3 * u)) & 7;
+        if (k != 0 && (s->fs_img.stq_d3d & (1UL << u)))
+            out1 = (out1 & ~(7UL << (3 * u))) | (4UL << (3 * u));
+    }
+    if (out1 == fmt1 && s->out1_sent == 0)
+        return;                     /* the core's own format stands */
+    if (out1 == s->out1_sent && !s->out1_lost)
         return;
-    FsSend(c, s);
+    R2E_Reg(c->cs, R_SE_TCL_OUTPUT_VTX_FMT_1, out1);
+    s->out1_sent = (out1 == fmt1) ? 0 : out1;
+    s->out1_lost = 0;
 }
 
 /* Off: PP_CNTL_X back to 0 (the core never writes it), the core's pixel-side
- * shadows forgotten -- its block sends the fixed function's values again */
-static void FsOff(struct Core *c)
+ * shadows forgotten -- its block sends the fixed function's values again,
+ * Hw_VertexFormat its format and RE_CNTL */
+static void FsOff(struct Core *c, struct CoreVPState *s)
 {
     ULONG u, k;
 
@@ -711,7 +1035,12 @@ static void FsOff(struct Core *c)
         for (k = 0; k < 4; k++)
             c->hw_comb[u][k] = 0xffffffffUL;
     }
-    c->dirty |= D_PPCNTL | D_COMBINE | D_TEXALL;
+    if (s->out1_sent != 0 || c->hw_stq_d3d != 0)
+    {
+        c->hw_stq_d3d = 0xffffffffUL;   /* Tex13_ReCntl writes the cube units' alone */
+        s->out1_sent = 0;
+    }
+    c->dirty |= D_PPCNTL | D_COMBINE | D_TEXALL | D_VTXFMT;
 }
 
 static void FsUpdate(struct Core *c, struct CoreVPState *s)
@@ -720,14 +1049,14 @@ static void FsUpdate(struct Core *c, struct CoreVPState *s)
 
     /* a shader counts once it was ended (fshader.c: valid, not compiling) */
     on = (s->fs_enabled && s->fs_src != NULL && s->fs_src->valid && !s->fs_src->compiling) ? 1UL : 0UL;
-    if (on == s->fs_active)
-        return;
-    s->fs_active = on;
-    s->fs_sent_serial = 0;
-    if (!on)
-        FsOff(c);
-    if (core_state_hook != NULL)
-        core_state_hook(c);         /* the task's table: the VP group (lib/rgltable.c) */
+    if (on != s->fs_active)
+    {
+        s->fs_active = on;
+        s->fs_sent_serial = 0;
+        if (!on)
+            FsOff(c, s);
+    }
+    Hook(c);                        /* fs_enabled may have changed too (lib-7) */
 }
 
 void VProg_FsBind(struct Core *c, const struct CoreFShader *f)
@@ -737,12 +1066,15 @@ void VProg_FsBind(struct Core *c, const struct CoreFShader *f)
     s = VProg_State(c);
     if (s == NULL)
         return;
-    if (s->fs_active && f != s->fs_src)
-        FsOff(c);                   /* the old one's registers forgotten */
+    if (f != s->fs_src && s->fs_active)
+    {
+        FsOff(c, s);                /* the old one's registers forgotten */
+        s->fs_active = 0;
+    }
     s->fs_src = f;
     s->fs_src_ver++;
-    s->fs_active = 0;
-    FsUpdate(c, s);
+    s->fs_sent_serial = 0;
+    FsUpdate(c, s);                 /* ... and the hook, whatever came of it (audit fcore-3) */
 }
 
 void VProg_FsEnable(struct Core *c, ULONG on)
@@ -756,35 +1088,44 @@ void VProg_FsEnable(struct Core *c, ULONG on)
     FsUpdate(c, s);
 }
 
-/* The bound shader was redefined (End), or a global constant changed:
- * compile again before the next draw; a shader just ended may now count */
 /* Around the core's own drawing -- a clear, the present -- which sets a
  * one-pass PP_CNTL of its own: a shader's first pass (PP_CNTL_X) must not be
  * on then (a first pass without MULTI_PASS; Mesa never sends it, its clears
  * run with the shader's routing off). On: PP_CNTL_X 0, and VProg_Rare does
  * not send the shader inside the clear's state block. Off: the next draw
- * sends it all again. MEASURED 2026-12-03 in null-card dumps (r200sim: a
- * first pass at every clear pixel). */
+ * sends it all again, and SE_VAP_CNTL with the program bit -- the clear
+ * wrote it without (audit vcore-5: a draw that took the core's D_VAP first
+ * left the bit off for the rest of the frame). MEASURED 2026-12-03 in
+ * null-card dumps (r200sim: a first pass at every clear pixel). Inside
+ * glBegin/glEnd the clear is refused: nothing here either (audit lib-3). */
 void VProg_Quiet(struct Core *c, ULONG on)
 {
     struct CoreVPState *s;
 
     s = c->vp;
-    if (s == NULL || !s->fs_active)
+    if (s == NULL || IN_BEGIN(c))
         return;
     if (on)
     {
-        R2E_Reg(c->cs, R_WAIT_UNTIL, R_WAIT_3D_IDLECLEAN);
-        R2E_Reg(c->cs, R200_PP_CNTL_X, 0);
-        s->fs_quiet = 1;
+        if (s->fs_active)
+        {
+            R2E_Reg(c->cs, R_WAIT_UNTIL, R_WAIT_3D_IDLECLEAN);
+            R2E_Reg(c->cs, R200_PP_CNTL_X, 0);
+            s->fs_quiet = 1;
+        }
+        return;
     }
-    else
+    s->sent_vap = 0;
+    s->out1_lost = 1;               /* the clear's own format came in between */
+    if (s->fs_quiet)
     {
         s->fs_quiet = 0;
         s->fs_sent_serial = 0;
     }
 }
 
+/* The bound shader was redefined (End), or a global constant changed:
+ * compile again before the next draw; a shader just ended may now count */
 void VProg_FsChanged(struct Core *c)
 {
     if (c->vp == NULL)

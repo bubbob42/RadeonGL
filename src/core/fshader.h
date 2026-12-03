@@ -184,12 +184,13 @@ ULONG FShader_SetGlobalConstant(float *global, ULONG dst, const float *rgba);
  *  global          the context's global constants, 8 x 4 floats as for
  *                  FShader_SetGlobalConstant (NULL: all 0, Mesa's initial)
  *  tex2d_bound     bit n: a complete texture is bound and enabled on unit
- *                  n (Mesa's ctx->Texture.Unit[n]._Current != NULL); v1
- *                  takes every one as 2D (no cube or 3D coordinate kind)
+ *                  n (Mesa's ctx->Texture.Unit[n]._Current != NULL)
+ *  cube_bound      bit n: ... and it is a cube map (its samples read cube
+ *                  coordinates, CUBIC_ENV); the rest are 2D
  * Returns 0, or GL_INVALID_OPERATION (out zeroed) when the shader was
  * never defined or is still being defined. A shader whose End reported
  * an error compiles as Mesa would draw it (s->enderr says so). */
 ULONG FShader_Compile(const struct CoreFShader *s, const float *global, ULONG tex2d_bound,
-                      struct R2AfsImage *out);
+                      ULONG cube_bound, struct R2AfsImage *out);
 
 #endif /* CORE_FSHADER_H */

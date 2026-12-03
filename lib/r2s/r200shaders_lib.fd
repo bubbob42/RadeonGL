@@ -4,8 +4,8 @@
 ##bias 30
 ##public
 * "r200shaders.library" -- vertex programs and fragment shaders on the R200
- through RadeonGL (ARB_vertex_program's calls, programs compiled with
- tools/vpcompile.py; ATI_fragment_shader's calls)
+* through RadeonGL (ARB_vertex_program's calls, programs compiled with
+* tools/vpcompile.py; ATI_fragment_shader's calls)
 r2sGenProgramsARB(n,programs)(d0,a0)
 r2sDeleteProgramsARB(n,programs)(d0,a0)
 r2sBindProgramARB(target,program)(d0,d1)
@@ -18,7 +18,7 @@ r2sIsProgramARB(program)(d0)
 r2sGetProgramivARB(target,pname,params)(d0,d1,a0)
 r2sGetProgramErrorStringARB()()
 * ATI_fragment_shader (2026-12-03); the ops take their arguments as an array
- of argc x (arg, rep, mod) -- r200shaders.h has the ATI-shaped macros
+* of argc x (arg, rep, mod) -- r200shaders.h has the ATI-shaped macros
 r2sGenFragmentShadersATI(range)(d0)
 r2sBindFragmentShaderATI(id)(d0)
 r2sDeleteFragmentShaderATI(id)(d0)

@@ -42,6 +42,7 @@
  */
 
 #include <exec/types.h>
+#include <proto/exec.h>
 #include <libraries/minigl_dispatch.h>
 
 #include "rgl_dispatch.h"
@@ -124,12 +125,17 @@ static void Lit_GLNormal3fv(GLcontext context, GLfloat *n)
 
 /* --- PM ----------------------------------------------------------------------- */
 
+/* Also what a display list records for glBegin, so its replay and
+ * GL_COMPILE_AND_EXECUTE send a running program or shader first, as the VP
+ * hooks do (audit fcore-1, vcore-4, lib-4: they drew without it) */
 void Rgltab_GLBegin(GLcontext context, GLenum mode)
 {
     struct Core *c;
 
     if ((c = (struct Core *) context) == NULL)
         return;
+    if (c->vp != NULL && VProg_Prepare(c))
+        return;                     /* enabled but not valid: refused */
     Core_BeginX(c, mode);
     NOTE(c, "glBegin", mode);
 }
@@ -173,10 +179,9 @@ static void Vp_GLBegin(GLcontext context, GLenum mode)
 
     if ((c = (struct Core *) context) == NULL)
         return;
-    VProg_Prepare(c);
     if (c->pm_mask)
-        Rgltab_GLBegin(context, mode);
-    else
+        Rgltab_GLBegin(context, mode);      /* prepares itself */
+    else if (!VProg_Prepare(c))
         LIB.GLBegin(context, mode);
 }
 
@@ -187,7 +192,8 @@ static void Vp_GLDrawElements(GLcontext context, GLenum mode, GLsizei count, GLe
 
     if ((c = (struct Core *) context) == NULL)
         return;
-    VProg_Prepare(c);
+    if (VProg_Prepare(c))
+        return;                     /* enabled but not valid: refused */
     if (c->pm_mask)
         Pm_GLDrawElements(context, mode, count, type, indices);
     else
@@ -200,7 +206,8 @@ static void Vp_GLDrawArrays(GLcontext context, GLenum mode, GLint first, GLsizei
 
     if ((c = (struct Core *) context) == NULL)
         return;
-    VProg_Prepare(c);
+    if (VProg_Prepare(c))
+        return;                     /* enabled but not valid: refused */
     if (c->pm_mask)
         Pm_GLDrawArrays(context, mode, first, count);
     else
@@ -214,7 +221,8 @@ static void Vp_GLMultiDrawArrays(GLcontext context, GLenum mode, const GLint *fi
 
     if ((c = (struct Core *) context) == NULL)
         return;
-    VProg_Prepare(c);
+    if (VProg_Prepare(c))
+        return;
     LIB.GLMultiDrawArrays(context, mode, first, count, primcount);
 }
 
@@ -224,17 +232,26 @@ static void Vp_MGLDrawMultitexBuffer(GLcontext context, GLenum bsrc, GLenum bdst
 
     if ((c = (struct Core *) context) == NULL)
         return;
-    VProg_Prepare(c);
+    if (VProg_Prepare(c))
+        return;
     LIB.MGLDrawMultitexBuffer(context, bsrc, bdst, env);
 }
 
-/* the core's own drawing: a shader's first pass off around it (VProg_Quiet) */
-static void Vp_GLClear(GLcontext context, GLbitfield mask)
+/* the core's own drawing: a shader's first pass off around it, and the
+ * program bit back after it (VProg_Quiet). Also what a display list records
+ * for glClear (rgldlist.c), so a list's clear gets it too (audit fcore-1,
+ * lib-4) */
+void Rgltab_GLClear(GLcontext context, GLbitfield mask)
 {
     struct Core *c;
 
     if ((c = (struct Core *) context) == NULL)
         return;
+    if (c->vp == NULL)
+    {
+        LIB.GLClear(context, mask);
+        return;
+    }
     VProg_Quiet(c, 1);
     LIB.GLClear(context, mask);
     VProg_Quiet(c, 0);
@@ -251,15 +268,8 @@ static void Vp_MGLSwitchDisplay(GLcontext context)
     VProg_Quiet(c, 0);
 }
 
-static void Vp_GLCallList(GLcontext context, GLuint list)
-{
-    struct Core *c;
-
-    if ((c = (struct Core *) context) == NULL)
-        return;
-    VProg_Prepare(c);               /* a list's runs draw through the core directly */
-    LIB.GLCallList(context, list);
-}
+/* (glCallList needs no hook: the replay prepares before each of the list's
+ * draws, rgldlist.c) */
 
 /* --- the table ------------------------------------------------------------------ */
 
@@ -285,14 +295,51 @@ static void Aim(MGLDispatchTable *t, ULONG want)
     t->GLNormal3fv = lit ? Lit_GLNormal3fv : LIB.GLNormal3fv;
     t->GLBegin = (want & TAB_VP) ? Vp_GLBegin : (want & TAB_PM) ? Rgltab_GLBegin : LIB.GLBegin;
     t->GLEnd = (want & TAB_PM) ? Rgltab_GLEnd : LIB.GLEnd;
-    t->GLCallList = (want & TAB_VP) ? Vp_GLCallList : LIB.GLCallList;
-    t->GLClear = (want & TAB_VP) ? Vp_GLClear : LIB.GLClear;
+    t->GLClear = (want & TAB_VP) ? Rgltab_GLClear : LIB.GLClear;
     t->MGLSwitchDisplay = (want & TAB_VP) ? Vp_MGLSwitchDisplay : LIB.MGLSwitchDisplay;
     AimArrays(t, want);
 }
 
+/* The groups one context needs: the VP group while a program or shader is
+ * enabled -- it runs, or its draws are refused (audit lib-7) */
+static ULONG Want(struct Core *c)
+{
+    return (c->vnorm ? TAB_LIT : 0UL) | (c->pm_mask ? TAB_PM : 0UL)
+         | ((c->vp != NULL && (c->vp->enabled || c->vp->fs_enabled)) ? TAB_VP : 0UL);
+}
+
+/* The groups a task's table must hold: every armed context drawing through
+ * it -- one task, two windows (audit lib-6: the second context's state took
+ * the first one's VP group away). The hooks check each context's state, so
+ * the union draws right for all of them. skip: a context going. */
+static ULONG TableWant(MGLDispatchTable *t, struct Rgl *self, struct Rgl *skip)
+{
+    struct Rgl *o;
+    ULONG want;
+
+    want = (self != NULL) ? Want(&self->core) : 0UL;
+    Forbid();
+    for (o = rgl_list; o != NULL; o = o->next)
+        if (o != self && o != skip && o->tab_armed && o->tab_table == t)
+            want |= Want(&o->core);
+    Permit();
+    return want;
+}
+
+/* every armed context of the table: what it holds now */
+static void TableHolds(MGLDispatchTable *t, ULONG want)
+{
+    struct Rgl *o;
+
+    Forbid();
+    for (o = rgl_list; o != NULL; o = o->next)
+        if (o->tab_armed && o->tab_table == t)
+            o->tab_hooks = want;
+    Permit();
+}
+
 /* Core_SetStateHook's function, and the first look when armed: the calling
- * task's table follows the context's state */
+ * task's table follows the state of the contexts drawing through it */
 static void Sync(struct Core *c)
 {
     struct Rgl *r;
@@ -301,24 +348,23 @@ static void Sync(struct Core *c)
     BOOL rec;
 
     r = (struct Rgl *) c;
-    want = (c->vnorm ? TAB_LIT : 0UL) | (c->pm_mask ? TAB_PM : 0UL)
-         | ((c->vp != NULL && (c->vp->active || c->vp->fs_active)) ? TAB_VP : 0UL);
-    rec = Rgldl_Recording(r);
-    if (!rec && want == r->tab_hooks)
-        return;
     t = Shell_TaskTable();
     if (t == NULL)
         return;                     /* the shared table: every task's */
     r->tab_table = t;
+    want = TableWant(t, r, NULL);
+    rec = Rgldl_Recording(r);
+    if (!rec && want == r->tab_hooks)
+        return;
     if (rec)
     {
         /* the recorders own the rest; Hook_GLEndList asks again */
         AimArrays(t, want);
-        r->tab_hooks = TAB_UNKNOWN;
+        TableHolds(t, TAB_UNKNOWN);
         return;
     }
     Aim(t, want);
-    r->tab_hooks = want;
+    TableHolds(t, want);
 }
 
 void Rgltab_Arm(struct Core *c)
@@ -348,8 +394,20 @@ void Rgltab_TableReset(struct Rgl *r)
 
 void Rgltab_Free(struct Rgl *r)
 {
-    if (r->tab_hooks != 0 && r->tab_table != NULL && Shell_TaskTable() == r->tab_table)
-        Aim(r->tab_table, 0);       /* a list being made: Rgldl_Free swaps after this */
+    MGLDispatchTable *t;
+    ULONG want;
+
+    t = r->tab_table;
+    if (r->tab_hooks != 0 && t != NULL && Shell_TaskTable() == t)
+    {
+        /* what the task's other contexts still need (lib-6); a list being
+         * made: Rgldl_Free swaps after this */
+        want = TableWant(t, NULL, r);
+        Aim(t, want);
+        r->tab_armed = 0;
+        TableHolds(t, want);
+    }
+    r->tab_armed = 0;
     r->tab_hooks = 0;
     r->tab_table = NULL;
 }

@@ -53,6 +53,10 @@ import sys
 
 R2PVS_MAX_INST = 128
 R2PVS_MAX_PARAM = 192
+# RVP v1: one bank of each, what minigl.library loads (r2pvs.h); the full
+# banks only with full_banks (--full-banks), for a loader that takes them
+RVP_V1_MAX_INST = 64
+RVP_V1_MAX_PARAM = 96
 R2PVS_MAX_TEMPS = 12
 
 R2PVS_OP_DOT = 1
@@ -1333,8 +1337,12 @@ def _f32(v, line):
                            'precision range' % v)
 
 
-def compile_program(text):
-    """ARB_vertex_program text (str or bytes) -> Compiled."""
+def compile_program(text, full_banks=False):
+    """ARB_vertex_program text (str or bytes) -> Compiled. Held to RVP v1's
+    64 instructions and 96 parameter vectors (what the library loads),
+    or with full_banks to the hardware's 128 and 192."""
+    max_inst = R2PVS_MAX_INST if full_banks else RVP_V1_MAX_INST
+    max_param = R2PVS_MAX_PARAM if full_banks else RVP_V1_MAX_PARAM
     if isinstance(text, str):
         raw = text.encode('ascii', 'replace')
     else:
@@ -1363,9 +1371,11 @@ def compile_program(text):
         if ident in params:
             return params[ident]
         p = len(params)
-        if p >= R2PVS_MAX_PARAM:
-            raise CompileError(line, 'more than %d parameter vectors'
-                               % R2PVS_MAX_PARAM)
+        if p >= max_param:
+            raise CompileError(line, 'more than %d parameter vectors%s'
+                               % (max_param, '' if full_banks else
+                                  ' (RVP v1; --full-banks for the '
+                                  'hardware\'s %d)' % R2PVS_MAX_PARAM))
         params[ident] = p
         if key[0] == 'const':
             if ident[1] not in const_index:
@@ -1441,9 +1451,11 @@ def compile_program(text):
                                'program, %s needs %d more for its expansion '
                                '(%d in all)' % (ntemps, ins.op, used,
                                                 R2PVS_MAX_TEMPS))
-        if len(code) > R2PVS_MAX_INST:
-            raise CompileError(ins.line, 'more than %d hardware instructions'
-                               % R2PVS_MAX_INST)
+        if len(code) > max_inst:
+            raise CompileError(ins.line, 'more than %d hardware instructions%s'
+                               % (max_inst, '' if full_banks else
+                                  ' (RVP v1; --full-banks for the '
+                                  'hardware\'s %d)' % R2PVS_MAX_INST))
 
     for ins in code:
         for k in range(4):
@@ -1581,6 +1593,10 @@ def main(argv=None):
                          'NAME[] instead of the raw blob')
     ap.add_argument('--disasm', action='store_true',
                     help='also print the hardware instructions and bindings')
+    ap.add_argument('--full-banks', action='store_true',
+                    help='allow the hardware\'s 128 instructions and 192 '
+                         'parameter vectors (minigl.library v1 loads 64 and '
+                         '96 only)')
     args = ap.parse_args(argv)
 
     if args.c_array is not None and \
@@ -1593,7 +1609,7 @@ def main(argv=None):
         sys.stderr.write('vpcompile: %s: %s\n' % (args.input, e.strerror))
         return 1
     try:
-        comp = compile_program(text)
+        comp = compile_program(text, full_banks=args.full_banks)
     except CompileError as e:
         where = '%s:%d' % (args.input, e.line) if e.line else args.input
         sys.stderr.write('%s: error: %s\n' % (where, e.msg))

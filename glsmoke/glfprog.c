@@ -28,6 +28,7 @@
 #include <proto/minigl.h>
 #include <proto/r200shaders.h>
 #include <r200shaders.h>
+#include "rglport.h"              /* lib/: the public port (OnRadeon) */
 
 static const char ver[] = "$VER: GLFProg 0.1 (03.12.2026)";
 
@@ -51,6 +52,49 @@ static GLuint tex;
 /* inside the four cells of the quad (which spans x 40..280, y 30..210) */
 static const int pts[NPT][2] = { { 100, 75 }, { 220, 75 }, { 100, 165 }, { 220, 165 } };
 static GLubyte last[NPT][4];
+
+/* 1: this program's context is on the Radeon, 0: on the null card, -1: not
+ * known (no RadeonGL port, or not listed). From RadeonGL's public port, whose
+ * list names every context with its program (rglport.h): on the Radeon no
+ * pixels read back is a failure, not "the null card" (audit test-6). */
+static LONG card = -1;
+
+static LONG OnRadeon(const char *me)
+{
+    struct RglPort *p;
+    const char *n;
+    const char *s;
+    ULONG i, k;
+    LONG on;
+    char a, b;
+
+    on = -1;
+    Forbid();
+    p = (struct RglPort *) FindPort((STRPTR) RGLPORT_NAME);
+    if (p != NULL && p->rp_Version >= 2)
+        for (i = 0; i < p->rp_NCtx && i < RGLPORT_MAXCTX; i++)
+        {
+            n = p->rp_Ctx[i].rc_Name;
+            for (s = n; *s != 0; s++)
+                if (*s == ':' || *s == '/')
+                    n = s + 1;              /* the name without its path */
+            for (k = 0; ; k++)
+            {
+                a = n[k];
+                b = me[k];
+                if (a >= 'a' && a <= 'z')
+                    a = (char) (a - 'a' + 'A');
+                if (b >= 'a' && b <= 'z')
+                    b = (char) (b - 'a' + 'A');
+                if (a != b || a == 0)
+                    break;
+            }
+            if (a == b)
+                on = p->rp_Ctx[i].rc_Radeon ? 1 : 0;
+        }
+    Permit();
+    return on;
+}
 
 static void Sample(GLubyte out[NPT][4])
 {
@@ -80,7 +124,13 @@ static void Verdict(const char *name, int ok)
 
     if (!pixels_seen)
     {
-        Printf("%-44s (no pixels: null card)\n", (LONG) name);
+        if (card == 1)
+        {
+            Printf("%-44s FAIL (no pixels read back on the Radeon)\n", (LONG) name);
+            fails++;
+        }
+        else
+            Printf("%-44s (no pixels: null card)\n", (LONG) name);
         return;
     }
     Printf("%-44s %s\n", (LONG) name, (LONG) (ok ? "PASS" : "FAIL"));
@@ -163,6 +213,7 @@ int main(void)
         MiniGLClose();
         return 20;
     }
+    card = OnRadeon("GLFProg");
     R200ShadersBase = OpenLibrary((STRPTR) R200SHADERS_NAME, R200SHADERS_VERSION);
     if (R200ShadersBase == NULL)
     {

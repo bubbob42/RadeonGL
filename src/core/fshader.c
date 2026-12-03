@@ -469,10 +469,10 @@ static void SetArg(unsigned long *w, ULONG optype, const struct CoreFSArg *a, UL
         reg0 |= (ULONG) R200_TXC_COMP_ARG_A << (4 * pos);      /* 1 = complement of 0 */
     /* GL_ZERO: argument 0 is R200_TXC_ARG_A_ZERO */
 
-    /* The complement and negate toggle (ONE with COMP_BIT is 0 again);
-     * MESA: they toggle this argument's own bits only, so a SUB's second
-     * argument with GL_NEGATE_BIT_ATI stays negated (the op's NEG_ARG_C
-     * is ORed in separately) */
+    /* The complement and negate toggle (ONE with COMP_BIT is 0 again).
+     * A SUB's own NEG_ARG_C is toggled after its arguments (ArithSlot), so
+     * a second argument with GL_NEGATE_BIT_ATI gives a + b -- MESA ORs it
+     * in before and draws a - b (audit fcore-6) */
     if (srcmod & R2AFS_GL_COMP_BIT_ATI)
         reg0 ^= (ULONG) R200_TXC_COMP_ARG_A << (4 * pos);
     if (srcmod & R2AFS_GL_BIAS_BIT_ATI)
@@ -519,13 +519,13 @@ static void ArithSlot(const struct CoreFShader *s, ULONG pass, ULONG pc, unsigne
             /* MADD is A * B + C: ADD is (1 - 0) * B + C, SUB the same with
              * C negated, MOV uses C alone, MUL A and B */
             case R2AFS_GL_SUB_ATI:
-                INST(w, optype) |= R200_TXC_NEG_ARG_C;
-                /* fall through */
             case R2AFS_GL_ADD_ATI:
                 SetArg(w, optype, &in->arg[optype][0], 1, &tfactor);
                 SetArg(w, optype, &in->arg[optype][1], 2, &tfactor);
                 INST(w, optype) |= R200_TXC_COMP_ARG_A;
                 INST(w, optype) |= R200_TXC_OP_MADD;
+                if (in->op[optype] == R2AFS_GL_SUB_ATI)
+                    INST(w, optype) ^= R200_TXC_NEG_ARG_C;  /* toggles the argument's own */
                 break;
             case R2AFS_GL_MOV_ATI:
                 SetArg(w, optype, &in->arg[optype][0], 2, &tfactor);
@@ -667,9 +667,13 @@ static ULONG NonProj(ULONG swizzle)
  * sets them anew; the routing masks of PP_TXFORMAT and PP_TXFORMAT_X it
  * sets only for units with a setup instruction in the last pass -- the
  * others keep the core's bits, and stay off in PP_CNTL for that pass, so
- * their 0 here does not matter. The 3D and cube cases (texObj->Target)
- * are not taken: v1 binds 2D textures only. */
-static void Routing(const struct CoreFShader *s, ULONG bound, struct R2AfsImage *out)
+ * their 0 here does not matter. A sample from a cube map reads its
+ * coordinates as a cube's (CUBIC_ENV, Mesa's texObj->Target case; audit
+ * fcore-5: a 2D kind over the core's CUBIC_MAP_ENABLE read wrong faces);
+ * the vertices carry s, t, r for a cube unit and RE_CNTL its STQn_D3D
+ * (tex13.c), so v1 takes a cube unit read from its own coordinate set. 3D
+ * textures are not in the core. */
+static void Routing(const struct CoreFShader *s, ULONG bound, ULONG cube, struct R2AfsImage *out)
 {
     const struct CoreFSSetup *su;
     ULONG reg, coord, txformat, txformat_x, multi;
@@ -709,6 +713,8 @@ static void Routing(const struct CoreFShader *s, ULONG bound, struct R2AfsImage 
             else
             {
                 txformat_x = NonProj(su->swizzle) ? R200_TEXCOORD_NONPROJ : R200_TEXCOORD_PROJ;
+                if (cube & (1UL << reg))
+                    txformat_x = R200_TEXCOORD_CUBIC_ENV;
                 if (bound & (1UL << reg))
                     out->samples |= 1UL << reg;
             }
@@ -738,7 +744,10 @@ static void Routing(const struct CoreFShader *s, ULONG bound, struct R2AfsImage 
             }
             else
             {
-                multi |= NonProj(su->swizzle) ? R200_PASS1_TEXCOORD_NONPROJ : R200_PASS1_TEXCOORD_PROJ;
+                if (cube & (1UL << reg))
+                    multi |= R200_PASS1_TEXCOORD_CUBIC_ENV;
+                else
+                    multi |= NonProj(su->swizzle) ? R200_PASS1_TEXCOORD_NONPROJ : R200_PASS1_TEXCOORD_PROJ;
                 if (bound & (1UL << reg))
                     out->samples |= 1UL << reg;
             }
@@ -770,6 +779,8 @@ static void Routing(const struct CoreFShader *s, ULONG bound, struct R2AfsImage 
         else
         {
             txformat_x = NonProj(su->swizzle) ? R200_TEXCOORD_NONPROJ : R200_TEXCOORD_PROJ;
+            if (cube & (1UL << reg))
+                txformat_x = R200_TEXCOORD_CUBIC_ENV;
             if (bound & (1UL << reg))
                 out->samples |= 1UL << reg;
         }
@@ -856,7 +867,7 @@ static void ClearImage(struct R2AfsImage *out)
 }
 
 ULONG FShader_Compile(const struct CoreFShader *s, const float *global, ULONG tex2d_bound,
-                      struct R2AfsImage *out)
+                      ULONG cube_bound, struct R2AfsImage *out)
 {
     ULONG pass, pc;
 
@@ -864,6 +875,7 @@ ULONG FShader_Compile(const struct CoreFShader *s, const float *global, ULONG te
     if (!s->defined || s->compiling)
         return GL_INVALID_OPERATION;
     tex2d_bound &= (1UL << R2AFS_UNITS) - 1;
+    cube_bound &= tex2d_bound;
 
     /* r200UpdateFSArith: slots never used stay 0 (Mesa leaves them as
      * they were; PP_CNTL keeps them off) */
@@ -874,7 +886,7 @@ ULONG FShader_Compile(const struct CoreFShader *s, const float *global, ULONG te
         for (pc = 0; pc < s->ninst[pass]; pc++)
             ArithSlot(s, pass, pc, out->blend[pass][pc]);
     }
-    Routing(s, tex2d_bound, out);
+    Routing(s, tex2d_bound, cube_bound, out);
     Constants(s, global, out);
     return 0;
 }

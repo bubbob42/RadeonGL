@@ -43,6 +43,11 @@
 /* --- limits (Mesa r200_vertprog.h; fglrx's native limits) ------------------ */
 #define R2PVS_MAX_INST      128     /* two banks of 64 */
 #define R2PVS_MAX_PARAM     192     /* two banks of 96 four-component vectors */
+/* what an RVP v1 program may use: one bank of each (RadeonGL runs it in
+ * the second; src/core/core.h VP_MAX_INST, VP_MAX_PARAM). tools/vpcompile.py
+ * holds programs to these unless told --full-banks. */
+#define RVP_V1_MAX_INST     64
+#define RVP_V1_MAX_PARAM    96
 #define R2PVS_MAX_TEMPS     12
 #define R2PVS_MAX_ARRAYS    12
 

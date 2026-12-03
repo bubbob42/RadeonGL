@@ -38,6 +38,15 @@ The calls act on the calling task's current context, like GL calls.
 Errors go to `glGetError()`. For a refused program,
 `r2sGetProgramErrorStringARB()` says why.
 
+As the two extensions say:
+- Every call except `r2sGetProgramErrorStringARB()` raises
+  `GL_INVALID_OPERATION` between `glBegin` and `glEnd`, and does nothing.
+- While `GL_VERTEX_PROGRAM_ARB` is enabled without a successfully loaded
+  program bound, or `GL_FRAGMENT_SHADER_ATI` without a defined shader,
+  every draw raises `GL_INVALID_OPERATION` and draws nothing. Disable it
+  to draw with the fixed function.
+- A refused `r2sProgramStringARB()` leaves the program object as it was.
+
 ### Vertex programs
 
 In v1 the programs are compiled on the host. The text travels inside the
@@ -58,22 +67,29 @@ r2sProgramStringARB(GL_VERTEX_PROGRAM_ARB, GL_PROGRAM_FORMAT_RVP_RGL,
                     sizeof(PROG), PROG);
 r2sProgramLocalParameter4fvARB(GL_VERTEX_PROGRAM_ARB, 0, values);
 r2sEnable(GL_VERTEX_PROGRAM_ARB);
-/* draw as usual: glBegin/glEnd, glDrawArrays, glDrawElements, glCallList */
+/* draw as usual: glBegin/glEnd, glDrawArrays, glDrawElements, display
+ * lists, gluSphere and friends; bind another program between draws */
 r2sDisable(GL_VERTEX_PROGRAM_ARB);
 ```
 
 v1 limits:
-- 64 instructions, 96 parameters and 12 temporaries.
+- 64 instructions, 96 parameters and 12 temporaries. Each parameter
+  source after the first in one instruction costs a copy, so in practice
+  the instructions run out first.
 - Inputs are what MiniGL's vertices carry: `vertex.position` (xyz),
   `vertex.normal`, `vertex.color` (primary), and `vertex.texcoord[n].xy`
-  of texture units that are enabled.
+  of texture units that are enabled. A draw while the program reads the
+  coordinates of a unit without an enabled texture raises
+  `GL_INVALID_OPERATION`.
 - No `ARL` or relative addressing.
 - Parameters can be literals, `program.local`, `program.env`, and
   `state.matrix.{modelview, projection, mvp, texture[n]}` with `.inverse`,
   `.transpose` and `.invtrans`.
 
 `tools/vpcompile.py` refuses anything outside this, and gives the line
-number.
+number. (`--full-banks` lets it use the hardware's 128 instructions and 192
+parameters, for a later loader; v1 refuses such a program.) The library
+checks every blob again before it takes it, instruction by instruction.
 
 Examples are in `shaders/vp/`:
 - `transform.vp`
@@ -98,20 +114,27 @@ r2sEndFragmentShaderATI();
 r2sEnable(GL_FRAGMENT_SHADER_ATI);
 ```
 
+Shader 0 is a shader too: with no shader bound, Begin/End define it, as in
+Mesa.
+
 v1 limits:
-- 2D textures only.
+- 2D textures and cube maps. A cube map is read with the coordinates of
+  its own unit (`SampleMap(GL_REG_n_ATI, GL_TEXTUREn_ARB, ...)`).
 - A unit that the shader samples must have its texture enabled
   (`glEnable(GL_TEXTURE_2D)` on that unit) and bound.
 - Texture coordinates reach the shader only for units with a texture
-  enabled.
+  enabled. The STR swizzles get r: 0 from `glTexCoord2f`, or what a vertex
+  program writes to `result.texcoord[n].z`.
 - Constants are 8 bits per component.
 
 ## Inside
 
-- `r2sshell.c` is the library. It opens `minigl.library` and takes
-  RadeonGL's private interface (`lib/rglprog.h`) from the public port
-  (`lib/rglport.h`, version 3). It does so only when the port version,
-  magic, interface version and size all match exactly.
+- `r2sshell.c` is the library. Every open of it opens `minigl.library`
+  once more in the opener's own task, and every close closes it there
+  (minigl counts opens per task). The first open takes RadeonGL's private
+  interface (`lib/rglprog.h`) from the public port (`lib/rglport.h`,
+  version 3), only when the port version, magic, interface version and
+  size all match exactly.
 - `r200shaders_lib.sfd` is the source of the client headers
   (`gmake r2s-headers` runs sfdc).
 - The work happens in RadeonGL:
@@ -128,10 +151,13 @@ v1 limits:
 Tests:
 - Host (`gmake test`):
   - `test_pvs` and `test_afs` check the reference rasteriser.
+  - `test_vprog` drives the library's own path (VProg_Load, the hooks'
+    VProg_Prepare, the core's stream in the reference rasteriser and the
+    checker), with a check for every fix of the 2026-12-03 audit.
   - `test_fshader` checks the fragment shader compiler.
   - `test_r200` checks the command checker.
   - `tools/test_vpcompile.py` checks the vertex program compiler.
 - On the card: `glsmoke/glvprog.c` (GLVProg) and `glsmoke/glfprog.c`
-  (GLFProg).
+  (GLFProg). On the Radeon, no pixels read back is a failure.
 - On the null card: `test/auto/GLVProgNull` and `test/auto/GLFProgNull`,
   whose frame dumps `build/host/r200view` renders.

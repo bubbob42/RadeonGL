@@ -1154,13 +1154,20 @@ build/host/test_fshader: build/host/test_fshader.o build/host/core_fshader.o
 build/host/test_afs: build/host/test_afs.o build/host/r200sim.o $(HOST_CORE_OBJS) $(HOST_R200_OBJS)
 	$(HOSTCC) $^ -o $@ -lm
 
+# The core's own vertex-program and fragment-shader path (src/core/vprog.c)
+# driven as the library's hooks drive it, rendered in the reference
+# rasteriser and run through the checker; a check for each of the
+# 2026-12-03 audit's fixes, build/host/vp-*.ppm
+build/host/test_vprog: build/host/test_vprog.o build/host/r200sim.o $(HOST_CORE_OBJS) $(HOST_R200_OBJS)
+	$(HOSTCC) $^ -o $@ -lm
+
 # r200view DUMP.r2d OUT.ppm: a GLQuake frame dumped by the library
 # (RadeonGLDump=N) rendered on the Mac.
 build/host/r200view: build/host/r200view.o build/host/r200sim.o
 	$(HOSTCC) $^ -o $@ -lm
 
 .PHONY: test
-test: build/host/test_r200 build/host/test_core build/host/test_sim build/host/test_pvs build/host/test_tex13 build/host/test_fshader build/host/test_afs build/host/r200view build/host/test_flip build/host/test_prefs
+test: build/host/test_r200 build/host/test_core build/host/test_sim build/host/test_pvs build/host/test_tex13 build/host/test_fshader build/host/test_afs build/host/test_vprog build/host/r200view build/host/test_flip build/host/test_prefs
 	./build/host/test_r200
 	./build/host/test_core
 	./build/host/test_sim
@@ -1169,6 +1176,7 @@ test: build/host/test_r200 build/host/test_core build/host/test_sim build/host/t
 	./build/host/test_fshader
 
 	./build/host/test_afs
+	./build/host/test_vprog
 	./build/host/test_flip
 	./build/host/test_prefs
 	$(PYTHON) -I tools/test_vpcompile.py
@@ -1379,6 +1387,9 @@ r2s-headers: lib/r2s/r200shaders_lib.sfd
 	cd lib/r2s && $(PREFIX)/bin/sfdc --mode=macros --target=m68k-amigaos -o include/inline/r200shaders.h r200shaders_lib.sfd
 	cd lib/r2s && $(PREFIX)/bin/sfdc --mode=pragmas --target=m68k-amigaos -o include/pragmas/r200shaders_pragmas.h r200shaders_lib.sfd
 	cd lib/r2s && $(PREFIX)/bin/sfdc --mode=fd -o r200shaders_lib.fd r200shaders_lib.sfd
+	@# sfdc writes a comment's further lines without the '*': an FD reader
+	@# takes them for functions and shifts every LVO after (audit lib-11)
+	cd lib/r2s && sed -e 's/^ /* /' r200shaders_lib.fd > r200shaders_lib.fd.tmp && mv r200shaders_lib.fd.tmp r200shaders_lib.fd
 
 # --- The 68020/68030 build (with a 68881/68882) ------------------------------
 # The same sources for a CPU whose FPU lacks the 68040's single- and double-
@@ -1529,17 +1540,17 @@ build/glsmoke/vp_%.h: shaders/vp/%.vp tools/vpcompile.py src/r200/r2pvs.h
 	@mkdir -p build/glsmoke
 	$(PYTHON) -I tools/vpcompile.py $< -o $@ --c-array vp_$*
 
-$(GLVPROG): glsmoke/glvprog.c src/r200/r2pvs.h lib/r2s/r200shaders.h lib/r2s/include/proto/r200shaders.h \
+$(GLVPROG): glsmoke/glvprog.c src/r200/r2pvs.h lib/rglport.h lib/r2s/r200shaders.h lib/r2s/include/proto/r200shaders.h \
             build/glsmoke/vp_transform.h build/glsmoke/vp_keyblend.h
 	@mkdir -p dist/GLSmoke
 	$(GCC_CC) -std=gnu99 -noixemul -m68020 -m68881 -O2 -Wall -Wextra -Wno-pointer-sign \
-	    -I$(MGL_SDK_INC) -Ilib/r2s/include -Ilib/r2s -Isrc/r200 -Ibuild/glsmoke -o $@ glsmoke/glvprog.c -Lsdk/minigl-29.1/lib -lminigl -lamiga
+	    -I$(MGL_SDK_INC) -Ilib/r2s/include -Ilib/r2s -Ilib -Isrc/r200 -Ibuild/glsmoke -o $@ glsmoke/glvprog.c -Lsdk/minigl-29.1/lib -lminigl -lamiga
 
 # 2026-12-03, r200shaders: ATI_fragment_shader through r200shaders.library
-$(GLFPROG): glsmoke/glfprog.c lib/r2s/r200shaders.h lib/r2s/include/proto/r200shaders.h
+$(GLFPROG): glsmoke/glfprog.c lib/rglport.h lib/r2s/r200shaders.h lib/r2s/include/proto/r200shaders.h
 	@mkdir -p dist/GLSmoke
 	$(GCC_CC) -std=gnu99 -noixemul -m68020 -m68881 -O2 -Wall -Wextra -Wno-pointer-sign \
-	    -I$(MGL_SDK_INC) -Ilib/r2s/include -Ilib/r2s -o $@ glsmoke/glfprog.c -Lsdk/minigl-29.1/lib -lminigl -lamiga
+	    -I$(MGL_SDK_INC) -Ilib/r2s/include -Ilib/r2s -Ilib -o $@ glsmoke/glfprog.c -Lsdk/minigl-29.1/lib -lminigl -lamiga
 
 $(GLALPHAZ): glsmoke/glalphaz.c
 	@mkdir -p dist/GLSmoke

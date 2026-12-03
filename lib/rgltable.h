@@ -22,5 +22,8 @@ void Rgltab_Free(struct Rgl *r);
  * display list records and replays (rgldlist.c) */
 void Rgltab_GLBegin(GLcontext context, GLenum mode);
 void Rgltab_GLEnd(GLcontext context);
+/* glClear with a running shader's quiet around it (vprog.c VProg_Quiet):
+ * the VP slot, and what a display list records (rgldlist.c) */
+void Rgltab_GLClear(GLcontext context, GLbitfield mask);
 
 #endif /* RADEONGL_RGLTABLE_H */

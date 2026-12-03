@@ -58,7 +58,8 @@ struct ProgTable
     struct FsName *fs;
     ULONG fs_n, fs_cap;
     ULONG fs_next;
-    ULONG fs_bound;                 /* the name bound, 0 = the fixed function */
+    ULONG fs_bound;                 /* the name bound, 0 = the default shader */
+    struct CoreFShader *fs_default; /* name 0's (made at its first Begin), or NULL */
 };
 
 static struct ProgTable tables[TABLES];
@@ -75,6 +76,15 @@ static void SetError(struct Core *c, ULONG e, const char *where)
     }
 }
 
+static ULONG Bits(ULONG v)
+{
+    ULONG n;
+
+    for (n = 0; v != 0; v &= v - 1)
+        n++;
+    return n;
+}
+
 static void CopyStr(char *d, const char *s, ULONG n)
 {
     ULONG i;
@@ -84,15 +94,38 @@ static void CopyStr(char *d, const char *s, ULONG n)
     d[i] = 0;
 }
 
-/* The calling task's current context, or NULL */
+/* The calling task's current context, or NULL; a task without a table of
+ * its own (the shared one, or a subtask drawing through its parent's)
+ * reaches the library's current context, as rgldlfix.c does -- before, its
+ * every call was dropped without an error (audit lib-8) */
 static struct Rgl *Ctx(void)
 {
     MGLDispatchTable *t;
 
     t = Shell_TaskTable();
-    if (t == NULL || t->currentContext == NULL)
+    if (t != NULL && t->currentContext != NULL)
+        return (struct Rgl *) *t->currentContext;
+    if (t == NULL)
+        return (struct Rgl *) Rgl_CurrentContext;
+    return NULL;
+}
+
+/* Ctx() for a call that is an error between glBegin and glEnd -- every
+ * one here but the error string (ARB_vertex_program, ATI_fragment_shader;
+ * audit lib-3, vcore-9: they changed the vertex layout under the open
+ * packet). NULL: no context, or the error raised. */
+static struct Rgl *CtxOut(const char *where)
+{
+    struct Rgl *r;
+
+    if ((r = Ctx()) == NULL)
         return NULL;
-    return (struct Rgl *) *t->currentContext;
+    if (IN_BEGIN(&r->core))
+    {
+        SetError(&r->core, GL_INVALID_OPERATION, where);
+        return NULL;
+    }
+    return r;
 }
 
 /* RadeonGLVProgBank0=1: programs where Mesa puts them (vprog.c), read once
@@ -116,7 +149,8 @@ static struct ProgTable *Table(struct Rgl *r, BOOL make)
     struct ProgTable *free_t;
     ULONG i;
 
-    ReadEnv();
+    if (make)
+        ReadEnv();                  /* never from RglProg_Free: LibClose, no file I/O there (lib-9) */
     t = NULL;
     free_t = NULL;
     Forbid();
@@ -143,6 +177,7 @@ static struct ProgTable *Table(struct Rgl *r, BOOL make)
         free_t->fs_n = free_t->fs_cap = 0;
         free_t->fs_next = 1;
         free_t->fs_bound = 0;
+        free_t->fs_default = NULL;
         t = free_t;
     }
     Permit();
@@ -201,7 +236,7 @@ static void I_GenPrograms(LONG n, ULONG *ids)
     struct ProgTable *t;
     LONG i;
 
-    if ((r = Ctx()) == NULL)
+    if ((r = CtxOut("glGenProgramsARB")) == NULL)
         return;
     if (n < 0)
     {
@@ -233,7 +268,7 @@ static void I_DeletePrograms(LONG n, const ULONG *ids)
     LONG i;
     ULONG k;
 
-    if ((r = Ctx()) == NULL)
+    if ((r = CtxOut("glDeleteProgramsARB")) == NULL)
         return;
     if (n < 0)
     {
@@ -266,7 +301,7 @@ static void I_BindProgram(ULONG target, ULONG id)
     struct ProgTable *t;
     struct ProgName *n;
 
-    if ((r = Ctx()) == NULL)
+    if ((r = CtxOut("glBindProgramARB")) == NULL)
         return;
     if (target != RGLP_VERTEX_PROGRAM_ARB)
     {
@@ -317,7 +352,7 @@ static void I_ProgramString(ULONG target, ULONG format, LONG len, const void *st
     struct ProgName *n;
     const char *why;
 
-    if ((r = Ctx()) == NULL)
+    if ((r = CtxOut("glProgramStringARB")) == NULL)
         return;
     if (target != RGLP_VERTEX_PROGRAM_ARB)
     {
@@ -345,8 +380,15 @@ static void I_ProgramString(ULONG target, ULONG format, LONG len, const void *st
         SetError(&r->core, GL_INVALID_ENUM, "glProgramStringARB");
         return;
     }
-    if (len < 0 || string == NULL || VProg_Load(n->p, (const UBYTE *) string, (ULONG) len, &why) != 0)
+    if (len < 0)
     {
+        SetError(&r->core, GL_INVALID_VALUE, "glProgramStringARB");    /* audit lib-2 */
+        return;
+    }
+    why = "no program";
+    if (string == NULL || VProg_Load(n->p, (const UBYTE *) string, (ULONG) len, &why) != 0)
+    {
+        /* VProg_Load checks all of it first: the object is as it was */
         t->err_pos = 0;
         CopyStr(t->err, why != NULL ? why : "no program", sizeof(t->err));
         SetError(&r->core, GL_INVALID_OPERATION, "glProgramStringARB");
@@ -361,7 +403,7 @@ static void I_ProgramEnvParameter(ULONG target, ULONG index, const float *v)
 {
     struct Rgl *r;
 
-    if ((r = Ctx()) == NULL)
+    if ((r = CtxOut("glProgramEnvParameter4fvARB")) == NULL)
         return;
     if (target != RGLP_VERTEX_PROGRAM_ARB)
     {
@@ -387,7 +429,7 @@ static void I_ProgramLocalParameter(ULONG target, ULONG index, const float *v)
     struct ProgTable *t;
     struct ProgName *n;
 
-    if ((r = Ctx()) == NULL)
+    if ((r = CtxOut("glProgramLocalParameter4fvARB")) == NULL)
         return;
     if (target != RGLP_VERTEX_PROGRAM_ARB)
     {
@@ -414,7 +456,7 @@ static void I_Enable(ULONG cap, ULONG on)
     struct Rgl *r;
     struct ProgTable *t;
 
-    if ((r = Ctx()) == NULL)
+    if ((r = CtxOut(on ? "glEnable" : "glDisable")) == NULL)
         return;
     if (cap != RGLP_VERTEX_PROGRAM_ARB && cap != RGLP_FRAGMENT_SHADER_ATI)
     {
@@ -451,7 +493,7 @@ static ULONG I_IsProgram(ULONG id)
     struct ProgTable *t;
     struct ProgName *n;
 
-    if ((r = Ctx()) == NULL || id == 0 || (t = Table(r, FALSE)) == NULL)
+    if ((r = CtxOut("glIsProgramARB")) == NULL || id == 0 || (t = Table(r, FALSE)) == NULL)
         return 0;
     n = Find(t, id);
     return (n != NULL && n->p != NULL) ? 1UL : 0UL;
@@ -463,7 +505,7 @@ static void I_GetProgramiv(ULONG target, ULONG pname, LONG *params)
     struct ProgTable *t;
     struct ProgName *n;
 
-    if ((r = Ctx()) == NULL || params == NULL)
+    if (params == NULL || (r = CtxOut("glGetProgramivARB")) == NULL)
         return;
     if (target != RGLP_VERTEX_PROGRAM_ARB)
     {
@@ -495,11 +537,46 @@ static void I_GetProgramiv(ULONG target, ULONG pname, LONG *params)
     case RGLP_PROGRAM_ERROR_POSITION_ARB:
         *params = t != NULL ? t->err_pos : -1;
         break;
+    case RGLP_MAX_PROGRAM_NATIVE_TEMPORARIES_ARB:
+    case RGLP_MAX_PROGRAM_NATIVE_ATTRIBS_ARB:
+        *params = 12;
+        break;
+    case RGLP_MAX_PROGRAM_NATIVE_PARAMETERS_ARB:
+        *params = VP_MAX_PARAM;
+        break;
+    case RGLP_MAX_PROGRAM_ADDRESS_REGISTERS_ARB:
+    case RGLP_MAX_PROGRAM_NATIVE_ADDRESS_REGISTERS_ARB:
+    case RGLP_PROGRAM_ADDRESS_REGISTERS_ARB:
+    case RGLP_PROGRAM_NATIVE_ADDRESS_REGISTERS_ARB:
+        *params = 0;                /* v1: no relative addressing (vpcompile refuses ARL) */
+        break;
+    /* the bound program's own counts: 0 while none was loaded */
     case RGLP_PROGRAM_INSTRUCTIONS_ARB:
-        *params = (n != NULL && n->p != NULL) ? (LONG) n->p->ninstr : 0;
+    case RGLP_PROGRAM_NATIVE_INSTRUCTIONS_ARB:
+        *params = (n != NULL && n->p != NULL && n->p->loaded) ? (LONG) n->p->ninstr : 0;
+        break;
+    case RGLP_PROGRAM_TEMPORARIES_ARB:
+    case RGLP_PROGRAM_NATIVE_TEMPORARIES_ARB:
+        *params = (n != NULL && n->p != NULL && n->p->loaded) ? (LONG) n->p->ntemps : 0;
+        break;
+    case RGLP_PROGRAM_PARAMETERS_ARB:
+    case RGLP_PROGRAM_NATIVE_PARAMETERS_ARB:
+        *params = (n != NULL && n->p != NULL && n->p->loaded) ? (LONG) n->p->nparams : 0;
+        break;
+    case RGLP_PROGRAM_ATTRIBS_ARB:
+    case RGLP_PROGRAM_NATIVE_ATTRIBS_ARB:
+        *params = (n != NULL && n->p != NULL && n->p->loaded) ? (LONG) Bits(n->p->inputs) : 0;
+        break;
+    case RGLP_PROGRAM_LENGTH_ARB:
+        *params = (n != NULL && n->p != NULL && n->p->loaded) ? (LONG) n->p->length : 0;
+        break;
+    case RGLP_PROGRAM_UNDER_NATIVE_LIMITS_ARB:
+        /* a loaded program is within them: VProg_Load refuses the rest */
+        *params = (n != NULL && n->p != NULL && n->p->loaded) ? 1 : 0;
         break;
     case RGLP_PROGRAM_FORMAT_ARB:
-        *params = (LONG) RGLP_PROGRAM_FORMAT_RVP_RGL;
+        *params = (LONG) ((n != NULL && n->p != NULL && n->p->loaded)
+                          ? RGLP_PROGRAM_FORMAT_RVP_RGL : RGLP_PROGRAM_FORMAT_ASCII_ARB);
         break;
     default:
         SetError(&r->core, GL_INVALID_ENUM, "glGetProgramivARB");
@@ -553,23 +630,28 @@ static struct FsName *FsAdd(struct ProgTable *t, ULONG id)
     return n;
 }
 
-/* The bound shader being defined (between Begin and End), or NULL */
-static struct CoreFShader *FsOpen(struct ProgTable *t)
-{
-    struct FsName *n;
-
-    if (t == NULL || t->fs_bound == 0 || (n = FsFind(t, t->fs_bound)) == NULL || n->f == NULL)
-        return NULL;
-    return FShader_Compiling(n->f) ? n->f : NULL;
-}
-
+/* The bound shader: a named one, or name 0's default (fshader.h: name 0
+ * can be defined and drawn, as in Mesa; audit fcore-7), or NULL */
 static struct CoreFShader *FsBound(struct ProgTable *t)
 {
     struct FsName *n;
 
-    if (t == NULL || t->fs_bound == 0 || (n = FsFind(t, t->fs_bound)) == NULL)
+    if (t == NULL)
+        return NULL;
+    if (t->fs_bound == 0)
+        return t->fs_default;
+    if ((n = FsFind(t, t->fs_bound)) == NULL)
         return NULL;
     return n->f;
+}
+
+/* The bound shader being defined (between Begin and End), or NULL */
+static struct CoreFShader *FsOpen(struct ProgTable *t)
+{
+    struct CoreFShader *f;
+
+    f = FsBound(t);
+    return (f != NULL && FShader_Compiling(f)) ? f : NULL;
 }
 
 static void FsNote(struct Core *c, ULONG e, const char *where)
@@ -584,7 +666,7 @@ static ULONG I_GenFragmentShaders(ULONG range)
     struct ProgTable *t;
     ULONG first, i;
 
-    if ((r = Ctx()) == NULL)
+    if ((r = CtxOut("glGenFragmentShadersATI")) == NULL)
         return 0;
     if (range == 0)
     {
@@ -625,7 +707,7 @@ static void I_BindFragmentShader(ULONG id)
     struct ProgTable *t;
     struct FsName *n;
 
-    if ((r = Ctx()) == NULL)
+    if ((r = CtxOut("glBindFragmentShaderATI")) == NULL)
         return;
     t = Table(r, TRUE);
     if (t == NULL)
@@ -642,7 +724,7 @@ static void I_BindFragmentShader(ULONG id)
     {
         t->fs_bound = 0;
         if (r->core.vp != NULL)
-            VProg_FsBind(&r->core, NULL);
+            VProg_FsBind(&r->core, t->fs_default);  /* the default shader (NULL: never defined) */
         return;
     }
     n = FsFind(t, id);
@@ -676,7 +758,7 @@ static void I_DeleteFragmentShader(ULONG id)
     struct ProgTable *t;
     ULONG i;
 
-    if ((r = Ctx()) == NULL || id == 0 || (t = Table(r, FALSE)) == NULL)
+    if ((r = CtxOut("glDeleteFragmentShaderATI")) == NULL || id == 0 || (t = Table(r, FALSE)) == NULL)
         return;
     if (FsOpen(t) != NULL)
     {
@@ -689,7 +771,7 @@ static void I_DeleteFragmentShader(ULONG id)
             if (t->fs_bound == id)
             {
                 t->fs_bound = 0;    /* deleting the bound one binds 0 */
-                VProg_FsBind(&r->core, NULL);
+                VProg_FsBind(&r->core, t->fs_default);
             }
             if (t->fs[i].f != NULL)
                 FreeVec(t->fs[i].f);
@@ -702,10 +784,24 @@ static void I_BeginFragmentShader(void)
 {
     struct Rgl *r;
     struct CoreFShader *f;
+    struct ProgTable *t;
 
-    if ((r = Ctx()) == NULL)
+    if ((r = CtxOut("glBeginFragmentShaderATI")) == NULL)
         return;
-    f = FsBound(Table(r, FALSE));
+    t = Table(r, TRUE);
+    if (t != NULL && t->fs_bound == 0 && t->fs_default == NULL)
+    {
+        /* name 0 defined for the first time: its object now */
+        t->fs_default = (struct CoreFShader *) AllocVec(sizeof(struct CoreFShader), MEMF_ANY | MEMF_CLEAR);
+        if (t->fs_default == NULL || VProg_State(&r->core) == NULL)
+        {
+            SetError(&r->core, GL_OUT_OF_MEMORY, "glBeginFragmentShaderATI");
+            return;
+        }
+        FShader_Init(t->fs_default);
+        VProg_FsBind(&r->core, t->fs_default);
+    }
+    f = FsBound(t);
     if (f == NULL)
     {
         SetError(&r->core, GL_INVALID_OPERATION, "glBeginFragmentShaderATI");
@@ -719,7 +815,7 @@ static void I_EndFragmentShader(void)
     struct Rgl *r;
     struct CoreFShader *f;
 
-    if ((r = Ctx()) == NULL)
+    if ((r = CtxOut("glEndFragmentShaderATI")) == NULL)
         return;
     f = FsBound(Table(r, FALSE));
     if (f == NULL)
@@ -736,7 +832,7 @@ static void I_PassTexCoord(ULONG dst, ULONG coord, ULONG swizzle)
     struct Rgl *r;
     struct CoreFShader *f;
 
-    if ((r = Ctx()) == NULL)
+    if ((r = CtxOut("glPassTexCoordATI")) == NULL)
         return;
     f = FsBound(Table(r, FALSE));
     if (f == NULL)
@@ -752,7 +848,7 @@ static void I_SampleMap(ULONG dst, ULONG interp, ULONG swizzle)
     struct Rgl *r;
     struct CoreFShader *f;
 
-    if ((r = Ctx()) == NULL)
+    if ((r = CtxOut("glSampleMapATI")) == NULL)
         return;
     f = FsBound(Table(r, FALSE));
     if (f == NULL)
@@ -785,7 +881,7 @@ static void I_ColorFragmentOp(ULONG op, ULONG dst, ULONG mask, ULONG mod, ULONG 
     struct CoreFShader *f;
     struct CoreFSArg a[3];
 
-    if ((r = Ctx()) == NULL)
+    if ((r = CtxOut("glColorFragmentOpATI")) == NULL)
         return;
     f = FsBound(Table(r, FALSE));
     if (f == NULL)
@@ -807,7 +903,7 @@ static void I_AlphaFragmentOp(ULONG op, ULONG dst, ULONG mod, ULONG argc, const 
     struct CoreFShader *f;
     struct CoreFSArg a[3];
 
-    if ((r = Ctx()) == NULL)
+    if ((r = CtxOut("glAlphaFragmentOpATI")) == NULL)
         return;
     f = FsBound(Table(r, FALSE));
     if (f == NULL)
@@ -829,7 +925,7 @@ static void I_SetFragmentShaderConstant(ULONG dst, const float *v)
     struct CoreFShader *f;
     struct CoreVPState *s;
 
-    if ((r = Ctx()) == NULL || v == NULL)
+    if (v == NULL || (r = CtxOut("glSetFragmentShaderConstantATI")) == NULL)
         return;
     f = FsOpen(Table(r, FALSE));
     if (f != NULL)
@@ -907,6 +1003,9 @@ void RglProg_Free(void *rgl)
         FreeVec(t->fs);
     t->fs = NULL;
     t->fs_cap = 0;
+    if (t->fs_default != NULL)
+        FreeVec(t->fs_default);
+    t->fs_default = NULL;
     Forbid();
     t->names = NULL;
     t->cap = 0;

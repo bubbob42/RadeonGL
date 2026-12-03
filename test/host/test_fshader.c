@@ -247,7 +247,7 @@ static void Slot(struct R2AfsImage *w, int pass, int i, unsigned long cb, unsign
 static void Compile(ULONG bound)
 {
     memset(&img, 0xa5, sizeof img);     /* every word must be written */
-    CHECK_INT(FShader_Compile(&fs, gc, bound, &img), 0);
+    CHECK_INT(FShader_Compile(&fs, gc, bound, 0, &img), 0);
 }
 
 /* ===== 1. The API ============================================================ */
@@ -612,17 +612,17 @@ static void test_compile_refuses(void)
 {
     Fresh();
     memset(&img, 0xa5, sizeof img);
-    CHECK_INT(FShader_Compile(&fs, gc, 0, &img), E_OP);         /* never defined */
+    CHECK_INT(FShader_Compile(&fs, gc, 0, 0, &img), E_OP);         /* never defined */
     CHECK_HEX(img.pp_cntl, 0);
     CHECK_HEX(img.blend[1][7][3], 0);
     CHECK_HEX(img.tfactor[7], 0);
     CHECK_INT(Begin(), 0);
     CHECK_INT(C1(MOV, REG(0), NONE, NONE, REG(0), NONE, NONE), 0);
     memset(&img, 0xa5, sizeof img);
-    CHECK_INT(FShader_Compile(&fs, gc, 0, &img), E_OP);         /* still open */
+    CHECK_INT(FShader_Compile(&fs, gc, 0, 0, &img), E_OP);         /* still open */
     CHECK_HEX(img.passes, 0);
     CHECK_INT(End(), 0);
-    CHECK_INT(FShader_Compile(&fs, gc, 0, &img), 0);
+    CHECK_INT(FShader_Compile(&fs, gc, 0, 0, &img), 0);
 }
 
 /* ===== 2. Register images ===================================================== */
@@ -755,7 +755,7 @@ static void test_img_lerp_consts(void)
 
     /* no global constants at all: Mesa's initial zeros */
     memset(&img, 0xa5, sizeof img);
-    CHECK_INT(FShader_Compile(&fs, NULL, 0x05, &img), 0);
+    CHECK_INT(FShader_Compile(&fs, NULL, 0x05, 0, &img), 0);
     w.tfactor[1] = 0;
     w.tfactor[2] = 0;
     w.tfactor[5] = 0;
@@ -817,7 +817,7 @@ static void test_img_ops(void)
     CHECK_INT(A2(SUB, REG(0), NONE, REG(1), GREEN, NONE, REG(3), ALPHA, NONE), 0);
     CHECK_INT(End(), 0);
     memset(&img, 0xa5, sizeof img);
-    CHECK_INT(FShader_Compile(&fs, NULL, 0x26, &img), 0);
+    CHECK_INT(FShader_Compile(&fs, NULL, 0x26, 0, &img), 0);
 
     memset(&w, 0, sizeof w);
     w.passes = 1;
@@ -933,12 +933,13 @@ static void test_img_argmod(void)
      * COMP_A (ONE) | NEG_A 1 << 19; arg 2 (ONE, COMP) into B: ONE sets
      * COMP_B, COMP toggles it off -- B is plain 0. Out R1 2 << 16, 8_8. */
     Slot(&w, 0, 0, 0x0681294a, 0x00012000, 0x0b092800, 0x00022000);
-    /* slot 1, colour SUB: NEG_C, then R0 into B 0x140, (R0, NEGATE) into
-     * C 0x2800 -- its NEG_C toggles its own bits only, the op's NEG_C stays
-     * -- and COMP_A. Out R2 3 << 16, 8_8.
+    /* slot 1, colour SUB: R0 into B 0x140, (R0, NEGATE) into C 0x2800
+     * with its NEG_C, then the op's NEG_C toggles it off: R0 - (-R0) is
+     * R0 + R0 (audit fcore-6; Mesa ORs the op's in first and keeps NEG_C,
+     * 0x08012940) -- and COMP_A. Out R2 3 << 16, 8_8.
      * Alpha ADD: (ZERO, COMP) into B: COMP_B 1 << 20 (= 1); the second
      * argument GL_ZERO was not recorded, its COMP is gone; COMP_A. */
-    Slot(&w, 0, 1, 0x08012940, 0x00032000, 0x00110000, 0x00032000);
+    Slot(&w, 0, 1, 0x00012940, 0x00032000, 0x00110000, 0x00032000);
     /* slot 2, colour MOV (ZERO, every mod) into C: COMP_C | BIAS_C |
      * SCALE_C | NEG_C = 0x0f000000. Alpha MOV ONE into C: COMP_C. The
      * last slot: 0_1. */
