@@ -711,27 +711,58 @@ static void test_invalid(void)
     CHECK_INT(Core_GetError(&core), GL_NO_ERROR);
 }
 
-/* A program reading texcoord[1] while unit 1 has no texture: refused (audit
- * vpc-6: it read an attribute register no vertex filled) */
-static void test_texinput(void)
+/* A program carrying texcoord[1] into an output that is used while unit 1
+ * has no texture: refused (audit vpc-6: it read an attribute register no
+ * vertex filled). Passed on to its own unit's coordinates only, or through
+ * a temporary written over before use: drawn (GLBench's light1/keyblend
+ * pass texcoord[0] through and draw untextured) */
+static ULONG TexProg(int how)
 {
     struct CoreVProg p;
     const char *why;
-    ULONG size;
+    ULONG size, r;
 
     Fresh();
-    SceneState();
+    SceneState();                                   /* unit 0 textured, unit 1 not */
     npg = 0;
     PosMvp();
-    Mov(DST(TEXC, 0, WALL), V(R2PVS_IN_TEX0 + 1));
-    size = MakeBlob(RVP_IN_POS | (RVP_IN_TEX0 << 1), RVP_OUT_POS | RVP_OUT_TEX0, 4, 3, bind_mvp, 4, NULL, 0);
+    if (how == 0)
+        Mov(DST(TEXC, 0, WALL), V(R2PVS_IN_TEX0 + 1));     /* into unit 0's: used */
+    else if (how == 1)
+        Mov(DST(TEXC, 1, WALL), V(R2PVS_IN_TEX0 + 1));     /* into its own: harmless */
+    else if (how == 2)
+    {
+        Mov(DST(TMP, 0, WALL), V(R2PVS_IN_TEX0 + 1));      /* via a temporary ... */
+        Mov(DST(COLOR, 0, WX), T(0));                       /* ... into the colour: used */
+    }
+    else
+    {
+        Mov(DST(TMP, 0, WALL), V(R2PVS_IN_TEX0 + 1));
+        Mov(DST(TMP, 0, WALL), V(R2PVS_IN_POS));            /* written over */
+        Mov(DST(COLOR, 0, WALL), T(0));
+    }
+    size = MakeBlob(RVP_IN_POS | (RVP_IN_TEX0 << 1),
+                    RVP_OUT_POS | ((how == 0) ? RVP_OUT_TEX0 : (how == 1) ? RVP_OUT_TEX0 << 1 : RVP_OUT_COLOR0),
+                    4, 3, bind_mvp, 4, NULL, 0);
     memset(&p, 0, sizeof(p));
     CHECK_INT(VProg_Load(&p, blob, size, &why), 0);
     VProg_Bind(&core, &p);
     VProg_Enable(&core, 1);
-    CHECK_INT(VProg_Prepare(&core), 1);
-    CHECK_INT(Core_GetError(&core), GL_INVALID_OPERATION);
+    r = VProg_Prepare(&core);
+    if (r)
+        CHECK_INT(Core_GetError(&core), GL_INVALID_OPERATION);
+    else
+        CHECK_INT(Core_GetError(&core), GL_NO_ERROR);
     VProg_Free(&core);
+    return r;
+}
+
+static void test_texinput(void)
+{
+    CHECK_INT(TexProg(0), 1);
+    CHECK_INT(TexProg(1), 0);
+    CHECK_INT(TexProg(2), 1);
+    CHECK_INT(TexProg(3), 0);
 }
 
 /* RadeonGLVProgBank0=1: a fixed-function draw after the program, in the

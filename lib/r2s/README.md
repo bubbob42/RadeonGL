@@ -78,9 +78,11 @@ v1 limits:
   the instructions run out first.
 - Inputs are what MiniGL's vertices carry: `vertex.position` (xyz),
   `vertex.normal`, `vertex.color` (primary), and `vertex.texcoord[n].xy`
-  of texture units that are enabled. A draw while the program reads the
-  coordinates of a unit without an enabled texture raises
-  `GL_INVALID_OPERATION`.
+  of texture units that are enabled. A unit without an enabled texture
+  has no coordinates in the vertices: passing them on to its own
+  `result.texcoord[n]` is harmless (nothing reads them), but a draw while
+  the program carries them into the position, a colour, fog, the point
+  size or an enabled unit's coordinates raises `GL_INVALID_OPERATION`.
 - No `ARL` or relative addressing.
 - Parameters can be literals, `program.local`, `program.env`, and
   `state.matrix.{modelview, projection, mvp, texture[n]}` with `.inverse`,

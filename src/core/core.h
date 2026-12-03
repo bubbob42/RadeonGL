@@ -274,6 +274,7 @@ struct CoreVProg                    /* a program object (lib/rglprog.c owns it) 
     ULONG length;                   /* the blob's bytes (GL_PROGRAM_LENGTH_ARB) */
     ULONG texm_mask;                /* bit u: a binding reads texture matrix u */
     ULONG ntemps;                   /* temporaries it uses */
+    ULONG tex_reach[6];             /* the outputs texcoord input n reaches (RVP_OUT_*) */
     ULONG instr[VP_MAX_INST * 4];   /* the PVS dwords, parameters moved up a bank */
     ULONG bind[VP_MAX_PARAM * 2];   /* RVP bindings */
     float konst[VP_MAX_PARAM][4];

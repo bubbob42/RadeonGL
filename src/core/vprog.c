@@ -241,6 +241,55 @@ static const char *CheckCode(const UBYTE *b, ULONG off, ULONG ninstr, ULONG pos_
     return NULL;
 }
 
+/* Which outputs each texture-coordinate input can reach (p->tex_reach[n]:
+ * RVP_OUT_* bits), through the temporaries in program order -- a full
+ * write replaces a temporary's sources, a partial one adds to them. A
+ * draw refuses a program only when the coordinates of a unit without a
+ * texture (which the vertices do not carry) reach an output that is used:
+ * passing them on to that unit's own coordinates is harmless (audit vpc-6;
+ * a refusal of every such read refused GLBench's light1/keyblend) */
+static void Reach(struct CoreVProg *p, const UBYTE *b, ULONG off, ULONG ninstr)
+{
+    ULONG taint[R2PVS_MAX_TEMPS];
+    ULONG i, k, n, w, src, t, idx, cls, out;
+
+    for (k = 0; k < R2PVS_MAX_TEMPS; k++)
+        taint[k] = 0;
+    for (k = 0; k < 6; k++)
+        p->tex_reach[k] = 0;
+    for (i = 0; i < ninstr; i++)
+    {
+        w = RVP_GET32(b, off + i * 4);
+        n = Operands(w & 0xffUL);
+        t = 0;
+        for (k = 0; k < n; k++)
+        {
+            src = RVP_GET32(b, off + i * 4 + 1 + k);
+            idx = (src & R2PVS_IN_INDEX_MASK) >> R2PVS_IN_INDEX_SHIFT;
+            if ((src & R2PVS_IN_CLASS_MASK) == R2PVS_IN_CLASS_ATTR
+                && idx >= R2PVS_IN_TEX0 && idx < R2PVS_IN_TEX0 + 6)
+                t |= 1UL << (idx - R2PVS_IN_TEX0);
+            else if ((src & R2PVS_IN_CLASS_MASK) == R2PVS_IN_CLASS_TMP && idx < R2PVS_MAX_TEMPS)
+                t |= taint[idx];
+        }
+        cls = w & R2PVS_OUT_CLASS_MASK;
+        idx = (w & R2PVS_OUT_INDEX_MASK) >> R2PVS_OUT_INDEX_SHIFT;
+        if (cls == R2PVS_OUT_CLASS_TMP)
+        {
+            if (idx < R2PVS_MAX_TEMPS)
+                taint[idx] = ((w & R2PVS_OUT_WRITE_ALL) == R2PVS_OUT_WRITE_ALL) ? t : (taint[idx] | t);
+            continue;
+        }
+        out = (cls == R2PVS_OUT_CLASS_POS) ? RVP_OUT_POS
+            : (cls == R2PVS_OUT_CLASS_COLOR) ? (idx ? RVP_OUT_COLOR1 : RVP_OUT_COLOR0)
+            : (cls == R2PVS_OUT_CLASS_TEXC) ? (RVP_OUT_TEX0 << idx)
+            : (cls == R2PVS_OUT_CLASS_FOGC) ? RVP_OUT_FOGC : RVP_OUT_PSIZE;
+        for (k = 0; k < 6; k++)
+            if (t & (1UL << k))
+                p->tex_reach[k] |= out;
+    }
+}
+
 /* The whole blob is checked before anything goes into p: a refused load
  * leaves the program object as it was, as ARB_vertex_program says (audit
  * lib-5, vcore-6, vpc-3). */
@@ -361,6 +410,7 @@ LONG VProg_Load(struct CoreVProg *p, const UBYTE *b, ULONG len, const char **why
         if (k > p->ntemps && k <= R2PVS_MAX_TEMPS)
             p->ntemps = k;
     }
+    Reach(p, b, RVP_HDR_SIZE / 4, ninstr);
     p->texm_mask = 0;
     for (i = 0; i < nbind; i++)
         if (RVP_LO(p->bind[i * 2]) == RVP_BIND_MATRIX
@@ -690,6 +740,21 @@ static ULONG DrawDw(struct Core *c, ULONG units)
     return 2 + dw * (CORE_IMMD_VERTS + 1);
 }
 
+static ULONG TexMissing(const struct CoreVProg *p, ULONG units)
+{
+    ULONG missing, live, k;
+
+    missing = (p->inputs / RVP_IN_TEX0) & 0x3fUL & ~units;
+    if (missing == 0)
+        return 0;
+    live = RVP_OUT_POS | RVP_OUT_COLOR0 | RVP_OUT_COLOR1 | RVP_OUT_FOGC | RVP_OUT_PSIZE
+         | ((units & 0x3fUL) * RVP_OUT_TEX0);
+    for (k = 0; k < 6; k++)
+        if ((missing & (1UL << k)) && (p->tex_reach[k] & live))
+            return 1;
+    return 0;
+}
+
 ULONG VProg_Prepare(struct Core *c)
 {
     struct CoreVPState *s;
@@ -712,9 +777,10 @@ ULONG VProg_Prepare(struct Core *c)
         return 0;
     units = Core_UnitsOn(c);
     /* v1 fetches a unit's coordinates only while the unit has a texture:
-     * a program reading another set would read a register no vertex fills
-     * (audit vpc-6; lib/r2s/README.md) */
-    if (s->active && (s->prog->inputs & (0x3fUL * RVP_IN_TEX0) & ~(units * RVP_IN_TEX0)))
+     * a program that carries another unit's into an output that is used
+     * would draw with a register no vertex fills (audit vpc-6; Reach;
+     * lib/r2s/README.md) */
+    if (s->active && TexMissing(s->prog, units))
     {
         Core_Error(c, GL_INVALID_OPERATION);
         return 1;
