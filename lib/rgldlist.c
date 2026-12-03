@@ -1122,13 +1122,9 @@ static void Compile(struct Core *c, struct RglDL *dl, struct DList *L)
 
 /* A run drawn: the program's arrays, lock and hints put aside for the
  * run's, then back (client state is not the list's) */
-/* (a running vertex program: the recorded calls, vertex by vertex -- a run
- * draws from video memory, which stops the CP under a program, vprog.c
- * VProg_ArraysOff) */
 static BOOL RunUsable(struct Core *c)
 {
-    return (BOOL) (!IN_BEGIN(c) && c->lock_count == 0 && c->pm_mask == 0
-                   && (c->vp == NULL || !c->vp->active));
+    return (BOOL) (!IN_BEGIN(c) && c->lock_count == 0 && c->pm_mask == 0);
 }
 
 static void SetA(struct CoreArray *a, ULONG size, const float *p)

@@ -189,35 +189,29 @@ static void Vp_GLDrawElements(GLcontext context, GLenum mode, GLsizei count, GLe
                               const GLvoid *indices)
 {
     struct Core *c;
-    LONG lk;
 
     if ((c = (struct Core *) context) == NULL)
         return;
     if (VProg_Prepare(c))
         return;                     /* enabled but not valid: refused */
-    lk = VProg_ArraysOff(c);        /* not from video memory (vprog.c) */
     if (c->pm_mask)
         Pm_GLDrawElements(context, mode, count, type, indices);
     else
         LIB.GLDrawElements(context, mode, count, type, indices);
-    VProg_ArraysBack(c, lk);
 }
 
 static void Vp_GLDrawArrays(GLcontext context, GLenum mode, GLint first, GLsizei count)
 {
     struct Core *c;
-    LONG lk;
 
     if ((c = (struct Core *) context) == NULL)
         return;
     if (VProg_Prepare(c))
         return;                     /* enabled but not valid: refused */
-    lk = VProg_ArraysOff(c);        /* not from video memory (vprog.c) */
     if (c->pm_mask)
         Pm_GLDrawArrays(context, mode, first, count);
     else
         LIB.GLDrawArrays(context, mode, first, count);
-    VProg_ArraysBack(c, lk);
 }
 
 static void Vp_GLMultiDrawArrays(GLcontext context, GLenum mode, const GLint *first,
