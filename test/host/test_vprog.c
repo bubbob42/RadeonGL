@@ -798,6 +798,34 @@ static void test_bank0off(void)
     VProg_Bank0 = 0;
 }
 
+/* A program enabled again after fixed-function drawing sends its code and
+ * controls again, as at its first use (GLBench on the card, 2026-12-03: the
+ * CP stopped at the first draw after re-enabling a program with
+ * temporaries when only the program bit and parameters went out) */
+static void test_reenable(void)
+{
+    ULONG size, up;
+
+    Fresh();
+    SceneState();
+    memset(&prog_a, 0, sizeof(prog_a));
+    size = ProgA();
+    Use(&prog_a, size);
+    Tri(1, 0.0f);
+    up = core.vp->stat_uploads;
+    VProg_Enable(&core, 0);
+    Tri(0, 0.0f);                                   /* the fixed function in between */
+    VProg_Enable(&core, 1);
+    Tri(1, 0.0f);
+    CHECK_INT(core.vp->stat_uploads, up + 1);       /* the code again */
+    Tri(1, 0.0f);
+    CHECK_INT(core.vp->stat_uploads, up + 1);       /* once */
+    Render(Streamed(), "reenable");
+    CHECK_INT(sim.pvs_vertices, 9);
+    Checked((ULONG) (cs.ptr - stream), "reenable");
+    VProg_Free(&core);
+}
+
 /* --- fragment shaders ----------------------------------------------------------- */
 
 static struct CoreFShader fs;
@@ -929,6 +957,7 @@ int main(void)
     test_invalid();
     test_texinput();
     test_bank0off();
+    test_reenable();
     test_stq();
     test_fsbind();
     test_cube();

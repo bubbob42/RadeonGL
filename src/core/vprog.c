@@ -466,6 +466,16 @@ static void Update(struct Core *c, struct CoreVPState *s, ULONG force)
     on = (s->enabled && s->prog != NULL && s->prog->loaded) ? 1UL : 0UL;
     if (on != s->active || force)
     {
+        /* Every activation sends it all, as its first use does: SE_VAP_CNTL
+         * with the program bit, the code with its TCL state flush and
+         * VAP_PVS_CNTL_1/2, the parameters. MEASURED 2026-12-03 (GLBench,
+         * Hamiller): a program with temporaries enabled AGAIN after fixed-
+         * function drawing, with only the program bit and parameters sent
+         * (the code was still in bank 1), stopped the CP at its first draw;
+         * its first use never did (transform.vp, no temporaries, survived
+         * both). VProg_Rare does not run while the program is off. */
+        if (on)
+            s->sent_gen = ~c->rebase_gen;
         s->active = on;
         s->sent_vap = 0;
         Core_UpdateVnorm(c);        /* vnorm from the state, then Core_Extras: VProg_Extras */
