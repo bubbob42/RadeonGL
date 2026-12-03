@@ -798,6 +798,56 @@ static void test_bank0off(void)
     VProg_Bank0 = 0;
 }
 
+/* While a program runs, locked arrays are drawn vertex by vertex, not from
+ * video memory: on the card that fetch stops the CP under any program beyond
+ * transform.vp (GLBench group 7, 2026-12-03; vprog.c VProg_ArraysOff). The
+ * hooks' sequence; the control without it takes the locked path. */
+static void test_arraysoff(void)
+{
+    static float pos[64 * 3];
+    static UBYTE col[64 * 4];
+    ULONG i, size, before;
+    LONG lk;
+
+    for (i = 0; i < 64; i++)
+    {
+        pos[i * 3 + 0] = (float) (i % 8) / 4.0f - 1.0f;
+        pos[i * 3 + 1] = (float) (i / 8) / 4.0f - 1.0f;
+        pos[i * 3 + 2] = -3.0f;
+        col[i * 4 + 0] = 200; col[i * 4 + 1] = 100; col[i * 4 + 2] = 50; col[i * 4 + 3] = 255;
+    }
+    Fresh();
+    SceneState();
+    Core_Enable(&core, GL_TEXTURE_2D, 0);
+    Core_VertexPointer(&core, 3, GL_FLOAT, 0, pos);
+    Core_ColorPointer(&core, 4, GL_UNSIGNED_BYTE, 0, col);
+    Core_EnableClientState(&core, GL_VERTEX_ARRAY, 1);
+    Core_EnableClientState(&core, GL_COLOR_ARRAY, 1);
+    Core_LockArrays(&core, 0, 64);
+    /* the control: no program, the locked path */
+    CHECK_INT(VProg_ArraysOff(&core), -1);
+    before = core.stat_lock_draws;
+    Core_DrawArraysRun(&core, GL_TRIANGLE_STRIP, 0, 16);
+    CHECK_INT(core.stat_lock_draws, before + 1);
+    /* a program: vertex by vertex, lock_count back afterwards */
+    memset(&prog_b, 0, sizeof(prog_b));
+    size = ProgB();
+    Use(&prog_b, size);
+    CHECK_INT(VProg_Prepare(&core), 0);
+    lk = VProg_ArraysOff(&core);
+    CHECK_INT(lk, 64);
+    CHECK_INT(core.lock_count, 0);
+    before = core.stat_lock_draws;
+    Core_DrawArraysRun(&core, GL_TRIANGLE_STRIP, 16, 16);
+    VProg_ArraysBack(&core, lk);
+    CHECK_INT(core.stat_lock_draws, before);
+    CHECK_INT(core.lock_count, 64);
+    Core_UnlockArrays(&core);
+    Render(Streamed(), "arraysoff");
+    CHECK_INT(sim.pvs_vertices, 16);
+    VProg_Free(&core);
+}
+
 /* --- fragment shaders ----------------------------------------------------------- */
 
 static struct CoreFShader fs;
@@ -929,6 +979,7 @@ int main(void)
     test_invalid();
     test_texinput();
     test_bank0off();
+    test_arraysoff();
     test_stq();
     test_fsbind();
     test_cube();

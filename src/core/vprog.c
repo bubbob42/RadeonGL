@@ -824,6 +824,34 @@ ULONG VProg_Prepare(struct Core *c)
     return 0;
 }
 
+/* v1: while a vertex program runs, array draws go vertex by vertex
+ * (3D_DRAW_IMMD_2), not fetched from video memory (locked arrays, static
+ * arrays, display-list runs). MEASURED on the card 2026-12-03 (GLBench group
+ * 7, Hamiller): fetched that way, a program with a temporary or longer than
+ * transform.vp's five instructions stops the CP (fence timeout, CONTEXT
+ * LOST; vp.wave, vp.long, vp.light1, vp.morph; checker silent), the build
+ * before the audit fixes the same; the same programs through immediate mode
+ * pass. Cause open (Mesa notes that fglrx also sets
+ * VAP_SINGLE_BUF_STATE_ENABLE with programs). lock_count is the one gate of
+ * that path (array.c DrawLocked, arrayrun.c): off for the draw, back after.
+ * Returns what to give VProg_ArraysBack. */
+LONG VProg_ArraysOff(struct Core *c)
+{
+    LONG n;
+
+    if (c->vp == NULL || !c->vp->active)
+        return -1;
+    n = c->lock_count;
+    c->lock_count = 0;
+    return n;
+}
+
+void VProg_ArraysBack(struct Core *c, LONG saved)
+{
+    if (saved >= 0)
+        c->lock_count = saved;
+}
+
 /* From Hw_Rare (light.c), at the end of the core's state block: after a
  * rebase (D_ALL) or D_INIT the block has just written SE_VAP_CNTL without
  * the program bit, and a frame may have gone with the program in it */

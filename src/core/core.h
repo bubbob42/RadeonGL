@@ -697,6 +697,8 @@ void  VProg_FsChanged(struct Core *c);                     /* the bound shader w
 void  VProg_Quiet(struct Core *c, ULONG on);               /* around a clear or present (lib/rgltable.c) */
 ULONG VProg_Prepare(struct Core *c);                       /* before a draw; nonzero: refused, skip it */
 ULONG VProg_Rare(struct Core *c, ULONG d);                 /* Hw_Rare's end (light.c) */
+LONG  VProg_ArraysOff(struct Core *c);                     /* a program runs: arrays vertex by vertex */
+void  VProg_ArraysBack(struct Core *c, LONG saved);
 void  VProg_Extras(struct Core *c);                        /* Core_Extras' end (extras.c) */
 
 /* Room for the whole state and ndw dwords of draw packets, made BEFORE a
