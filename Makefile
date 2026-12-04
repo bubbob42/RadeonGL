@@ -794,6 +794,12 @@ dist/Probe/C/BmFit: build/probe/bmfit.o
 	@mkdir -p dist/Probe/C
 	$(GCC_CC) -noixemul $^ -o $@ -lamiga
 
+# HeapFit (2026-12-04, vram-experimental): how tall a heap P96 keeps on the
+# board beside a GL screen, and what it moves off under pressure
+dist/Probe/C/HeapFit: build/probe/heapfit.o
+	@mkdir -p dist/Probe/C
+	$(GCC_CC) -noixemul $^ -o $@ -lamiga
+
 # MemBench: fast RAM's streaming rates per region (read, write, copy, MOVE16)
 dist/Probe/C/MemBench: build/probe/membench.o build/probe/eclock.o
 	@mkdir -p dist/Probe/C
@@ -933,6 +939,10 @@ dist/Probe/C/BmFit_sasc: build/probe-sasc/bmfit.o | $(VAMOSRC)
 	@mkdir -p dist/Probe/C
 	tools/slink-guard $@ 120 $(VAMOS_SLINK) slink FROM lib:c.o $(addprefix proj:,$^) TO proj:$@ LIB lib:sc.lib lib:amiga.lib
 
+dist/Probe/C/HeapFit_sasc: build/probe-sasc/heapfit.o | $(VAMOSRC)
+	@mkdir -p dist/Probe/C
+	tools/slink-guard $@ 120 $(VAMOS_SLINK) slink FROM lib:c.o $(addprefix proj:,$^) TO proj:$@ LIB lib:sc.lib lib:amiga.lib
+
 dist/Probe/C/MemBench_sasc: build/probe-sasc/membench.o build/probe-sasc/eclock.o | $(VAMOSRC)
 	@mkdir -p dist/Probe/C
 	tools/slink-guard $@ 120 $(VAMOS_SLINK) slink FROM lib:c.o $(addprefix proj:,$^) TO proj:$@ LIB lib:sc.lib lib:amiga.lib
@@ -991,9 +1001,9 @@ dist/Probe/C/Overlap_sasc: build/probe-sasc/overlap.o build/probe-sasc/triscene.
 # builds; the _sasc builds sit beside them in C/.
 .PHONY: probes
 probes: dist/Probe/C/R200Info dist/Probe/C/BusBench dist/Probe/C/CPRing dist/Probe/C/Tri dist/Probe/C/CxBreak \
-        dist/Probe/C/LockBench dist/Probe/C/BmFit dist/Probe/C/ExecMap dist/Probe/C/MemBench \
+        dist/Probe/C/LockBench dist/Probe/C/BmFit dist/Probe/C/HeapFit dist/Probe/C/ExecMap dist/Probe/C/MemBench \
         dist/Probe/C/R200Info_sasc dist/Probe/C/BusBench_sasc dist/Probe/C/CPRing_sasc dist/Probe/C/Tri_sasc \
-        dist/Probe/C/CxBreak_sasc dist/Probe/C/LockBench_sasc dist/Probe/C/BmFit_sasc \
+        dist/Probe/C/CxBreak_sasc dist/Probe/C/LockBench_sasc dist/Probe/C/BmFit_sasc dist/Probe/C/HeapFit_sasc \
         dist/Probe/C/ExecMap_sasc dist/Probe/C/MemBench_sasc dist/Probe/C/MemMap dist/Probe/C/MemMap_sasc \
         dist/Probe/C/RomDump dist/Probe/C/RomDump_sasc dist/Probe/C/VramProbe dist/Probe/C/VramProbe_sasc \
         dist/Probe/C/VoltLog dist/Probe/C/VoltLog_sasc \
