@@ -663,7 +663,7 @@ glquake glquake-data clean-glquake:
 
 # The GL core's modules (src/core): defined here, before the probe rules
 # that list them as prerequisites (those expand when the Makefile is read).
-CORE_MODULES    := core vram state matrix hwstate vertex texture get frame array light texgen fog arraylit compat polymode texview ucgrow tex13 arrayrun widelock extras ssaa vprog fshader
+CORE_MODULES    := core vram state matrix hwstate vertex texture get frame array light texgen fog arraylit compat polymode texview ucgrow tex13 arrayrun widelock extras ssaa vprog fshader arraysplit
 CORE_HDRS       := $(wildcard src/core/*.h)
 
 # --- Probes: the day-one tools for the real machine (docs/probes.md) --------
@@ -1161,13 +1161,18 @@ build/host/test_afs: build/host/test_afs.o build/host/r200sim.o $(HOST_CORE_OBJS
 build/host/test_vprog: build/host/test_vprog.o build/host/r200sim.o $(HOST_CORE_OBJS) $(HOST_R200_OBJS)
 	$(HOSTCC) $^ -o $@ -lm
 
+# Big locked draws in pieces (src/core/arraysplit.c, 2026-12-04): every mode
+# drawn whole and in pieces, the same pixels in r200sim, build/host/split-*.ppm
+build/host/test_split: build/host/test_split.o build/host/r200sim.o $(HOST_CORE_OBJS) $(HOST_R200_OBJS)
+	$(HOSTCC) $^ -o $@ -lm
+
 # r200view DUMP.r2d OUT.ppm: a GLQuake frame dumped by the library
 # (RadeonGLDump=N) rendered on the Mac.
 build/host/r200view: build/host/r200view.o build/host/r200sim.o
 	$(HOSTCC) $^ -o $@ -lm
 
 .PHONY: test
-test: build/host/test_r200 build/host/test_core build/host/test_sim build/host/test_pvs build/host/test_tex13 build/host/test_fshader build/host/test_afs build/host/test_vprog build/host/r200view build/host/test_flip build/host/test_prefs
+test: build/host/test_r200 build/host/test_core build/host/test_sim build/host/test_pvs build/host/test_tex13 build/host/test_fshader build/host/test_afs build/host/test_vprog build/host/test_split build/host/r200view build/host/test_flip build/host/test_prefs
 	./build/host/test_r200
 	./build/host/test_core
 	./build/host/test_sim
@@ -1177,6 +1182,7 @@ test: build/host/test_r200 build/host/test_core build/host/test_sim build/host/t
 
 	./build/host/test_afs
 	./build/host/test_vprog
+	./build/host/test_split
 	./build/host/test_flip
 	./build/host/test_prefs
 	$(PYTHON) -I tools/test_vpcompile.py
@@ -1234,7 +1240,7 @@ build/core-sasc/%.o: src/core/%.c $(CORE_HDRS) $(R200_HDRS) | $(VAMOSRC)
 # stub that records GL_INVALID_OPERATION and the slot name for the log.
 # -m68060 -m68881 together (without -m68881 GCC 6.5 falls back to soft float).
 RGL_LIB    := dist/Libs/RadeonGL/minigl.library
-RGL_HOOKS  := ${shell sed -n 's/^[A-Za-z].*[ *]Hook_\([A-Za-z0-9_]*\)(.*/\1/p' lib/rgl.c lib/rgllight.c lib/rglread.c lib/rglcompat.c lib/rgldlist.c lib/rglglut.c lib/cardflip.c lib/rglsmooth.c lib/rglss.c lib/rgldlfix.c | sort -u | paste -sd, -}
+RGL_HOOKS  := ${shell sed -n 's/^[A-Za-z].*[ *]Hook_\([A-Za-z0-9_]*\)(.*/\1/p' lib/rgl.c lib/rgllight.c lib/rglread.c lib/rglcompat.c lib/rgldlist.c lib/rglglut.c lib/cardflip.c lib/rglsmooth.c lib/rglss.c lib/rgldlfix.c lib/rglsplit.c | sort -u | paste -sd, -}
 RGL_CFLAGS := -Wall -Wextra -Wno-pointer-sign -Werror=implicit-function-declaration \
               -O2 -fno-peephole2 -fomit-frame-pointer -fno-builtin -fno-tree-loop-distribute-patterns \
               -fno-strict-aliasing -m68060 -m68881 -DRGL_CPU_040 -noixemul -I$(MGL_SDK_INC) -Ilib -Ibuild/rgl \
@@ -1254,13 +1260,13 @@ CORE_LATE  := light texgen fog arraylit compat polymode texview ucgrow tex13 arr
 # draws' locked fast path (widelock.c): growing tex13.o moved the library
 # objects behind it and cost GLQuake 0.4 % (ab_wide.sh); tex13.o keeps
 # 0.23's bytes, the fast path calls into it from here
-CORE_LAST  := widelock extras ssaa vprog fshader
+CORE_LAST  := widelock extras ssaa vprog fshader arraysplit
 # 2026-12-03, r200shaders: vertex programs (vprog.c) behind everything of the core
 # 2026-11-30, likewise: glEnable's hook with GL_LINE_SMOOTH (rglsmooth.c),
 # supersampling's wrappers (rglss.c; its present: ssaa.c in CORE_LAST);
 # 2026-12-01: who may delete a context, what is left at the last close
 # (rglctx.c)
-LIB_LAST   := rglsmooth rglss rglctx rgldlfix rglprog
+LIB_LAST   := rglsmooth rglss rglctx rgldlfix rglprog rglsplit
 # 2026-12-03, r200shaders: vertex-program objects and r200shaders.library's door (rglprog.c)
 # The dispatch object shrinks by a stub for every slot that becomes a hook
 # (the 29.1 calls of 2026-11-08: 708 bytes less), and the core in front of
@@ -1328,7 +1334,7 @@ RGL_OBJS   := build/rgl/shell.o build/rgl/rgl.o build/rgl/nullcard.o build/rgl/c
               $(addprefix build/rgl/core_,$(addsuffix .o,$(CORE_LAST))) \
               $(addprefix build/rgl/,$(addsuffix .o,$(LIB_LAST)))
 
-build/rgl/rgl_dispatch.c build/rgl/rgl_dispatch.h: $(MGL_DISPATCH) tools/gen_dispatch.py lib/rgl.c lib/rgllight.c lib/rglread.c lib/rglcompat.c lib/rgldlist.c lib/rglglut.c lib/cardflip.c lib/rglsmooth.c lib/rglss.c lib/rgldlfix.c Makefile
+build/rgl/rgl_dispatch.c build/rgl/rgl_dispatch.h: $(MGL_DISPATCH) tools/gen_dispatch.py lib/rgl.c lib/rgllight.c lib/rglread.c lib/rglcompat.c lib/rgldlist.c lib/rglglut.c lib/cardflip.c lib/rglsmooth.c lib/rglss.c lib/rgldlfix.c lib/rglsplit.c Makefile
 	@mkdir -p build/rgl
 	$(PYTHON) -I tools/gen_dispatch.py $(MGL_DISPATCH) build/rgl/rgl_dispatch \
 	    --prefix Rgl_ --direct Rgl_Unimpl --flags 0 --context '&Rgl_CurrentContext' --pad $(RGL_DISPATCH_PAD) \
