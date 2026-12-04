@@ -1549,6 +1549,9 @@ $(GLVPROG): glsmoke/glvprog.c src/r200/r2pvs.h lib/rglport.h lib/r2s/r200shaders
 # 2026-12-04, GLCel: a cel look through r200shaders.library (banded light,
 # ink outlines, fog) on Archipel's low-poly models -- its own designs: copied
 # from monsieur into build/celdemo by `gmake celdemo-models`, never committed.
+# Since 2026-12-04 from Archipel's main checkout (its night's worktrees merged
+# and gone): models/gen (units, buildings, parts), models/island; Archipel's
+# `gmake models` regenerates them, docs/design/conventions.md has the rules.
 GLCEL := dist/GLSmoke/GLCel
 CEL_DIR := build/celdemo
 CEL_MODELS := bs1=$(CEL_DIR)/obj/bs1_lod0.obj jet=$(CEL_DIR)/obj/jet_lod0.obj \
@@ -1559,8 +1562,8 @@ CEL_MODELS := bs1=$(CEL_DIR)/obj/bs1_lod0.obj jet=$(CEL_DIR)/obj/jet_lod0.obj \
 .PHONY: celdemo-models glcel
 celdemo-models:
 	@mkdir -p $(CEL_DIR)/obj $(CEL_DIR)/isle
-	rsync -a amiga-dev:Developer/AmigaApps/Archipel-wt-models/models/gen/ $(CEL_DIR)/obj/
-	rsync -a amiga-dev:Developer/AmigaApps/Archipel-wt-world/models/island/ $(CEL_DIR)/isle/
+	rsync -a amiga-dev:Developer/AmigaApps/Archipel/models/gen/ $(CEL_DIR)/obj/
+	rsync -a amiga-dev:Developer/AmigaApps/Archipel/models/island/ $(CEL_DIR)/isle/
 	$(PYTHON) -I tools/obj2cel.py $(CEL_DIR)/cel_models.h $(CEL_MODELS)
 $(CEL_DIR)/cel_models.h: tools/obj2cel.py
 	$(PYTHON) -I tools/obj2cel.py $@ $(CEL_MODELS)
