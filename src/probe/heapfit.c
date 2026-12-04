@@ -18,6 +18,13 @@
  * friends are added until one stays off -- after each, where the Workbench
  * and the screen are. Everything is freed; nothing is drawn.
  *
+ * 0.2 (after the first card run, 17:46): a screen opened BEHIND the
+ * Workbench stayed off the board, and its friends with it, so the screen
+ * now opens in front (black for a few seconds), as a game's GL screen does.
+ * And every bitmap from 32 MB up failed with 113 MB of the board free: the
+ * heights around it are probed (4,095 rows against 4,096; 32 MB as 2,048
+ * rows of 16,384 bytes) to tell a row limit from a size limit.
+ *
  *   HeapFit
  */
 
@@ -33,7 +40,7 @@
 #include <proto/intuition.h>
 #include <proto/Picasso96.h>
 
-static const char ver[] = "$VER: HeapFit 0.1 (04.12.2026)";
+static const char ver[] = "$VER: HeapFit 0.2 (04.12.2026)";
 
 struct Library *P96Base = NULL;
 
@@ -97,12 +104,14 @@ static struct BitMap *Alloc(char way, ULONG bytes, struct BitMap *sbm, struct Bi
     }
     else if (way == '3' && wb32)
         bm = p96AllocBitMap(2048, rows, 32, BMF_MINPLANES, wbbm, RGBFB_NONE);
+    else if (way == 'D')                /* double-wide rows: 8192 x 16-bit, half the rows */
+        bm = AllocBitMap(8192, bytes / 16384, 16, BMF_MINPLANES, sbm);
     return bm;
 }
 
 int main(void)
 {
-    static const ULONG sizes[] = { 16, 24, 32, 40, 48, 56, 64 };
+    static const ULONG sizes[] = { 16, 24, 28, 32 };
     static const char ways[] = { 'W', 'B', '3' };
     struct Screen *scr;
     struct Screen *wb;
@@ -131,7 +140,7 @@ int main(void)
     }
     board = p96GetModeIDAttr(id, P96IDA_BOARDNUMBER);
     scr = OpenScreenTags(NULL, SA_DisplayID, id, SA_Depth, 16, SA_Width, 640, SA_Height, 480,
-                         SA_Behind, TRUE, SA_Quiet, TRUE, SA_ShowTitle, FALSE, SA_Type, CUSTOMSCREEN,
+                         SA_Quiet, TRUE, SA_ShowTitle, FALSE, SA_Type, CUSTOMSCREEN,
                          TAG_DONE);
     if (scr == NULL)
     {
@@ -151,6 +160,33 @@ int main(void)
     Printf("HeapFit: board %ld, %ld MB; free %ld KB, largest %ld KB; the Workbench %s%s, the screen %s\n",
            (LONG) board, (LONG) (to >> 10), (LONG) fr, (LONG) lg, (LONG) Where(wbbm),
            (LONG) (wb32 ? " (32-bit, this board)" : ""), (LONG) Where(sbm));
+    {
+        static const ULONG rows[] = { 3072, 3584, 3840, 4064, 4095, 4096 };
+        ULONG r;
+
+        PutStr("  rows of 8192 bytes, way W (a friend of the screen) and 3 (of the Workbench):\n");
+        for (r = 0; r < sizeof(rows) / sizeof(rows[0]); r++)
+        {
+            for (j = 0; j < sizeof(ways); j++)
+            {
+                if (ways[j] == 'B' || (ways[j] == '3' && !wb32))
+                    continue;
+                bm = Alloc(ways[j], rows[r] * 8192, sbm, wbbm, wb32);
+                Printf("  %4ld rows (%5ld KB) %lc: %s\n", (LONG) rows[r], (LONG) (rows[r] * 8), (LONG) ways[j],
+                       (LONG) (bm != NULL ? Where(bm) : "no "));
+                if (bm != NULL)
+                    FreeBitMap(bm);
+            }
+        }
+        bm = Alloc('D', 32 * MB, sbm, wbbm, wb32);
+        Printf("  32 MB as 2048 rows of 16384 bytes (8192 x 16-bit) D: %s\n", (LONG) (bm != NULL ? Where(bm) : "no "));
+        if (bm != NULL)
+            FreeBitMap(bm);
+        bm = Alloc('D', 16 * MB, sbm, wbbm, wb32);
+        Printf("  16 MB as 1024 rows of 16384 bytes D: %s\n", (LONG) (bm != NULL ? Where(bm) : "no "));
+        if (bm != NULL)
+            FreeBitMap(bm);
+    }
     PutStr("  MB way  bitmap  free KB  largest KB  Workbench  screen\n");
     best = 0;
     best_bytes = 0;
