@@ -1471,6 +1471,7 @@ TOPAZSCR  := dist/GLSmoke/TopazScr
 GLLISTFIX := dist/GLSmoke/GLListFix
 GLALPHAZ := dist/GLSmoke/GLAlphaZ
 GLVPROG := dist/GLSmoke/GLVProg
+GLVPEDGE := dist/GLSmoke/GLVPEdge
 GLFPROG := dist/GLSmoke/GLFProg
 
 # 2026-11-14: R4, GL_RGL_bitmap_view checked on the card (pixels back)
@@ -1550,6 +1551,20 @@ $(TOPAZSCR): glsmoke/topazscr.c
 	    -o $@ glsmoke/topazscr.c -lamiga
 
 # 2026-12-03, r200shaders: vertex programs through r200shaders.library (the probe)
+# 2026-12-04, GLVPEdge's program (glsmoke/vp: test programs, not examples)
+build/glsmoke/vpe_%.h: glsmoke/vp/%.vp tools/vpcompile.py src/r200/r2pvs.h
+	@mkdir -p build/glsmoke
+	$(PYTHON) -I tools/vpcompile.py $< -o $@ --c-array vpe_$*
+
+# GLVPEdge (2026-12-04, for Archipel's water concept): FRC/SGE/ABS at their
+# edges, a pass-2 read of a pass-1 register, the alpha test with a shader
+$(GLVPEDGE): glsmoke/glvpedge.c lib/r2s/r200shaders.h lib/r2s/include/proto/r200shaders.h \
+             build/glsmoke/vpe_edge.h
+	@mkdir -p dist/GLSmoke
+	$(GCC_CC) -std=gnu99 -noixemul -m68020 -m68881 -O2 -Wall -Wextra -Wno-pointer-sign \
+	    -I$(MGL_SDK_INC) -Ilib/r2s/include -Ilib/r2s -Ibuild/glsmoke -o $@ glsmoke/glvpedge.c \
+	    -Lsdk/minigl-29.1/lib -lminigl -lamiga
+
 build/glsmoke/vp_%.h: shaders/vp/%.vp tools/vpcompile.py src/r200/r2pvs.h
 	@mkdir -p build/glsmoke
 	$(PYTHON) -I tools/vpcompile.py $< -o $@ --c-array vp_$*
@@ -1563,6 +1578,9 @@ $(GLVPROG): glsmoke/glvprog.c src/r200/r2pvs.h lib/rglport.h lib/r2s/r200shaders
 # 2026-12-04, GLCel: a cel look through r200shaders.library (banded light,
 # ink outlines, fog) on Archipel's low-poly models -- its own designs: copied
 # from monsieur into build/celdemo by `gmake celdemo-models`, never committed.
+# Since 2026-12-04 from Archipel's main checkout (its night's worktrees merged
+# and gone): models/gen (units, buildings, parts), models/island; Archipel's
+# `gmake models` regenerates them, docs/design/conventions.md has the rules.
 GLCEL := dist/GLSmoke/GLCel
 CEL_DIR := build/celdemo
 CEL_MODELS := bs1=$(CEL_DIR)/obj/bs1_lod0.obj jet=$(CEL_DIR)/obj/jet_lod0.obj \
@@ -1573,8 +1591,8 @@ CEL_MODELS := bs1=$(CEL_DIR)/obj/bs1_lod0.obj jet=$(CEL_DIR)/obj/jet_lod0.obj \
 .PHONY: celdemo-models glcel
 celdemo-models:
 	@mkdir -p $(CEL_DIR)/obj $(CEL_DIR)/isle
-	rsync -a amiga-dev:Developer/AmigaApps/Archipel-wt-models/models/gen/ $(CEL_DIR)/obj/
-	rsync -a amiga-dev:Developer/AmigaApps/Archipel-wt-world/models/island/ $(CEL_DIR)/isle/
+	rsync -a amiga-dev:Developer/AmigaApps/Archipel/models/gen/ $(CEL_DIR)/obj/
+	rsync -a amiga-dev:Developer/AmigaApps/Archipel/models/island/ $(CEL_DIR)/isle/
 	$(PYTHON) -I tools/obj2cel.py $(CEL_DIR)/cel_models.h $(CEL_MODELS)
 $(CEL_DIR)/cel_models.h: tools/obj2cel.py
 	$(PYTHON) -I tools/obj2cel.py $@ $(CEL_MODELS)
@@ -1673,7 +1691,7 @@ $(GLGLUT): glsmoke/glglut.c
 	GCC_OBJDUMP=$(GCC_OBJDUMP) $(PYTHON) -I tools/check_fpu060.py $@
 
 .PHONY: glsmoke
-glsmoke: $(GLSMOKE) $(GLCOST) $(GLFILL) $(GLVIEW) $(GLGROW) $(GLSPLIT) $(GLMIX) $(GLFOG) $(GLLINES) $(GLCTXTASK) $(GLPRIO) $(GLVRAM) $(TOPAZSCR) $(GLLISTFIX) $(GLALPHAZ) $(GLVPROG) $(GLFPROG) $(GLMODES) $(GLWINDOW) $(GLLIGHT) $(GLCOMPAT) $(GLFILT) $(GLGLUT) $(RGL_LIB) $(R2S_LIB)
+glsmoke: $(GLSMOKE) $(GLCOST) $(GLFILL) $(GLVIEW) $(GLGROW) $(GLSPLIT) $(GLMIX) $(GLFOG) $(GLLINES) $(GLCTXTASK) $(GLPRIO) $(GLVRAM) $(TOPAZSCR) $(GLLISTFIX) $(GLALPHAZ) $(GLVPROG) $(GLVPEDGE) $(GLFPROG) $(GLMODES) $(GLWINDOW) $(GLLIGHT) $(GLCOMPAT) $(GLFILT) $(GLGLUT) $(RGL_LIB) $(R2S_LIB)
 	@mkdir -p dist/GLSmoke/Libs
 	@cp $(RGL_LIB) dist/GLSmoke/Libs/minigl.library
 	@cp $(R2S_LIB) dist/GLSmoke/Libs/r200shaders.library

@@ -1,0 +1,43 @@
+!!ARBvp1.0
+# outlinefog.vp -- outline.vp with fog (2026-12-04, for Archipel's cel
+# renderer): the ink blended towards the haze by cel.vp's fog factor, so a
+# distant ship's outline fades into the haze with the ship instead of
+# staying black.
+#
+#   program.local[0]  x: the outline's width in model units
+#   program.local[1]  the ink colour (rgba)
+#   program.local[2]  the haze: the fog colour (rgba), as the fragment
+#                     shader's constant for cel.vp
+#   program.local[3]  x: 1 / (fog end - fog start), y: fog end / (end - start)
+#                     -- cel.vp's program.local[1], the same values
+#
+#   result.color = haze + f * (ink - haze), f = cel.vp's fog factor at the
+#                  shell's vertex: 1 near, 0 at the fog's end
+#
+# No LRP in ARB_vertex_program: SUB and MAD. Draw it as outline.vp: front
+# faces culled, normals averaged over every face at a vertex, the fragment
+# shader off (the colour is the vertex's).
+ATTRIB pos      = vertex.position;
+ATTRIB nrm      = vertex.normal;
+PARAM  mvp[4]   = { state.matrix.mvp };
+PARAM  mv[4]    = { state.matrix.modelview };
+PARAM  width    = program.local[0];
+PARAM  ink      = program.local[1];
+PARAM  haze     = program.local[2];
+PARAM  fog      = program.local[3];
+TEMP   p, f;
+MAD p.xyz, nrm, width.x, pos;
+MOV p.w, 1.0;
+DP4 result.position.x, mvp[0], p;
+DP4 result.position.y, mvp[1], p;
+DP4 result.position.z, mvp[2], p;
+DP4 result.position.w, mvp[3], p;
+# fog: eye-space z is negative in front of the eye (cel.vp's way)
+DP4 f.z, mv[2], p;
+MAD f.w, f.z, fog.x, fog.y;
+MAX f.w, f.w, 0.0;
+MIN f.w, f.w, 1.0;
+SUB f.xyz, ink, haze;
+MAD result.color.xyz, f, f.w, haze;
+MOV result.color.w, ink.w;
+END
