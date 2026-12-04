@@ -11,10 +11,19 @@
  *      (GL_NEAREST) make the steps of light;
  *   2. ink: vertex program outline.vp, the shell pushed out along normals
  *      averaged over each position, front faces culled, no fragment shader.
+ * Each object is one glDrawArrays inside glLockArraysEXT: unlocked, MiniGL
+ * draws glDrawArrays vertex by vertex (~100K vertices a second, arrayrun.c);
+ * locked, the run goes to the card from the upload cache -- and since a
+ * lit layout (cel.vp reads the normal) is cached only by its arrays'
+ * addresses, GL_RGL_STATIC_ARRAYS_HINT promises they never change (the
+ * models are constant, the colour arrays filled once). Without the hint
+ * every vertex went into the stream again every frame: 215 KB a frame over
+ * the bus, 8.1 fps on Hamiller (2026-12-04). NOLOCK draws unlocked, to
+ * compare.
  * Without r200shaders.library (another MiniGL, the PiStorm): the fixed
  * function's flat light and fog, no outlines.
  *
- *   GLCel [SECONDS n] [SHOT file] [SHOTFRAME n] [FF] [NOINK] [WIDTH px]
+ *   GLCel [SECONDS n] [SHOT file] [SHOTFRAME n] [FF] [NOINK] [WIDTH px] [NOLOCK]
  *
  * Prints frames, seconds, fps and triangles a second; SHOT writes frame
  * SHOTFRAME (default 30) as a PPM (glReadPixels: the null card has none).
@@ -39,6 +48,9 @@
 #endif
 #ifndef GL_TEXTURE0_ARB
 #define GL_TEXTURE0_ARB 0x84C0
+#endif
+#ifndef GL_RGL_STATIC_ARRAYS_HINT
+#define GL_RGL_STATIC_ARRAYS_HINT 0x52474c01UL      /* RadeonGL: arrays never change */
 #endif
 
 static const char ver[] = "$VER: GLCel 0.1 (04.12.2026)";
@@ -298,6 +310,7 @@ static void SetupRamp(void)
 /* --- drawing ------------------------------------------------------------------ */
 
 static ULONG tris;                  /* drawn this frame */
+static int lockarrays = 1;          /* NOLOCK: 0 */
 
 static void Place(const struct Obj *o)
 {
@@ -315,7 +328,11 @@ static void DrawObj(const struct Obj *o, int shell)
     glVertexPointer(3, GL_FLOAT, 0, (GLvoid *) m->pos);
     glNormalPointer(GL_FLOAT, 0, (GLvoid *) (shell ? m->avg : m->nrm));
     glColorPointer(4, GL_UNSIGNED_BYTE, 0, colours[o->model][o->side]);
+    if (lockarrays)
+        glLockArraysEXT(0, (GLsizei) m->n);
     glDrawArrays(GL_TRIANGLES, 0, m->n);
+    if (lockarrays)
+        glUnlockArraysEXT();
     glPopMatrix();
     tris += m->n / 3;
 }
@@ -514,14 +531,14 @@ static LONG Ticks(void)
 
 int main(void)
 {
-    static LONG args[6];
+    static LONG args[7];
     struct RDArgs *rda;
     LONG seconds, shotframe, t0, t1, frames, sumtris;
     const char *shot;
     int ff, m, s;
 
     (void) ver;
-    rda = ReadArgs((STRPTR) "SECONDS/N,SHOT/K,SHOTFRAME/N,FF/S,NOINK/S,WIDTH/N", args, NULL);
+    rda = ReadArgs((STRPTR) "SECONDS/N,SHOT/K,SHOTFRAME/N,FF/S,NOINK/S,WIDTH/N,NOLOCK/S", args, NULL);
     if (rda == NULL)
     {
         PrintFault(IoErr(), (STRPTR) "GLCel");
@@ -534,6 +551,7 @@ int main(void)
     inks = args[4] == 0;
     if (args[5])
         ink_px = (float) *(LONG *) args[5];
+    lockarrays = args[6] == 0;
 
     if (!MiniGLOpen())
     {
@@ -557,6 +575,8 @@ int main(void)
     gluPerspective(60.0, (double) W / (double) H, 5.0, 3500.0);
     glEnable(GL_DEPTH_TEST);
     glDepthFunc(GL_LEQUAL);
+    if (lockarrays)
+        glHint(GL_RGL_STATIC_ARRAYS_HINT, GL_NICEST);
     shaders = 0;
     if (R200ShadersBase != NULL)
     {
@@ -571,6 +591,7 @@ int main(void)
         PutStr("GLCel: the fixed function (no r200shaders.library): flat light, fog\n");
         SetupFixed();
     }
+    PutStr(lockarrays ? "GLCel: locked draws\n" : "GLCel: unlocked draws (NOLOCK)\n");
 
     frames = 0;
     sumtris = 0;
