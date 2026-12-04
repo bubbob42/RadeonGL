@@ -1,0 +1,26 @@
+!!ARBvp1.0
+# outline.vp -- the ink outline as a shell: the model drawn once more with its
+# front faces culled, every vertex pushed out along its normal.
+#
+#   program.local[0]  x: the outline's width in model units
+#   program.local[1]  the ink colour (rgba)
+#
+# Give it normals averaged over every face at a vertex (GLCel: tools/obj2cel.py
+# avg): along a flat-faceted model's face normals the shell would split at
+# every edge.
+
+ATTRIB pos      = vertex.position;
+ATTRIB nrm      = vertex.normal;
+PARAM  mvp[4]   = { state.matrix.mvp };
+PARAM  width    = program.local[0];
+PARAM  ink      = program.local[1];
+TEMP   p;
+
+MAD p.xyz, nrm, width.x, pos;
+MOV p.w, 1.0;
+DP4 result.position.x, mvp[0], p;
+DP4 result.position.y, mvp[1], p;
+DP4 result.position.z, mvp[2], p;
+DP4 result.position.w, mvp[3], p;
+MOV result.color, ink;
+END

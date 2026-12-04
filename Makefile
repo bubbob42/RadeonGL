@@ -1546,6 +1546,32 @@ $(GLVPROG): glsmoke/glvprog.c src/r200/r2pvs.h lib/rglport.h lib/r2s/r200shaders
 	$(GCC_CC) -std=gnu99 -noixemul -m68020 -m68881 -O2 -Wall -Wextra -Wno-pointer-sign \
 	    -I$(MGL_SDK_INC) -Ilib/r2s/include -Ilib/r2s -Ilib -Isrc/r200 -Ibuild/glsmoke -o $@ glsmoke/glvprog.c -Lsdk/minigl-29.1/lib -lminigl -lamiga
 
+# 2026-12-04, GLCel: a cel look through r200shaders.library (banded light,
+# ink outlines, fog) on Archipel's low-poly models -- its own designs: copied
+# from monsieur into build/celdemo by `gmake celdemo-models`, never committed.
+GLCEL := dist/GLSmoke/GLCel
+CEL_DIR := build/celdemo
+CEL_MODELS := bs1=$(CEL_DIR)/obj/bs1_lod0.obj jet=$(CEL_DIR)/obj/jet_lod0.obj \
+              hover=$(CEL_DIR)/obj/hover_lod0.obj freighter=$(CEL_DIR)/obj/freighter_lod0.obj \
+              tower=$(CEL_DIR)/obj/tower_lod0.obj radar=$(CEL_DIR)/obj/radar_lod0.obj \
+              harbour=$(CEL_DIR)/obj/harbour_lod0.obj airstrip=$(CEL_DIR)/obj/airstrip_lod0.obj \
+              cannon=$(CEL_DIR)/obj/cannon_lod0.obj isle=$(CEL_DIR)/isle/isle_s1_lod0.obj
+.PHONY: celdemo-models glcel
+celdemo-models:
+	@mkdir -p $(CEL_DIR)/obj $(CEL_DIR)/isle
+	rsync -a amiga-dev:Developer/AmigaApps/Archipel-wt-models/models/gen/ $(CEL_DIR)/obj/
+	rsync -a amiga-dev:Developer/AmigaApps/Archipel-wt-world/models/island/ $(CEL_DIR)/isle/
+	$(PYTHON) -I tools/obj2cel.py $(CEL_DIR)/cel_models.h $(CEL_MODELS)
+$(CEL_DIR)/cel_models.h: tools/obj2cel.py
+	$(PYTHON) -I tools/obj2cel.py $@ $(CEL_MODELS)
+glcel: $(GLCEL)
+$(GLCEL): glsmoke/glcel.c $(CEL_DIR)/cel_models.h build/glsmoke/vp_cel.h build/glsmoke/vp_outline.h \
+          lib/r2s/r200shaders.h lib/r2s/include/proto/r200shaders.h
+	@mkdir -p dist/GLSmoke
+	$(GCC_CC) -std=gnu99 -noixemul -m68020 -m68881 -O2 -Wall -Wextra -Wno-pointer-sign \
+	    -I$(MGL_SDK_INC) -Ilib/r2s/include -Ilib/r2s -I$(CEL_DIR) -Ibuild/glsmoke -o $@ glsmoke/glcel.c \
+	    -Lsdk/minigl-29.1/lib -lminigl -lamiga -lm
+
 # 2026-12-03, r200shaders: ATI_fragment_shader through r200shaders.library
 $(GLFPROG): glsmoke/glfprog.c lib/rglport.h lib/r2s/r200shaders.h lib/r2s/include/proto/r200shaders.h
 	@mkdir -p dist/GLSmoke
