@@ -1,0 +1,37 @@
+; GLCelNull -- GLCel (the cel look through r200shaders, 2026-12-04) on the
+; null card: the checker's verdict on every packet and two frame dumps for
+; build/host/r200view: DEV:Test/cel-f30.r2d (banded light, ink outlines,
+; fog) and DEV:Test/celff-f30.r2d (the fixed function: flat light, fog).
+; Needs: gmake glcel (and gmake celdemo-models once, from monsieur).
+; LIMIT 300
+FailAt 1000
+Wait 12
+Echo "=== machine ===" >DEV:Test/auto.log
+CPU >>DEV:Test/auto.log
+Delete >NIL: DEV:Test/cel#?
+Avail >NIL: FLUSH
+Assign LIBS: DEV:GLSmoke/Libs ADD
+Version minigl.library >>DEV:Test/auto.log
+Version r200shaders.library >>DEV:Test/auto.log
+Echo "=== GLCel (r200shaders), dump of frame 30 ===" >>DEV:Test/auto.log
+SetEnv RadeonGLLog DEV:Test/cel-lib.log
+SetEnv RadeonGLDump 30
+SetEnv RadeonGLDumpFile DEV:Test/cel-f30.r2d
+DEV:GLSmoke/GLCel SECONDS 8 >>DEV:Test/auto.log
+Echo "rc=$RC" >>DEV:Test/auto.log
+Echo "=== GLCel FF (the fixed function), dump of frame 30 ===" >>DEV:Test/auto.log
+SetEnv RadeonGLLog DEV:Test/celff-lib.log
+SetEnv RadeonGLDumpFile DEV:Test/celff-f30.r2d
+DEV:GLSmoke/GLCel SECONDS 8 FF >>DEV:Test/auto.log
+Echo "rc=$RC" >>DEV:Test/auto.log
+UnSetEnv RadeonGLDump
+UnSetEnv RadeonGLDumpFile
+UnSetEnv RadeonGLLog
+Assign LIBS: DEV:GLSmoke/Libs REMOVE
+Echo "=== the library's logs ===" >>DEV:Test/auto.log
+Search DEV:Test/cel-lib.log "GL error" >>DEV:Test/auto.log
+Search DEV:Test/cel-lib.log "checker" >>DEV:Test/auto.log
+Search DEV:Test/celff-lib.log "checker" >>DEV:Test/auto.log
+List DEV:Test/cel#?.r2d >>DEV:Test/auto.log
+Echo "=== done ===" >>DEV:Test/auto.log
+Echo >DEV:Test/AutoDone done

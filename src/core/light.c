@@ -717,6 +717,8 @@ ULONG Hw_Rare(struct Core *c, ULONG d)
     }
     if (d & D_FOG)
         Fog_Emit(c);
+    if (c->vp != NULL)
+        d = VProg_Rare(c, d);       /* r200shaders: a running program back after a rebase (vprog.c) */
     return d;
 }
 
@@ -737,8 +739,8 @@ void Light_Matrices(struct Core *c)
  * (tex13.o among them) stay where 0.23 has them. GLQuake runs nothing of
  * light.o. Recount it when light.c changes. */
 #if defined(__mc68060__) || defined(__mc68040__)
-#define LIGHT_LAYOUT_PAD 196
+#define LIGHT_LAYOUT_PAD 172        /* 196 until Hw_Rare's VProg_Rare call (2026-12-03, +24) */
 #else
-#define LIGHT_LAYOUT_PAD 192
+#define LIGHT_LAYOUT_PAD 172        /* 192 until then (+20) */
 #endif
 const char Light_LayoutPad[LIGHT_LAYOUT_PAD] = "light.o keeps its 0.23 size";

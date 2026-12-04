@@ -378,7 +378,7 @@ static void Rec_GLFrontFace(GLcontext x, GLenum m)      { if (R1(x, S_U, FN(GLFr
 static void Rec_GLDepthFunc(GLcontext x, GLenum f)      { if (R1(x, S_U, FN(GLDepthFunc), f)) LIB.GLDepthFunc(x, f); }
 static void Rec_GLActiveTextureARB(GLcontext x, GLenum u) { if (R1(x, S_U, FN(GLActiveTextureARB), u)) LIB.GLActiveTextureARB(x, u); }
 static void Rec_GLBlendEquation(GLcontext x, GLenum m)  { if (R1(x, S_U, FN(GLBlendEquation), m)) LIB.GLBlendEquation(x, m); }
-static void Rec_GLClear(GLcontext x, GLbitfield m)      { if (R1(x, S_U, FN(GLClear), m)) LIB.GLClear(x, m); }
+static void Rec_GLClear(GLcontext x, GLbitfield m)      { if (R1(x, S_U, (APTR) Rgltab_GLClear, m)) Rgltab_GLClear(x, m); }
 static void Rec_GLDepthMask(GLcontext x, GLboolean f)   { if (R1(x, S_B, FN(GLDepthMask), f)) LIB.GLDepthMask(x, f); }
 static void Rec_GLBlendFunc(GLcontext x, GLenum s, GLenum d) { if (R2(x, S_UU, FN(GLBlendFunc), s, d)) LIB.GLBlendFunc(x, s, d); }
 static void Rec_GLPolygonMode(GLcontext x, GLenum f, GLenum m) { if (R2(x, S_UU, FN(GLPolygonMode), f, m)) LIB.GLPolygonMode(x, f, m); }
@@ -1204,7 +1204,9 @@ static void Run(GLcontext x, struct RglDL *dl, ULONG name)
         {
             if (RunUsable((struct Core *) x))
             {
-                DrawRun((struct Core *) x, &L->run[ri]);
+                /* a running program or shader first (audit vcore-4) */
+                if (((struct Core *) x)->vp == NULL || !VProg_Prepare((struct Core *) x))
+                    DrawRun((struct Core *) x, &L->run[ri]);
                 n = L->run[ri++].end - at;
                 continue;
             }
@@ -1266,6 +1268,8 @@ static void Run(GLcontext x, struct RglDL *dl, ULONG name)
             case S_FFU:  ((FnFFU) fn)(x, FU(a[0]), FU(a[1]), (GLint) a[2]); break;
             case S_CALL: Run(x, dl, a[0]); break;
             case S_QUAD:
+                if (((struct Core *) x)->vp != NULL && VProg_Prepare((struct Core *) x))
+                    break;          /* enabled but not valid: refused */
                 q.normals = a[1];
                 q.texture = a[2];
                 q.style = a[3];

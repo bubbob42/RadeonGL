@@ -33,6 +33,7 @@
 
 #include "rgl_dispatch.h"
 #include "rgl.h"
+#include "rglprog.h"
 #include "rglint.h"
 #include "core.h"
 
@@ -118,6 +119,7 @@ void Rgldl_Free(struct Rgl *r)
     struct Kept *k;
     struct Kept *mine;
 
+    RglProg_Free(r);                /* r200shaders: its vertex programs (rglprog.c) */
     Rgldl_FreeBase(r);
     mine = NULL;
     Forbid();

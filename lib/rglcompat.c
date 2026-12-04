@@ -679,6 +679,8 @@ void Hook_GLUCylinder(GLUquadricObj *q, GLdouble base, GLdouble top, GLdouble he
 
     if (q == NULL || (c = Rglc_TaskCore()) == NULL)
         return;
+    if (c->vp != NULL && VProg_Prepare(c))
+        return;                     /* a running program or shader first (audit lib-4) */
     Core_Cylinder(c, &q->q, (float) base, (float) top, (float) height, slices, stacks);
 }
 
@@ -688,6 +690,8 @@ void Hook_GLUSphere(GLUquadricObj *q, GLdouble radius, GLint slices, GLint stack
 
     if (q == NULL || (c = Rglc_TaskCore()) == NULL)
         return;
+    if (c->vp != NULL && VProg_Prepare(c))
+        return;                     /* a running program or shader first (audit lib-4) */
     Core_Sphere(c, &q->q, (float) radius, slices, stacks);
 }
 
@@ -697,6 +701,8 @@ void Hook_GLUDisk(GLUquadricObj *q, GLdouble inner, GLdouble outer, GLint slices
 
     if (q == NULL || (c = Rglc_TaskCore()) == NULL)
         return;
+    if (c->vp != NULL && VProg_Prepare(c))
+        return;                     /* a running program or shader first (audit lib-4) */
     Core_Disk(c, &q->q, (float) inner, (float) outer, slices, loops);
 }
 

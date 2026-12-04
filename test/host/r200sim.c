@@ -5,9 +5,16 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
 #include "r200sim.h"
 #include "r2pm4.h"
 #include "r200reg.h"
+#include "r2pvs.h"
+#include "r2afs.h"
+
+/* SE_TCL_OUTPUT_VTX_COMP_SEL bits r200reg.h does not name (Mesa r200_reg.h) */
+#define SIM_OUTPUT_DISCRETE_FOG (1UL << 24)
+#define SIM_OUTPUT_PT_SIZE      (1UL << 25)
 
 #define REG(s, r)  ((s)->reg[(r) >> 2])
 
@@ -106,48 +113,102 @@ struct V
     float x, y, z, w;           /* clip (TCL) or window (no TCL) */
     float col[4];
     float st[6][3];             /* s, t, r (a cube map's three) */
+    float col1[4];              /* colour 1: carried, not added (no colour sum) */
+    float fog;                  /* the fog coordinate: carried, not applied */
+    float psize;                /* a program's point size: carried, not applied */
     int ok;
 };
 
-/* Unpack one vertex of the current format from dwords d (logical values). */
-static void Unpack(struct Sim *s, const ULONG *d, struct V *v)
+/* One colour of the vertex format (code c: R_VTX_PK_RGBA, FP_RGB, FP_RGBA)
+ * from d into col; FP_RGB keeps col's alpha. Returns the dwords it took. */
+static ULONG Colour(ULONG c, const ULONG *d, float *col)
+{
+    if (c == R_VTX_PK_RGBA)
+    {
+        /* a << 24 | b << 16 | g << 8 | r, VF_COLOR_ORDER_RGBA */
+        col[0] = (float) (d[0] & 0xff) / 255.0f;
+        col[1] = (float) ((d[0] >> 8) & 0xff) / 255.0f;
+        col[2] = (float) ((d[0] >> 16) & 0xff) / 255.0f;
+        col[3] = (float) ((d[0] >> 24) & 0xff) / 255.0f;
+        return 1;
+    }
+    if (c == R_VTX_FP_RGB || c == R_VTX_FP_RGBA)
+    {
+        col[0] = FBits(d[0]);
+        col[1] = FBits(d[1]);
+        col[2] = FBits(d[2]);
+        if (c == R_VTX_FP_RGB)
+            return 3;
+        col[3] = FBits(d[3]);
+        return 4;
+    }
+    return 0;
+}
+
+/* Unpack one vertex of the current format from dwords d (logical values),
+ * in the R200's order: position, normal, fog, colours 0 and 1, texture
+ * coordinates 0..5. in != NULL (a vertex program runs): also its 16 input
+ * registers, R2PVS_IN_* -- GL's current-attribute defaults where the
+ * vertex has no such attribute (Mesa _mesa_init_current: normal (0,0,1,1),
+ * colour 0 (1,1,1,1), the rest (0,0,0,1)), and a present attribute's
+ * missing components filled from (0,0,0,1) (normal w 1, fog (f,0,0,1),
+ * colour FP_RGB alpha 1, texture coordinates (s,t,0,1)). */
+static void Unpack(struct Sim *s, const ULONG *d, struct V *v, float *in)
 {
     ULONG f0 = REG(s, R_SE_VTX_FMT_0);
     ULONG f1 = REG(s, R_SE_VTX_FMT_1);
     ULONG k = 0;
-    ULONG c;
+    ULONG bad;
     ULONG u;
     ULONG n;
+    ULONG j;
 
     memset(v, 0, sizeof(*v));
     v->col[0] = v->col[1] = v->col[2] = v->col[3] = 1.0f;
+    v->col1[3] = 1.0f;
     v->x = FBits(d[k++]);
     v->y = FBits(d[k++]);
     v->z = (f0 & R_VTX_Z0) ? FBits(d[k++]) : 0.0f;
     v->w = (f0 & R_VTX_W0) ? FBits(d[k++]) : 1.0f;
-    if (f0 & (R_VTX_PV_MATRIX_SEL | (7UL << R_VTX_WEIGHT_COUNT_SHIFT) | R_VTX_POINT_SIZE
-              | R_VTX_DISCRETE_FOG | R_VTX_SHININESS_0 | R_VTX_SHININESS_1 | R_VTX_XY1
-              | R_VTX_Z1 | R_VTX_W1 | R_VTX_N1))
+    bad = R_VTX_PV_MATRIX_SEL | (7UL << R_VTX_WEIGHT_COUNT_SHIFT) | R_VTX_POINT_SIZE
+        | R_VTX_SHININESS_0 | R_VTX_SHININESS_1 | R_VTX_XY1 | R_VTX_Z1 | R_VTX_W1 | R_VTX_N1
+        | (15UL << (R_VTX_COLOR_0_SHIFT + 4));          /* colours 2 and 3 */
+    if (in == NULL)
+        bad |= R_VTX_DISCRETE_FOG;      /* the fixed-function fog is not modelled */
+    if (f0 & bad)
         s->unsupported++;
-    if (f0 & R_VTX_N0)
-        k += 3;
-    c = (f0 >> R_VTX_COLOR_0_SHIFT) & 3;
-    if (c == R_VTX_PK_RGBA)
+    if (in != NULL)
     {
-        /* a << 24 | b << 16 | g << 8 | r, VF_COLOR_ORDER_RGBA */
-        v->col[0] = (float) (d[k] & 0xff) / 255.0f;
-        v->col[1] = (float) ((d[k] >> 8) & 0xff) / 255.0f;
-        v->col[2] = (float) ((d[k] >> 16) & 0xff) / 255.0f;
-        v->col[3] = (float) ((d[k] >> 24) & 0xff) / 255.0f;
-        k++;
+        for (j = 0; j < 16; j++)
+        {
+            in[j * 4 + 0] = in[j * 4 + 1] = in[j * 4 + 2] = 0.0f;
+            in[j * 4 + 3] = 1.0f;
+        }
+        in[R2PVS_IN_NORMAL * 4 + 2] = 1.0f;
+        in[R2PVS_IN_POS * 4 + 0] = v->x;
+        in[R2PVS_IN_POS * 4 + 1] = v->y;
+        in[R2PVS_IN_POS * 4 + 2] = v->z;
+        in[R2PVS_IN_POS * 4 + 3] = v->w;
     }
-    else if (c == R_VTX_FP_RGB || c == R_VTX_FP_RGBA)
+    if (f0 & R_VTX_N0)
     {
-        v->col[0] = FBits(d[k++]);
-        v->col[1] = FBits(d[k++]);
-        v->col[2] = FBits(d[k++]);
-        if (c == R_VTX_FP_RGBA)
-            v->col[3] = FBits(d[k++]);
+        if (in != NULL)
+            for (j = 0; j < 3; j++)
+                in[R2PVS_IN_NORMAL * 4 + j] = FBits(d[k + j]);
+        k += 3;
+    }
+    if (f0 & R_VTX_DISCRETE_FOG)
+    {
+        v->fog = FBits(d[k++]);
+        if (in != NULL)
+            in[R2PVS_IN_FOG * 4] = v->fog;
+    }
+    k += Colour((f0 >> R_VTX_COLOR_0_SHIFT) & 3, d + k, v->col);
+    k += Colour((f0 >> (R_VTX_COLOR_0_SHIFT + 2)) & 3, d + k, v->col1);
+    if (in != NULL)
+    {
+        memcpy(in + R2PVS_IN_COLOR0 * 4, v->col, 4 * sizeof(float));
+        memcpy(in + R2PVS_IN_COLOR1 * 4, v->col1, 4 * sizeof(float));
     }
     for (u = 0; u < 6; u++)
     {
@@ -157,6 +218,9 @@ static void Unpack(struct Sim *s, const ULONG *d, struct V *v)
         if (n >= 1) v->st[u][0] = FBits(d[k]);
         if (n >= 2) v->st[u][1] = FBits(d[k + 1]);
         if (n >= 3) v->st[u][2] = FBits(d[k + 2]);
+        if (in != NULL)
+            for (j = 0; j < n; j++)
+                in[(R2PVS_IN_TEX0 + u) * 4 + j] = FBits(d[k + j]);
         k += n;
     }
     v->ok = 1;
@@ -276,6 +340,589 @@ static void Transform(struct Sim *s, struct V *v)
     v->w = m[12] * x + m[13] * y + m[14] * z + m[15] * w;
 }
 
+/* --- The programmable vertex stream (PVS) ---------------------------------------
+ *
+ * The encoding is src/r200/r2pvs.h's (Mesa r200_vertprog.c/h); what each
+ * operation computes is Mesa's translation read backwards, the R300's PVS
+ * (whose opcodes the R200 shares: Mesa) and, for the "DX" math ops, the
+ * Direct3D 8 vs.1.1 definitions they are named after. Single precision as
+ * the rest of the sim, no fused multiply-add (-ffp-contract=off).
+ *
+ * Memory: the TCL vector memory as written (Sim.vecraw). Instruction i at
+ * PVS_PROG0 + i (i < 64) or PVS_PROG1 + i - 64; the run goes from
+ * VAP_PVS_CNTL_1's PROGRAM_START to PROGRAM_END inclusive (10-bit fields
+ * read; both must lie in 0..127, START <= END). Parameter p, as the program
+ * names it (plus A0.x when relative): ASSUMED p < VAP_PVS_CNTL_2's
+ * PARAM_COUNT, and the vector read is parameter PARAM_OFFSET + p, at
+ * PVS_PARAM0 + e (e < 96) or PVS_PARAM1 + e - 96 (16-bit fields read).
+ * Mesa always sends offset 0, count = the parameters used, so offset and
+ * count are not read from Mesa: a reasonable reading of the names.
+ *
+ * Inputs: 16 registers, R2PVS_IN_* (Unpack fills them); 4, 5 and 12..14
+ * (generic attributes, not in v1) are a fault. Temporaries: 12, unwritten
+ * at the start of each vertex; reading a component not yet written is a
+ * fault (the card would show the previous vertex's). Outputs start as
+ * (0, 0, 0, 1).
+ *
+ * Sources (dwords 1..3): class bits 0..3, bit 4 relative addressing (Mesa
+ * t_src: RelAddr << 4; R2PVS_UNUSED(prev) keeps bits 4.. of the previous
+ * source and sets class 9 in bits 0..3), index bits 5..12, selectors,
+ * negates. Only the operands an operation reads (1, 2 or 3, by opcode)
+ * are decoded: a slot of class NONE there is "not read" -- its index,
+ * selectors and relative bit are never looked at, it takes no read port.
+ * NONE in an operand the operation needs is a fault (SIM_PVS_E_SRC).
+ * Read ports (Mesa: CMP_SRCS, MAD_2): an instruction reading two
+ * different parameter vectors, or two different attributes, or a MAD
+ * reading three different temporaries is a fault (Mesa moves one source
+ * to a temporary first; MAD_2 is the two-clock MAD for the last case). The
+ * value is computed as meant even then.
+ *
+ * Operations (s0..s2 after selectors and negates; "scalar" = s0.x, the
+ * component Mesa's t_src_scalar replicates, result in all four):
+ *   DOT    s0.x*s1.x + s0.y*s1.y + s0.z*s1.z + s0.w*s1.w, summed left to
+ *          right as the fixed-function Transform does (DP3 = a source W
+ *          selecting ZERO: Mesa); all four components
+ *   MUL ADD MAD MAD_2   per component, MAD = (s0*s1 rounded) + s2
+ *   DST    (1, s0.y*s1.y, s0.z, s1.w)
+ *   FRC    s0 - floor(s0)
+ *   MAX    s0 >= s1 ? s0 : s1;  MIN  s0 < s1 ? s0 : s1
+ *   SGE    s0 >= s1 ? 1 : 0;    SLT  s0 < s1 ? 1 : 0
+ *   ARL    floor(s0) per component, into the address register (class
+ *          ADDR, index 0); a relative source adds A0.x
+ *   EXP    D3D expp: (2^floor(x), x - floor(x), 2^x, 1)
+ *   LOG    D3D logp on |x|: (exponent, mantissa in [1, 2), log2|x|, 1);
+ *          x = 0: (-inf, 1, -inf, 1)
+ *   EXP_E  e^x (Mesa's fog: EXP_E of -density * z)
+ *   LIT    D3D lit on s0 as given (Mesa feeds the R200's LIT a plain
+ *          source, unlike the R300's three permuted ones): (1, x > 0 ? x
+ *          : 0, x > 0 && y > 0 ? y^w : 0, 1), w clamped to +-127.9961
+ *   POW    |s0.x| ^ s0.z (Mesa: "first scalar in slot x, 2nd in slot z")
+ *   RCP    1 / x; x = +-0: +inf (D3D rcp)
+ *   RSQ    1 / sqrt(|x|); x = +-0: +inf (D3D rsq)
+ *   EX2    2^x;  LG2  log2|x| (-inf at 0)
+ * EXP, LOG, EXP_E, POW, EX2, LG2, RSQ are libm's results rounded once to
+ * single precision; the card's are approximations (D3D allows the partial
+ * precision z of EXP/LOG, about 10 bits) -- tests on the card compare
+ * those with a tolerance.
+ *
+ * Destinations: TMP 0..11, ADDR 0 (ARL only, and ARL only there), POS 0,
+ * COLOR 0..1, TEXC 0..5, FOGC 0, POINTSIZE 0; masked per component. POS_END
+ * is the index of the last instruction writing the position (Mesa's
+ * pos_end): the position is taken as it stands after it, so a later write
+ * is a fault and dropped (a POS_END past the last write is legal). A
+ * program must write all four components of the position.
+ *
+ * Into the pipeline (PvsVertex): the position as clip coordinates for the
+ * existing clipping, culling and viewport; colours 0/1, texture
+ * coordinates 0..5, fog and point size from the program where
+ * SE_TCL_OUTPUT_VTX_COMP_SEL selects them, else the vertex's own values
+ * pass through -- the fixed-function model (TclOutputs), ASSUMED to hold
+ * with a program too. Colours are clamped to [0, 1] (GL's rule; the
+ * interpolators are fixed point). A texture coordinate's q divides s, t, r
+ * when it is neither 0 nor 1, as TexGen does. An output COMP_SEL selects
+ * that the program never wrote is a fault.
+ */
+
+#define PVS_ADDR_REL    0x10UL          /* a source's relative-address bit (Mesa) */
+
+struct Pvs
+{
+    const ULONG *mem;                   /* the vector memory as dwords */
+    ULONG poff;                         /* VAP_PVS_CNTL_2 */
+    ULONG pcount;
+    ULONG pos_end;                      /* VAP_PVS_CNTL_1 */
+    const float *in;                    /* 16 x 4 */
+    struct SimPvsResult *r;
+    ULONG tmp_set[R2PVS_MAX_TEMPS];     /* components written this vertex */
+    ULONG a0_set;
+    ULONG at;                           /* the instruction running */
+};
+
+static const char *const PvsFaults[] = {
+    "none", "opcode", "source", "destination", "unwritten temporary", "parameter",
+    "read ports", "position after POS_END", "position incomplete", "output not written",
+    "program range", "relative address", "input register"
+};
+
+static void PvsFault(struct Pvs *x, ULONG code)
+{
+    if (x->r->errors == 0)
+    {
+        x->r->first = code;
+        x->r->first_at = x->at;
+    }
+    x->r->errors++;
+}
+
+/* The sources an operation reads; 0: an unknown one */
+static int PvsOperands(ULONG op)
+{
+    switch (op)
+    {
+        case R2PVS_OP_DOT: case R2PVS_OP_MUL: case R2PVS_OP_ADD: case R2PVS_OP_DST:
+        case R2PVS_OP_MAX: case R2PVS_OP_MIN: case R2PVS_OP_SGE: case R2PVS_OP_SLT:
+            return 2;
+        case R2PVS_OP_MAD: case R2PVS_OP_MAD_2:
+            return 3;
+        case R2PVS_OP_FRC: case R2PVS_OP_ARL: case R2PVS_OP_EXP: case R2PVS_OP_LOG:
+        case R2PVS_OP_EXP_E: case R2PVS_OP_LIT: case R2PVS_OP_POW: case R2PVS_OP_RCP:
+        case R2PVS_OP_RSQ: case R2PVS_OP_EX2: case R2PVS_OP_LG2:
+            return 1;
+    }
+    return 0;
+}
+
+/* The input registers v1 programs may read (r2pvs.h R2PVS_IN_*) */
+static int PvsInputDefined(ULONG idx)
+{
+    return idx <= R2PVS_IN_COLOR1 || (idx >= R2PVS_IN_TEX0 && idx <= R2PVS_IN_TEX0 + 5)
+        || idx == R2PVS_IN_FOG;
+}
+
+static void PvsParam(struct Pvs *x, LONG p, float *reg)
+{
+    ULONG e;
+    ULONG a;
+    ULONG c;
+
+    if (p < 0 || (ULONG) p >= x->pcount || x->poff + (ULONG) p >= R2PVS_MAX_PARAM)
+    {
+        PvsFault(x, SIM_PVS_E_PARAM);
+        return;
+    }
+    e = x->poff + (ULONG) p;
+    a = (e < R2PVS_BANK_PARAM) ? R2PVS_PARAM0 + e : R2PVS_PARAM1 + e - R2PVS_BANK_PARAM;
+    for (c = 0; c < 4; c++)
+        reg[c] = FBits(x->mem[a * 4 + c]);
+}
+
+/* One source (dword sw) after its selectors and negates into v */
+static void PvsSrc(struct Pvs *x, ULONG sw, float *v)
+{
+    ULONG cls = sw & 15;
+    ULONG idx = (sw & R2PVS_IN_INDEX_MASK) >> R2PVS_IN_INDEX_SHIFT;
+    ULONG need = 0;
+    ULONG c;
+    ULONG sel;
+    float reg[4];
+    LONG p;
+
+    reg[0] = reg[1] = reg[2] = reg[3] = 0.0f;
+    for (c = 0; c < 4; c++)
+    {
+        sel = (sw >> (R2PVS_IN_X_SHIFT + 3 * c)) & R2PVS_SEL_MASK;
+        if (sel <= R2PVS_SEL_W)
+            need |= 1UL << sel;
+        else if (sel > R2PVS_SEL_ONE)
+            PvsFault(x, SIM_PVS_E_SRC);
+    }
+    if (sw & 0xe0000000UL)
+        PvsFault(x, SIM_PVS_E_SRC);
+    if ((sw & PVS_ADDR_REL) && cls != R2PVS_IN_CLASS_PARAM)
+        PvsFault(x, SIM_PVS_E_RELADDR);
+    switch (cls)
+    {
+        case R2PVS_IN_CLASS_TMP:
+            if (idx >= R2PVS_MAX_TEMPS)
+            {
+                PvsFault(x, SIM_PVS_E_SRC);
+                break;
+            }
+            if (need & ~x->tmp_set[idx])
+                PvsFault(x, SIM_PVS_E_UNSET);
+            memcpy(reg, x->r->tmp[idx], sizeof(reg));
+            break;
+        case R2PVS_IN_CLASS_ATTR:
+            if (idx > 15 || !PvsInputDefined(idx))
+            {
+                PvsFault(x, SIM_PVS_E_INPUT);
+                break;
+            }
+            memcpy(reg, x->in + idx * 4, sizeof(reg));
+            break;
+        case R2PVS_IN_CLASS_PARAM:
+            p = (LONG) idx;
+            if (sw & PVS_ADDR_REL)
+            {
+                if (!(x->a0_set & 1))
+                    PvsFault(x, SIM_PVS_E_RELADDR);
+                p += x->r->a0[0];
+            }
+            PvsParam(x, p, reg);
+            break;
+        default:
+            PvsFault(x, SIM_PVS_E_SRC);         /* class NONE (or unknown) as an operand */
+            break;
+    }
+    for (c = 0; c < 4; c++)
+    {
+        sel = (sw >> (R2PVS_IN_X_SHIFT + 3 * c)) & R2PVS_SEL_MASK;
+        if (sel <= R2PVS_SEL_W)
+            v[c] = reg[sel];
+        else
+            v[c] = (sel == R2PVS_SEL_ONE) ? 1.0f : 0.0f;
+        if (sw & (R2PVS_IN_NEG_X << c))
+            v[c] = -v[c];
+    }
+}
+
+/* The read-port rules over the n sources an operation reads */
+static void PvsPorts(struct Pvs *x, ULONG op, const ULONG *src, int n)
+{
+    const ULONG key = R2PVS_IN_INDEX_MASK | PVS_ADDR_REL;
+    int i;
+    int j;
+    ULONG ci;
+
+    for (i = 0; i < n; i++)
+        for (j = i + 1; j < n; j++)
+        {
+            ci = src[i] & 15;
+            if (ci != (src[j] & 15) || (ci != R2PVS_IN_CLASS_PARAM && ci != R2PVS_IN_CLASS_ATTR))
+                continue;
+            if ((src[i] & key) != (src[j] & key))
+                PvsFault(x, SIM_PVS_E_PORTS);
+        }
+    if (op == R2PVS_OP_MAD && n == 3
+        && (src[0] & 15) == R2PVS_IN_CLASS_TMP && (src[1] & 15) == R2PVS_IN_CLASS_TMP
+        && (src[2] & 15) == R2PVS_IN_CLASS_TMP
+        && (src[0] & key) != (src[1] & key) && (src[0] & key) != (src[2] & key)
+        && (src[1] & key) != (src[2] & key))
+        PvsFault(x, SIM_PVS_E_PORTS);
+}
+
+static void PvsWrite(struct Pvs *x, ULONG w0, ULONG op, const float *res)
+{
+    ULONG cls = w0 & R2PVS_OUT_CLASS_MASK;
+    ULONG idx = (w0 & R2PVS_OUT_INDEX_MASK) >> R2PVS_OUT_INDEX_SHIFT;
+    ULONG mask = (w0 >> 20) & 15;
+    float *d = NULL;
+    ULONG *set = NULL;
+    ULONG c;
+    ULONG slot = SIM_PVS_NOUT;
+
+    if ((op == R2PVS_OP_ARL) != (cls == R2PVS_OUT_CLASS_ADDR))
+    {
+        PvsFault(x, SIM_PVS_E_DST);
+        return;
+    }
+    switch (cls)
+    {
+        case R2PVS_OUT_CLASS_TMP:
+            if (idx < R2PVS_MAX_TEMPS)
+            {
+                d = x->r->tmp[idx];
+                set = &x->tmp_set[idx];
+            }
+            break;
+        case R2PVS_OUT_CLASS_ADDR:
+            if (idx != 0)
+                break;
+            for (c = 0; c < 4; c++)
+                if (mask & (1UL << c))
+                {
+                    if (!(res[c] >= -32768.0f && res[c] <= 32767.0f))
+                    {
+                        PvsFault(x, SIM_PVS_E_DST);
+                        x->r->a0[c] = 0;
+                    }
+                    else
+                        x->r->a0[c] = (LONG) res[c];
+                }
+            x->a0_set |= mask;
+            return;
+        case R2PVS_OUT_CLASS_POS:
+            if (idx == 0)
+                slot = SIM_PVS_OUT_POS;
+            if (idx == 0 && x->at > x->pos_end)
+            {
+                PvsFault(x, SIM_PVS_E_POS_END);
+                return;
+            }
+            break;
+        case R2PVS_OUT_CLASS_COLOR:
+            if (idx < 2)
+                slot = SIM_PVS_OUT_COLOR0 + idx;
+            break;
+        case R2PVS_OUT_CLASS_TEXC:
+            if (idx < 6)
+                slot = SIM_PVS_OUT_TEX0 + idx;
+            break;
+        case R2PVS_OUT_CLASS_FOGC:
+            if (idx == 0)
+                slot = SIM_PVS_OUT_FOG;
+            break;
+        case R2PVS_OUT_CLASS_POINTSIZE:
+            if (idx == 0)
+                slot = SIM_PVS_OUT_PSIZE;
+            break;
+    }
+    if (slot < SIM_PVS_NOUT)
+    {
+        d = x->r->out[slot];
+        set = &x->r->written[slot];
+    }
+    if (d == NULL)
+    {
+        PvsFault(x, SIM_PVS_E_DST);
+        return;
+    }
+    for (c = 0; c < 4; c++)
+        if (mask & (1UL << c))
+            d[c] = res[c];
+    *set |= mask;
+}
+
+/* x^y and the logarithms, in double, rounded once */
+static float Exp2F(float v) { return (float) exp2((double) v); }
+static float Log2F(float v) { return (float) log2((double) v); }
+
+/* One vertex through the program in mem (the vector memory as dwords). */
+static void PvsExec(const ULONG *mem, ULONG cntl1, ULONG cntl2, const float *in,
+                    struct SimPvsResult *r)
+{
+    struct Pvs x;
+    ULONG start = (cntl1 >> R2PVS_CNTL_1_PROGRAM_START_SHIFT) & 0x3ffUL;
+    ULONG end = (cntl1 >> R2PVS_CNTL_1_PROGRAM_END_SHIFT) & 0x3ffUL;
+    ULONG i, a, op, c, w[4];
+    float s[3][4], res[4], t, v;
+    int n, k, e;
+
+    memset(r, 0, sizeof(*r));
+    for (c = 0; c < SIM_PVS_NOUT; c++)
+        r->out[c][3] = 1.0f;
+    memset(&x, 0, sizeof(x));
+    x.mem = mem;
+    x.poff = (cntl2 >> R2PVS_CNTL_2_PARAM_OFFSET_SHIFT) & 0xffffUL;
+    x.pcount = (cntl2 >> R2PVS_CNTL_2_PARAM_COUNT_SHIFT) & 0xffffUL;
+    x.pos_end = (cntl1 >> R2PVS_CNTL_1_POS_END_SHIFT) & 0x3ffUL;
+    x.in = in;
+    x.r = r;
+    x.at = start;
+    if (start > end || end >= R2PVS_MAX_INST)
+    {
+        PvsFault(&x, SIM_PVS_E_RANGE);
+        end = 0;
+        start = 1;                      /* run nothing */
+    }
+    for (i = start; i <= end; i++)
+    {
+        x.at = i;
+        a = (i < R2PVS_BANK_INST) ? R2PVS_PROG0 + i : R2PVS_PROG1 + i - R2PVS_BANK_INST;
+        for (c = 0; c < 4; c++)
+            w[c] = mem[a * 4 + c];
+        op = w[0] & 0xffUL;
+        n = PvsOperands(op);
+        if (n == 0 || (w[0] & 0xff0c0000UL))
+        {
+            PvsFault(&x, SIM_PVS_E_OPCODE);
+            continue;
+        }
+        PvsPorts(&x, op, w + 1, n);
+        for (k = 0; k < n; k++)
+            PvsSrc(&x, w[1 + k], s[k]);
+        switch (op)
+        {
+            case R2PVS_OP_DOT:
+                t = s[0][0] * s[1][0] + s[0][1] * s[1][1] + s[0][2] * s[1][2] + s[0][3] * s[1][3];
+                res[0] = res[1] = res[2] = res[3] = t;
+                break;
+            case R2PVS_OP_MUL:
+                for (c = 0; c < 4; c++) res[c] = s[0][c] * s[1][c];
+                break;
+            case R2PVS_OP_ADD:
+                for (c = 0; c < 4; c++) res[c] = s[0][c] + s[1][c];
+                break;
+            case R2PVS_OP_MAD:
+            case R2PVS_OP_MAD_2:
+                for (c = 0; c < 4; c++)
+                {
+                    t = s[0][c] * s[1][c];
+                    res[c] = t + s[2][c];
+                }
+                break;
+            case R2PVS_OP_DST:
+                res[0] = 1.0f;
+                res[1] = s[0][1] * s[1][1];
+                res[2] = s[0][2];
+                res[3] = s[1][3];
+                break;
+            case R2PVS_OP_FRC:
+                for (c = 0; c < 4; c++) res[c] = s[0][c] - (float) floor((double) s[0][c]);
+                break;
+            case R2PVS_OP_MAX:
+                for (c = 0; c < 4; c++) res[c] = (s[0][c] >= s[1][c]) ? s[0][c] : s[1][c];
+                break;
+            case R2PVS_OP_MIN:
+                for (c = 0; c < 4; c++) res[c] = (s[0][c] < s[1][c]) ? s[0][c] : s[1][c];
+                break;
+            case R2PVS_OP_SGE:
+                for (c = 0; c < 4; c++) res[c] = (s[0][c] >= s[1][c]) ? 1.0f : 0.0f;
+                break;
+            case R2PVS_OP_SLT:
+                for (c = 0; c < 4; c++) res[c] = (s[0][c] < s[1][c]) ? 1.0f : 0.0f;
+                break;
+            case R2PVS_OP_ARL:
+                for (c = 0; c < 4; c++) res[c] = (float) floor((double) s[0][c]);
+                break;
+            case R2PVS_OP_EXP:
+                t = (float) floor((double) s[0][0]);
+                res[0] = Exp2F(t);
+                res[1] = s[0][0] - t;
+                res[2] = Exp2F(s[0][0]);
+                res[3] = 1.0f;
+                break;
+            case R2PVS_OP_LOG:
+                v = (float) fabs((double) s[0][0]);
+                if (v == 0.0f)
+                {
+                    res[0] = res[2] = (float) -HUGE_VAL;
+                    res[1] = 1.0f;
+                }
+                else
+                {
+                    t = (float) frexp((double) v, &e);  /* v = t * 2^e, t in [0.5, 1) */
+                    res[0] = (float) (e - 1);
+                    res[1] = t * 2.0f;
+                    res[2] = Log2F(v);
+                }
+                res[3] = 1.0f;
+                break;
+            case R2PVS_OP_EXP_E:
+                res[0] = res[1] = res[2] = res[3] = (float) exp((double) s[0][0]);
+                break;
+            case R2PVS_OP_LIT:
+                t = s[0][3];
+                if (t < -127.9961f) t = -127.9961f;
+                if (t > 127.9961f) t = 127.9961f;
+                res[0] = res[3] = 1.0f;
+                res[1] = res[2] = 0.0f;
+                if (s[0][0] > 0.0f)
+                {
+                    res[1] = s[0][0];
+                    if (s[0][1] > 0.0f)
+                        res[2] = (float) pow((double) s[0][1], (double) t);
+                }
+                break;
+            case R2PVS_OP_POW:
+                res[0] = res[1] = res[2] = res[3]
+                    = (float) pow(fabs((double) s[0][0]), (double) s[0][2]);
+                break;
+            case R2PVS_OP_RCP:
+                res[0] = res[1] = res[2] = res[3]
+                    = (s[0][0] == 0.0f) ? (float) HUGE_VAL : 1.0f / s[0][0];
+                break;
+            case R2PVS_OP_RSQ:
+                v = (float) fabs((double) s[0][0]);
+                res[0] = res[1] = res[2] = res[3]
+                    = (v == 0.0f) ? (float) HUGE_VAL : (float) (1.0 / sqrt((double) v));
+                break;
+            case R2PVS_OP_EX2:
+                res[0] = res[1] = res[2] = res[3] = Exp2F(s[0][0]);
+                break;
+            default:    /* R2PVS_OP_LG2 */
+                v = (float) fabs((double) s[0][0]);
+                res[0] = res[1] = res[2] = res[3] = (v == 0.0f) ? (float) -HUGE_VAL : Log2F(v);
+                break;
+        }
+        PvsWrite(&x, w[0], op, res);
+    }
+    if (r->written[SIM_PVS_OUT_POS] != 15)
+        PvsFault(&x, SIM_PVS_E_NO_POS);
+}
+
+/* A vertex program is bound: SE_VAP_CNTL's program bit, with the TCL on */
+static int PvsBound(const struct Sim *s)
+{
+    ULONG vap = REG(s, R_SE_VAP_CNTL);
+
+    return (vap & R_VAP_TCL_ENABLE) && (vap & R2PVS_VAP_PROG_VTX_SHADER_ENABLE);
+}
+
+static float Clamp01(float c)
+{
+    return c < 0.0f ? 0.0f : (c > 1.0f ? 1.0f : c);
+}
+
+/* One unpacked vertex (in: its input registers) through the bound
+ * program, its outputs into v (see above). */
+static void PvsVertex(struct Sim *s, const float *in, struct V *v)
+{
+    struct SimPvsResult r;
+    ULONG sel = REG(s, R_SE_TCL_OUTPUT_VTX_COMP_SEL);
+    ULONG u, c;
+    const float *t;
+    int miss;
+
+    PvsExec(s->vecraw, REG(s, R2PVS_VAP_PVS_CNTL_1), REG(s, R2PVS_VAP_PVS_CNTL_2), in, &r);
+    miss = ((sel & R_OUTPUT_COLOR_0) && r.written[SIM_PVS_OUT_COLOR0] == 0)
+        || ((sel & R_OUTPUT_COLOR_1) && r.written[SIM_PVS_OUT_COLOR0 + 1] == 0)
+        || ((sel & SIM_OUTPUT_DISCRETE_FOG) && r.written[SIM_PVS_OUT_FOG] == 0)
+        || ((sel & SIM_OUTPUT_PT_SIZE) && r.written[SIM_PVS_OUT_PSIZE] == 0);
+    for (u = 0; u < 6; u++)
+        if ((sel & (R_OUTPUT_TEX_0 << u)) && r.written[SIM_PVS_OUT_TEX0 + u] == 0)
+            miss = 1;
+    if (miss)
+    {
+        if (r.errors == 0)
+        {
+            r.first = SIM_PVS_E_OUTPUT;
+            r.first_at = (REG(s, R2PVS_VAP_PVS_CNTL_1) >> R2PVS_CNTL_1_PROGRAM_END_SHIFT) & 0x3ffUL;
+        }
+        r.errors++;
+    }
+    s->pvs_vertices++;
+    if (r.errors != 0)
+    {
+        if (s->pvs_errors == 0)
+        {
+            s->pvs_first = r.first;
+            s->pvs_first_at = r.first_at;
+        }
+        s->pvs_errors += r.errors;
+    }
+    v->x = r.out[SIM_PVS_OUT_POS][0];
+    v->y = r.out[SIM_PVS_OUT_POS][1];
+    v->z = r.out[SIM_PVS_OUT_POS][2];
+    v->w = r.out[SIM_PVS_OUT_POS][3];
+    if (sel & R_OUTPUT_COLOR_0)
+        for (c = 0; c < 4; c++)
+            v->col[c] = Clamp01(r.out[SIM_PVS_OUT_COLOR0][c]);
+    if (sel & R_OUTPUT_COLOR_1)
+        for (c = 0; c < 4; c++)
+            v->col1[c] = Clamp01(r.out[SIM_PVS_OUT_COLOR0 + 1][c]);
+    for (u = 0; u < 6; u++)
+    {
+        if (!(sel & (R_OUTPUT_TEX_0 << u)))
+            continue;
+        t = r.out[SIM_PVS_OUT_TEX0 + u];
+        for (c = 0; c < 3; c++)
+            v->st[u][c] = (t[3] != 0.0f && t[3] != 1.0f) ? t[c] / t[3] : t[c];
+    }
+    if (sel & SIM_OUTPUT_DISCRETE_FOG)
+        v->fog = r.out[SIM_PVS_OUT_FOG][0];
+    if (sel & SIM_OUTPUT_PT_SIZE)
+        v->psize = r.out[SIM_PVS_OUT_PSIZE][0];
+}
+
+/* One vertex of the current format from dwords d: unpacked, then through
+ * the bound vertex program or the fixed-function transform. */
+static void Vertex(struct Sim *s, const ULONG *d, struct V *v)
+{
+    float in[16 * 4];
+
+    if (PvsBound(s))
+    {
+        Unpack(s, d, v, in);
+        PvsVertex(s, in, v);
+    }
+    else
+    {
+        Unpack(s, d, v, NULL);
+        Transform(s, v);
+    }
+}
+
 /* --- Pixels ------------------------------------------------------------------------- */
 
 static int Cmp(ULONG func, ULONG a, ULONG b)
@@ -366,7 +1013,10 @@ static void Decode(ULONG fmt, ULONG t, float *out)
     }
 }
 
-static void Texel(struct Sim *s, ULONG u, float sc, float tc, float rc, float *out)
+/* Unit u's texel at (sc, tc, rc); cube_kind: the coordinate kind the
+ * unit's setup names is CUBIC_ENV (TXFORMAT_X's, or a first pass's
+ * TXMULTI_CTL's) -- a cube map either way when TXFORMAT says so. */
+static void Texel(struct Sim *s, ULONG u, float sc, float tc, float rc, int cube_kind, float *out)
 {
     ULONG base = R_PP_TXFILTER_0 + u * R_PP_TXUNIT_STRIDE;
     ULONG filt = REG(s, base);
@@ -390,7 +1040,7 @@ static void Texel(struct Sim *s, ULONG u, float sc, float tc, float rc, float *o
         out[0] = out[1] = out[2] = out[3] = 1.0f;
         return;
     }
-    if ((fmt & (1UL << 30)) || ((fmtx >> 16) & 7) == 1)
+    if ((fmt & (1UL << 30)) || cube_kind)
     {
         /* a cube map (GL 1.3 table 3.19): the major axis picks the face,
          * faces 1..5 at PP_CUBIC_OFFSET_Fn */
@@ -494,31 +1144,165 @@ static void Texel(struct Sim *s, ULONG u, float sc, float tc, float rc, float *o
     Decode(fmt, t, out);
 }
 
-/* A combiner argument's value for channel ch (3: alpha). Colour codes: 0
- * zero, 4/5 diffuse colour/alpha, 8/9 the stage's TFACTOR colour/alpha,
- * 10 + 2k / 11 + 2k register k's colour/alpha. Alpha codes: the same
- * numbers name the alpha (and +1 the blue) of each source. */
-static float Arg(ULONG code, const float *diff, const float *tf, float r[6][4], int ch, int alpha)
+/* --- The pixel pipeline -----------------------------------------------------------
+ *
+ * The encoding is src/r200/r2afs.h's (Mesa r200_reg.h); what the fields
+ * mean is Mesa's r200_fragshader.c read backwards (how ATI_fragment_shader
+ * sets them) and the ATI_fragment_shader specification (what each
+ * operation computes). RadeonGL's fixed-function GL_COMBINE use (tex13.c,
+ * hwvalid.h, compat.c) is the one-pass case of the same model.
+ *
+ * Precision: single-precision floats throughout, as the combiner model
+ * always was -- no rounding between instructions or passes, no fused
+ * multiply-add (-ffp-contract=off). Inputs arrive as fractions of their
+ * formats rounded to float (a texel byte b as b / 255.0f, PP_TFACTOR the
+ * same, the interpolated colours as the rasteriser computes them); the
+ * colour buffer rounds at the end (Frag: x * 255 + 0.5, or 31 / 63 for
+ * 565). The card computes in fixed point of a precision nobody documents
+ * (CLAMP_8_8 names the range, [-8, 8]); its results can differ from these
+ * in the last bit of a byte -- card tests compare with a tolerance of one.
+ *
+ * Passes. Without PP_CNTL's MULTI_PASS_ENABLE one pass: R0..R5 start at
+ * zero; each unit n with PP_CNTL's TEX_n_ENABLE writes Rn (below), then
+ * the combiner slots 0..7 run in order, slot k (k < 7) enabled by
+ * TEX_BLEND_k_ENABLE (bit 12 + k), slot 7 by TEX_BLEND_7_ENABLE (bit 11:
+ * Mesa's "0xff << (TEX_BLEND_0_ENABLE_SHIFT - 1)" for eight instructions).
+ * With MULTI_PASS_ENABLE two: the first pass's units are PP_CNTL_X's
+ * PPX_TEX_n (coordinate set, kind and lookup from PP_TXMULTI_CTL_n's PASS1
+ * fields), its slots 8..15 (PPX_PFS_INST_k enables slot 8 + k); then R0..R5
+ * are kept as Sim_Shade's pass1 and the second pass starts from zeros
+ * again: ATI_fragment_shader leaves every register the second pass's
+ * setup does not write undefined ("to preserve the contents of a register
+ * from the first pass to the second, there must be a PassTexCoordATI
+ * instruction in the setup for the second pass that assigns that register
+ * to itself"), and the sim makes undefined zero, so that a shader relying
+ * on it shows. The second pass's units are PP_CNTL's TEX_n, its slots
+ * 0..7 as in one pass. The fragment's colour is R0 at the end.
+ *
+ * A unit's coordinates: an interpolated set (ST_ROUTE: TXFORMAT's, or a
+ * first pass's PASS1_ST_ROUTE) as (s, t, third) -- the third r when
+ * RE_CNTL's STQn_D3D bit for that set is on, else q, which the sim always
+ * takes as 1 (it keeps no fourth coordinate; as before) -- or, in the
+ * second pass with PP_TXMULTI_CTL_n's PASS2_COORDS_REG = 2 + k, first-pass
+ * register Rk's red, green and blue (the dependent read; ATI_fragment_
+ * shader passes only "the first 3 components"). PP_CNTL_X's
+ * PPX_OUTPUT_REG_k must be on for that: Mesa sets it exactly then; without
+ * it the sim reads zeros and counts the draw unsupported. The coordinate
+ * kind (TEXCOORD_*, TXFORMAT_X's or PASS1_TEXCOORD) then makes three
+ * values c:
+ *   NONPROJ    (s, t, third) -- passed on: (s, t, 0), the third lost (Mesa:
+ *              "When passing coords, need R200_TEXCOORD_VOLUME, otherwise
+ *              loose a coord")
+ *   VOLUME     (s, t, third) (STR and STQ pass-through)
+ *   PROJ       (s / third, t / third, 1 / third) (the _DR / _DQ swizzles,
+ *              the spec's table 3.20); third = 0: (0, 0, 0), the sim's
+ *              choice
+ *   ZERO       (0, 0, 0)
+ *   CUBIC_ENV  (s, t, third) into the cube map lookup
+ *   DEPTH, 1D, 1D_PROJ: not modelled (unsupported; as NONPROJ)
+ * and the unit samples its texture at c (VOLUME sampling -- a 3D texture
+ * -- is not modelled: unsupported, sampled as 2D), or, with LOOKUP_DISABLE
+ * (TXFORMAT's, or PASS1_TXFORMAT_LOOKUP_DISABLE), writes c itself as red,
+ * green, blue, clamped to the registers' [-8, 8] (NaN: 0), alpha 0 (the
+ * spec: undefined).
+ *
+ * A combiner slot k: PP_TXCBLEND_k / CBLEND2_k (the colour half) and
+ * PP_TXABLEND_k / ABLEND2_k (the alpha half), both read from the registers
+ * as they stand before the slot, written after it (the spec: "the result
+ * of the color instruction cannot affect the source arguments of the
+ * alpha instruction").
+ *   Sources (5-bit codes; a colour argument's odd code is that source's
+ *   alpha in red, green and blue, an alpha argument's odd code its blue):
+ *   0 zero, 4/5 the primary colour, 6/7 the secondary colour, 8/9
+ *   PP_TFACTOR_n with n the half's TFACTOR_SEL, 26/27 PP_TFACTOR_m with m
+ *   its TFACTOR1_SEL (Mesa: the second distinct constant of an
+ *   instruction), 10 + 2k / 11 + 2k register Rk. 1, the CURRENT codes 2/3
+ *   ("guess" in Mesa), 22..25 and 28..31: unsupported, read as zero.
+ *   Replication (the half's REPL_ARG_x): colour 1 red, 2 green, 3 blue of
+ *   an even (colour) source into all three; alpha (Mesa sets it only with
+ *   the odd source) 1 red, 2 green, else blue. REPL on a colour argument's
+ *   alpha source or an alpha argument's alpha source changes nothing.
+ *   Modifiers (COMP, BIAS, SCALE, NEG of each argument): 1 - x, x - 0.5,
+ *   2x, -x, in that order (the spec's "COMP, BIAS, SCALE, then NEGATE";
+ *   Mesa's GL_ONE = zero complemented).
+ *   Colour operations, per channel unless said:
+ *     MADD (0)        A * B + C
+ *     CND0 (2)        C >= 0 ? A : B       (Mesa: GL_CND0 args 1, 2, 3 = A, B, C)
+ *     LERP (3)        A * (1 - C) + B * C  (Mesa: GL_LERP's a1 = C, a3 = A)
+ *     DOT3 (4)        A.r B.r + A.g B.g + A.b B.b, plus C per channel (Mesa
+ *                     leaves C zero; as the fixed-function model had it)
+ *     DOT4 (5)        DOT3 + A.a B.a, where A.a and B.a are the ALPHA half's
+ *                     arguments A and B (Mesa: "the hardware apparently does
+ *                     R1*R2 + G1*G2 + B1*B2 + A3*A4"), plus C per channel
+ *     CONDITIONAL (6) C > 0.5 ? A : B      (Mesa: GL_CND)
+ *     DOT2_ADD (7)    A.r B.r + A.g B.g + C.b into all three
+ *     1: unsupported, as MADD.
+ *   Alpha operations: MADD, CND0, LERP, CONDITIONAL as above on the alpha
+ *   arguments; the other codes unsupported, as MADD. ABLEND2's DOT_ALPHA
+ *   with a dot colour operation (DOT3, DOT4, DOT2_ADD): the alpha result
+ *   is the colour result -- after the COLOUR half's scale and clamp: the
+ *   spec's "the result of the color instruction will simply be placed in
+ *   the alpha <dst>", Mesa's "dstmod is ignored". DOT_ALPHA with another
+ *   colour operation: unsupported, the alpha half's own operation.
+ *   Then each half: SCALE 1x 2x 4x 8x (0..3), 1/2 1/4 1/8 (5..7; 4
+ *   unsupported, 1x); CLAMP 0..1 (1), -8..8 (2, "CLAMP_8_8"), none (0,
+ *   WRAP: not modelled as a wrap -- neither Mesa nor RadeonGL uses it; 3
+ *   unsupported). OUTPUT_REG 1..6 writes R0..R5 (0 nothing, 7
+ *   unsupported); the colour half writes the channels its OUTPUT_MASK does
+ *   not inhibit (bit 22 red, 21 green, 20 blue: Mesa's MASK_* values).
+ *   OUTPUT_ROTATE and bits r2afs.h does not name: unsupported (counted
+ *   once per slot and fragment).
+ */
+
+/* CBLEND / ABLEND bits r2afs.h does not name; CBLEND2, ABLEND2 the same */
+#define SLOT_BLEND_UNKNOWN   0x80008000UL
+#define SLOT_CBLEND2_UNKNOWN 0x0088c888UL
+#define SLOT_ABLEND2_UNKNOWN 0x03e8c888UL
+
+/* PP_TFACTOR_n as floats (A R G B bytes) */
+static void Tfactor(const struct Sim *s, ULONG n, float *tf)
 {
-    int k;
+    ULONG v = REG(s, R_PP_TFACTOR_0 + R_PP_TFACTOR_STRIDE * (n & 7));
+
+    tf[3] = (float) ((v >> 24) & 255) / 255.0f;
+    tf[0] = (float) ((v >> 16) & 255) / 255.0f;
+    tf[1] = (float) ((v >> 8) & 255) / 255.0f;
+    tf[2] = (float) (v & 255) / 255.0f;
+}
+
+/* The inputs a combiner half reads besides R0..R5 */
+struct PixSrc
+{
+    const float *diff;          /* the primary colour */
+    const float *spec;          /* the secondary colour */
+    float tf[4];                /* PP_TFACTOR[TFACTOR_SEL] */
+    float tf1[4];               /* PP_TFACTOR[TFACTOR1_SEL] */
+};
+
+/* The four components of the source an argument code names */
+static const float *Source(struct Sim *s, ULONG code, const struct PixSrc *ps, float r[6][4])
+{
+    static const float zero[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+    ULONG k = code >> 1;
 
     if (code == 0)
-        return 0.0f;
-    if (alpha)
-        k = (code & 1) ? 2 : 3;         /* alpha, or its blue */
-    else
-        k = (code & 1) ? 3 : ch;        /* colour, or its alpha */
-    if (code == 4 || code == 5)
-        return diff[k];
-    if (code == 8 || code == 9)
-        return tf[k];
-    if (code >= 10 && code <= 21)
-        return r[(code - 10) / 2][k];
-    return 0.0f;
+        return zero;
+    if (k == 2)
+        return ps->diff;
+    if (k == 3)
+        return ps->spec;
+    if (k == 4)
+        return ps->tf;
+    if (k >= 5 && k <= 10)
+        return r[k - 5];
+    if (k == 13)
+        return ps->tf1;
+    s->unsupported++;
+    return zero;
 }
 
 /* An argument's modifiers (which = 0 A, 1 B, 2 C): complement, bias,
- * scale by 2, negate, in that order (TXC bits 16 + 4 which ..) */
+ * scale by 2, negate, in that order (TXC/TXA bits 16 + 4 which ..) */
 static float Mod(float v, ULONG bits, int which)
 {
     ULONG m = bits >> (16 + 4 * which);
@@ -530,6 +1314,42 @@ static float Mod(float v, ULONG bits, int which)
     return v;
 }
 
+/* Colour argument `which` of the slot's colour half: three channels */
+static void ArgRgb(struct Sim *s, ULONG cb, ULONG cb2, int which, const struct PixSrc *ps,
+                   float r[6][4], float *v)
+{
+    ULONG code = (cb >> (5 * which)) & 31;
+    ULONG repl = (cb2 >> (R200_TXC_REPL_ARG_A_SHIFT + 2 * which)) & 3;
+    const float *src = Source(s, code, ps, r);
+    int ch;
+
+    for (ch = 0; ch < 3; ch++)
+    {
+        if (code & 1)
+            v[ch] = src[3];
+        else
+            v[ch] = src[repl != R200_TXC_REPL_NORMAL ? (int) repl - 1 : ch];
+        v[ch] = Mod(v[ch], cb, which);
+    }
+}
+
+/* Alpha argument `which` of the slot's alpha half */
+static float ArgAlpha(struct Sim *s, ULONG ab, ULONG ab2, int which, const struct PixSrc *ps,
+                      float r[6][4])
+{
+    ULONG code = (ab >> (5 * which)) & 31;
+    ULONG repl = (ab2 >> (R200_TXA_REPL_ARG_A_SHIFT + 2 * which)) & 3;
+    const float *src = Source(s, code, ps, r);
+    float v;
+
+    if (code & 1)
+        v = src[repl == R200_TXA_REPL_RED ? 0 : (repl == R200_TXA_REPL_GREEN ? 1 : 2)];
+    else
+        v = src[3];
+    return Mod(v, ab, which);
+}
+
+/* A half's destination scale and clamp (CBLEND2 / ABLEND2) */
 static float Scale(float v, ULONG bits2)
 {
     switch ((bits2 >> 8) & 7)
@@ -548,79 +1368,233 @@ static float Scale(float v, ULONG bits2)
     return v;
 }
 
-static float Op(ULONG word, float a, float b, float c)
+/* The per-channel operations (colour and alpha share their codes) */
+static float Op(ULONG op, float a, float b, float c)
 {
-    switch ((word >> 28) & 7)
+    switch (op)
     {
-        case 0: return a * b + c;
-        case 3: return a * (1.0f - c) + b * c;      /* LERP */
+        case 2: return c >= 0.0f ? a : b;               /* CND0 */
+        case 3: return a * (1.0f - c) + b * c;          /* LERP */
+        case 6: return c > 0.5f ? a : b;                /* CONDITIONAL (GL_CND) */
     }
-    return a * b + c;
+    return a * b + c;                                   /* MADD */
 }
 
-static void Combine(struct Sim *s, const float *diff, float r[6][4], float *out)
+static int DotOp(ULONG op)
 {
-    ULONG pp = REG(s, R_PP_CNTL);
-    ULONG st;
-    ULONG cb, cb2, ab, ab2, tfv;
-    float a[3], b[3], c[3], res[4], tf[4], dot;
-    int ch, k;
-    ULONG reg;
+    return op == 4 || op == 5 || op == 7;               /* DOT3, DOT4, DOT2_ADD */
+}
 
-    for (st = 0; st < 8; st++)
+/* Combiner slot k (0..15) on the registers r */
+static void Slot(struct Sim *s, ULONG k, const float *diff, const float *spec, float r[6][4])
+{
+    ULONG base = R_PP_TXCBLEND_0 + k * R_PP_TXBLEND_STRIDE;
+    ULONG cb = REG(s, base);
+    ULONG cb2 = REG(s, base + 4);
+    ULONG ab = REG(s, base + 8);
+    ULONG ab2 = REG(s, base + 12);
+    ULONG cop = (cb >> 28) & 7;
+    ULONG aop = (ab >> 28) & 7;
+    ULONG reg, mask;
+    struct PixSrc cs, as;
+    float a[3], b[3], c[3], res[3], aa, ba, ca, ra, dot;
+    int ch;
+
+    if ((cb & SLOT_BLEND_UNKNOWN) || (ab & SLOT_BLEND_UNKNOWN)
+        || (cb2 & SLOT_CBLEND2_UNKNOWN) || (ab2 & SLOT_ABLEND2_UNKNOWN)
+        || (cb2 & (3UL << 24))                                  /* OUTPUT_ROTATE */
+        || cop == 1 || (aop != 0 && aop != 2 && aop != 3 && aop != 6)
+        || ((cb2 >> 8) & 7) == 4 || ((ab2 >> 8) & 7) == 4
+        || ((cb2 >> 12) & 3) == 3 || ((ab2 >> 12) & 3) == 3
+        || ((cb2 >> 16) & 7) == 7 || ((ab2 >> 16) & 7) == 7
+        || ((ab2 & R200_TXA_DOT_ALPHA) && !DotOp(cop)))
+        s->unsupported++;
+    cs.diff = as.diff = diff;
+    cs.spec = as.spec = spec;
+    Tfactor(s, cb2 & 7, cs.tf);
+    Tfactor(s, (cb2 >> 4) & 7, cs.tf1);
+    Tfactor(s, ab2 & 7, as.tf);
+    Tfactor(s, (ab2 >> 4) & 7, as.tf1);
+    ArgRgb(s, cb, cb2, 0, &cs, r, a);
+    ArgRgb(s, cb, cb2, 1, &cs, r, b);
+    ArgRgb(s, cb, cb2, 2, &cs, r, c);
+    aa = ArgAlpha(s, ab, ab2, 0, &as, r);
+    ba = ArgAlpha(s, ab, ab2, 1, &as, r);
+    ca = ArgAlpha(s, ab, ab2, 2, &as, r);
+    switch (cop)
     {
-        if (!(pp & (R_TEX_BLEND_0_ENABLE << st)))
-            continue;
-        cb = REG(s, R_PP_TXCBLEND_0 + st * R_PP_TXBLEND_STRIDE);
-        cb2 = REG(s, R_PP_TXCBLEND2_0 + st * R_PP_TXBLEND_STRIDE);
-        ab = REG(s, R_PP_TXABLEND_0 + st * R_PP_TXBLEND_STRIDE);
-        ab2 = REG(s, R_PP_TXABLEND2_0 + st * R_PP_TXBLEND_STRIDE);
-        tfv = REG(s, R_PP_TFACTOR_0 + 4 * (cb2 & 7));      /* TFACTOR_SEL: A R G B bytes */
-        tf[3] = (float) ((tfv >> 24) & 255) / 255.0f;
-        tf[0] = (float) ((tfv >> 16) & 255) / 255.0f;
-        tf[1] = (float) ((tfv >> 8) & 255) / 255.0f;
-        tf[2] = (float) (tfv & 255) / 255.0f;
-        if (((cb >> 28) & 7) != 0 && ((cb >> 28) & 7) != 3 && ((cb >> 28) & 7) != 4)
-            s->unsupported++;           /* MADD, LERP, DOT3 */
-        if (((ab >> 28) & 7) != 0 && ((ab >> 28) & 7) != 3)
-            s->unsupported++;
-        for (ch = 0; ch < 3; ch++)
-        {
-            a[ch] = Mod(Arg(cb & 31, diff, tf, r, ch, 0), cb, 0);
-            b[ch] = Mod(Arg((cb >> 5) & 31, diff, tf, r, ch, 0), cb, 1);
-            c[ch] = Mod(Arg((cb >> 10) & 31, diff, tf, r, ch, 0), cb, 2);
-        }
-        if (((cb >> 28) & 7) == 4)
-        {
-            /* DOT3: the dot product into every channel, plus C */
+        case 4:                                         /* DOT3 */
             dot = a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
             for (ch = 0; ch < 3; ch++)
                 res[ch] = Scale(dot + c[ch], cb2);
-        }
-        else
-        {
-            dot = 0.0f;
+            break;
+        case 5:                                         /* DOT4 */
+            dot = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + aa * ba;
             for (ch = 0; ch < 3; ch++)
-                res[ch] = Scale(Op(cb, a[ch], b[ch], c[ch]), cb2);
-        }
-        if (ab2 & R_TXA_DOT_ALPHA)
-            res[3] = Scale(dot, ab2);
-        else
-        {
-            k = 3;
-            res[3] = Scale(Op(ab, Mod(Arg(ab & 31, diff, tf, r, k, 1), ab, 0),
-                              Mod(Arg((ab >> 5) & 31, diff, tf, r, k, 1), ab, 1),
-                              Mod(Arg((ab >> 10) & 31, diff, tf, r, k, 1), ab, 2)), ab2);
-        }
-        reg = (cb2 >> 16) & 7;
-        if (reg >= 1)
+                res[ch] = Scale(dot + c[ch], cb2);
+            break;
+        case 7:                                         /* DOT2_ADD */
+            dot = a[0] * b[0] + a[1] * b[1] + c[2];
             for (ch = 0; ch < 3; ch++)
-                r[reg - 1][ch] = res[ch];
-        reg = (ab2 >> 16) & 7;
-        if (reg >= 1)
-            r[reg - 1][3] = res[3];
+                res[ch] = Scale(dot, cb2);
+            break;
+        default:
+            for (ch = 0; ch < 3; ch++)
+                res[ch] = Scale(Op(cop, a[ch], b[ch], c[ch]), cb2);
+            break;
     }
-    memcpy(out, r[0], 4 * sizeof(float));
+    if ((ab2 & R200_TXA_DOT_ALPHA) && DotOp(cop))
+        ra = res[0];
+    else
+        ra = Scale(Op(aop, aa, ba, ca), ab2);
+    reg = (cb2 >> 16) & 7;
+    mask = (cb2 >> 20) & 7;
+    if (reg >= 1 && reg <= 6)
+        for (ch = 0; ch < 3; ch++)
+            if (!(mask & (4UL >> ch)))
+                r[reg - 1][ch] = res[ch];
+    reg = (ab2 >> 16) & 7;
+    if (reg >= 1 && reg <= 6)
+        r[reg - 1][3] = ra;
+}
+
+/* An interpolated coordinate set as (s, t, third): the third r with
+ * RE_CNTL's STQn_D3D for the set, else q -- 1 in the sim */
+static void Interp(struct Sim *s, ULONG set, float st[6][3], float *src)
+{
+    if (set > 5)
+    {
+        s->unsupported++;
+        set = 0;
+    }
+    src[0] = st[set][0];
+    src[1] = st[set][1];
+    src[2] = (REG(s, R_RE_CNTL) & (R_VTX_STQ0_D3D << (2 * set))) ? st[set][2] : 1.0f;
+}
+
+/* A value for a register: [-8, 8], NaN 0 */
+static float Clamp88(float v)
+{
+    if (!(v == v))
+        return 0.0f;
+    return v < -8.0f ? -8.0f : (v > 8.0f ? 8.0f : v);
+}
+
+/* Texture unit u's setup into reg: coordinates src = (s, t, third) of
+ * kind (TEXCOORD_* >> 16), sampled, or -- lookup 0 -- passed on */
+static void Unit(struct Sim *s, ULONG u, ULONG kind, int lookup, const float *src, float *reg)
+{
+    float c[3];
+    float q;
+    int ch;
+
+    switch (kind)
+    {
+        case 3:                                         /* PROJ */
+            q = src[2];
+            if (q == 0.0f)
+                c[0] = c[1] = c[2] = 0.0f;
+            else
+            {
+                c[0] = src[0] / q;
+                c[1] = src[1] / q;
+                c[2] = 1.0f / q;
+            }
+            break;
+        case 7:                                         /* ZERO */
+            c[0] = c[1] = c[2] = 0.0f;
+            break;
+        case 0:                                         /* NONPROJ */
+            c[0] = src[0];
+            c[1] = src[1];
+            c[2] = lookup ? src[2] : 0.0f;
+            break;
+        default:                                        /* CUBIC_ENV, VOLUME; the rest */
+            if (kind != 1 && kind != 2)
+                s->unsupported++;
+            c[0] = src[0];
+            c[1] = src[1];
+            c[2] = src[2];
+            break;
+    }
+    if (!lookup)
+    {
+        for (ch = 0; ch < 3; ch++)
+            reg[ch] = Clamp88(c[ch]);
+        reg[3] = 0.0f;
+        return;
+    }
+    if (kind == 2)
+        s->unsupported++;                               /* a volume texture */
+    Texel(s, u, c[0], c[1], c[2], kind == 1, reg);
+}
+
+/* Whether combiner slot k (0..7) runs: TEX_BLEND_k_ENABLE, slot 7 bit 11 */
+static int SlotOn(ULONG pp, ULONG k)
+{
+    return (pp & (k == 7 ? R200_TEX_BLEND_7_ENABLE : (R200_TEX_BLEND_0_ENABLE << k))) != 0;
+}
+
+/* One fragment's texture units and combiner slots, one pass or two:
+ * the registers into r (R0 the colour), the first pass's into p1 */
+static void Shade(struct Sim *s, const float *diff, const float *spec, float st[6][3],
+                  float r[6][4], float p1[6][4])
+{
+    ULONG pp = REG(s, R_PP_CNTL);
+    ULONG ppx = REG(s, R_PP_CNTL_X);
+    ULONG u, k, at, fmt, multi, kind, creg;
+    float src[3];
+
+    memset(r, 0, 6 * 4 * sizeof(float));
+    memset(p1, 0, 6 * 4 * sizeof(float));
+    if (pp & R200_MULTI_PASS_ENABLE)
+    {
+        for (u = 0; u < 6; u++)
+            if (ppx & (R200_PPX_TEX_0_ENABLE << u))
+            {
+                multi = REG(s, R_PP_TXMULTI_CTL_0 + u * R_PP_TXUNIT_STRIDE);
+                Interp(s, (multi & R200_PASS1_ST_ROUTE_MASK) >> R200_PASS1_ST_ROUTE_SHIFT, st, src);
+                Unit(s, u, (multi & R200_PASS1_TEXCOORD_MASK) >> 1,
+                     !(multi & R200_PASS1_TXFORMAT_LOOKUP_DISABLE), src, r[u]);
+            }
+        for (k = 0; k < 8; k++)
+            if (ppx & (R200_PPX_PFS_INST0_ENABLE << k))
+                Slot(s, 8 + k, diff, spec, r);
+        memcpy(p1, r, 6 * 4 * sizeof(float));
+        memset(r, 0, 6 * 4 * sizeof(float));        /* undefined: zeros */
+    }
+    else if (ppx & (R200_PPX_TEX_ENABLE_MASK | R200_PPX_OUTPUT_REG_MASK | R200_PPX_PFS_INST_ENABLE_MASK))
+        s->unsupported++;                           /* a first pass without MULTI_PASS */
+    for (u = 0; u < 6; u++)
+    {
+        if (!(pp & (R_TEX_0_ENABLE << u)))
+            continue;
+        at = u * R_PP_TXUNIT_STRIDE;
+        fmt = REG(s, R_PP_TXFORMAT_0 + at);
+        kind = (REG(s, R_PP_TXFORMAT_X_0 + at) & R200_TEXCOORD_MASK) >> 16;
+        creg = (REG(s, R_PP_TXMULTI_CTL_0 + at) & R200_PASS2_COORDS_REG_MASK) >> R200_PASS2_COORDS_REG_SHIFT;
+        if (creg >= 2 && (pp & R200_MULTI_PASS_ENABLE))
+        {
+            /* a dependent read: first-pass register Rk's red, green, blue */
+            if (ppx & (R200_PPX_OUTPUT_REG_0 << (creg - 2)))
+                memcpy(src, p1[creg - 2], sizeof(src));
+            else
+            {
+                s->unsupported++;
+                src[0] = src[1] = src[2] = 0.0f;
+            }
+        }
+        else
+        {
+            if (creg != 0)
+                s->unsupported++;
+            Interp(s, (fmt >> R_TXFORMAT_ST_ROUTE_SHIFT) & 7, st, src);
+        }
+        Unit(s, u, kind, !(fmt & R200_TXFORMAT_LOOKUP_DISABLE), src, r[u]);
+    }
+    for (k = 0; k < 8; k++)
+        if (SlotOn(pp, k))
+            Slot(s, k, diff, spec, r);
 }
 
 static float Factor(ULONG f, const float *src, const float *dst, int ch)
@@ -641,7 +1615,8 @@ static float Factor(ULONG f, const float *src, const float *dst, int ch)
     return 1.0f;
 }
 
-static void Frag(struct Sim *s, LONG x, LONG y, float z, const float *col, float st[6][3])
+static void Frag(struct Sim *s, LONG x, LONG y, float z, const float *col, const float *spec,
+                 float st[6][3])
 {
     ULONG rb = REG(s, R_RB3D_CNTL);
     ULONG zs = REG(s, R_RB3D_ZSTENCILCNTL);
@@ -651,8 +1626,7 @@ static void Frag(struct Sim *s, LONG x, LONG y, float z, const float *col, float
     ULONG cpitch = REG(s, R_RB3D_COLORPITCH) & R_COLORPITCH_MASK;
     ULONG cpp = (fmt == 6) ? 4 : 2;
     ULONG za, zv, zold, d, out, mask;
-    ULONG u, route;
-    float r[6][4];
+    float r[6][4], p1[6][4];
     float frag[4], dst[4], res[4];
     int ch;
 
@@ -672,17 +1646,10 @@ static void Frag(struct Sim *s, LONG x, LONG y, float z, const float *col, float
         if (!Cmp((zs >> R_Z_TEST_SHIFT) & 7, zv, zold))
             return;
     }
-    memset(r, 0, sizeof(r));
-    for (u = 0; u < 6; u++)
-        if (pp & (R_TEX_0_ENABLE << u))
-        {
-            route = (REG(s, R_PP_TXFORMAT_0 + u * R_PP_TXUNIT_STRIDE) >> R_TXFORMAT_ST_ROUTE_SHIFT) & 7;
-            /* without RE_CNTL's STQn_D3D the third value is q: the
-             * sampler gets no r (the card read every cube face as +Z) */
-            Texel(s, u, st[route][0], st[route][1],
-                  (REG(s, R_RE_CNTL) & (R_VTX_STQ0_D3D << (2 * route))) ? st[route][2] : 1.0f, r[u]);
-        }
-    Combine(s, col, r, frag);
+    /* without RE_CNTL's STQn_D3D the third value is q: the sampler gets
+     * no r (the card read every cube face as +Z) -- Interp */
+    Shade(s, col, spec, st, r, p1);
+    memcpy(frag, r[0], sizeof(frag));
     if (pp & R_ALPHA_TEST_ENABLE)
     {
         ULONG misc = REG(s, R_PP_MISC);
@@ -759,10 +1726,11 @@ static void Raster(struct Sim *s, const struct V *v0, const struct V *v1, const 
     LONG sx0 = (LONG) (tl & 0xffff), sy0 = (LONG) (tl >> 16);
     LONG sx1 = (LONG) (br & 0xffff), sy1 = (LONG) (br >> 16);
     float area, minx, maxx, miny, maxy, px, py, w0, w1, w2, iw, z;
-    float col[4], st[6][3];
+    float col[4], spec[4], st[6][3];
     LONG x, y, x0, x1, y0, y1;
     int ch, u;
     int flat = ((REG(s, R_SE_CNTL) >> 8) & 3) == 1;
+    int sflat = ((REG(s, R_SE_CNTL) >> 12) & 3) == 1;       /* SPECULAR_SHADE_FLAT */
 
     area = Edge(v0, v1, v2->x, v2->y);
     if (area == 0)
@@ -794,6 +1762,9 @@ static void Raster(struct Sim *s, const struct V *v0, const struct V *v1, const 
             for (ch = 0; ch < 4; ch++)
                 col[ch] = flat ? provoke->col[ch]
                                : w0 * v0->col[ch] + w1 * v1->col[ch] + w2 * v2->col[ch];
+            for (ch = 0; ch < 4; ch++)
+                spec[ch] = sflat ? provoke->col1[ch]
+                                 : w0 * v0->col1[ch] + w1 * v1->col1[ch] + w2 * v2->col1[ch];
             for (u = 0; u < 6; u++)
             {
                 st[u][0] = (w0 * v0->st[u][0] * v0->w + w1 * v1->st[u][0] * v1->w
@@ -803,7 +1774,7 @@ static void Raster(struct Sim *s, const struct V *v0, const struct V *v1, const 
                 st[u][2] = (w0 * v0->st[u][2] * v0->w + w1 * v1->st[u][2] * v1->w
                             + w2 * v2->st[u][2] * v2->w) / iw;
             }
-            Frag(s, x, y, z, col, st);
+            Frag(s, x, y, z, col, spec, st);
         }
 }
 
@@ -824,6 +1795,10 @@ static void Lerp(struct V *o, const struct V *a, const struct V *b, float t)
         o->st[u][1] = a->st[u][1] + (b->st[u][1] - a->st[u][1]) * t;
         o->st[u][2] = a->st[u][2] + (b->st[u][2] - a->st[u][2]) * t;
     }
+    for (ch = 0; ch < 4; ch++)
+        o->col1[ch] = a->col1[ch] + (b->col1[ch] - a->col1[ch]) * t;
+    o->fog = a->fog + (b->fog - a->fog) * t;
+    o->psize = a->psize + (b->psize - a->psize) * t;
     o->ok = 1;
 }
 
@@ -921,7 +1896,7 @@ static void Point(struct Sim *s, struct V p, int sprite)
     if (y1 > (LONG) (br >> 16)) y1 = (LONG) (br >> 16);
     for (y = y0; y <= y1; y++)
         for (x = x0; x <= x1; x++)
-            Frag(s, x, y, p.z, p.col, p.st);
+            Frag(s, x, y, p.z, p.col, p.col1, p.st);
 }
 
 /* A line one pixel wide (2026-11-11, for glPolygonMode's edges): one
@@ -961,7 +1936,7 @@ static void Line(struct Sim *s, struct V a, struct V b)
         if (x < (LONG) (tl & 0xffff) || y < (LONG) (tl >> 16)
             || x > (LONG) (br & 0xffff) || y > (LONG) (br >> 16))
             continue;
-        Frag(s, x, y, m.z, m.col, m.st);
+        Frag(s, x, y, m.z, m.col, m.col1, m.st);
     }
 }
 
@@ -1001,7 +1976,8 @@ static void DrawPrim(struct Sim *s, ULONG prim, struct V *v, ULONG n)
     ULONG i;
     struct V d;
 
-    TclOutputs(s);
+    if (!PvsBound(s))
+        TclOutputs(s);          /* a program's outputs: PvsVertex */
     switch (prim)
     {
         case R_VF_PRIM_TRIANGLES:
@@ -1078,24 +2054,22 @@ static void Immd(struct Sim *s, const ULONG *p, ULONG count)
         return;
     vd = (count - 1) / n;
     for (i = 0; i < n && i < 0x4000; i++)
-    {
-        Unpack(s, p + 1 + i * vd, &v[i]);
-        Transform(s, &v[i]);
-    }
+        Vertex(s, p + 1 + i * vd, &v[i]);
     DrawPrim(s, cntl & R_VF_PRIM_MASK, v, n);
 }
 
 static void ArrayVertex(struct Sim *s, ULONG idx, struct V *v)
 {
-    ULONG d[32];
+    ULONG d[64];
     ULONG k = 0;
     ULONG a, c;
 
     for (a = 0; a < s->aos_n; a++)
-        for (c = 0; c < s->aos_comps[a] && k < 32; c++)
+        for (c = 0; c < s->aos_comps[a] && k < 64; c++)
             d[k++] = RdStream(s, s->aos_gpu[a] + 4 * (s->aos_stride[a] * idx + c));
-    Unpack(s, d, v);
-    Transform(s, v);
+    while (k < 64)
+        d[k++] = 0;
+    Vertex(s, d, v);
 }
 
 static void Arrays(struct Sim *s, ULONG cntl, ULONG n, ULONG idx_gpu)
@@ -1144,7 +2118,10 @@ void Sim_Run(struct Sim *s, const ULONG *dwraw, ULONG n)
                 else if (reg == R_SE_TCL_VECTOR_DATA_REG)
                 {
                     if (s->vec_addr < 0x200 * 4)
+                    {
                         s->vec[s->vec_addr] = FBits(val);
+                        s->vecraw[s->vec_addr] = val;
+                    }
                     s->vec_addr++;
                 }
                 else if (reg == R_SE_TCL_SCALAR_INDX_REG)
@@ -1303,4 +2280,344 @@ int Sim_RenderDump(const char *dump, const char *ppm, struct Sim *s)
     free(b);
     s->vram = NULL;
     return (int) (LONG) i;
+}
+
+/* --- Vertex programs outside a stream, and compiled ones into it ------------------ */
+
+ULONG Sim_PvsRunCntl(const ULONG *instr, ULONG ninstr, const float *params, ULONG nparams,
+                     ULONG cntl1, ULONG cntl2, const float *in, struct SimPvsResult *res)
+{
+    ULONG mem[R_VS_MAX * 4];
+    ULONG i, a, c;
+
+    memset(mem, 0, sizeof(mem));
+    if (ninstr > R2PVS_MAX_INST)
+        ninstr = R2PVS_MAX_INST;
+    if (nparams > R2PVS_MAX_PARAM)
+        nparams = R2PVS_MAX_PARAM;
+    for (i = 0; i < ninstr; i++)
+    {
+        a = (i < R2PVS_BANK_INST) ? R2PVS_PROG0 + i : R2PVS_PROG1 + i - R2PVS_BANK_INST;
+        for (c = 0; c < 4; c++)
+            mem[a * 4 + c] = instr[i * 4 + c];
+    }
+    for (i = 0; i < nparams; i++)
+    {
+        a = (i < R2PVS_BANK_PARAM) ? R2PVS_PARAM0 + i : R2PVS_PARAM1 + i - R2PVS_BANK_PARAM;
+        memcpy(&mem[a * 4], params + i * 4, 4 * sizeof(float));
+    }
+    PvsExec(mem, cntl1, cntl2, in, res);
+    return res->errors;
+}
+
+ULONG Sim_PvsRun(const ULONG *instr, ULONG ninstr, const float *params, ULONG nparams,
+                 const float *in, struct SimPvsResult *res)
+{
+    ULONG last = (ninstr > 0) ? ninstr - 1 : 0;
+
+    return Sim_PvsRunCntl(instr, ninstr, params, nparams,
+                          (0UL << R2PVS_CNTL_1_PROGRAM_START_SHIFT)
+                          | (last << R2PVS_CNTL_1_POS_END_SHIFT)
+                          | (last << R2PVS_CNTL_1_PROGRAM_END_SHIFT),
+                          (0UL << R2PVS_CNTL_2_PARAM_OFFSET_SHIFT)
+                          | (nparams << R2PVS_CNTL_2_PARAM_COUNT_SHIFT),
+                          in, res);
+}
+
+const char *Sim_PvsFaultName(ULONG code)
+{
+    if (code < sizeof(PvsFaults) / sizeof(PvsFaults[0]))
+        return PvsFaults[code];
+    return "?";
+}
+
+/* The packets Sim_LoadRvp sends, in the stream's byte order */
+struct Emit
+{
+    ULONG *p;
+    ULONG n;
+    ULONG swap;
+};
+
+static void EmPut(struct Emit *e, ULONG v)
+{
+    e->p[e->n++] = e->swap ? Swap32(v) : v;
+}
+
+static void EmReg(struct Emit *e, ULONG reg, ULONG val)
+{
+    EmPut(e, R2_PKT0(reg, 0));
+    EmPut(e, val);
+}
+
+/* n vectors from vector address addr on, the way R2E_Vectors sends them */
+static void EmVectors(struct Emit *e, ULONG addr, ULONG n, const ULONG *vals)
+{
+    ULONG i;
+
+    if (n == 0)
+        return;
+    EmReg(e, R_SE_TCL_STATE_FLUSH, 0);
+    EmReg(e, R_SE_TCL_VECTOR_INDX_REG, addr | (1UL << R_VEC_INDX_OCTWORD_STRIDE_SHIFT));
+    EmPut(e, R2_PKT0_ONE(R_SE_TCL_VECTOR_DATA_REG, 4 * n - 1));
+    for (i = 0; i < 4 * n; i++)
+        EmPut(e, vals[i]);
+}
+
+/* m (column-major) inverted into out by Gauss-Jordan in double; a
+ * singular matrix gives zeros */
+static void Invert4(const float *m, float *out)
+{
+    double a[4][8];
+    double f;
+    int r, c, k, p;
+
+    for (r = 0; r < 4; r++)
+        for (c = 0; c < 4; c++)
+        {
+            a[r][c] = (double) m[c * 4 + r];
+            a[r][c + 4] = (r == c) ? 1.0 : 0.0;
+        }
+    for (c = 0; c < 4; c++)
+    {
+        p = c;
+        for (r = c + 1; r < 4; r++)
+            if (fabs(a[r][c]) > fabs(a[p][c]))
+                p = r;
+        if (a[p][c] == 0.0)
+        {
+            memset(out, 0, 16 * sizeof(float));
+            return;
+        }
+        for (k = 0; k < 8; k++)
+        {
+            f = a[c][k];
+            a[c][k] = a[p][k];
+            a[p][k] = f;
+        }
+        f = a[c][c];
+        for (k = 0; k < 8; k++)
+            a[c][k] /= f;
+        for (r = 0; r < 4; r++)
+        {
+            if (r == c || a[r][c] == 0.0)
+                continue;
+            f = a[r][c];
+            for (k = 0; k < 8; k++)
+                a[r][k] -= f * a[c][k];
+        }
+    }
+    for (r = 0; r < 4; r++)
+        for (c = 0; c < 4; c++)
+            out[c * 4 + r] = (float) a[r][c + 4];
+}
+
+/* Row `row` of GL matrix `which` (RVP_MTX_*), inverted and/or transposed */
+static void MatrixRow(const struct SimRvpState *gl, ULONG which, ULONG row, ULONG flags, float *out)
+{
+    float m[16];
+    float inv[16];
+    const float *src = NULL;
+    ULONG c;
+
+    if (gl != NULL && which < 9)
+        src = gl->mtx[which];
+    for (c = 0; c < 16; c++)
+        m[c] = (src != NULL) ? src[c] : ((c % 5 == 0) ? 1.0f : 0.0f);
+    if (flags & RVP_MTXF_INVERSE)
+    {
+        Invert4(m, inv);
+        memcpy(m, inv, sizeof(m));
+    }
+    for (c = 0; c < 4; c++)
+        out[c] = (flags & RVP_MTXF_TRANSPOSE) ? m[row * 4 + c] : m[c * 4 + row];
+}
+
+LONG Sim_LoadRvp(struct Sim *s, const void *blob, ULONG size, const struct SimRvpState *gl)
+{
+    static ULONG st[2048];
+    ULONG ins[R2PVS_MAX_INST * 4];
+    ULONG par[R2PVS_MAX_PARAM * 4];
+    float vec[4];
+    struct Emit e;
+    ULONG ninstr, nparams, pos_end, nbind, nconst, text_len, outputs;
+    ULONG boff, coff, need, i, k, d0, d1, param, kind, a, b, sel;
+
+    if (size < RVP_HDR_SIZE)
+        return SIM_RVP_E_SIZE;
+    if (RVP_GET32(blob, 0) != RVP_MAGIC
+        || RVP_GET32(blob, 1) != (((unsigned long) RVP_VERSION << 16) | RVP_HDR_SIZE))
+        return SIM_RVP_E_MAGIC;
+    ninstr = RVP_HI(RVP_GET32(blob, 2));
+    nparams = RVP_LO(RVP_GET32(blob, 2));
+    pos_end = RVP_HI(RVP_GET32(blob, 3));
+    nbind = RVP_LO(RVP_GET32(blob, 3));
+    nconst = RVP_HI(RVP_GET32(blob, 4));
+    outputs = RVP_GET32(blob, 6);
+    text_len = RVP_GET32(blob, 7);
+    if (ninstr < 1 || ninstr > R2PVS_MAX_INST || nparams > R2PVS_MAX_PARAM || pos_end >= ninstr)
+        return SIM_RVP_E_COUNTS;
+    if (text_len > size)
+        return SIM_RVP_E_SIZE;
+    boff = RVP_HDR_SIZE / 4 + 4 * ninstr;           /* in dwords */
+    coff = boff + 2 * nbind;
+    need = 4 * (coff + 4 * nconst) + ((text_len + 3) & ~3UL);
+    if (size < need)
+        return SIM_RVP_E_SIZE;
+    for (i = 0; i < 4 * ninstr; i++)
+        ins[i] = RVP_GET32(blob, RVP_HDR_SIZE / 4 + i);
+    memset(par, 0, sizeof(par));
+    for (i = 0; i < nbind; i++)
+    {
+        d0 = RVP_GET32(blob, boff + 2 * i);
+        d1 = RVP_GET32(blob, boff + 2 * i + 1);
+        param = RVP_HI(d0);
+        kind = RVP_LO(d0);
+        a = RVP_HI(d1);
+        b = RVP_LO(d1);
+        if (param >= nparams)
+            return SIM_RVP_E_BIND;
+        vec[0] = vec[1] = vec[2] = vec[3] = 0.0f;
+        switch (kind)
+        {
+            case RVP_BIND_CONST:
+                if (a >= nconst || b != 0)
+                    return SIM_RVP_E_BIND;
+                for (k = 0; k < 4; k++)
+                    par[param * 4 + k] = RVP_GET32(blob, coff + 4 * a + k);
+                continue;
+            case RVP_BIND_LOCAL:
+            case RVP_BIND_ENV:
+                if (a >= 96 || b != 0)
+                    return SIM_RVP_E_BIND;
+                if (kind == RVP_BIND_LOCAL && gl != NULL && gl->local != NULL)
+                    memcpy(vec, gl->local + 4 * a, sizeof(vec));
+                if (kind == RVP_BIND_ENV && gl != NULL && gl->env != NULL)
+                    memcpy(vec, gl->env + 4 * a, sizeof(vec));
+                break;
+            case RVP_BIND_MATRIX:
+                if (a > RVP_MTX_TEXTURE0 + 5 || (b & ~0x3fUL) != 0 || (b & 0xfUL) > 3)
+                    return SIM_RVP_E_BIND;
+                MatrixRow(gl, a, b & 0xfUL, b & (RVP_MTXF_INVERSE | RVP_MTXF_TRANSPOSE), vec);
+                break;
+            default:
+                return SIM_RVP_E_BIND;
+        }
+        memcpy(&par[param * 4], vec, sizeof(vec));
+    }
+    e.p = st;
+    e.n = 0;
+    e.swap = s->swap;
+    EmVectors(&e, R2PVS_PROG0, ninstr < R2PVS_BANK_INST ? ninstr : R2PVS_BANK_INST, ins);
+    if (ninstr > R2PVS_BANK_INST)
+        EmVectors(&e, R2PVS_PROG1, ninstr - R2PVS_BANK_INST, ins + 4 * R2PVS_BANK_INST);
+    EmVectors(&e, R2PVS_PARAM0, nparams < R2PVS_BANK_PARAM ? nparams : R2PVS_BANK_PARAM, par);
+    if (nparams > R2PVS_BANK_PARAM)
+        EmVectors(&e, R2PVS_PARAM1, nparams - R2PVS_BANK_PARAM, par + 4 * R2PVS_BANK_PARAM);
+    EmReg(&e, R2PVS_VAP_PVS_CNTL_1, (0UL << R2PVS_CNTL_1_PROGRAM_START_SHIFT)
+          | (pos_end << R2PVS_CNTL_1_POS_END_SHIFT)
+          | ((ninstr - 1) << R2PVS_CNTL_1_PROGRAM_END_SHIFT));
+    EmReg(&e, R2PVS_VAP_PVS_CNTL_2, (0UL << R2PVS_CNTL_2_PARAM_OFFSET_SHIFT)
+          | (nparams << R2PVS_CNTL_2_PARAM_COUNT_SHIFT));
+    /* what the program writes, selected as Mesa's r200_run_tcl_render does */
+    sel = R_OUTPUT_XYZW;
+    if (outputs & RVP_OUT_COLOR0) sel |= R_OUTPUT_COLOR_0;
+    if (outputs & RVP_OUT_COLOR1) sel |= R_OUTPUT_COLOR_1;
+    if (outputs & RVP_OUT_FOGC) sel |= SIM_OUTPUT_DISCRETE_FOG;
+    if (outputs & RVP_OUT_PSIZE) sel |= SIM_OUTPUT_PT_SIZE;
+    for (i = 0; i < 6; i++)
+        if (outputs & (RVP_OUT_TEX0 << i))
+            sel |= R_OUTPUT_TEX_0 << i;
+    EmReg(&e, R_SE_TCL_OUTPUT_VTX_COMP_SEL, sel);
+    EmReg(&e, R2PVS_SE_VAP_CNTL, REG(s, R_SE_VAP_CNTL) | R_VAP_TCL_ENABLE
+          | R2PVS_VAP_PROG_VTX_SHADER_ENABLE);
+    Sim_Run(s, st, e.n);
+    return 0;
+}
+
+/* --- The pixel pipeline outside a stream, and compiled shaders into it --------- */
+
+void Sim_Shade(struct Sim *s, const struct SimFragIn *in, struct SimFragOut *res)
+{
+    float st[6][3];
+
+    memcpy(st, in->st, sizeof(st));
+    Shade(s, in->col, in->spec, st, res->reg, res->pass1);
+    memcpy(res->out, res->reg[0], sizeof(res->out));
+}
+
+/* Mesa's TEX_BLEND enables for n instructions in slots 0.. (r200UpdateFSRouting) */
+static ULONG AfsBlendEnables(ULONG n)
+{
+    if (n == 8)
+        return 0xffUL << (R200_TEX_BLEND_0_ENABLE_SHIFT - 1);
+    return (0xffUL >> (8 - n)) << R200_TEX_BLEND_0_ENABLE_SHIFT;
+}
+
+LONG Sim_LoadAfs(struct Sim *s, const struct R2AfsImage *img)
+{
+    static ULONG st[512];
+    /* the image's fields are unsigned long (64 bits on the host): masks too,
+     * so that a stray high bit is refused rather than cut off */
+    const unsigned long own_pp = R200_MULTI_PASS_ENABLE | R200_TEX_BLEND_ENABLE_MASK
+                               | R200_TEX_ENABLE_MASK;
+    const unsigned long own_ppx = R200_PPX_TEX_ENABLE_MASK | R200_PPX_OUTPUT_REG_MASK
+                                | R200_PPX_PFS_INST_ENABLE_MASK;
+    const unsigned long own_multi = R200_PASS1_TXFORMAT_LOOKUP_DISABLE | R200_PASS1_TEXCOORD_MASK
+                                  | R200_PASS1_ST_ROUTE_MASK | R200_PASS2_COORDS_REG_MASK;
+    const unsigned long own_fmt = R200_TXFORMAT_ST_ROUTE_MASK | R200_TXFORMAT_LOOKUP_DISABLE;
+    struct Emit e;
+    ULONG p, i, k, u, at, slot, d3d, d3dmask, pfs;
+
+    if (img->passes < 1 || img->passes > R2AFS_PASSES)
+        return SIM_AFS_E_PASSES;
+    for (p = 0; p < img->passes; p++)
+        if (img->ninst[p] > R2AFS_INST)
+            return SIM_AFS_E_PASSES;
+    if ((img->pp_cntl & ~own_pp) || (img->pp_cntl_x & ~own_ppx) || (img->stq_d3d & ~0x3fUL))
+        return SIM_AFS_E_BITS;
+    for (u = 0; u < R2AFS_UNITS; u++)
+        if ((img->txformat[u] & ~own_fmt) || (img->txformat_x[u] & ~R200_TEXCOORD_MASK)
+            || (img->txmulti[u] & ~own_multi))
+            return SIM_AFS_E_BITS;
+    pfs = (img->passes == 2) ? (0xffUL >> (8 - img->ninst[0])) << R200_PPX_FPS_INST0_ENABLE_SHIFT : 0;
+    if (((img->pp_cntl & R200_MULTI_PASS_ENABLE) != 0) != (img->passes == 2)
+        || (img->pp_cntl & R200_TEX_BLEND_ENABLE_MASK) != AfsBlendEnables(img->ninst[img->passes - 1])
+        || (img->pp_cntl_x & R200_PPX_PFS_INST_ENABLE_MASK) != pfs
+        || (img->passes == 1 && img->pp_cntl_x != 0))
+        return SIM_AFS_E_ENABLES;
+    e.p = st;
+    e.n = 0;
+    e.swap = s->swap;
+    for (k = 0; k < R2AFS_CONSTS; k++)
+        EmReg(&e, R200_PP_TFACTOR_0 + 4 * k, img->tfactor[k]);
+    for (p = 0; p < img->passes; p++)
+        for (i = 0; i < img->ninst[p]; i++)
+        {
+            slot = (img->passes == 2 && p == 0) ? 8 + i : i;
+            EmPut(&e, R2_PKT0(R200_PP_TXCBLEND_0 + R_PP_TXBLEND_STRIDE * slot, 3));
+            for (k = 0; k < 4; k++)
+                EmPut(&e, img->blend[p][i][k]);
+        }
+    for (u = 0; u < R2AFS_UNITS; u++)
+    {
+        at = u * R_PP_TXUNIT_STRIDE;
+        EmReg(&e, R_PP_TXFORMAT_0 + at, (REG(s, R_PP_TXFORMAT_0 + at) & ~own_fmt) | img->txformat[u]);
+        EmReg(&e, R_PP_TXFORMAT_X_0 + at,
+              (REG(s, R_PP_TXFORMAT_X_0 + at) & ~R200_TEXCOORD_MASK) | img->txformat_x[u]);
+        EmReg(&e, R_PP_TXMULTI_CTL_0 + at, img->txmulti[u]);
+    }
+    EmReg(&e, R_PP_CNTL_X, (REG(s, R_PP_CNTL_X) & ~own_ppx) | img->pp_cntl_x);
+    d3d = 0;
+    d3dmask = 0;
+    for (u = 0; u < 6; u++)
+    {
+        d3dmask |= R_VTX_STQ0_D3D << (2 * u);
+        if (img->stq_d3d & (1UL << u))
+            d3d |= R_VTX_STQ0_D3D << (2 * u);
+    }
+    EmReg(&e, R_RE_CNTL, (REG(s, R_RE_CNTL) & ~d3dmask) | d3d);
+    EmReg(&e, R_PP_CNTL, (REG(s, R_PP_CNTL) & ~own_pp) | img->pp_cntl);
+    Sim_Run(s, st, e.n);
+    return 0;
 }

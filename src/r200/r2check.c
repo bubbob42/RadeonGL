@@ -5,12 +5,28 @@
 #include "r2check.h"
 #include "r2pm4.h"
 #include "r200reg.h"
+#include "r2pvs.h"
+#include "r2afs.h"
+
+/* GCC: CheckTextures in line in both its callers, so that the fixed
+ * function's draw (CheckDraw) keeps its own copy, and the rare draws'
+ * checks out of CheckDraw. Elsewhere (SAS/C, the probes) plain calls. */
+#ifdef __GNUC__
+#define CHK_INLINE   __inline__ __attribute__((always_inline))
+#define CHK_NOINLINE __attribute__((noinline))
+#else
+#define CHK_INLINE
+#define CHK_NOINLINE
+#endif
 
 /* --- The register whitelist -------------------------------------------------
  * Ranges of registers RadeonGL may write, every step bytes from first to
  * last. All of them are in the Linux 6.6 r200 safe list (reg_srcs/r200) or
  * written by Linux's own fence code; the 2D, CP, memory controller and
  * display registers of that list are left out on purpose.
+ *
+ * FindRule walks the list from the top for every register dword: what a
+ * frame writes most stays near the top, rarely written ranges go last.
  */
 
 #define RF_DATAPORT 0x01    /* takes ONE_REG_WR bursts */
@@ -94,13 +110,20 @@ static const struct Rule rules[] =
 #ifdef RGL_PROBES
     { 0x2d9c, 0x2d9c, 0x04, 0, "PP_TAM_DEBUG3" },  /* RadeonGLTamDebug */
 #endif
+    /* 0-7: the fixed function's and an ATI_fragment_shader's constants
+     * (Mesa r200UpdateFSConstants), 8-bit A R G B: any value */
     { 0x2ee0, 0x2efc, 0x04, 0, "PP_TFACTOR_n" },
-    { 0x2f00, 0x2f7c, 0x04, 0, "PP_TXCBLEND/ABLEND_n" },
+    /* combiner slots 0-7 (a one-pass ATI_fragment_shader, the fixed
+     * function) and 8-15 at 0x2f80 (a two-pass shader's first pass, Mesa
+     * r200_fragshader.c; Linux R200_EMIT_PP_AFS_0/1): no value rules */
+    { 0x2f00, 0x2ffc, 0x04, 0, "PP_TXCBLEND/ABLEND_n" },
     { 0x3218, 0x3218, 0x04, 0, "RB3D_BLENDCOLOR" },
     { 0x321c, 0x321c, 0x04, 0, "RB3D_ABLENDCNTL" },
     { 0x3220, 0x3220, 0x04, 0, "RB3D_CBLENDCNTL" },
     { 0x3254, 0x3254, 0x04, 0, "RB3D_ZCACHE_CTLSTAT" },
-    { 0x325c, 0x325c, 0x04, 0, "RB3D_DSTCACHE_CTLSTAT" }
+    { 0x325c, 0x325c, 0x04, 0, "RB3D_DSTCACHE_CTLSTAT" },
+    /* last: written when a vertex program is bound, not per frame */
+    { 0x22d0, 0x22d4, 0x04, 0, "VAP_PVS_CNTL_n" }
 };
 
 #define NRULES (sizeof(rules) / sizeof(rules[0]))
@@ -144,10 +167,11 @@ const char *R2Chk_ErrorName(LONG code)
         "colour or depth target missing or too small",
         "enabled texture missing or outside texture memory",
         "write outside TCL vector/scalar memory",
-        "scratch register other than the fence", "register value never sent"
+        "scratch register other than the fence", "register value never sent",
+        "vertex program not set up or not uploaded"
     };
 
-    if (code < 0 || code > R2CE_VALUE)
+    if (code < 0 || code > R2CE_PROGRAM)
         return "unknown";
     return names[code];
 }
@@ -304,7 +328,158 @@ static BOOL PrimOk(ULONG prim, ULONG n)
     return FALSE;
 }
 
+/* --- TCL memory and the vertex program ----------------------------------------
+ * VAP_PVS_CNTL_1: three 10-bit fields (Mesa's shifts 0, 10, 20; bits 30-31
+ * unused); VAP_PVS_CNTL_2: two 16-bit fields (shifts 0, 16). */
+#define PVS_FIELD    0x3ffUL
+#define PVS_PARAM_FIELD 0xffffUL
+
+/* The bits lo..hi-1 of a slot map that fall into its word w (w from lo / 32
+ * to (hi - 1) / 32, so both shifts stay below 32). */
+static ULONG SlotMask(ULONG w, ULONG lo, ULONG hi)
+{
+    ULONG m;
+
+    m = 0xffffffffUL;
+    if (lo > w * 32)
+        m &= 0xffffffffUL << (lo - w * 32);
+    if (hi < w * 32 + 32)
+        m &= ~(0xffffffffUL << (hi - w * 32));
+    return m;
+}
+
+/* Slots lo..hi-1 (lo < hi <= R2PVS_MAX_INST) on or off: a word at a time. */
+static void Slots(ULONG *map, ULONG lo, ULONG hi, ULONG on)
+{
+    ULONG w;
+
+    for (w = lo >> 5; w <= (hi - 1) >> 5; w++)
+    {
+        if (on)
+            map[w] |= SlotMask(w, lo, hi);
+        else
+            map[w] &= ~SlotMask(w, lo, hi);
+    }
+}
+
+/* The first of slots lo..hi-1 that is off, or hi. */
+static ULONG FirstOff(const ULONG *map, ULONG lo, ULONG hi)
+{
+    ULONG w;
+    ULONG m;
+    ULONG i;
+
+    for (w = lo >> 5; w <= (hi - 1) >> 5; w++)
+    {
+        m = SlotMask(w, lo, hi);
+        if ((map[w] & m) != m)
+        {
+            for (i = 0; i < 32; i++)
+                if ((m >> i) & ~(map[w] >> i) & 1)
+                    return w * 32 + i;
+        }
+    }
+    return hi;
+}
+
+/* Vectors v0..v1-1 were written. The instruction slots among them hold a
+ * program when SE_VAP_CNTL had it on; with it off they were the fixed
+ * function's (its matrices and materials share bank 0) and hold none. */
+static void NoteProgram(struct R2ChkState *st, ULONG v0, ULONG v1)
+{
+    ULONG on;
+
+    on = st->have & R2CHK_HAVE_VAP_PROG;
+    if (v0 < R2PVS_PROG0 + R2PVS_BANK_INST && v1 > R2PVS_PROG0)
+        Slots(st->pvs_inst, v0 > R2PVS_PROG0 ? v0 - R2PVS_PROG0 : 0,
+              v1 < R2PVS_PROG0 + R2PVS_BANK_INST ? v1 - R2PVS_PROG0 : R2PVS_BANK_INST, on);
+    if (v0 < R2PVS_PROG1 + R2PVS_BANK_INST && v1 > R2PVS_PROG1)
+        Slots(st->pvs_inst,
+              R2PVS_BANK_INST + (v0 > R2PVS_PROG1 ? v0 - R2PVS_PROG1 : 0),
+              R2PVS_BANK_INST + (v1 < R2PVS_PROG1 + R2PVS_BANK_INST ? v1 - R2PVS_PROG1 : R2PVS_BANK_INST),
+              on);
+}
+
+/* A ONE_REG_WR burst of count dwords into the vector memory, as a whole:
+ * whole vectors (the port moves on a vector at a time), none at or past
+ * R_VS_MAX. A run's single dword there is refused in OnReg. */
+static LONG VectorBurst(struct Ctx *c, ULONG count)
+{
+    struct R2ChkState *st;
+    ULONG v0;
+
+    st = c->st;
+    if (!(st->have & R2CHK_HAVE_VEC) || st->vec_addr >= R_VS_MAX * 4)
+        return Err(c, R2CE_TCLMEM, R_SE_TCL_VECTOR_DATA_REG, st->vec_addr / 4);
+    if (count > R_VS_MAX * 4 - st->vec_addr)
+        return Err(c, R2CE_TCLMEM, R_SE_TCL_VECTOR_DATA_REG, R_VS_MAX);  /* the first vector past */
+    if ((count & 3) != 0)
+        return Err(c, R2CE_TCLMEM, R_SE_TCL_VECTOR_DATA_REG, count);
+    v0 = st->vec_addr / 4;
+    st->vec_addr += count;
+    NoteProgram(st, v0, st->vec_addr / 4);
+    return R2CE_OK;
+}
+
+static LONG ScalarBurst(struct Ctx *c, ULONG count)
+{
+    struct R2ChkState *st;
+
+    st = c->st;
+    if (!(st->have & R2CHK_HAVE_SCAL) || st->scal_addr >= SCALAR_LIMIT)
+        return Err(c, R2CE_TCLMEM, R_SE_TCL_SCALAR_DATA_REG, st->scal_addr);
+    if (count > SCALAR_LIMIT - st->scal_addr)
+        return Err(c, R2CE_TCLMEM, R_SE_TCL_SCALAR_DATA_REG, SCALAR_LIMIT);
+    st->scal_addr += count;
+    return R2CE_OK;
+}
+
+/* A draw with the vertex program on: both control registers set, and
+ * every instruction from PROGRAM_START to PROGRAM_END uploaded with the
+ * program on (else the PVS runs whatever the vectors hold). */
+static LONG CheckProgram(struct Ctx *c)
+{
+    struct R2ChkState *st;
+    ULONG end;
+    ULONG off;
+
+    st = c->st;
+    if (!(st->have & R2CHK_HAVE_PVS1))
+        return Err(c, R2CE_PROGRAM, R2PVS_VAP_PVS_CNTL_1, st->have);
+    if (!(st->have & R2CHK_HAVE_PVS2))
+        return Err(c, R2CE_PROGRAM, R2PVS_VAP_PVS_CNTL_2, st->have);
+    end = (st->pvs_cntl1 >> R2PVS_CNTL_1_PROGRAM_END_SHIFT) & PVS_FIELD;
+    off = FirstOff(st->pvs_inst, (st->pvs_cntl1 >> R2PVS_CNTL_1_PROGRAM_START_SHIFT) & PVS_FIELD,
+                   end + 1);
+    if (off <= end)
+        return Err(c, R2CE_PROGRAM, R2PVS_VAP_PVS_CNTL_1, off);     /* the first one missing */
+    return R2CE_OK;
+}
+
 /* --- Register writes --------------------------------------------------------- */
+
+/* PP_TXMULTI_CTL_n (r2afs.h, as Mesa's r200UpdateFSRouting fills it): the
+ * first pass's lookup disable, coordinate kind (plain, cube map, volume --
+ * one slice, TXFORMAT_X's depth is 0 -- or projective), ST route 0..5; the
+ * second pass's coordinates from REG_0..5 (2..7) or from TXFORMAT's route
+ * (0); nothing else. The fixed function sends 0. Out of line: the texture
+ * registers before it in OnReg keep their code. */
+static CHK_NOINLINE LONG TxMulti(struct Ctx *c, ULONG reg, ULONG unit, ULONG val)
+{
+    struct R2ChkState *st;
+
+    st = c->st;
+    if ((val & ~(ULONG) (R200_PASS1_TXFORMAT_LOOKUP_DISABLE | R200_PASS1_TEXCOORD_MASK
+                         | R200_PASS1_ST_ROUTE_MASK | R200_PASS2_COORDS_REG_MASK)) != 0
+        || (val & R200_PASS1_TEXCOORD_MASK) > R200_PASS1_TEXCOORD_PROJ
+        || (val & R200_PASS1_ST_ROUTE_MASK) > R200_PASS1_ST_ROUTE_STQ5
+        || (val & R200_PASS2_COORDS_REG_MASK) == (1UL << R200_PASS2_COORDS_REG_SHIFT))
+        return Err(c, R2CE_VALUE, reg, val);
+    st->txmulti = (st->txmulti & ~(0x101UL << unit))
+                | ((val & R200_PASS1_TXFORMAT_LOOKUP_DISABLE) << unit)
+                | ((val & R200_PASS1_TEXCOORD_MASK) == R200_PASS1_TEXCOORD_CUBIC_ENV ? 0x100UL << unit : 0);
+    return R2CE_OK;
+}
 
 static LONG OnReg(struct Ctx *c, ULONG reg, ULONG val)
 {
@@ -333,7 +508,38 @@ static LONG OnReg(struct Ctx *c, ULONG reg, ULONG val)
             return R2CE_OK;
         case R_SE_VAP_CNTL:
             st->vap_cntl = val;
-            st->have |= R2CHK_HAVE_VAP;
+            if (val & R2PVS_VAP_PROG_VTX_SHADER_ENABLE)
+            {
+                /* the program runs in the TCL: never without it (Mesa
+                 * r200_tcl.c sets and clears the two together). Another
+                 * have bit than the fixed function's, so its draws keep
+                 * their one test (CheckDraw) */
+                if (!(val & R_VAP_TCL_ENABLE))
+                    return Err(c, R2CE_VALUE, reg, val);
+                st->have = (st->have & ~R2CHK_HAVE_VAP) | R2CHK_HAVE_VAP_PROG;
+            }
+            else
+                st->have = (st->have & ~R2CHK_HAVE_VAP_PROG) | R2CHK_HAVE_VAP;
+            return R2CE_OK;
+        case R2PVS_VAP_PVS_CNTL_1:
+            /* START <= END < 128 instructions; the position final at
+             * POS_END <= END (Mesa: the last instruction writing it, so
+             * END itself when that is the last one) */
+            off = (val >> R2PVS_CNTL_1_PROGRAM_END_SHIFT) & PVS_FIELD;
+            if ((val >> 30) != 0 || off >= R2PVS_MAX_INST
+                || ((val >> R2PVS_CNTL_1_PROGRAM_START_SHIFT) & PVS_FIELD) > off
+                || ((val >> R2PVS_CNTL_1_POS_END_SHIFT) & PVS_FIELD) > off)
+                return Err(c, R2CE_VALUE, reg, val);
+            st->pvs_cntl1 = val;
+            st->have |= R2CHK_HAVE_PVS1;
+            return R2CE_OK;
+        case R2PVS_VAP_PVS_CNTL_2:
+            /* the parameters read, OFFSET .. OFFSET + COUNT - 1, inside the
+             * 192 vectors of the two parameter banks; COUNT 0 reads none */
+            if (((val >> R2PVS_CNTL_2_PARAM_OFFSET_SHIFT) & PVS_PARAM_FIELD)
+                + ((val >> R2PVS_CNTL_2_PARAM_COUNT_SHIFT) & PVS_PARAM_FIELD) > R2PVS_MAX_PARAM)
+                return Err(c, R2CE_VALUE, reg, val);
+            st->have |= R2CHK_HAVE_PVS2;
             return R2CE_OK;
         case R_RB3D_CNTL:
             if (val & R_DEPTHXY_OFFSET_ENABLE)
@@ -389,8 +595,25 @@ static LONG OnReg(struct Ctx *c, ULONG reg, ULONG val)
             st->have |= R2CHK_HAVE_RECNTL;
             return R2CE_OK;
         case R_PP_CNTL_X:
+            /* 0 (one pass, the fixed function) or a two-pass fragment
+             * shader's first pass as Mesa sets it up (r200UpdateFSRouting):
+             * its instructions in slots 8.. as a run from PFS_INST0
+             * ((0xff >> (8 - n)) << 12), and always at least one -- the
+             * second pass begins only after an arithmetic instruction
+             * (main-atifragshader.c) --, its texture units and the output
+             * registers the second pass reads; nothing above. Whether
+             * PP_CNTL agrees is a draw's question (CheckShaders): Mesa
+             * sends the two in either order. */
+            off = (val & R200_PPX_PFS_INST_ENABLE_MASK) >> R200_PPX_FPS_INST0_ENABLE_SHIFT;
+            if ((val & ~(ULONG) (R200_PPX_TEX_ENABLE_MASK | R200_PPX_OUTPUT_REG_MASK
+                                 | R200_PPX_PFS_INST_ENABLE_MASK)) != 0
+                || (off & (off + 1)) != 0 || (val != 0 && off == 0))
+                return Err(c, R2CE_VALUE, reg, val);
+            st->pp_cntl_x = val;
             if (val != 0)
-                return Err(c, R2CE_VALUE, reg, val);    /* second-pass lookups */
+                st->have |= R2CHK_HAVE_PPX;
+            else
+                st->have &= ~R2CHK_HAVE_PPX;
             return R2CE_OK;
         case R_CRTC_GUI_TRIG_VLINE:
         case R_CRTC2_GUI_TRIG_VLINE:
@@ -422,6 +645,13 @@ static LONG OnReg(struct Ctx *c, ULONG reg, ULONG val)
             return R2CE_OK;
         case R_PP_CNTL:
             st->pp_cntl = val;
+            if (val & R200_MULTI_PASS_ENABLE)
+            {
+                /* two passes: off CheckDraw's first test, CheckShaders
+                 * weighs PP_CNTL and PP_CNTL_X together */
+                st->have &= ~R2CHK_HAVE_PPCNTL;
+                return R2CE_OK;
+            }
             st->have |= R2CHK_HAVE_PPCNTL;
             return R2CE_OK;
         case R_SE_VF_MAX_VTX_INDX:
@@ -431,16 +661,17 @@ static LONG OnReg(struct Ctx *c, ULONG reg, ULONG val)
             st->have |= R2CHK_HAVE_MAXINDX;
             return R2CE_OK;
         case R_SE_TCL_VECTOR_INDX_REG:
-            if (((val >> R_VEC_INDX_OCTWORD_STRIDE_SHIFT) & 0xfff) != 1)
-                return Err(c, R2CE_VALUE, reg, val);    /* we upload contiguous vectors only */
+            /* contiguous vectors only; bits 28-31 (DWORD_COUNT, Mesa and
+             * Linux never set it) would change what a vector is */
+            if (((val >> R_VEC_INDX_OCTWORD_STRIDE_SHIFT) & 0xfff) != 1 || (val >> 28) != 0)
+                return Err(c, R2CE_VALUE, reg, val);
             st->vec_addr = (val & 0xffffUL) * 4;
             st->have |= R2CHK_HAVE_VEC;
             return R2CE_OK;
         case R_SE_TCL_VECTOR_DATA_REG:
-            if (!(st->have & R2CHK_HAVE_VEC) || st->vec_addr >= R_VS_MAX * 4)
-                return Err(c, R2CE_TCLMEM, reg, st->vec_addr / 4);
-            st->vec_addr++;
-            return R2CE_OK;
+            /* one dword of a run, never a whole vector (a burst goes
+             * through VectorBurst instead) */
+            return Err(c, R2CE_TCLMEM, reg, st->vec_addr / 4);
         case R_SE_TCL_SCALAR_INDX_REG:
             if (((val >> R_SCAL_INDX_DWORD_STRIDE_SHIFT) & 0xfff) != 1)
                 return Err(c, R2CE_VALUE, reg, val);
@@ -468,10 +699,12 @@ static LONG OnReg(struct Ctx *c, ULONG reg, ULONG val)
             st->tex[unit].format = val;
         else if (off == 0x08)
         {
-            /* depth 1 and plain, cube-map or projective coordinates: no
-             * volume (a cube map's faces are checked at the draw) */
-            if ((val & 0xfUL) != 0 || (((val >> 16) & 7) != 0 && ((val >> 16) & 7) != 1
-                                       && ((val >> 16) & 7) != 3))
+            /* depth 1 and Mesa's coordinate kinds: plain, cube map, volume
+             * or projective (a cube map's faces are checked at the draw).
+             * A volume of depth 1 is one slice, a 2D texture's bytes (Linux
+             * counts it so); a fragment shader's passed coordinates are
+             * VOLUME (r200UpdateFSRouting: "otherwise loose a coord") */
+            if ((val & 0xfUL) != 0 || ((val >> 16) & 7) > 3)
                 return Err(c, R2CE_VALUE, reg, val);
             st->tex[unit].format_x = val;
         }
@@ -479,6 +712,8 @@ static LONG OnReg(struct Ctx *c, ULONG reg, ULONG val)
             st->tex[unit].size = val;
         else if (off == 0x10)
             st->tex[unit].pitch = val;
+        else if (off == 0x1c)
+            return TxMulti(c, reg, unit, val);
         return R2CE_OK;
     }
     if (reg >= R_PP_TXOFFSET_0 && reg < R_PP_TXOFFSET_0 + 6 * R_PP_TXOFFSET_STRIDE
@@ -523,20 +758,32 @@ static LONG Packet0(struct Ctx *c, ULONG h, ULONG n)
     count = R2_PKT_COUNT(h) + 1;
     if (count > n - c->pos - 1)
         return Err(c, R2CE_TRUNC, h, count);
+    if (one)
+    {
+        /* a burst into one data port (TCL vector or scalar memory):
+         * checked as a whole, not dword by dword (a vertex program's
+         * 64 instructions are 256 dwords) */
+        rule = FindRule(reg);
+        if (rule == NULL)
+            return Err(c, R2CE_REG, reg, D(c, c->pos + 1));
+        if (!(rule->flags & RF_DATAPORT))
+            return Err(c, R2CE_ONEREG, reg, count);
+        e = reg == R_SE_TCL_VECTOR_DATA_REG ? VectorBurst(c, count) : ScalarBurst(c, count);
+        if (e != R2CE_OK)
+            return e;
+        c->st->dw_reg += 1 + count;
+        return R2CE_OK;
+    }
     for (i = 0; i < count; i++)
     {
-        r = one ? reg : reg + 4 * i;
+        r = reg + 4 * i;
         rule = FindRule(r);
         if (rule == NULL)
             return Err(c, R2CE_REG, r, D(c, c->pos + 1 + i));
-        if (one && !(rule->flags & RF_DATAPORT))
-            return Err(c, R2CE_ONEREG, r, count);
         e = OnReg(c, r, D(c, c->pos + 1 + i));
         if (e != R2CE_OK)
             return e;
     }
-    if (one && reg == R_SE_TCL_VECTOR_DATA_REG && (count & 3) != 0)
-        return Err(c, R2CE_TCLMEM, reg, count);
     c->st->dw_reg += 1 + count;
     return R2CE_OK;
 }
@@ -588,7 +835,15 @@ static LONG CheckTargets(struct Ctx *c)
     return R2CE_OK;
 }
 
-static LONG CheckTextures(struct Ctx *c)
+/* The textures a pass reads: inside texture memory, of a format and size
+ * the checker knows. pass1 0: the units PP_CNTL enables (one pass, or a
+ * two-pass shader's second), except where TXFORMAT disables the lookup;
+ * pass1 1: the units PP_CNTL_X enables for a two-pass shader's first pass
+ * (CheckShaders), except where TXMULTI_CTL's PASS1 bit disables it -- a
+ * unit's registers serve both passes, each pass its own enable and lookup
+ * bit. A disabled lookup reads no memory (coordinates only): no texture
+ * needed. */
+static CHK_INLINE LONG CheckTextures(struct Ctx *c, ULONG pass1)
 {
     const struct R2ChkTex *t;
     ULONG u;
@@ -603,10 +858,12 @@ static LONG CheckTextures(struct Ctx *c)
 
     for (u = 0; u < 6; u++)
     {
-        if (!(c->st->pp_cntl & (R_TEX_0_ENABLE << u)))
+        if (pass1 ? !(c->st->pp_cntl_x & (R200_PPX_TEX_0_ENABLE << u))
+                  : !(c->st->pp_cntl & (R_TEX_0_ENABLE << u)))
             continue;
         t = &c->st->tex[u];
-        if (t->format & R_TXFORMAT_LOOKUP_DISABLE)
+        if (pass1 ? (c->st->txmulti & (1UL << u)) != 0
+                  : (t->format & R_TXFORMAT_LOOKUP_DISABLE) != 0)
             continue;
         if (!t->have_offset)
             return Err(c, R2CE_TEXTURE, R_PP_TXOFFSET_0 + u * R_PP_TXOFFSET_STRIDE, u);
@@ -647,8 +904,10 @@ static LONG CheckTextures(struct Ctx *c)
         }
         if (!InRange(c->cfg, R2K_TEXTURE, t->offset, bytes))
             return Err(c, R2CE_TEXTURE, R_PP_TXOFFSET_0 + u * R_PP_TXOFFSET_STRIDE, bytes);
-        /* a cube map: faces 1..5, each the size of face 0 */
-        if (((t->format_x >> 16) & 7) == 1 || (t->format & (1UL << 30)))
+        /* a cube map: faces 1..5, each the size of face 0 (the first pass:
+         * also when its own coordinate kind says so) */
+        if (((t->format_x >> 16) & 7) == 1 || (t->format & (1UL << 30))
+            || (pass1 && (c->st->txmulti & (0x100UL << u)) != 0))
         {
             if (t->have_face != 0x1fUL || (t->format & R_TXFORMAT_NON_POWER2))
                 return Err(c, R2CE_TEXTURE, R_PP_TXOFFSET_0 + u * R_PP_TXOFFSET_STRIDE + 4, t->have_face);
@@ -661,18 +920,62 @@ static LONG CheckTextures(struct Ctx *c)
     return R2CE_OK;
 }
 
+/* A draw that fails CheckDraw's first test: state missing, the vertex
+ * program on (R2CHK_HAVE_VAP_PROG instead of R2CHK_HAVE_VAP), or a
+ * fragment shader's two passes (MULTI_PASS_ENABLE clears
+ * R2CHK_HAVE_PPCNTL, a first pass in PP_CNTL_X sets R2CHK_HAVE_PPX). Out of
+ * line: the fixed function's draws never come here. */
+static CHK_NOINLINE LONG CheckShaders(struct Ctx *c)
+{
+    struct R2ChkState *st;
+    LONG e;
+
+    st = c->st;
+    if ((st->have & (R2CHK_HAVE_FMT0 | R2CHK_HAVE_FMT1)) != (R2CHK_HAVE_FMT0 | R2CHK_HAVE_FMT1)
+        || !(st->have & (R2CHK_HAVE_VAP | R2CHK_HAVE_VAP_PROG))
+        || !((st->have & R2CHK_HAVE_PPCNTL) || (st->pp_cntl & R200_MULTI_PASS_ENABLE)))
+        return Err(c, R2CE_FORMAT, R_SE_VTX_FMT_0, st->have);
+    if (st->have & R2CHK_HAVE_VAP_PROG)
+    {
+        e = CheckProgram(c);
+        if (e != R2CE_OK)
+            return e;
+    }
+    /* Two passes exactly when PP_CNTL_X sets up a first pass: Mesa sets
+     * MULTI_PASS_ENABLE for a two-pass shader alone, and then always
+     * PFS_INST0 and on (r200UpdateFSRouting; PP_CNTL_X's rule). Either
+     * without the other runs a pass on registers nobody set up for it. */
+    if (st->pp_cntl & R200_MULTI_PASS_ENABLE)
+    {
+        if (!(st->have & R2CHK_HAVE_PPX))
+            return Err(c, R2CE_VALUE, R_PP_CNTL_X, st->pp_cntl_x);
+        return CheckTextures(c, 1);     /* the second pass's: CheckDraw */
+    }
+    if (st->have & R2CHK_HAVE_PPX)
+        return Err(c, R2CE_VALUE, R_PP_CNTL, st->pp_cntl);
+    return R2CE_OK;
+}
+
 /* What every draw needs: a vertex set-up, a primitive that takes nverts,
  * a TCL flag that agrees with SE_VAP_CNTL (Mesa sends TCL_OUTPUT_VTX_ENABLE
- * with every TCL draw and never without TCL), targets, textures. */
+ * with every TCL draw and never without TCL), targets, textures. A vertex
+ * program or a fragment shader's two passes fail the first test (no
+ * R2CHK_HAVE_VAP or R2CHK_HAVE_PPCNTL then, or R2CHK_HAVE_PPX): their
+ * checks are CheckShaders', the fixed function's draw pays for none. */
 static LONG CheckDraw(struct Ctx *c, ULONG cntl, ULONG nverts)
 {
     struct R2ChkState *st;
     LONG e;
 
     st = c->st;
-    if ((st->have & (R2CHK_HAVE_FMT0 | R2CHK_HAVE_FMT1 | R2CHK_HAVE_VAP | R2CHK_HAVE_PPCNTL))
+    if ((st->have & (R2CHK_HAVE_FMT0 | R2CHK_HAVE_FMT1 | R2CHK_HAVE_VAP | R2CHK_HAVE_PPCNTL
+                     | R2CHK_HAVE_PPX))
         != (R2CHK_HAVE_FMT0 | R2CHK_HAVE_FMT1 | R2CHK_HAVE_VAP | R2CHK_HAVE_PPCNTL))
-        return Err(c, R2CE_FORMAT, R_SE_VTX_FMT_0, st->have);
+    {
+        e = CheckShaders(c);
+        if (e != R2CE_OK)
+            return e;
+    }
     if (!PrimOk(cntl & R_VF_PRIM_MASK, nverts))
         return Err(c, R2CE_PRIM, cntl & R_VF_PRIM_MASK, nverts);
     if (((cntl & R_VF_TCL_OUTPUT_VTX_ENABLE) != 0) != ((st->vap_cntl & R_VAP_TCL_ENABLE) != 0))
@@ -682,7 +985,7 @@ static LONG CheckDraw(struct Ctx *c, ULONG cntl, ULONG nverts)
     e = CheckTargets(c);
     if (e != R2CE_OK)
         return e;
-    e = CheckTextures(c);
+    e = CheckTextures(c, 0);
     if (e != R2CE_OK)
         return e;
     st->draws++;

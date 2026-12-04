@@ -23,7 +23,22 @@
  *  - at every draw: a vertex format, a payload that matches it, a
  *    primitive with a vertex count it can take, arrays that hold every
  *    vertex the draw can reach (with a VRAM reader: every index checked),
- *    targets and enabled textures that fit their ranges.
+ *    targets and enabled textures that fit their ranges;
+ *  - TCL vector memory filled in whole vectors below R_VS_MAX, by
+ *    ONE_REG_WR bursts; a vertex program (r2pvs.h) only with VAP_PVS_CNTL_1
+ *    and _2 inside the program and parameter memory, and drawn with only
+ *    when every instruction it runs was uploaded while SE_VAP_CNTL had the
+ *    program on (so: SE_VAP_CNTL first, then the instructions, as Mesa's
+ *    atom order does; a fixed-function upload into the same vectors, with
+ *    the program off, takes them back);
+ *  - an ATI_fragment_shader (r2afs.h, Mesa r200UpdateFSRouting): PP_CNTL_X
+ *    0 or a two-pass shader's first pass (a run of PFS_INST bits from slot
+ *    8, units, output registers), PP_TXMULTI_CTL_n's fields in range, and
+ *    at every draw PP_CNTL's MULTI_PASS_ENABLE exactly when PP_CNTL_X sets
+ *    up a first pass; the first pass's texture units checked as PP_CNTL's
+ *    are. A unit whose lookup is disabled (TXFORMAT's LOOKUP_DISABLE for
+ *    the last pass, TXMULTI_CTL's PASS1 bit for the first) reads no
+ *    texture memory and needs no texture.
  *
  * The checker keeps the register state it has seen (struct R2ChkState) so
  * a stream can be checked in pieces, batch after batch. A packet must not
@@ -86,6 +101,7 @@ struct R2ChkCfg
 #define R2CE_TCLMEM   17    /* a vector or scalar write outside TCL memory */
 #define R2CE_FENCE    18    /* a scratch register other than the fence register */
 #define R2CE_VALUE    19    /* a register value RadeonGL never sends */
+#define R2CE_PROGRAM  20    /* a vertex-program draw without its control registers or instructions */
 
 struct R2ChkError
 {
@@ -128,6 +144,16 @@ struct R2ChkState
     struct R2ChkAos aos[12];
     ULONG vec_addr;         /* next TCL vector dword (in dwords) */
     ULONG scal_addr;        /* next TCL scalar */
+    ULONG pvs_cntl1;        /* VAP_PVS_CNTL_1 */
+    ULONG pvs_inst[4];      /* bit i of word i / 32: PVS instruction i (vector R2PVS_PROG0 + i,
+                             * R2PVS_PROG1 + i - 64) last written with the program on */
+    ULONG pp_cntl_x;        /* PP_CNTL_X: a two-pass fragment shader's first pass (r2afs.h) */
+    ULONG txmulti;          /* bit n: PP_TXMULTI_CTL_n has PASS1_TXFORMAT_LOOKUP_DISABLE (the
+                             * first pass reads no texture there); bit 8 + n: its first pass
+                             * reads a cube map (PASS1_TEXCOORD_CUBIC_ENV) */
+    ULONG pvs_pad[9];       /* 2026-12-03: 64 new bytes in all keep card.o at its size (struct
+                             * Card's inlined clears: hot_layout, MEASURED by the checker's agent);
+                             * pp_cntl_x and txmulti came out of it */
     ULONG pend_indx;        /* index count of a DRAW_INDX_2 awaiting its INDX_BUFFER */
     ULONG pend_cntl;
     ULONG pend_at;
@@ -143,7 +169,7 @@ struct R2ChkState
 
 #define R2CHK_HAVE_FMT0     0x0001
 #define R2CHK_HAVE_FMT1     0x0002
-#define R2CHK_HAVE_VAP      0x0004
+#define R2CHK_HAVE_VAP      0x0004      /* SE_VAP_CNTL, the vertex program off */
 #define R2CHK_HAVE_RB3D     0x0008
 #define R2CHK_HAVE_COLOR    0x0010
 #define R2CHK_HAVE_CPITCH   0x0020
@@ -151,13 +177,17 @@ struct R2ChkState
 #define R2CHK_HAVE_DPITCH   0x0080
 #define R2CHK_HAVE_ZSTENCIL 0x0100
 #define R2CHK_HAVE_SCISSOR  0x0200
-#define R2CHK_HAVE_PPCNTL   0x0400
+#define R2CHK_HAVE_PPCNTL   0x0400      /* PP_CNTL, one pass (MULTI_PASS_ENABLE clears it) */
 #define R2CHK_HAVE_MAXINDX  0x0800
 #define R2CHK_HAVE_VEC      0x1000
 #define R2CHK_HAVE_SCAL     0x2000
 #define R2CHK_HAVE_RECNTL   0x4000
 #define R2CHK_HAVE_VLINE1   0x8000      /* a vertical-sync window for CRTC, not yet waited on */
 #define R2CHK_HAVE_VLINE2   0x10000     /* ... for CRTC2 */
+#define R2CHK_HAVE_VAP_PROG 0x20000     /* SE_VAP_CNTL, the vertex program on (R2CHK_HAVE_VAP clear) */
+#define R2CHK_HAVE_PVS1     0x40000     /* VAP_PVS_CNTL_1 */
+#define R2CHK_HAVE_PVS2     0x80000     /* VAP_PVS_CNTL_2 */
+#define R2CHK_HAVE_PPX      0x100000    /* PP_CNTL_X non-zero: a fragment shader's first pass */
 
 void R2Chk_Reset(struct R2ChkState *st);
 

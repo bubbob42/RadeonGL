@@ -258,6 +258,65 @@ struct CoreMaterial
     float shininess;
 };
 
+/* --- r200shaders: vertex programs (vprog.c, src/r200/r2pvs.h) ------------- */
+#include "r2afs.h"                  /* struct R2AfsImage: the fragment shader's registers */
+struct CoreFShader;                 /* fshader.c */
+#define VP_MAX_INST   64            /* v1: the second instruction bank */
+#define VP_MAX_PARAM  96            /* v1: the second parameter bank */
+
+struct CoreVProg                    /* a program object (lib/rglprog.c owns it) */
+{
+    ULONG ninstr, nparams, pos_end, nbind, nconst;
+    ULONG inputs, outputs;          /* RVP_IN_*, RVP_OUT_* */
+    ULONG serial;                   /* new at every load: what the card holds is known by it */
+    ULONG loaded;                   /* a program was loaded into it */
+    ULONG local_ver;                /* new at every program.local change */
+    ULONG length;                   /* the blob's bytes (GL_PROGRAM_LENGTH_ARB) */
+    ULONG texm_mask;                /* bit u: a binding reads texture matrix u */
+    ULONG ntemps;                   /* temporaries it uses */
+    ULONG tex_reach[6];             /* the outputs texcoord input n reaches (RVP_OUT_*) */
+    ULONG instr[VP_MAX_INST * 4];   /* the PVS dwords, parameters moved up a bank */
+    ULONG bind[VP_MAX_PARAM * 2];   /* RVP bindings */
+    float konst[VP_MAX_PARAM][4];
+    float local[VP_MAX_PARAM][4];   /* program.local[n] */
+};
+
+struct CoreVPState                  /* per context: Core.vp */
+{
+    struct CoreVProg *prog;         /* bound to GL_VERTEX_PROGRAM_ARB, or NULL */
+    ULONG enabled;                  /* glEnable(GL_VERTEX_PROGRAM_ARB) */
+    ULONG active;                   /* enabled, bound and loaded: the hooks send it */
+    ULONG env_ver;
+    float env[VP_MAX_PARAM][4];     /* program.env[n] */
+    /* what the card holds, lost at a rebase (sent_gen != rebase_gen) */
+    ULONG sent_gen, sent_serial, sent_vap;
+    ULONG p_serial, p_local, p_env, p_mv, p_proj, p_tex[6];
+    /* p_tex unused since 2026-12-03 (texture matrices have no version): p_texm */
+    ULONG stat_uploads, stat_param_uploads;
+    ULONG pbuf[VP_MAX_PARAM * 4];   /* the parameters as sent */
+    float mvp[16];
+    /* ATI_fragment_shader (2026-12-03, vprog.c; the shader itself:
+     * src/core/fshader.c, owned by lib/rglprog.c) */
+    const struct CoreFShader *fs_src;   /* bound, or NULL */
+    ULONG fs_enabled;               /* glEnable(GL_FRAGMENT_SHADER_ATI) */
+    ULONG fs_active;                /* enabled, bound and ended: the hooks send it */
+    ULONG fs_src_ver;               /* new at every redefinition of the bound shader */
+    ULONG fs_cmp_ver;               /* the version the image was compiled from */
+    ULONG fs_mask;                  /* the textured units it was compiled for */
+    ULONG fs_serial;                /* new at every compile */
+    ULONG fs_sent_serial, fs_sent_gen;
+    ULONG fs_quiet;                 /* a clear or present runs: the shader stays off (VProg_Quiet) */
+    float fs_global[8][4];          /* glSetFragmentShaderConstantATI outside a shader */
+    struct R2AfsImage fs_img;       /* the compiled registers */
+    /* 2026-12-03, the audit's fixes (docs/audit-2026-12-03-r200shaders.md) */
+    ULONG fs_cube;                  /* the cube units it was compiled for */
+    ULONG rare_emit;                /* the state block VProg_Rare sent the image in */
+    ULONG out1_sent;                /* SE_TCL_OUTPUT_VTX_FMT_1 as FsFormat sent it, 0: the core's */
+    ULONG out1_lost;                /* ... since overwritten by the core's */
+    ULONG b0_used;                  /* RadeonGLVProgBank0=1: a program sat on bank 0 */
+    ULONG p_texm[6][16];            /* the texture matrices' bits as sent (texm_mask) */
+};
+
 struct CoreMat
 {
     float m[16];            /* column-major, as GL keeps it */
@@ -589,6 +648,10 @@ struct Core
      * the GLU quadrics hand their vertices here instead of drawing them
      * (compat.c) */
     struct CoreQSink *qsink;
+    /* 2026-12-03, r200shaders (vprog.c): the vertex-program state, NULL
+     * until the context's first program call. LAST, so no field before it
+     * moves (GLQuake's hot fields keep their offsets). */
+    struct CoreVPState *vp;
 };
 
 struct PmWork;
@@ -617,6 +680,24 @@ void  Core_Error(struct Core *c, ULONG err);
 
 /* Emit every dirty register block (before a draw; tests call it too). */
 LONG  Core_Validate(struct Core *c);
+/* r200shaders (vprog.c) */
+extern ULONG VProg_Bank0;                                   /* RadeonGLVProgBank0=1 */
+LONG  VProg_Load(struct CoreVProg *p, const UBYTE *blob, ULONG len, const char **why);
+struct CoreVPState *VProg_State(struct Core *c);           /* made at the first call */
+void  VProg_Free(struct Core *c);
+void  VProg_Bind(struct Core *c, struct CoreVProg *p);
+void  VProg_Enable(struct Core *c, ULONG on);
+void  VProg_Env(struct Core *c, ULONG i, const float *v);
+void  VProg_Local(struct CoreVProg *p, ULONG i, const float *v);
+ULONG VProg_Active(struct Core *c);                        /* a vertex program or a fragment shader runs */
+ULONG VProg_Enabled(struct Core *c);                       /* ... is enabled (runs, or its draws are refused) */
+void  VProg_FsBind(struct Core *c, const struct CoreFShader *f);  /* NULL: none */
+void  VProg_FsEnable(struct Core *c, ULONG on);
+void  VProg_FsChanged(struct Core *c);                     /* the bound shader was redefined */
+void  VProg_Quiet(struct Core *c, ULONG on);               /* around a clear or present (lib/rgltable.c) */
+ULONG VProg_Prepare(struct Core *c);                       /* before a draw; nonzero: refused, skip it */
+ULONG VProg_Rare(struct Core *c, ULONG d);                 /* Hw_Rare's end (light.c) */
+void  VProg_Extras(struct Core *c);                        /* Core_Extras' end (extras.c) */
 
 /* Room for the whole state and ndw dwords of draw packets, made BEFORE a
  * draw validates or computes an address: a flush -- and a frame the back

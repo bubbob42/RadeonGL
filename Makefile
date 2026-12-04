@@ -663,7 +663,7 @@ glquake glquake-data clean-glquake:
 
 # The GL core's modules (src/core): defined here, before the probe rules
 # that list them as prerequisites (those expand when the Makefile is read).
-CORE_MODULES    := core vram state matrix hwstate vertex texture get frame array light texgen fog arraylit compat polymode texview ucgrow tex13 arrayrun widelock extras ssaa
+CORE_MODULES    := core vram state matrix hwstate vertex texture get frame array light texgen fog arraylit compat polymode texview ucgrow tex13 arrayrun widelock extras ssaa vprog fshader
 CORE_HDRS       := $(wildcard src/core/*.h)
 
 # --- Probes: the day-one tools for the real machine (docs/probes.md) --------
@@ -1129,26 +1129,57 @@ build/host/test_core: build/host/test_core.o build/host/simcp.o $(HOST_CORE_OBJS
 # The reference rasteriser (test/host/r200sim.c, concept 10.3): frames you
 # can look at, build/host/sim-*.ppm.
 build/host/test_sim: build/host/test_sim.o build/host/r200sim.o build/host/triscene.o build/host/texscene.o $(HOST_CORE_OBJS) $(HOST_R200_OBJS)
-	$(HOSTCC) $^ -o $@
+	$(HOSTCC) $^ -o $@ -lm
+
+# Vertex programs in the reference rasteriser (src/r200/r2pvs.h): every
+# operation, the faults, the RVP loader, frames drawn through a program
+# against the fixed-function ones, build/host/pvs-*.ppm
+build/host/test_pvs: build/host/test_pvs.o build/host/r200sim.o $(HOST_CORE_OBJS) $(HOST_R200_OBJS)
+	$(HOSTCC) $^ -o $@ -lm
 
 # GL 1.3 phase 1 (src/core/tex13.c): its registers and its pictures,
 # build/host/t13-*.ppm
 build/host/test_tex13: build/host/test_tex13.o build/host/r200sim.o $(HOST_CORE_OBJS) $(HOST_R200_OBJS)
+	$(HOSTCC) $^ -o $@ -lm
+
+# ATI_fragment_shader (src/core/fshader.c, r200shaders phase 4): the API's
+# state machine and errors, the register images word for word against Mesa
+build/host/test_fshader: build/host/test_fshader.o build/host/core_fshader.o
 	$(HOSTCC) $^ -o $@
+
+# ATI_fragment_shader's pixel pipeline in the reference rasteriser
+# (src/r200/r2afs.h): every operation and modifier, the two passes,
+# dependent reads, the image loader, frames against the fixed-function
+# ones, build/host/afs-*.ppm
+build/host/test_afs: build/host/test_afs.o build/host/r200sim.o $(HOST_CORE_OBJS) $(HOST_R200_OBJS)
+	$(HOSTCC) $^ -o $@ -lm
+
+# The core's own vertex-program and fragment-shader path (src/core/vprog.c)
+# driven as the library's hooks drive it, rendered in the reference
+# rasteriser and run through the checker; a check for each of the
+# 2026-12-03 audit's fixes, build/host/vp-*.ppm
+build/host/test_vprog: build/host/test_vprog.o build/host/r200sim.o $(HOST_CORE_OBJS) $(HOST_R200_OBJS)
+	$(HOSTCC) $^ -o $@ -lm
 
 # r200view DUMP.r2d OUT.ppm: a GLQuake frame dumped by the library
 # (RadeonGLDump=N) rendered on the Mac.
 build/host/r200view: build/host/r200view.o build/host/r200sim.o
-	$(HOSTCC) $^ -o $@
+	$(HOSTCC) $^ -o $@ -lm
 
 .PHONY: test
-test: build/host/test_r200 build/host/test_core build/host/test_sim build/host/test_tex13 build/host/r200view build/host/test_flip build/host/test_prefs
+test: build/host/test_r200 build/host/test_core build/host/test_sim build/host/test_pvs build/host/test_tex13 build/host/test_fshader build/host/test_afs build/host/test_vprog build/host/r200view build/host/test_flip build/host/test_prefs
 	./build/host/test_r200
 	./build/host/test_core
 	./build/host/test_sim
+	./build/host/test_pvs
 	./build/host/test_tex13
+	./build/host/test_fshader
+
+	./build/host/test_afs
+	./build/host/test_vprog
 	./build/host/test_flip
 	./build/host/test_prefs
+	$(PYTHON) -I tools/test_vpcompile.py
 
 # the preferences editor's model (src/prefs/rgpvars.c) against a fake ENV: /
 # ENVARC:, 3.2's link included
@@ -1223,12 +1254,14 @@ CORE_LATE  := light texgen fog arraylit compat polymode texview ucgrow tex13 arr
 # draws' locked fast path (widelock.c): growing tex13.o moved the library
 # objects behind it and cost GLQuake 0.4 % (ab_wide.sh); tex13.o keeps
 # 0.23's bytes, the fast path calls into it from here
-CORE_LAST  := widelock extras ssaa
+CORE_LAST  := widelock extras ssaa vprog fshader
+# 2026-12-03, r200shaders: vertex programs (vprog.c) behind everything of the core
 # 2026-11-30, likewise: glEnable's hook with GL_LINE_SMOOTH (rglsmooth.c),
 # supersampling's wrappers (rglss.c; its present: ssaa.c in CORE_LAST);
 # 2026-12-01: who may delete a context, what is left at the last close
 # (rglctx.c)
-LIB_LAST   := rglsmooth rglss rglctx rgldlfix
+LIB_LAST   := rglsmooth rglss rglctx rgldlfix rglprog
+# 2026-12-03, r200shaders: vertex-program objects and r200shaders.library's door (rglprog.c)
 # The dispatch object shrinks by a stub for every slot that becomes a hook
 # (the 29.1 calls of 2026-11-08: 708 bytes less), and the core in front of
 # core_vertex.o changed (hwstate.o +24, state.o -12). Its padding keeps
@@ -1301,7 +1334,7 @@ build/rgl/rgl_dispatch.c build/rgl/rgl_dispatch.h: $(MGL_DISPATCH) tools/gen_dis
 	    --prefix Rgl_ --direct Rgl_Unimpl --flags 0 --context '&Rgl_CurrentContext' --pad $(RGL_DISPATCH_PAD) \
 	    --include rgl.h --hooks $(RGL_HOOKS)
 
-build/rgl/%.o: lib/%.c lib/backend.h lib/rgl.h lib/rglint.h lib/rglport.h lib/rglview.h lib/rgltable.h lib/nullcard.h lib/card.h lib/cardflip.h lib/cardflip_sm.h build/rgl/rgl_dispatch.h $(CORE_HDRS) $(R200_HDRS) \
+build/rgl/%.o: lib/%.c lib/backend.h lib/rgl.h lib/rglint.h lib/rglport.h lib/rglprog.h lib/rglview.h lib/rgltable.h lib/nullcard.h lib/card.h lib/cardflip.h lib/cardflip_sm.h build/rgl/rgl_dispatch.h $(CORE_HDRS) $(R200_HDRS) \
                src/RadeonGL_rev.h
 	@mkdir -p build/rgl
 	$(GCC_CC) $(RGL_CFLAGS) -c $< -o $@
@@ -1333,6 +1366,31 @@ hot-layout-ref: $(RGL_LIB)
 .PHONY: rgl-lib
 rgl-lib: $(RGL_LIB)
 
+# --- r200shaders.library: the front for vertex programs and fragment shaders
+# (lib/r2s, 2026-12-03, branch r200shaders; named dx81shaders.library until
+# the user's rename the same day). Its own vectors (lib/r2s/r200shaders_lib.sfd; client
+# headers by sfdc: `gmake r2s-headers`), no floating point: one 68020 build
+# for every CPU. It takes RadeonGL's private interface (lib/rglprog.h)
+# through the public port (lib/rglport.h, version 3).
+R2S_LIB    := dist/Libs/RadeonGL/r200shaders.library
+R2S_CFLAGS := -Wall -Wextra -Wno-pointer-sign -Werror=implicit-function-declaration -O2 \
+              -fomit-frame-pointer -fno-builtin -m68020 -noixemul -Ilib -Ilib/r2s
+$(R2S_LIB): lib/r2s/r2sshell.c lib/rglport.h lib/rglprog.h
+	@mkdir -p $(dir $@)
+	$(GCC_CC) $(R2S_CFLAGS) -nostdlib -nostartfiles -nodefaultlibs -o $@ lib/r2s/r2sshell.c -lgcc
+rgl-lib: $(R2S_LIB)
+.PHONY: r2s-lib r2s-headers
+r2s-lib: $(R2S_LIB)
+r2s-headers: lib/r2s/r200shaders_lib.sfd
+	cd lib/r2s && $(PREFIX)/bin/sfdc --mode=clib --target=m68k-amigaos -o include/clib/r200shaders_protos.h r200shaders_lib.sfd
+	cd lib/r2s && $(PREFIX)/bin/sfdc --mode=proto --target=m68k-amigaos -o include/proto/r200shaders.h r200shaders_lib.sfd
+	cd lib/r2s && $(PREFIX)/bin/sfdc --mode=macros --target=m68k-amigaos -o include/inline/r200shaders.h r200shaders_lib.sfd
+	cd lib/r2s && $(PREFIX)/bin/sfdc --mode=pragmas --target=m68k-amigaos -o include/pragmas/r200shaders_pragmas.h r200shaders_lib.sfd
+	cd lib/r2s && $(PREFIX)/bin/sfdc --mode=fd -o r200shaders_lib.fd r200shaders_lib.sfd
+	@# sfdc writes a comment's further lines without the '*': an FD reader
+	@# takes them for functions and shifts every LVO after (audit lib-11)
+	cd lib/r2s && sed -e 's/^ /* /' r200shaders_lib.fd > r200shaders_lib.fd.tmp && mv r200shaders_lib.fd.tmp r200shaders_lib.fd
+
 # --- The 68020/68030 build (with a 68881/68882) ------------------------------
 # The same sources for a CPU whose FPU lacks the 68040's single- and double-
 # rounding instructions (fsmove, fsmul, fdadd ...: some 450 of them in the
@@ -1344,7 +1402,7 @@ RGL030_LIB    := dist/Libs/RadeonGL030/minigl.library
 RGL030_CFLAGS := $(filter-out -DRGL_CPU_040,$(subst -m68060,-m68030,$(RGL_CFLAGS)))
 RGL030_OBJS   := $(patsubst build/rgl/%,build/rgl030/%,$(RGL_OBJS))
 
-build/rgl030/%.o: lib/%.c lib/backend.h lib/rgl.h lib/rglint.h lib/rglview.h lib/rgltable.h lib/nullcard.h lib/card.h lib/cardflip.h lib/cardflip_sm.h build/rgl/rgl_dispatch.h $(CORE_HDRS) \
+build/rgl030/%.o: lib/%.c lib/backend.h lib/rgl.h lib/rglint.h lib/rglport.h lib/rglprog.h lib/rglview.h lib/rgltable.h lib/nullcard.h lib/card.h lib/cardflip.h lib/cardflip_sm.h build/rgl/rgl_dispatch.h $(CORE_HDRS) \
                   $(R200_HDRS) src/RadeonGL_rev.h
 	@mkdir -p build/rgl030
 	$(GCC_CC) $(RGL030_CFLAGS) -c $< -o $@
@@ -1405,6 +1463,8 @@ GLVRAM    := dist/GLSmoke/GLVram
 TOPAZSCR  := dist/GLSmoke/TopazScr
 GLLISTFIX := dist/GLSmoke/GLListFix
 GLALPHAZ := dist/GLSmoke/GLAlphaZ
+GLVPROG := dist/GLSmoke/GLVProg
+GLFPROG := dist/GLSmoke/GLFProg
 
 # 2026-11-14: R4, GL_RGL_bitmap_view checked on the card (pixels back)
 $(GLVIEW): glsmoke/glview.c lib/rglview.h
@@ -1474,6 +1534,49 @@ $(TOPAZSCR): glsmoke/topazscr.c
 	@mkdir -p dist/GLSmoke
 	$(GCC_CC) -std=gnu99 -noixemul -m68000 -Os -Wall -Wextra -Wno-pointer-sign \
 	    -o $@ glsmoke/topazscr.c -lamiga
+
+# 2026-12-03, r200shaders: vertex programs through r200shaders.library (the probe)
+build/glsmoke/vp_%.h: shaders/vp/%.vp tools/vpcompile.py src/r200/r2pvs.h
+	@mkdir -p build/glsmoke
+	$(PYTHON) -I tools/vpcompile.py $< -o $@ --c-array vp_$*
+
+$(GLVPROG): glsmoke/glvprog.c src/r200/r2pvs.h lib/rglport.h lib/r2s/r200shaders.h lib/r2s/include/proto/r200shaders.h \
+            build/glsmoke/vp_transform.h build/glsmoke/vp_keyblend.h
+	@mkdir -p dist/GLSmoke
+	$(GCC_CC) -std=gnu99 -noixemul -m68020 -m68881 -O2 -Wall -Wextra -Wno-pointer-sign \
+	    -I$(MGL_SDK_INC) -Ilib/r2s/include -Ilib/r2s -Ilib -Isrc/r200 -Ibuild/glsmoke -o $@ glsmoke/glvprog.c -Lsdk/minigl-29.1/lib -lminigl -lamiga
+
+# 2026-12-04, GLCel: a cel look through r200shaders.library (banded light,
+# ink outlines, fog) on Archipel's low-poly models -- its own designs: copied
+# from monsieur into build/celdemo by `gmake celdemo-models`, never committed.
+GLCEL := dist/GLSmoke/GLCel
+CEL_DIR := build/celdemo
+CEL_MODELS := bs1=$(CEL_DIR)/obj/bs1_lod0.obj jet=$(CEL_DIR)/obj/jet_lod0.obj \
+              hover=$(CEL_DIR)/obj/hover_lod0.obj freighter=$(CEL_DIR)/obj/freighter_lod0.obj \
+              tower=$(CEL_DIR)/obj/tower_lod0.obj radar=$(CEL_DIR)/obj/radar_lod0.obj \
+              harbour=$(CEL_DIR)/obj/harbour_lod0.obj airstrip=$(CEL_DIR)/obj/airstrip_lod0.obj \
+              cannon=$(CEL_DIR)/obj/cannon_lod0.obj isle=$(CEL_DIR)/isle/isle_s1_lod0.obj
+.PHONY: celdemo-models glcel
+celdemo-models:
+	@mkdir -p $(CEL_DIR)/obj $(CEL_DIR)/isle
+	rsync -a amiga-dev:Developer/AmigaApps/Archipel-wt-models/models/gen/ $(CEL_DIR)/obj/
+	rsync -a amiga-dev:Developer/AmigaApps/Archipel-wt-world/models/island/ $(CEL_DIR)/isle/
+	$(PYTHON) -I tools/obj2cel.py $(CEL_DIR)/cel_models.h $(CEL_MODELS)
+$(CEL_DIR)/cel_models.h: tools/obj2cel.py
+	$(PYTHON) -I tools/obj2cel.py $@ $(CEL_MODELS)
+glcel: $(GLCEL)
+$(GLCEL): glsmoke/glcel.c $(CEL_DIR)/cel_models.h build/glsmoke/vp_cel.h build/glsmoke/vp_outline.h \
+          lib/r2s/r200shaders.h lib/r2s/include/proto/r200shaders.h
+	@mkdir -p dist/GLSmoke
+	$(GCC_CC) -std=gnu99 -noixemul -m68020 -m68881 -O2 -Wall -Wextra -Wno-pointer-sign \
+	    -I$(MGL_SDK_INC) -Ilib/r2s/include -Ilib/r2s -I$(CEL_DIR) -Ibuild/glsmoke -o $@ glsmoke/glcel.c \
+	    -Lsdk/minigl-29.1/lib -lminigl -lamiga -lm
+
+# 2026-12-03, r200shaders: ATI_fragment_shader through r200shaders.library
+$(GLFPROG): glsmoke/glfprog.c lib/rglport.h lib/r2s/r200shaders.h lib/r2s/include/proto/r200shaders.h
+	@mkdir -p dist/GLSmoke
+	$(GCC_CC) -std=gnu99 -noixemul -m68020 -m68881 -O2 -Wall -Wextra -Wno-pointer-sign \
+	    -I$(MGL_SDK_INC) -Ilib/r2s/include -Ilib/r2s -Ilib -o $@ glsmoke/glfprog.c -Lsdk/minigl-29.1/lib -lminigl -lamiga
 
 $(GLALPHAZ): glsmoke/glalphaz.c
 	@mkdir -p dist/GLSmoke
@@ -1556,9 +1659,10 @@ $(GLGLUT): glsmoke/glglut.c
 	GCC_OBJDUMP=$(GCC_OBJDUMP) $(PYTHON) -I tools/check_fpu060.py $@
 
 .PHONY: glsmoke
-glsmoke: $(GLSMOKE) $(GLCOST) $(GLFILL) $(GLVIEW) $(GLGROW) $(GLMIX) $(GLFOG) $(GLLINES) $(GLCTXTASK) $(GLPRIO) $(GLVRAM) $(TOPAZSCR) $(GLLISTFIX) $(GLALPHAZ) $(GLMODES) $(GLWINDOW) $(GLLIGHT) $(GLCOMPAT) $(GLFILT) $(GLGLUT) $(RGL_LIB)
+glsmoke: $(GLSMOKE) $(GLCOST) $(GLFILL) $(GLVIEW) $(GLGROW) $(GLMIX) $(GLFOG) $(GLLINES) $(GLCTXTASK) $(GLPRIO) $(GLVRAM) $(TOPAZSCR) $(GLLISTFIX) $(GLALPHAZ) $(GLVPROG) $(GLFPROG) $(GLMODES) $(GLWINDOW) $(GLLIGHT) $(GLCOMPAT) $(GLFILT) $(GLGLUT) $(RGL_LIB) $(R2S_LIB)
 	@mkdir -p dist/GLSmoke/Libs
 	@cp $(RGL_LIB) dist/GLSmoke/Libs/minigl.library
+	@cp $(R2S_LIB) dist/GLSmoke/Libs/r200shaders.library
 	@printf '%s\n' '$(WB_ASSIGN_DEV)' > dist/GLSmoke/RunGLSmoke
 	@printf 'echo "GLSmoke: 300 frames through minigl.library (RadeonGL), then the frame rate."\n' >> dist/GLSmoke/RunGLSmoke
 	@printf 'Avail >NIL: FLUSH\n' >> dist/GLSmoke/RunGLSmoke
@@ -1618,7 +1722,7 @@ dist/Test/ScreenInfo: test/amiga/screeninfo.c
 	$(GCC_CC) $(GCC_CFLAGS) -noixemul -s $< -o $@ -lamiga
 
 .PHONY: autotest
-autotest: $(AUTOTEST_CONFIG) dist/Test/Grab dist/Test/InputPoke dist/Test/ScreenInfo $(RGL_LIB)
+autotest: $(AUTOTEST_CONFIG) dist/Test/Grab dist/Test/InputPoke dist/Test/ScreenInfo $(RGL_LIB) $(R2S_LIB)
 	@test -n "$(T)" || { echo "usage: gmake autotest T=<name in test/auto>"; exit 2; }
 	@test -f fsuae/local/autotest-System-040.hdf || { echo "no fsuae/local/autotest-System-040.hdf -- see tools/autotest.sh"; exit 2; }
 	@# 2026-11-14: the GLSmoke tests load DEV:GLSmoke/Libs, which only
@@ -1626,6 +1730,7 @@ autotest: $(AUTOTEST_CONFIG) dist/Test/Grab dist/Test/InputPoke dist/Test/Screen
 	@# on a day-old library. Every autotest now copies the current one.
 	@mkdir -p dist/GLSmoke/Libs
 	@cp $(RGL_LIB) dist/GLSmoke/Libs/minigl.library
+	@cp $(R2S_LIB) dist/GLSmoke/Libs/r200shaders.library
 	@mkdir -p dist/Test
 	@cp test/auto/RunOne test/auto/RunCensus test/auto/RunNull test/auto/RunNullX test/auto/RunNullB test/auto/RunPlayB test/auto/RunNullTime test/auto/RunAB test/auto/WaitDone test/auto/InstallClicks test/auto/InstallClicksMsg test/auto/InstallCheck test/auto/ShowDrawers.rexx dist/Test/
 	tools/autotest.sh $(AUTOTEST_CONFIG) $(T)
