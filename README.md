@@ -199,6 +199,22 @@ needs.
   still has room, otherwise closing other programs on the Radeon
   (`RadeonGLVramRequester=0` turns it off). The log has the count and the
   frame of the first, RadeonStat shows it under Did not fit.
+- **Shaders (0.60):** `r200shaders.library`, a second library beside
+  `minigl.library`, gives programs the R200's two programmable stages under
+  the calls of the extensions the chip was made for: vertex programs
+  (`ARB_vertex_program`: up to 64 instructions, 96 parameters, 12
+  temporaries, compiled on the host by `tools/vpcompile.py` and checked
+  again by the library) and fragment shaders (`ATI_fragment_shader`: two
+  passes of up to 8 instructions, 6 texture reads a pass, 2D textures and
+  cube maps). A program opens it after its MiniGL context; on any other
+  `minigl.library` the open fails and the program draws without. Programs
+  that do not open it run as fast as with 0.28 (GLQuake A/B, 12 pairs:
+  27.80 s both). Lit models drawn from locked arrays should say
+  `GL_RGL_STATIC_ARRAYS_HINT` when their arrays never change: only then do
+  their vertices stay in the card's memory (a cel-shaded scene: 8 -> 56
+  fps). The calls, an example and the limits:
+  [`lib/r2s/README.md`](lib/r2s/README.md); example programs in
+  [`shaders/vp/`](shaders/vp).
 - **Safety:** every command list is checked before the Radeon runs it
   (`RadeonGLCheck=0` turns it off for speed). A hung 3D engine is reset,
   in stages and by a watchdog in the vertical blank even when another
@@ -524,6 +540,8 @@ the game data (never committed).
 | Path | What |
 |---|---|
 | `lib/` | the library: the MiniGL shell, the hooks, the card back end, the null card |
+| `lib/r2s/` | `r200shaders.library`: vertex programs and fragment shaders (0.60) |
+| `shaders/vp/` | example vertex programs for `tools/vpcompile.py` |
 | `src/core/` | the GL core: state, matrices, vertices, arrays, textures |
 | `src/r200/` | the R200 layer: packets, emitter, ring, command processor, checker |
 | `src/probe/` | the hardware probes (R200Info, BusBench, ...) |

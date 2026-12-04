@@ -8,6 +8,7 @@
 ;
 ;   Files/Libs/minigl.library   -> LIBS:  (the 68040/68060 build)
 ;   Files/68030/Libs/minigl.library -> LIBS:  (or the 68020/68030 build)
+;   Files/Libs/r200shaders.library -> LIBS:  (one 68020 build for every CPU, 0.60)
 ;   Files/RadeonGL/#?           -> <chosen drawer>/RadeonGL/
 ;   Files/68030/C, Demos/C      -> over its C and Demos/C (the 68030 build)
 ;
@@ -142,6 +143,19 @@
     (help "minigl.library is how programs such as GLQuake reach the Radeon's "
           "3D engine.\n\n" @copyfiles-help)
     (source #libsrc)
+    (dest "LIBS:")
+    (optional "force")
+)
+; r200shaders.library (0.60): vertex programs and fragment shaders for the
+; programs written for it. copyfiles, not copylib: copylib keeps an
+; installed file whose version is not older, and 1.0 stays 1.0 between
+; RadeonGL releases.
+(copyfiles
+    (prompt "Installing r200shaders.library into LIBS:.")
+    (help "r200shaders.library gives programs written for it the Radeon's "
+          "vertex programs and fragment shaders. Programs that do not use "
+          "it never open it.\n\n" @copyfiles-help)
+    (source "Files/Libs/r200shaders.library")
     (dest "LIBS:")
     (optional "force")
 )
@@ -294,13 +308,13 @@
 ; --- done ------------------------------------------------------------------
 (complete 100)
 (set #closing
-    (cat ("RadeonGL's minigl.library (for the %s) is in LIBS:.\n\n" #buildname)
+    (cat ("RadeonGL's minigl.library (for the %s) and r200shaders.library are in LIBS:.\n\n" #buildname)
          ("Your previous minigl.library is kept as %s.\n\n" #kept)
          ("The manuals, the card test, the demos and the licences are in\n%s\n\n" #dest)
          "Double-click Test there to see the Radeon draw, and look in Demos."))
 (if (= #kept "")
     (set #closing
-        (cat ("RadeonGL's minigl.library (for the %s) is in LIBS:.\n\n" #buildname)
+        (cat ("RadeonGL's minigl.library (for the %s) and r200shaders.library are in LIBS:.\n\n" #buildname)
              ("The manuals, the card test, the demos and the licences are in\n%s\n\n" #dest)
              "Double-click Test there to see the Radeon draw, and look in Demos.")))
 (exit #closing)

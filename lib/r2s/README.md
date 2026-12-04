@@ -14,7 +14,8 @@ dispatch table stays as it is. On any system that is not RadeonGL
 (PiStorm3D's MiniGL, Warp3D's MiniGL), `OpenLibrary()` fails, and the
 program draws without shaders.
 
-**Status:** branch `r200shaders` (December 2026), not released yet.
+**Status:** released with RadeonGL 0.60 (4 December 2026). The Installer
+puts the library into `LIBS:` beside `minigl.library`.
 
 ## Using it
 
@@ -128,6 +129,28 @@ v1 limits:
   enabled. The STR swizzles get r: 0 from `glTexCoord2f`, or what a vertex
   program writes to `result.texcoord[n].z`.
 - Constants are 8 bits per component.
+
+### Speed
+
+A vertex program reads the vertices that RadeonGL's draw paths send, so
+the fixed function's rules for speed apply unchanged:
+
+- An unlocked `glDrawArrays` goes vertex by vertex (about 100,000
+  vertices a second). Draw each model inside `glLockArraysEXT(0, n)` ...
+  `glUnlockArraysEXT()`.
+- A program that reads `vertex.normal` makes the layout a lit one, and a
+  lit layout gets a place in the upload cache only by its arrays'
+  addresses, under `glHint(GL_RGL_STATIC_ARRAYS_HINT, GL_NICEST)`
+  (`0x52474C01`). Without the hint, locked or not, every vertex crosses
+  the bus again every frame. With it, the promise is that those arrays'
+  bytes do not change while their addresses stay; `GL_FASTEST` forgets
+  them all before a program refills one. Keep static models in arrays of
+  their own, and animated ones out of the hint (or under
+  `GL_RGL_DYNAMIC_ARRAYS_HINT`).
+
+GLCel (`glsmoke/glcel.c`: banded light, ink outlines, fog; 2528 triangles
+a frame at 640 x 480 on a Radeon 9200 behind a Mediator) ran at 8.1 fps
+unlocked or locked without the hint, and at 55.8 fps locked with it.
 
 ## Inside
 

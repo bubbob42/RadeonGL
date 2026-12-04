@@ -1686,7 +1686,8 @@ class TestExamples(Base):
                             'temporaries, %d bytes'
                             % (name, len(c.code), c.nparams, c.ntemps,
                                len(c.blob())))
-        self.assertEqual(len(rows), 3)
+        # transform, light1, keyblend; cel and outline (GLCel, 2026-12-04)
+        self.assertEqual(len(rows), 5)
         if '-v' in sys.argv:
             sys.stderr.write('\n' + '\n'.join(rows) + '\n')
 

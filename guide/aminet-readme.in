@@ -69,6 +69,10 @@ FEATURES
   * Several programs at once, each with its own context; a game on its
     own screen has the card while its screen is in front
   * Running out of video memory is told: a requester, the log, RadeonStat
+  * Shaders: r200shaders.library gives programs the R200's vertex
+    programs (ARB_vertex_program) and fragment shaders
+    (ATI_fragment_shader); on another minigl.library it does not open and
+    programs draw without
   * Every command list checked before the Radeon runs it (can be turned
     off for speed); one Picasso96 lock a frame
   * Installer, manuals in English and German, a preferences editor
@@ -160,6 +164,14 @@ the package (the installed drawer's Licences, and Source/LICENSE).
 
 
 HISTORY
+
+0.60 (4.12.2026)
+  - shaders: r200shaders.library, a second library beside minigl.library,
+    gives programs the R200's vertex programs (ARB_vertex_program, up to
+    64 instructions) and fragment shaders (ATI_fragment_shader, two
+    passes); the Installer puts it into LIBS:
+  - the revision jumps from 28 to 60 to mark the step
+  - programs that do not use shaders run as fast as with 0.28
 
 0.28 (2.12.2026)
   - a game on its own screen has the card while its screen is in front:

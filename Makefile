@@ -1790,6 +1790,7 @@ REL_DRAWER_ICON := icons/release.info
 #     Install                      the Installer (install/Install)
 #     Files/                       no icon: the Installer's larder
 #       Libs/minigl.library        -> LIBS: (the 68040/68060 build)
+#       Libs/r200shaders.library   -> LIBS: (0.60; one 68020 build for every CPU)
 #       68030/                     the 68020/68030 build (+ 68881/68882):
 #         Libs/minigl.library      -> LIBS: instead,
 #         C/GLSmoke, Demos/C/      -> over the drawer's C/ and Demos/C/
@@ -1818,6 +1819,7 @@ release-stage: rgl-lib $(GLSMOKE) $(GLSMOKE030) dist/Probe/C/R200Info dist/Probe
 	mkdir -p $(RELDRAWER)/Files/68030/Libs $(RELDRAWER)/Files/68030/C $(RELDRAWER)/Files/68030/Demos/C
 	@# the library, and the two programs the installed drawer runs
 	cp $(RGL_LIB) $(RELDRAWER)/Files/Libs/minigl.library
+	cp $(R2S_LIB) $(RELDRAWER)/Files/Libs/r200shaders.library
 	cp $(GLSMOKE) dist/Probe/C/R200Info $(REL_FILES)/C/
 	@# the 68020/68030 build: the library, GLSmoke and the demos (R200Info
 	@# is a -m68020 program and runs on both)
@@ -1914,7 +1916,8 @@ release-stage: rgl-lib $(GLSMOKE) $(GLSMOKE030) dist/Probe/C/R200Info dist/Probe
 	@ok=1; \
 	for f in Install Install.info RadeonGL.guide RadeonGL.guide.info RadeonGL_deutsch.guide \
 	         RadeonGL_deutsch.guide.info RadeonGL.readme RadeonGL.readme.info \
-	         Files/Libs/minigl.library Files/RadeonGL.info Files/68030/Libs/minigl.library \
+	         Files/Libs/minigl.library Files/Libs/r200shaders.library Files/RadeonGL.info \
+	         Files/68030/Libs/minigl.library \
 	         Files/68030/C/GLSmoke $(foreach d,$(DEMO_NAMES),Files/68030/Demos/C/$(d)) \
 	         Files/RadeonGL/RadeonGL.guide Files/RadeonGL/RadeonGL_deutsch.guide \
 	         Files/RadeonGL/Test Files/RadeonGL/Test.info Files/RadeonGL/CardReport Files/RadeonGL/CardReport.info \

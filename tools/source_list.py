@@ -9,7 +9,7 @@ and the Installer:
 
     the Makefile, LICENSE, README.md, .vamosrc.in, lib/ src/ demos/
     install/ guide/ tools/ test/ glsmoke/ icons/ catalogs/ glquake-bench/
-    fsuae/*.in,
+    shaders/ (the example vertex programs, 0.60), fsuae/*.in,
     sdk/minigl-29.1 (the MiniGL SDK: Hyperion licence) and
     sdk/radeon-firmware (AMD's microcode, MIT)
 
@@ -36,7 +36,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 FILES = ("Makefile", "LICENSE", "README.md", ".vamosrc.in")
 DIRS = ("lib/", "src/", "demos/", "install/", "guide/", "tools/", "test/", "glsmoke/",
-        "icons/", "catalogs/", "glquake-bench/", "sdk/minigl-29.1/", "sdk/radeon-firmware/")
+        "icons/", "catalogs/", "glquake-bench/", "shaders/", "sdk/minigl-29.1/",
+        "sdk/radeon-firmware/")
 
 
 def wanted(path):

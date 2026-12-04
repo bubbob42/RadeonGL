@@ -20,6 +20,7 @@ Picasso96, while the Workbench keeps running.
     @{" Watching the card: RadeonStat        " link Monitor}
     @{" The demos                            " link Demos}
     @{" Which programs work                  " link Programs}
+    @{" Shaders: r200shaders.library         " link Shaders}
     @{" The screen                           " link Screen}
     @{" Settings                             " link Settings}
     @{" Speed                                " link Speed}
@@ -48,6 +49,9 @@ Warp3D or a software renderer.
     * draws textured, coloured and blended triangles with the Radeon's
       own transformation and rasterising hardware, and lets it light
       them, fog them and compute texture coordinates
+    * runs vertex programs and fragment shaders for programs that ask
+      for them, through r200shaders.library (see
+      @{" Shaders " link Shaders})
     * opens a Picasso96 screen of its own for the program, in 16 or 32
       bit, or draws in a window on the Workbench, or into the program's
       own bitmap
@@ -109,6 +113,8 @@ Double-click @{b}Install@{ub} in the RadeonGL drawer. The Installer
     * checks the CPU, the FPU and Picasso96,
     * picks the build for your CPU (it asks, from the Intermediate user
       level on), and puts that minigl.library into LIBS:,
+    * puts r200shaders.library into LIBS: beside it (see
+      @{" Shaders " link Shaders}),
     * keeps a minigl.library that was there before and is not RadeonGL's
       as LIBS:minigl.library.old (or .old1, when there is an .old
       already),
@@ -122,7 +128,9 @@ Double-click @{b}Install@{ub} in the RadeonGL drawer. The Installer
 
 Copy Files/Libs/minigl.library (68040/68060) or
 Files/68030/Libs/minigl.library (68020/68030 with an FPU) from the
-package into LIBS:, after renaming the old one. Then, or reboot:
+package into LIBS:, after renaming the old one, and
+Files/Libs/r200shaders.library (one build for every CPU) beside it.
+Then, or reboot:
 
     Avail FLUSH
 
@@ -132,7 +140,8 @@ program would still meet the old one.
 @{b}Going back@{ub}
 
 Rename LIBS:minigl.library.old back to LIBS:minigl.library (delete
-RadeonGL's first), then Avail FLUSH or reboot.
+RadeonGL's first), delete LIBS:r200shaders.library, then Avail FLUSH or
+reboot.
 @endnode
 
 @node Test "Testing the card"
@@ -288,7 +297,7 @@ Glow 36, Landscape 64 frames a second.
 @node Programs "Which programs work"
 @toc Main
 @prev Demos
-@next Screen
+@next Shaders
 
 @{b}Which programs work@{ub}
 
@@ -320,9 +329,50 @@ and runs on. Bring a screen to the front, the Workbench included, and its
 programs draw again. No program needs to change for this.
 @endnode
 
-@node Screen "The screen"
+@node Shaders "Shaders: r200shaders.library"
 @toc Main
 @prev Programs
+@next Screen
+
+@{b}Shaders: r200shaders.library@{ub} (since 0.60)
+
+The R200 was made for two OpenGL extensions that minigl.library 29.1 has
+no calls for: vertex programs (ARB_vertex_program), which replace the
+Radeon's fixed transformation and lighting with a small program of the
+game's own, and fragment shaders (ATI_fragment_shader), which combine up
+to six texture reads a pass, in two passes. RadeonGL gives programs both
+through a second library beside minigl.library, r200shaders.library. The
+Installer puts it into LIBS:.
+
+    * @{b}For players@{ub} nothing changes: a program that does not open
+      r200shaders.library draws as before, and as fast (GLQuake's demo1
+      takes 27.8 seconds on the test machine with 0.28 and with 0.60).
+    * @{b}Programs have to be written for it.@{ub} They open it after
+      their MiniGL context. With another minigl.library (PiStorm3D's,
+      Warp3D's) it does not open, and such a program draws without
+      shaders: it runs everywhere and looks better on the Radeon.
+    * @{b}Limits@{ub} of this first version: vertex programs of up to 64
+      instructions, 96 parameters and 12 temporaries, compiled on the
+      host (tools/vpcompile.py) and checked again by the library before
+      it takes them; no relative addressing. Fragment shaders: two passes
+      of up to 8 instructions, 2D textures and cube maps, constants of 8
+      bits a component.
+    * @{b}Speed@{ub}: draw models from locked arrays (glLockArraysEXT),
+      and when their arrays never change, say so with
+      GL_RGL_STATIC_ARRAYS_HINT. A model with normals stays in the card's
+      memory only then; without the hint its vertices cross the bus again
+      every frame. A cel-shaded island scene (banded light, ink outlines,
+      fog; 2500 triangles at 640 x 480) ran at 8 frames a second without
+      the hint and at 56 with it.
+
+For programmers: the calls, an example and the limits in detail are in
+the package's Source drawer, in Source/lib/r2s/README.md; example vertex
+programs are in Source/shaders/vp.
+@endnode
+
+@node Screen "The screen"
+@toc Main
+@prev Shaders
 @next Settings
 
 @{b}The screen@{ub}
@@ -732,6 +782,9 @@ To have no log at all:
       the card's memory). GLQuake asks for neither.
     * Screens up to 2048 x 2048, in 16 or 32 bit.
     * The card is reached only through Picasso96 and its Radeon driver.
+    * Vertex programs and fragment shaders come through
+      r200shaders.library, with the limits listed under
+      @{" Shaders " link Shaders}.
 
 @{b}Not implemented yet@{ub}
 
@@ -814,6 +867,10 @@ always.
       for most of its world and models) stay in the card's memory and are
       not sent twice.
     * The command check runs before the lock, on the commands in fast RAM.
+    * A vertex program lives in a part of the Radeon's vertex program
+      memory that the fixed function never writes. RadeonGL sends it, its
+      parameters and the fragment shader's registers with the draws that
+      use them, and hands the card back to the fixed function after them.
 @endnode
 
 @node Licences "Licence, credits and AI"
@@ -879,6 +936,16 @@ was tested on real hardware.
 @prev Licences
 
 @{b}History@{ub}
+
+0.60 (4.12.2026)
+    * shaders: r200shaders.library, a second library beside
+      minigl.library, gives programs the R200's vertex programs
+      (ARB_vertex_program) and fragment shaders (ATI_fragment_shader).
+      The Installer puts it into LIBS:. With another minigl.library it
+      does not open, and programs draw without. See
+      @{" Shaders " link Shaders}
+    * the revision jumps from 28 to 60 to mark the step
+    * programs that do not use shaders run as fast as with 0.28
 
 0.28 (2.12.2026)
     * a game has the card while its screen is in front: while a program's

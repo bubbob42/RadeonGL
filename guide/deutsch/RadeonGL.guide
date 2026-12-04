@@ -20,6 +20,7 @@ Befehlsprozessor der Radeon, während die Workbench weiterläuft.
     @{" Der Karte zusehen: RadeonStat         " link Monitor}
     @{" Die Demos                             " link Demos}
     @{" Welche Programme laufen               " link Programs}
+    @{" Shader: r200shaders.library           " link Shaders}
     @{" Der Bildschirm                        " link Screen}
     @{" Einstellungen                         " link Settings}
     @{" Geschwindigkeit                       " link Speed}
@@ -48,6 +49,9 @@ oder eines Software-Renderers.
     * zeichnet texturierte, farbige und überblendete Dreiecke mit der
       Transformations- und Rasterhardware der Radeon, und lässt sie dort
       beleuchten, vernebeln und mit berechneten Texturkoordinaten versehen
+    * führt Vertex-Programme und Fragment-Shader für Programme aus, die
+      danach fragen, über die r200shaders.library (siehe
+      @{" Shader " link Shaders})
     * öffnet für das Programm einen eigenen Picasso96-Bildschirm, in 16
       oder 32 Bit, oder zeichnet in ein Fenster auf der Workbench oder in
       die Bitmap des Programms
@@ -115,6 +119,8 @@ Installationsprogramm
     * prüft CPU, FPU und Picasso96,
     * wählt die Fassung für Ihre CPU (ab der Benutzerstufe
       Fortgeschritten fragt es) und legt diese minigl.library nach LIBS:,
+    * legt die r200shaders.library daneben nach LIBS: (siehe
+      @{" Shader " link Shaders}),
     * behält eine vorhandene minigl.library, die nicht von RadeonGL ist,
       als LIBS:minigl.library.old (oder .old1, wenn es schon eine .old
       gibt),
@@ -129,7 +135,9 @@ Installationsprogramm
 
 Kopieren Sie Files/Libs/minigl.library (68040/68060) oder
 Files/68030/Libs/minigl.library (68020/68030 mit FPU) aus dem Paket nach
-LIBS:, nachdem Sie die alte umbenannt haben. Danach, oder neu starten:
+LIBS:, nachdem Sie die alte umbenannt haben, und
+Files/Libs/r200shaders.library (eine Fassung für jede CPU) daneben.
+Danach, oder neu starten:
 
     Avail FLUSH
 
@@ -139,7 +147,8 @@ das nächste Programm noch die alte.
 @{b}Zurück@{ub}
 
 Benennen Sie LIBS:minigl.library.old wieder in LIBS:minigl.library um
-(RadeonGLs vorher löschen), dann Avail FLUSH oder neu starten.
+(RadeonGLs vorher löschen), löschen Sie LIBS:r200shaders.library, dann
+Avail FLUSH oder neu starten.
 @endnode
 
 @node Test "Die Karte testen"
@@ -309,7 +318,7 @@ Glow 36, Landscape 64 Bilder pro Sekunde.
 @node Programs "Welche Programme laufen"
 @toc Main
 @prev Demos
-@next Screen
+@next Shaders
 
 @{b}Welche Programme laufen@{ub}
 
@@ -342,9 +351,56 @@ weiter. Holen Sie einen Bildschirm nach vorn, auch die Workbench, und
 seine Programme zeichnen wieder. Kein Programm muss dafür geändert werden.
 @endnode
 
-@node Screen "Der Bildschirm"
+@node Shaders "Shader: r200shaders.library"
 @toc Main
 @prev Programs
+@next Screen
+
+@{b}Shader: r200shaders.library@{ub} (seit 0.60)
+
+Die R200 wurde für zwei OpenGL-Erweiterungen gebaut, für die die
+minigl.library 29.1 keine Aufrufe hat: Vertex-Programme
+(ARB_vertex_program), die die feste Transformation und Beleuchtung der
+Radeon durch ein kleines Programm des Spiels ersetzen, und
+Fragment-Shader (ATI_fragment_shader), die bis zu sechs Texturzugriffe
+je Durchgang verknüpfen, in zwei Durchgängen. RadeonGL gibt Programmen
+beides über eine zweite Bibliothek neben der minigl.library, die
+r200shaders.library. Das Installationsprogramm legt sie nach LIBS:.
+
+    * @{b}Für Spieler@{ub} ändert sich nichts: Ein Programm, das die
+      r200shaders.library nicht öffnet, zeichnet wie bisher, und genauso
+      schnell (GLQuakes demo1 braucht auf der Testmaschine mit 0.28 und
+      mit 0.60 27,8 Sekunden).
+    * @{b}Programme müssen dafür geschrieben sein.@{ub} Sie öffnen die
+      Bibliothek nach ihrem MiniGL-Kontext. Mit einer anderen
+      minigl.library (der von PiStorm3D, der von Warp3D) öffnet sie sich
+      nicht, und ein solches Programm zeichnet ohne Shader: Es läuft
+      überall und sieht auf der Radeon besser aus.
+    * @{b}Grenzen@{ub} dieser ersten Version: Vertex-Programme mit bis zu
+      64 Befehlen, 96 Parametern und 12 Zwischenregistern, auf dem
+      Entwicklungsrechner übersetzt (tools/vpcompile.py) und von der
+      Bibliothek noch einmal geprüft, bevor sie sie annimmt; keine
+      relative Adressierung. Fragment-Shader: zwei Durchgänge mit bis zu
+      8 Befehlen, 2D-Texturen und Cube-Maps, Konstanten mit 8 Bit je
+      Komponente.
+    * @{b}Geschwindigkeit@{ub}: Zeichnen Sie Modelle aus gesperrten Arrays
+      (glLockArraysEXT), und wenn sich ihre Arrays nie ändern, sagen Sie
+      es mit GL_RGL_STATIC_ARRAYS_HINT. Ein Modell mit Normalen bleibt nur
+      dann im Speicher der Karte; ohne den Hinweis gehen seine
+      Eckpunkte jedes Bild erneut über den Bus. Eine Inselszene im
+      Cel-Look (Lichtstufen, Tuschekonturen, Nebel; 2500 Dreiecke bei
+      640 x 480) lief ohne den Hinweis mit 8 Bildern in der Sekunde, mit
+      ihm mit 56.
+
+Für Programmierer: Die Aufrufe, ein Beispiel und die Grenzen im
+Einzelnen stehen in der Schublade Source des Pakets, in
+Source/lib/r2s/README.md (englisch); Beispiel-Vertex-Programme liegen in
+Source/shaders/vp.
+@endnode
+
+@node Screen "Der Bildschirm"
+@toc Main
+@prev Shaders
 @next Settings
 
 @{b}Der Bildschirm@{ub}
@@ -793,6 +849,9 @@ Für gar kein Protokoll:
     * Bildschirme bis 2048 x 2048, in 16 oder 32 Bit.
     * Die Karte wird nur über Picasso96 und seinen Radeon-Treiber
       erreicht.
+    * Vertex-Programme und Fragment-Shader kommen über die
+      r200shaders.library, mit den Grenzen, die unter
+      @{" Shader " link Shaders} stehen.
 
 @{b}Noch nicht umgesetzt@{ub}
 
@@ -881,6 +940,11 @@ Picasso96 und die Workbench die Karte wie immer.
       Speicher der Karte und werden nicht zweimal geschickt.
     * Die Befehlsprüfung läuft vor der Sperre, auf den Befehlen im
       Fast-RAM.
+    * Ein Vertex-Programm liegt in einem Teil des Vertex-Programmspeichers
+      der Radeon, den die feste Funktion nie beschreibt. RadeonGL schickt
+      es, seine Parameter und die Register des Fragment-Shaders mit den
+      Zeichenbefehlen, die sie brauchen, und gibt die Karte danach der
+      festen Funktion zurück.
 @endnode
 
 @node Licences "Lizenz, Dank und KI"
@@ -949,6 +1013,16 @@ Hardware getestet.
 @prev Licences
 
 @{b}Versionen@{ub}
+
+0.60 (4.12.2026)
+    * Shader: Die r200shaders.library, eine zweite Bibliothek neben der
+      minigl.library, gibt Programmen die Vertex-Programme
+      (ARB_vertex_program) und Fragment-Shader (ATI_fragment_shader) der
+      R200. Das Installationsprogramm legt sie nach LIBS:. Mit einer
+      anderen minigl.library öffnet sie sich nicht, und Programme
+      zeichnen ohne. Siehe @{" Shader " link Shaders}
+    * Die Revision springt von 28 auf 60, um den Schritt zu zeigen
+    * Programme ohne Shader laufen so schnell wie mit 0.28
 
 0.28 (2.12.2026)
     * Ein Spiel hat die Karte, solange sein Bildschirm vorn ist: Solange
