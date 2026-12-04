@@ -1008,6 +1008,26 @@ void Core_DrawArraysX(struct Core *c, ULONG mode, LONG first, LONG count);
  * the card as glDrawElements does, anything else to Core_DrawArrays */
 void Core_DrawArraysRun(struct Core *c, ULONG mode, LONG first, LONG count);
 void Core_DrawArraysRunFree(struct Core *c);
+/* 2026-12-04, big locked draws in pieces (arraysplit.c,
+ * docs/concept-locked-split-2026-12.md): a locked range the stream cannot
+ * hold is drawn as pieces, each with the lock narrowed to its vertices, so
+ * the fast path (DrawLocked, widelock.c) takes them. The caller keeps the
+ * state (lib/rglsplit.c: in struct Rgl, so struct Core keeps its size). */
+struct CoreSplit
+{
+    ULONG *buf;                     /* converted pieces' indices (fans, polygons, loops) */
+    ULONG draws;                    /* draws that went in pieces */
+    ULONG pieces;                   /* pieces drawn the fast way */
+    ULONG slow;                     /* primitives too wide for a piece: vertex by vertex */
+};
+#define CORE_SPLIT_MAX_IDX 8192UL   /* a piece's indices at most (buf: as many ULONGs) */
+#define CORE_SPLIT_VD_MAX  31UL     /* the widest vertex: Tex13_Dw, 6 units of 4 */
+ULONG Core_SplitMin(struct Core *c);    /* the smallest lock that may not fit, never 0 */
+void Core_DrawElementsSplit(struct Core *c, struct CoreSplit *s, ULONG mode, LONG count,
+                            ULONG type, const void *idx);
+void Core_DrawArraysSplit(struct Core *c, struct CoreSplit *s, ULONG mode, LONG first,
+                          LONG count);
+void Core_SplitFree(struct Core *c, struct CoreSplit *s);
 void Core_DrawElementsX(struct Core *c, ULONG mode, LONG count, ULONG type, const void *idx);
 void Pm_EdgeFlag(struct Core *c);               /* compat.c: glEdgeFlag inside such a glBegin */
 void Pm_Free(struct Core *c);                   /* Compat_Free */
