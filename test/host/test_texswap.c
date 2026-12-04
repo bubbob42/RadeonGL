@@ -47,15 +47,26 @@ static ULONG sim_at;
 static ULONG names[NTEX];
 static UBYTE texels[TS * TS * 3];
 static ULONG refuse_bytes;          /* HostAlloc refuses a block of this size (the copies) */
+static long live_bytes;             /* allocated through the env and not freed yet */
 
 static APTR HostAlloc(APTR env, ULONG size)
 {
+    APTR p;
+
     (void) env;
     if (refuse_bytes != 0 && size == refuse_bytes)
         return NULL;
-    return calloc(1, size);
+    p = calloc(1, size);
+    if (p != NULL)
+        live_bytes += (long) size;
+    return p;
 }
-static void HostFree(APTR env, APTR mem, ULONG size) { (void) env; (void) size; free(mem); }
+static void HostFree(APTR env, APTR mem, ULONG size)
+{
+    (void) env;
+    live_bytes -= (long) size;
+    free(mem);
+}
 
 /* the GPU idle: the simulator runs the commands so far (a swap-in may
  * overwrite memory a texture of an earlier frame had) */
@@ -332,6 +343,20 @@ static void TestDelete(void)
     CHECK_INT(core.heap.used, core.stream_size);  /* only the stream left */
 }
 
+/* the context goes with its textures' fast-RAM copies (2026-12-04: Core_Free
+ * freed the CoreTex structs but not their copies -- ~6 MB a GLQuake run on
+ * Hamiller, chip RAM gone after seven runs) */
+static void TestFreeAll(void)
+{
+    refuse_bytes = 0;
+    Fresh(0);
+    CHECK_INT(MakeAll(), 0);
+    CHECK(core.stat_shadow_bytes > 0);
+    Core_Free(&core);
+    CHECK_INT(live_bytes, 0);
+    memset(&core, 0, sizeof(core));
+}
+
 int main(void)
 {
     vram = (ULONG *) calloc(1, VRAM_SIZE);
@@ -342,7 +367,9 @@ int main(void)
     TestSubImage();
     TestOff();
     TestDelete();
+    TestFreeAll();
     Core_Free(&core);
+    CHECK_INT(live_bytes, 0);
     free(vram);
     return tk_done("test_texswap");
 }

@@ -167,7 +167,13 @@ void Core_Free(struct Core *c)
     {
         for (i = 0; i < CORE_MAX_TEX; i++)
             if (c->tex[i] != NULL)
+            {
+                /* its fast-RAM copy first (texswap.c): without this every
+                 * context leaked all of them (MEASURED 2026-12-04, Hamiller:
+                 * ~6 MB a GLQuake run, chip RAM gone after seven) */
+                Core_TexShadowFree(c, c->tex[i]);
                 c->env.free(c->env.env, c->tex[i], sizeof(struct CoreTex));
+            }
         c->env.free(c->env.env, c->tex, CORE_MAX_TEX * sizeof(struct CoreTex *));
         c->tex = NULL;
     }
