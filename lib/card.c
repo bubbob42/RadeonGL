@@ -2322,6 +2322,10 @@ static ULONG OpenRest(struct Card *k, ULONG check, char *why, ULONG whylen)
      * default) and goes down to 2 MB, a friend of the window's screen or of
      * the program's bitmap; the Workbench way is the screen kind's only. */
     top = k->heap_top;
+    /* 2026-12-04, vram-experimental: a game's heap from the card when
+     * RadeonGLHeapMax is not set (cardheap.c Card_HeapAuto) */
+    if (k->kind == CARD_KIND_SCREEN && Card_HeapMax == 0)
+        top = Card_HeapAuto(k);
     step = 2UL << 20;
     ok = FALSE;
     for (size = top; !ok && !Card_HeapNarrow && size >= k->heap_min;

@@ -433,6 +433,14 @@ static void WriteCardLog(struct Rgl *r, struct LogOut *f)
            : k->heap_way == CARD_HEAP_BLIT ? " MB, the screen's format, moved on by a blit"
            : " MB, the screen's format, 4096-byte rows");
     Put(f, " (sizes P96 kept off the board first: "); PutU(f, k->heap_offboard); Put(f, ")\n");
+    if (k->auto_top != 0)
+    {
+        /* 2026-12-04, vram-experimental: the Automatic heap (cardheap.c) */
+        Put(f, "texture heap Automatic: card "); PutU(f, k->auto_total >> 20);
+        Put(f, " MB, the Workbench on it "); PutU(f, k->auto_wb >> 10);
+        Put(f, " KB, largest free then "); PutU(f, k->auto_largest >> 10);
+        Put(f, " KB -> "); PutU(f, k->auto_top >> 20); Put(f, " MB tried first\n");
+    }
     Put(f, "heap tries:");
     for (i = 0; i < k->heap_try_n; i++)
     {

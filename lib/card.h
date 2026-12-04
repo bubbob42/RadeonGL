@@ -319,7 +319,11 @@ struct Card
      * copies of the four Card_Open* paths (16 dwords a loop pass, the rest
      * one by one; see layout_spare) keep 0.20's code. Adding fields: take
      * them from here. */
-    ULONG layout_spare2[11];
+    /* 2026-12-04, vram-experimental: the Automatic heap's numbers (cardheap.c
+     * Card_HeapAuto, for the log): the card, the Workbench screen on it, the
+     * largest free block then, the heap it chose; 0: not Automatic */
+    ULONG auto_total, auto_wb, auto_largest, auto_top;
+    ULONG layout_spare2[7];
 };
 
 ULONG Card_WdCheck(struct Card *k);     /* the VERTB server's body (interrupt) */
@@ -490,6 +494,7 @@ LONG Card_WaitFenceSleep(struct R2Ring *r, ULONG seq);
  * late; card.c keeps the text so its code stays where it was) */
 void Card_HeapWhy(struct Card *k, char *why, ULONG whylen, const char *what);
 void Card_BoardMem(struct Card *k, ULONG *total, ULONG *freemem, ULONG *largest);  /* cardheap.c */
+ULONG Card_HeapAuto(struct Card *k);   /* cardheap.c: a game's heap from the card (Automatic) */
 
 /* rglport.c: every flush to the Radeon, for the public port (rglport.h) */
 void Port_Flushed(void);

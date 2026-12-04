@@ -8,8 +8,11 @@
 #include <utility/tagitem.h>
 #include <graphics/gfx.h>
 #include <graphics/rastport.h>
+#include <intuition/screens.h>
 #include <libraries/Picasso96.h>
 #include <proto/Picasso96.h>
+#include <proto/intuition.h>
+#include <proto/graphics.h>
 
 #include "card.h"
 
@@ -85,4 +88,50 @@ void Card_BoardMem(struct Card *k, ULONG *total, ULONG *freemem, ULONG *largest)
     t[2].ti_Tag = P96BD_LargestFreeMemory;  t[2].ti_Data = (ULONG) largest;
     t[3].ti_Tag = TAG_DONE;                 t[3].ti_Data = 0;
     p96GetBoardDataTagList(k->board, t);
+}
+
+/* 2026-12-04, vram-experimental (docs/concept-texture-memory-2026-12.md, A;
+ * the user: "picasso96 will move screens to fastram if card memory runs
+ * low. so double Workbench plus a little headroom seems reasonable"). A
+ * game's texture heap, RadeonGLHeapMax unset: the largest free block left
+ * after twice the Workbench screen (when it is on this board) and 4 MB of
+ * headroom, up to half the card; at least 0.60's 16 MB, at most 32 MB (one
+ * heap bitmap of 8,192-byte rows is 4,096 rows at 32 MB: more only after
+ * the measurement of how tall a bitmap Picasso96 keeps on the board, step
+ * B). Called with the GL screen and its buffers already allocated, so the
+ * free memory is what is left for the heap. The ladder steps down from it
+ * when the board refuses. */
+ULONG Card_HeapAuto(struct Card *k)
+{
+    ULONG total, freemem, largest, wb, reserve, top;
+    struct Screen *s;
+    struct BitMap *bm;
+    ULONG id;
+
+    Card_BoardMem(k, &total, &freemem, &largest);
+    wb = 0;
+    s = LockPubScreen(NULL);
+    if (s != NULL)
+    {
+        id = GetVPModeID(&s->ViewPort);
+        bm = s->RastPort.BitMap;
+        if (id != (ULONG) INVALID_ID && p96GetModeIDAttr(id, P96IDA_ISP96)
+            && p96GetModeIDAttr(id, P96IDA_BOARDNUMBER) == k->board && bm != NULL)
+            wb = p96GetBitMapAttr(bm, P96BMA_BYTESPERROW) * p96GetBitMapAttr(bm, P96BMA_HEIGHT);
+        UnlockPubScreen(NULL, s);
+    }
+    reserve = 2 * wb + (4UL << 20);
+    top = (largest > reserve) ? largest - reserve : 0;
+    if (total != 0 && top > total / 2)
+        top = total / 2;
+    if (top > (32UL << 20))
+        top = 32UL << 20;
+    if (top < (16UL << 20))
+        top = 16UL << 20;
+    top &= ~((2UL << 20) - 1);
+    k->auto_total = total;
+    k->auto_wb = wb;
+    k->auto_largest = largest;
+    k->auto_top = top;
+    return top;
 }
