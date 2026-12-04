@@ -8,12 +8,15 @@
  * textures give their card memory away, and come back when they are bound
  * again:
  *
- *  - every texture keeps a copy of its storage in fast RAM, made when the
- *    storage is allocated and kept current by every upload (texture.c
- *    Upload writes the copy first and then its rows to the card -- no card
- *    reads, which are slow behind the Mediator: the user's choice). Where
- *    fast RAM had no room for the copy, the swap-out reads the card back
- *    instead (the fallback);
+ *  - copies after pressure (the user, 2026-12-04, after the first A/B: a
+ *    copy at every upload cost GLQuake 6 to 11 %, its lightmaps go up every
+ *    frame): no copies while every texture fits. The first time the heap
+ *    runs short (the first Core_TexSwapOut call) swap_armed is set; from
+ *    then on every texture allocated keeps a copy of its storage in fast
+ *    RAM, kept current by every upload (texture.c Upload writes the copy
+ *    first and then its rows to the card -- no card reads). A texture with
+ *    no copy (from before, or fast RAM was short) is read back from the
+ *    card when it goes (the fallback);
  *  - who goes: bound on no unit, not drawn since the GPU was last idle
  *    (use_epoch: the GPU may still read it), the oldest use_epoch first;
  *    never a bitmap view (texview.c) or a texture tex13.c stores (cube
@@ -24,14 +27,14 @@
  *  - RadeonGLSwap=0 (swap_off): no copies, no swapping -- 0.60's way.
  *
  * Linked last (Makefile CORE_LAST). Nothing here runs while every texture
- * fits.
+ * fits: no copy is made, Upload takes its 0.60 path.
  */
 
 #include "core.h"
 
 ULONG *Core_TexShadowAlloc(struct Core *c, struct CoreTex *t)
 {
-    if (c->swap_off || t->view != 0 || t->x13 || t->bytes == 0 || t->shadow != NULL)
+    if (c->swap_off || !c->swap_armed || t->view != 0 || t->x13 || t->bytes == 0 || t->shadow != NULL)
         return t->shadow;
     t->shadow = (ULONG *) c->env.alloc(c->env.env, t->bytes);
     if (t->shadow != NULL)
@@ -126,6 +129,7 @@ ULONG Core_TexSwapOut(struct Core *c, const struct CoreTex *keep)
 
     if (c->swap_off || c->tex == NULL)
         return 0;
+    c->swap_armed = 1;              /* the heap ran short: copies from now on */
     best = NULL;
     for (i = 1; i < CORE_MAX_TEX; i++)
     {

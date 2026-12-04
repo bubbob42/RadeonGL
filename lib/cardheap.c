@@ -124,8 +124,11 @@ ULONG Card_HeapAuto(struct Card *k)
     top = (largest > reserve) ? largest - reserve : 0;
     if (total != 0 && top > total / 2)
         top = total / 2;
-    if (top > (32UL << 20))
-        top = 32UL << 20;
+    /* 30, not 32: Picasso96 refuses any bitmap from 31.75 MB up on the board
+     * (HeapFit 0.2 on Hamiller, 2026-12-04: 3,840 rows of 8,192 bytes ON,
+     * 4,064 refused; a size cap, not a row cap) */
+    if (top > (30UL << 20))
+        top = 30UL << 20;
     if (top < (16UL << 20))
         top = 16UL << 20;
     top &= ~((2UL << 20) - 1);

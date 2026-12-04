@@ -48,6 +48,7 @@ static ULONG names[NTEX];
 static UBYTE texels[TS * TS * 3];
 static ULONG refuse_bytes;          /* HostAlloc refuses a block of this size (the copies) */
 static long live_bytes;             /* allocated through the env and not freed yet */
+static ULONG fitted;                /* textures on the card when the heap first ran short */
 
 static APTR HostAlloc(APTR env, ULONG size)
 {
@@ -164,6 +165,8 @@ static ULONG MakeAll(void)
         Core_TexImage2D(&core, GL_TEXTURE_2D, 0, GL_RGB, TS, TS, 0, GL_RGB, GL_UNSIGNED_BYTE, texels);
         if (Core_GetError(&core) != GL_NO_ERROR)
             errs++;
+        if (core.stat_swap_out == 0)
+            fitted = k + 1;
     }
     return errs;
 }
@@ -241,13 +244,51 @@ static void TestRotation(void)
     refuse_bytes = 0;
     Fresh(0);
     CHECK_INT(MakeAll(), 0);                    /* 40 fit, swapping as they come */
+    CHECK_INT(core.swap_armed, 1);
     CHECK(core.stat_swap_out > 0);
     bad = 0;
     for (f = 0; f < 10; f++)                    /* every texture twice */
         bad += Frame(f, 0, "rot");
     CHECK_INT(bad, 0);
     CHECK(core.stat_swap_in >= NTEX / 2);
-    CHECK_INT(core.stat_swap_back, 0);          /* every texture had its copy */
+    /* copies after pressure: the textures that fitted before the heap first
+     * ran short had none and were read back as they went -- each at most
+     * once (the copy read back stays); every texture has one now */
+    CHECK(core.stat_swap_back > 0);
+    CHECK(core.stat_swap_back <= fitted);
+    for (f = 0; f < NTEX; f++)
+        CHECK(core.tex[names[f]]->shadow != NULL);
+}
+
+/* while every texture fits nothing is copied (Upload's 0.60 path) and
+ * nothing is armed; the pictures right */
+static void TestNoPressure(void)
+{
+    ULONG k, bad;
+
+    refuse_bytes = 0;
+    Fresh(0);
+    Core_GenTextures(&core, PER_FRAME, names);
+    for (k = 0; k < PER_FRAME; k++)
+    {
+        Core_BindTexture(&core, GL_TEXTURE_2D, names[k]);
+        Core_TexParameteri(&core, GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        Core_TexParameteri(&core, GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        Fill(k);
+        Core_TexImage2D(&core, GL_TEXTURE_2D, 0, GL_RGB, TS, TS, 0, GL_RGB, GL_UNSIGNED_BYTE, texels);
+        CHECK_INT(Core_GetError(&core), GL_NO_ERROR);
+    }
+    Fill(3);                                    /* a sub-image too: no copy either */
+    Core_BindTexture(&core, GL_TEXTURE_2D, names[2]);
+    Core_TexSubImage2D(&core, GL_TEXTURE_2D, 0, 0, 0, TS, TS, GL_RGB, GL_UNSIGNED_BYTE, texels);
+    CHECK_INT(core.swap_armed, 0);
+    CHECK_INT(core.stat_shadow_bytes, 0);
+    CHECK_INT(core.stat_swap_out, 0);
+    recoloured = 2;
+    recoloured_as = 3;
+    bad = Frame(0, 0, "fits");
+    recoloured = 0xffffffffUL;
+    CHECK_INT(bad, 0);
 }
 
 static void TestReadback(void)
@@ -362,6 +403,7 @@ int main(void)
     vram = (ULONG *) calloc(1, VRAM_SIZE);
     if (vram == NULL)
         return 2;
+    TestNoPressure();
     TestRotation();
     TestReadback();
     TestSubImage();

@@ -855,6 +855,11 @@ static void *Born(void *ctx)
     r->vram_shr = r->core.stat_uc_shrinks;
     r->vram_ucr = r->core.stat_uc_refused;
     r->vram_swp = r->core.stat_swap_out;
+    /* RadeonGLSwap=0 (2026-12-04, vram-experimental): no fast-RAM copies, nothing
+     * swapped out -- 0.60's way (texswap.c). Read here, not in rgl.c's
+     * CreateContext: rgl.o stays byte for byte, its hot hooks where they sat */
+    if (GetVar((STRPTR) "RadeonGLSwap", (STRPTR) flag, sizeof(flag), 0) > 0 && flag[0] == '0')
+        r->core.swap_off = 1;
     if (r->kind == CARD_KIND_SCREEN)
         r->prio_game = r->real ? 1UL
             : ((GetVar((STRPTR) "RadeonGLPrioNull", (STRPTR) flag, sizeof(flag), 0) > 0 && flag[0] == '1') ? 1UL : 0UL);

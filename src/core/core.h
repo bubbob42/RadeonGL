@@ -175,7 +175,7 @@ struct CoreTex
     ULONG aniso_hw;
     /* 2026-12-04, swapping out (texswap.c, branch vram-experimental): the
      * texture's storage in fast RAM, as it is on the card (bytes long), kept
-     * from the upload on; out: its card memory given away, the copy holds it
+     * from the upload on once the heap has run short (swap_armed); out: its card memory given away, the copy holds it
      * (gpu 0, levels and the rest still valid). At the end: nothing moves. */
     ULONG *shadow;
     ULONG out;
@@ -662,6 +662,11 @@ struct Core
      * vram-experimental; docs/concept-texture-memory-2026-12.md C). After vp:
      * no field before moves. swap_off: RadeonGLSwap=0 (no copies, no swapping) */
     ULONG swap_off;
+    /* the heap first ran short (the first Core_TexSwapOut call): from then on
+     * every allocation keeps a copy in fast RAM; before, none does and a
+     * texture swapped out is read back from the card (the user, 2026-12-04:
+     * "copies after pressure" -- a game that fits never pays for them) */
+    ULONG swap_armed;
     ULONG stat_swap_out, stat_swap_in;      /* textures given away, brought back */
     ULONG stat_swap_back;                   /* ... of them read back from the card (no copy) */
     ULONG stat_swap_bytes;                  /* bytes brought back to the card */
