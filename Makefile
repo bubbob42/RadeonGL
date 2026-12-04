@@ -1460,6 +1460,7 @@ GLCOST := dist/GLSmoke/GLCost
 GLFILL := dist/GLSmoke/GLFill
 GLVIEW := dist/GLSmoke/GLView
 GLGROW := dist/GLSmoke/GLGrow
+GLSPLIT := dist/GLSmoke/GLSplit
 GLMIX := dist/GLSmoke/GLMix
 GLFOG := dist/GLSmoke/GLFog
 GLLINES := dist/GLSmoke/GLLines
@@ -1483,6 +1484,13 @@ $(GLGROW): glsmoke/glgrow.c
 	@mkdir -p dist/GLSmoke
 	$(GCC_CC) -std=gnu99 -noixemul -m68060 -m68881 -O2 -Wall -Wextra -Wno-pointer-sign \
 	    -I$(MGL_SDK_INC) -o $@ glsmoke/glgrow.c -Lsdk/minigl-29.1/lib -lminigl -lm -lamiga
+
+# 2026-12-04: big locked draws in pieces (src/core/arraysplit.c) -- a lit
+# terrain of 32,400 vertices from one lock, fps and picture
+$(GLSPLIT): glsmoke/glsplit.c
+	@mkdir -p dist/GLSmoke
+	$(GCC_CC) -std=gnu99 -noixemul -m68060 -m68881 -O2 -Wall -Wextra -Wno-pointer-sign \
+	    -I$(MGL_SDK_INC) -o $@ glsmoke/glsplit.c -Lsdk/minigl-29.1/lib -lminigl -lm -lamiga
 
 # 2026-11-24: DevilutionX's fight mix as a stress test (the R200 hangs)
 $(GLMIX): glsmoke/glmix.c
@@ -1665,7 +1673,7 @@ $(GLGLUT): glsmoke/glglut.c
 	GCC_OBJDUMP=$(GCC_OBJDUMP) $(PYTHON) -I tools/check_fpu060.py $@
 
 .PHONY: glsmoke
-glsmoke: $(GLSMOKE) $(GLCOST) $(GLFILL) $(GLVIEW) $(GLGROW) $(GLMIX) $(GLFOG) $(GLLINES) $(GLCTXTASK) $(GLPRIO) $(GLVRAM) $(TOPAZSCR) $(GLLISTFIX) $(GLALPHAZ) $(GLVPROG) $(GLFPROG) $(GLMODES) $(GLWINDOW) $(GLLIGHT) $(GLCOMPAT) $(GLFILT) $(GLGLUT) $(RGL_LIB) $(R2S_LIB)
+glsmoke: $(GLSMOKE) $(GLCOST) $(GLFILL) $(GLVIEW) $(GLGROW) $(GLSPLIT) $(GLMIX) $(GLFOG) $(GLLINES) $(GLCTXTASK) $(GLPRIO) $(GLVRAM) $(TOPAZSCR) $(GLLISTFIX) $(GLALPHAZ) $(GLVPROG) $(GLFPROG) $(GLMODES) $(GLWINDOW) $(GLLIGHT) $(GLCOMPAT) $(GLFILT) $(GLGLUT) $(RGL_LIB) $(R2S_LIB)
 	@mkdir -p dist/GLSmoke/Libs
 	@cp $(RGL_LIB) dist/GLSmoke/Libs/minigl.library
 	@cp $(R2S_LIB) dist/GLSmoke/Libs/r200shaders.library

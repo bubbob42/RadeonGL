@@ -1,0 +1,45 @@
+; GLSplitNull -- big locked draws in pieces (src/core/arraysplit.c,
+; 2026-12-04) on the null card: GLSplit's lit terrain of 32,400 vertices
+; from one lock -- one triangle list, a strip a row, the static hints --
+; with the checker on every packet, and a dump of frame 10 of each for
+; build/host/r200view. The log must show the pieces and no GL error.
+; Needs: gmake dist/GLSmoke/GLSplit.
+; LIMIT 400
+FailAt 1000
+Wait 12
+Echo "=== machine ===" >DEV:Test/auto.log
+CPU >>DEV:Test/auto.log
+Delete >NIL: DEV:Test/split#?
+Avail >NIL: FLUSH
+Assign LIBS: DEV:GLSmoke/Libs ADD
+Version minigl.library >>DEV:Test/auto.log
+SetEnv RadeonGLCheck 1
+SetEnv RadeonGLDump 10
+Echo "=== GLSplit TRIS (one list, 192,246 indices) ===" >>DEV:Test/auto.log
+SetEnv RadeonGLLog DEV:Test/split-tris-lib.log
+SetEnv RadeonGLDumpFile DEV:Test/split-tris-f10.r2d
+DEV:GLSmoke/GLSplit SECONDS 10 >>DEV:Test/auto.log
+Echo "rc=$RC" >>DEV:Test/auto.log
+Echo "=== GLSplit STRIPS STATIC ===" >>DEV:Test/auto.log
+SetEnv RadeonGLLog DEV:Test/split-strips-lib.log
+SetEnv RadeonGLDumpFile DEV:Test/split-strips-f10.r2d
+DEV:GLSmoke/GLSplit SECONDS 10 STRIPS STATIC >>DEV:Test/auto.log
+Echo "rc=$RC" >>DEV:Test/auto.log
+Echo "=== GLSplit NOLOCK (vertex by vertex, the reference) ===" >>DEV:Test/auto.log
+SetEnv RadeonGLLog DEV:Test/split-nolock-lib.log
+SetEnv RadeonGLDumpFile DEV:Test/split-nolock-f10.r2d
+DEV:GLSmoke/GLSplit SECONDS 10 NOLOCK >>DEV:Test/auto.log
+Echo "rc=$RC" >>DEV:Test/auto.log
+UnSetEnv RadeonGLDump
+UnSetEnv RadeonGLDumpFile
+UnSetEnv RadeonGLLog
+UnSetEnv RadeonGLCheck
+Assign LIBS: DEV:GLSmoke/Libs REMOVE
+Echo "=== the library's logs ===" >>DEV:Test/auto.log
+Search DEV:Test/split#?-lib.log "pieces" >>DEV:Test/auto.log
+Search DEV:Test/split#?-lib.log "checker" >>DEV:Test/auto.log
+Search DEV:Test/split#?-lib.log "GL error" >>DEV:Test/auto.log
+Search DEV:Test/split#?-lib.log "locked draws" >>DEV:Test/auto.log
+List DEV:Test/split#?.r2d >>DEV:Test/auto.log
+Echo "=== done ===" >>DEV:Test/auto.log
+Echo >DEV:Test/AutoDone done

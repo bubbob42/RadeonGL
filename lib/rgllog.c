@@ -638,6 +638,9 @@ void Rgl_WriteLog(struct Rgl *r)
     Put(f, "idle waits: "); PutU(f, r->core.stat_idle_waits); Put(f, "\n");
     Put(f, "locked draws: "); PutU(f, r->core.stat_lock_draws); Put(f, "\n");
     Put(f, "locked uploads: "); PutU(f, r->core.stat_lock_uploads); Put(f, "\n");
+    Put(f, "big locked draws in pieces: "); PutU(f, r->split.draws);
+    Put(f, ", pieces: "); PutU(f, r->split.pieces);
+    Put(f, ", too wide (vertex by vertex): "); PutU(f, r->split.slow); Put(f, "\n");
     PutCache(f, &r->core);
     Put(f, "stream wraps: "); PutU(f, r->core.stat_stream_wraps); Put(f, "\n");
     Put(f, "stream bytes: "); PutU(f, r->core.stat_stream_bytes);
