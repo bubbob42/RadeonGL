@@ -663,7 +663,7 @@ glquake glquake-data clean-glquake:
 
 # The GL core's modules (src/core): defined here, before the probe rules
 # that list them as prerequisites (those expand when the Makefile is read).
-CORE_MODULES    := core vram state matrix hwstate vertex texture get frame array light texgen fog arraylit compat polymode texview ucgrow tex13 arrayrun widelock extras ssaa vprog fshader
+CORE_MODULES    := core vram state matrix hwstate vertex texture get frame array light texgen fog arraylit compat polymode texview ucgrow tex13 arrayrun widelock extras ssaa vprog fshader texswap
 CORE_HDRS       := $(wildcard src/core/*.h)
 
 # --- Probes: the day-one tools for the real machine (docs/probes.md) --------
@@ -1161,13 +1161,18 @@ build/host/test_afs: build/host/test_afs.o build/host/r200sim.o $(HOST_CORE_OBJS
 build/host/test_vprog: build/host/test_vprog.o build/host/r200sim.o $(HOST_CORE_OBJS) $(HOST_R200_OBJS)
 	$(HOSTCC) $^ -o $@ -lm
 
+# Textures swapped out to fast RAM (src/core/texswap.c, 2026-12-04,
+# vram-experimental): 40 textures through a heap for 23, build/host/swap-*.ppm
+build/host/test_texswap: build/host/test_texswap.o build/host/r200sim.o $(HOST_CORE_OBJS) $(HOST_R200_OBJS)
+	$(HOSTCC) $^ -o $@ -lm
+
 # r200view DUMP.r2d OUT.ppm: a GLQuake frame dumped by the library
 # (RadeonGLDump=N) rendered on the Mac.
 build/host/r200view: build/host/r200view.o build/host/r200sim.o
 	$(HOSTCC) $^ -o $@ -lm
 
 .PHONY: test
-test: build/host/test_r200 build/host/test_core build/host/test_sim build/host/test_pvs build/host/test_tex13 build/host/test_fshader build/host/test_afs build/host/test_vprog build/host/r200view build/host/test_flip build/host/test_prefs
+test: build/host/test_r200 build/host/test_core build/host/test_sim build/host/test_pvs build/host/test_tex13 build/host/test_fshader build/host/test_afs build/host/test_vprog build/host/test_texswap build/host/r200view build/host/test_flip build/host/test_prefs
 	./build/host/test_r200
 	./build/host/test_core
 	./build/host/test_sim
@@ -1177,6 +1182,7 @@ test: build/host/test_r200 build/host/test_core build/host/test_sim build/host/t
 
 	./build/host/test_afs
 	./build/host/test_vprog
+	./build/host/test_texswap
 	./build/host/test_flip
 	./build/host/test_prefs
 	$(PYTHON) -I tools/test_vpcompile.py
@@ -1254,7 +1260,7 @@ CORE_LATE  := light texgen fog arraylit compat polymode texview ucgrow tex13 arr
 # draws' locked fast path (widelock.c): growing tex13.o moved the library
 # objects behind it and cost GLQuake 0.4 % (ab_wide.sh); tex13.o keeps
 # 0.23's bytes, the fast path calls into it from here
-CORE_LAST  := widelock extras ssaa vprog fshader
+CORE_LAST  := widelock extras ssaa vprog fshader texswap
 # 2026-12-03, r200shaders: vertex programs (vprog.c) behind everything of the core
 # 2026-11-30, likewise: glEnable's hook with GL_LINE_SMOOTH (rglsmooth.c),
 # supersampling's wrappers (rglss.c; its present: ssaa.c in CORE_LAST);

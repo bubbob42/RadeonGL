@@ -173,6 +173,12 @@ struct CoreTex
      * of the min field and its MAX_ANISO ratio, ORed in by both validate
      * copies (hwvalid.h); 0: none. Set by tex13.c with the parameter. */
     ULONG aniso_hw;
+    /* 2026-12-04, swapping out (texswap.c, branch vram-experimental): the
+     * texture's storage in fast RAM, as it is on the card (bytes long), kept
+     * from the upload on; out: its card memory given away, the copy holds it
+     * (gpu 0, levels and the rest still valid). At the end: nothing moves. */
+    ULONG *shadow;
+    ULONG out;
 };
 
 /* R4 (texview.c): the formats a back end's bitmap view may have */
@@ -652,6 +658,14 @@ struct Core
      * until the context's first program call. LAST, so no field before it
      * moves (GLQuake's hot fields keep their offsets). */
     struct CoreVPState *vp;
+    /* 2026-12-04, textures swapped out to fast RAM (texswap.c, branch
+     * vram-experimental; docs/concept-texture-memory-2026-12.md C). After vp:
+     * no field before moves. swap_off: RadeonGLSwap=0 (no copies, no swapping) */
+    ULONG swap_off;
+    ULONG stat_swap_out, stat_swap_in;      /* textures given away, brought back */
+    ULONG stat_swap_back;                   /* ... of them read back from the card (no copy) */
+    ULONG stat_swap_bytes;                  /* bytes brought back to the card */
+    ULONG stat_shadow_bytes;                /* fast RAM the copies hold now */
 };
 
 struct PmWork;
@@ -879,6 +893,15 @@ void Core_TexImage2D(struct Core *c, ULONG target, LONG level, LONG internal,
 void Core_TexSubImage2D(struct Core *c, ULONG target, LONG level, LONG x, LONG y,
                         LONG w, LONG h, ULONG format, ULONG type, const void *pixels);
 struct CoreTex *Core_Texture(struct Core *c, ULONG unit);   /* bound and complete, or NULL */
+/* swapping out (texswap.c): the copy made at allocation (NULL: none, then
+ * a swap-out reads the card back), freed with the storage; one texture out to
+ * make room (1: one went), one back in (1: it is on the card); the copy's
+ * bytes from off on written to the card (0: the card out of reach) */
+ULONG *Core_TexShadowAlloc(struct Core *c, struct CoreTex *t);
+void Core_TexShadowFree(struct Core *c, struct CoreTex *t);
+ULONG Core_TexSwapOut(struct Core *c, const struct CoreTex *keep);
+ULONG Core_TexSwapIn(struct Core *c, struct CoreTex *t);
+ULONG Core_TexToVram(struct Core *c, struct CoreTex *t, ULONG off, ULONG bytes);
 /* R4 (texview.c): a view's bitmap found at another address by the back end
  * (at a flush): every texture of that view takes it */
 void Core_TexViewMoved(struct Core *c, ULONG handle, ULONG gpu);

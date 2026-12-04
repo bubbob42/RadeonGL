@@ -725,6 +725,10 @@ static void *CreateContext(const struct Ask *a)
         else if (n > 0 && n <= 256)
             Core_UCacheFix(&r->core, (ULONG) n << 20);
     }
+    /* RadeonGLSwap=0 (2026-12-04, vram-experimental): no fast-RAM copies of
+     * the textures, nothing swapped out -- 0.60's way (texswap.c) */
+    if (GetVar((STRPTR) "RadeonGLSwap", (STRPTR) flag, sizeof(flag), 0) > 0 && flag[0] == '0')
+        r->core.swap_off = 1;
     if (!r->real && a->win != NULL)
     {
         r->win = a->win;            /* the program's window gives the input */

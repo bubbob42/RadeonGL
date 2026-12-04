@@ -854,6 +854,7 @@ static void *Born(void *ctx)
     r->vram_seen = r->core.heap.fails;      /* what its creation took is not a texture */
     r->vram_shr = r->core.stat_uc_shrinks;
     r->vram_ucr = r->core.stat_uc_refused;
+    r->vram_swp = r->core.stat_swap_out;
     if (r->kind == CARD_KIND_SCREEN)
         r->prio_game = r->real ? 1UL
             : ((GetVar((STRPTR) "RadeonGLPrioNull", (STRPTR) flag, sizeof(flag), 0) > 0 && flag[0] == '1') ? 1UL : 0UL);
@@ -1024,16 +1025,19 @@ void *Hook_MGLCreateContextFromID(GLint ID, GLint *w, GLint *h)
 static void VramRefused(struct Rgl *r)
 {
     struct Core *c;
-    ULONG n, ds, du;
+    ULONG n, ds, du, dw;
 
     c = &r->core;
     n = c->heap.fails - r->vram_seen;
     ds = c->stat_uc_shrinks - r->vram_shr;
     du = c->stat_uc_refused - r->vram_ucr;
+    dw = c->stat_swap_out - r->vram_swp;    /* a texture swapped out: a retry too (texswap.c) */
     r->vram_seen = c->heap.fails;
     r->vram_shr = c->stat_uc_shrinks;
     r->vram_ucr = c->stat_uc_refused;
+    r->vram_swp = c->stat_swap_out;
     n -= (ds < n) ? ds : n;
+    n -= (dw < n) ? dw : n;
     if (c->ug_why == UG_HEAP)
         n -= (du < n) ? du : n;
     if (n == 0)

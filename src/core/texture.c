@@ -97,6 +97,7 @@ static void Touched(struct Core *c, const struct CoreTex *t)
 
 void Core_BindTexture(struct Core *c, ULONG target, ULONG name)
 {
+    struct CoreTex *t;
     ULONG u;
 
     if (IN_BEGIN(c))
@@ -112,11 +113,13 @@ void Core_BindTexture(struct Core *c, ULONG target, ULONG name)
     u = c->active_unit;
     if (c->bound[u] == name)
         return;
-    if (Tex_Get(c, name) == NULL)
+    if ((t = Tex_Get(c, name)) == NULL)
     {
         Core_Error(c, name >= CORE_MAX_TEX ? GL_INVALID_VALUE : GL_OUT_OF_MEMORY);
         return;
     }
+    if (t->out)
+        Core_TexSwapIn(c, t);       /* swapped out (texswap.c): back before it is drawn */
     c->bound[u] = name;
     DIRTY_UNIT(c, u);
 }
@@ -172,14 +175,15 @@ static void Release(struct Core *c, struct CoreTex *t)
         Core_TexViewRelease(c, t);  /* R4: a bitmap's memory, not the heap's */
         return;
     }
+    Core_TexShadowFree(c, t);       /* its copy in fast RAM, swapped out or not (texswap.c) */
     if (t->gpu != 0)
     {
         Core_TexHazard(c, t);       /* the GPU may still read the memory */
         Heap_Free(c, t->gpu - c->heap.gpu);
         t->gpu = 0;
-        t->bytes = 0;
-        t->levels = 0;
     }
+    t->bytes = 0;
+    t->levels = 0;
 }
 
 void Core_DeleteTextures(struct Core *c, LONG n, const ULONG *names)
@@ -558,7 +562,7 @@ static void WriteRow8(struct Core *c, ULONG *dst, ULONG first, ULONG w, const UB
 }
 
 /* Write w texels of one row: level l, row y, from column x. */
-static void WriteRow(struct Core *c, struct CoreTex *t, ULONG l, ULONG x, ULONG y,
+static void WriteRow(struct Core *c, struct CoreTex *t, ULONG *base, ULONG l, ULONG x, ULONG y,
                      ULONG w, ULONG src, ULONG bpp, const UBYTE *row)
 {
     ULONG cpp;
@@ -578,7 +582,7 @@ static void WriteRow(struct Core *c, struct CoreTex *t, ULONG l, ULONG x, ULONG 
     unit = (cpp == 4) ? 0xffffffffUL : ((1UL << (cpp * 8)) - 1);
     per = 4 / cpp;
     byte0 = t->lofs[l] + y * t->pitch[l] + x * cpp;
-    dst = c->heap.cpu + (t->gpu - c->heap.gpu + byte0) / 4;
+    dst = base + byte0 / 4;         /* the card's storage, or its copy (texswap.c) */
     first = (byte0 & 3) / cpp;
     if (cpp == 2 && bpp == 2
         && ((src == SRC_4444 && t->base == GL_RGBA) || (src == SRC_565 && t->base == GL_RGB)))
@@ -669,6 +673,20 @@ static void Upload(struct Core *c, struct CoreTex *t, ULONG l, ULONG x, ULONG y,
     /* GL_UNPACK_ALIGNMENT 4, GL's default (glPixelStorei is not in
      * GLQuake's slots; the rest of the pixel store comes with it) */
     stride = (w * bpp + 3) & ~3UL;
+    if (t->shadow != NULL)
+    {
+        /* 2026-12-04 (texswap.c): the copy in fast RAM first -- no wait, no
+         * card reads for the partial dwords -- then its rows to the card
+         * (none while the texture is swapped out) */
+        for (row = 0; row < h; row++)
+            WriteRow(c, t, t->shadow, l, x, y + row, w, src, bpp, pixels + row * stride);
+        if (t->gpu != 0)
+        {
+            Core_TexHazard(c, t);
+            Core_TexToVram(c, t, t->lofs[l] + y * t->pitch[l], h * t->pitch[l]);
+        }
+        return;
+    }
     /* the GPU may still read the old texels: wait (a staging buffer the
      * GPU copies from in ring order is the fast-path answer, concept 6.6) */
     Core_TexHazard(c, t);
@@ -684,7 +702,8 @@ static void Upload(struct Core *c, struct CoreTex *t, ULONG l, ULONG x, ULONG y,
         c->heap.cpu = p;
     }
     for (row = 0; row < h; row++)
-        WriteRow(c, t, l, x, y + row, w, src, bpp, pixels + row * stride);
+        WriteRow(c, t, c->heap.cpu + (t->gpu - c->heap.gpu) / 4, l, x, y + row, w, src, bpp,
+                 pixels + row * stride);
     if (c->vram_end != NULL)
         c->vram_end(c->env.env);
 }
@@ -735,13 +754,15 @@ static ULONG Allocate(struct Core *c, struct CoreTex *t, ULONG w, ULONG h, ULONG
             break;          /* NPOT: one level */
     }
     off = Heap_Alloc(c, total, 32);
-    /* no room: a grown upload cache gives memory back (ucgrow.c) */
-    while (off == 0xffffffffUL && Core_UCacheShrink(c))
+    /* no room: a grown upload cache gives memory back (ucgrow.c), then the
+     * least recently drawn textures go to fast RAM (texswap.c) */
+    while (off == 0xffffffffUL && (Core_UCacheShrink(c) || Core_TexSwapOut(c, t)))
         off = Heap_Alloc(c, total, 32);
     if (off == 0xffffffffUL)
         return GL_OUT_OF_MEMORY;
     t->gpu = c->heap.gpu + off;
     t->bytes = total;
+    Core_TexShadowAlloc(c, t);      /* NULL: no fast RAM, a swap-out reads back */
     t->w = w;
     t->h = h;
     t->pot = pot;
@@ -827,7 +848,7 @@ void Core_TexImage2D(struct Core *c, ULONG target, LONG level, LONG internal,
     else
     {
         /* a level of the chain level 0 set up */
-        if (t->gpu == 0 || !t->pot
+        if ((t->gpu == 0 && !t->out) || !t->pot
             || (ULONG) w != ((t->w >> level) ? (t->w >> level) : 1)
             || (ULONG) h != ((t->h >> level) ? (t->h >> level) : 1)
             || BaseOf(internal) != t->base || (DeepOf(internal) ? 4UL : t->cpp) != t->cpp)
@@ -864,7 +885,7 @@ void Core_TexSubImage2D(struct Core *c, ULONG target, LONG level, LONG x, LONG y
         Tex13_TexSubImage2D(c, target, level, x, y, w, h, format, type, pixels);   /* (tex13.c) */
         return;
     }
-    if (t == NULL || t->gpu == 0 || t->view != 0 || level < 0 || level >= CORE_MAX_LEVELS
+    if (t == NULL || (t->gpu == 0 && !t->out) || t->view != 0 || level < 0 || level >= CORE_MAX_LEVELS
         || !(t->levels & (1UL << level)))
     {
         Core_Error(c, GL_INVALID_OPERATION);

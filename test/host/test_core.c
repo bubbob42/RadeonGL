@@ -4986,6 +4986,11 @@ static void UgBig(void)
     /* positions alone are keyed by their address under the hint (array.c
      * Core_StaticKey), as Reflector's models are */
     Core_Hint(&core, GL_RGL_STATIC_ARRAYS_HINT, GL_NICEST);
+    /* these tests fill the heap to watch the upload cache give memory back
+     * down to off, then GL_OUT_OF_MEMORY -- 0.60's way (RadeonGLSwap=0);
+     * with swapping the textures would swap each other out instead
+     * (2026-12-04, test_texswap) */
+    core.swap_off = 1;
 }
 
 static void UgDefault(void)
@@ -5146,6 +5151,7 @@ static ULONG UgFill(ULONG *shrinks)
     ULONG i;
     LONG err;
 
+    core.swap_off = 1;              /* full means GL_OUT_OF_MEMORY here (0.60's way, see UgBig) */
     Core_TexParameteri(&core, GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     err = GL_NO_ERROR;
     for (i = 10; i < 100 && err == GL_NO_ERROR; i++)

@@ -78,6 +78,9 @@ struct Rgl
     ULONG vram_ucr;             /* ... its refused grows (stat_uc_refused) */
     ULONG vram_tex;             /* textures that did not fit (not the retries) */
     ULONG vram_first;           /* the frame of the first refusal + 1, 0 none */
+    /* 2026-12-04, vram-experimental: textures swapped out (texswap.c) seen
+     * so far -- each one is a heap fail retried, not a texture that did not fit */
+    ULONG vram_swp;
 };
 
 /* rgl.c: every context, newest first (W3) */
