@@ -1,0 +1,45 @@
+; GLSplitNull2 -- GLSplit pictures r200view can judge (2026-12-04): a frame
+; dump holds the heap as it is at the frame's end, so a frame whose stream
+; wrapped shows the early draws' vertices overwritten. Here: a 100 x 100
+; grid that fits whole (no split, no wrap) and the same without the lock;
+; the 180 x 180 grid in pieces under the static hints (pieces in the upload
+; cache, no wrap) and without the lock. Frame 10 of each.
+; LIMIT 400
+FailAt 1000
+Wait 12
+Echo "=== machine ===" >DEV:Test/auto.log
+Delete >NIL: DEV:Test/split#?
+Avail >NIL: FLUSH
+Assign LIBS: DEV:GLSmoke/Libs ADD
+SetEnv RadeonGLCheck 1
+SetEnv RadeonGLDump 10
+Echo "=== 100 locked (fits) ===" >>DEV:Test/auto.log
+SetEnv RadeonGLLog DEV:Test/split-g100-lib.log
+SetEnv RadeonGLDumpFile DEV:Test/split-g100-f10.r2d
+DEV:GLSmoke/GLSplit SECONDS 4 GRID 100 >>DEV:Test/auto.log
+Echo "=== 100 NOLOCK ===" >>DEV:Test/auto.log
+SetEnv RadeonGLLog DEV:Test/split-g100n-lib.log
+SetEnv RadeonGLDumpFile DEV:Test/split-g100n-f10.r2d
+DEV:GLSmoke/GLSplit SECONDS 6 GRID 100 NOLOCK >>DEV:Test/auto.log
+Echo "=== 180 TRIS STATIC (pieces, cached) ===" >>DEV:Test/auto.log
+SetEnv RadeonGLLog DEV:Test/split-ts-lib.log
+SetEnv RadeonGLDumpFile DEV:Test/split-ts-f10.r2d
+DEV:GLSmoke/GLSplit SECONDS 6 STATIC >>DEV:Test/auto.log
+Echo "=== 180 STRIPS STATIC (pieces, cached) ===" >>DEV:Test/auto.log
+SetEnv RadeonGLLog DEV:Test/split-ss-lib.log
+SetEnv RadeonGLDumpFile DEV:Test/split-ss-f10.r2d
+DEV:GLSmoke/GLSplit SECONDS 6 STRIPS STATIC >>DEV:Test/auto.log
+Echo "=== 180 NOLOCK ===" >>DEV:Test/auto.log
+SetEnv RadeonGLLog DEV:Test/split-n-lib.log
+SetEnv RadeonGLDumpFile DEV:Test/split-n-f10.r2d
+DEV:GLSmoke/GLSplit SECONDS 8 NOLOCK >>DEV:Test/auto.log
+UnSetEnv RadeonGLDump
+UnSetEnv RadeonGLDumpFile
+UnSetEnv RadeonGLLog
+UnSetEnv RadeonGLCheck
+Assign LIBS: DEV:GLSmoke/Libs REMOVE
+Search DEV:Test/split#?-lib.log "pieces" >>DEV:Test/auto.log
+Search DEV:Test/split#?-lib.log "checker errors" >>DEV:Test/auto.log
+Search DEV:Test/split#?-lib.log "stream wraps" >>DEV:Test/auto.log
+Echo "=== done ===" >>DEV:Test/auto.log
+Echo >DEV:Test/AutoDone done

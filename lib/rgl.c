@@ -1155,7 +1155,7 @@ void Hook_GLDrawArrays(GLcontext context, GLenum mode, GLint first, GLsizei coun
     NOTE("glDrawArrays", mode);
 }
 
-void Hook_GLLockArrays(GLcontext context, GLuint first, GLsizei count)
+void RglHook_GLLockArrays(GLcontext context, GLuint first, GLsizei count)
 {
     (void) context; GUARD;
     Core_LockArrays(C, (LONG) first, count);

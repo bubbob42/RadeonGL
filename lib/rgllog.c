@@ -420,6 +420,12 @@ static void WriteCardLog(struct Rgl *r, struct LogOut *f)
     Put(f, "locked draws: "); PutU(f, r->core.stat_lock_draws); Put(f, ", uploads: ");
     PutU(f, r->core.stat_lock_uploads); Put(f, ", stream bytes: ");
     PutU(f, r->core.stat_stream_bytes); Put(f, "\n");
+    /* 2026-12-04: locked ranges the stream cannot hold, drawn in pieces
+     * (src/core/arraysplit.c) */
+    Put(f, "big locked draws in pieces: "); PutU(f, r->split.draws);
+    Put(f, ", pieces: "); PutU(f, r->split.pieces);
+    Put(f, ", primitives too wide for a piece (vertex by vertex): "); PutU(f, r->split.slow);
+    Put(f, "\n");
     /* 2026-12-04, vram-experimental: textures swapped out to fast RAM (texswap.c) */
     Put(f, "textures swapped out: "); PutU(f, r->core.stat_swap_out);
     Put(f, " (read back from the card: "); PutU(f, r->core.stat_swap_back);
@@ -646,6 +652,9 @@ void Rgl_WriteLog(struct Rgl *r)
     Put(f, "idle waits: "); PutU(f, r->core.stat_idle_waits); Put(f, "\n");
     Put(f, "locked draws: "); PutU(f, r->core.stat_lock_draws); Put(f, "\n");
     Put(f, "locked uploads: "); PutU(f, r->core.stat_lock_uploads); Put(f, "\n");
+    Put(f, "big locked draws in pieces: "); PutU(f, r->split.draws);
+    Put(f, ", pieces: "); PutU(f, r->split.pieces);
+    Put(f, ", too wide (vertex by vertex): "); PutU(f, r->split.slow); Put(f, "\n");
     /* 2026-12-04, vram-experimental: textures swapped out to fast RAM (texswap.c) */
     Put(f, "textures swapped out: "); PutU(f, r->core.stat_swap_out);
     Put(f, " (read back from the card: "); PutU(f, r->core.stat_swap_back);

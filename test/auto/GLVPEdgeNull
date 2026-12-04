@@ -1,0 +1,20 @@
+; GLVPEdgeNull -- GLVPEdge on the null card (2026-12-04): no pixels there,
+; so only the setup: edge.vp and the two-pass and alpha shaders accepted,
+; no GL error, the checker clean. The answers come from the card.
+; LIMIT 200
+FailAt 1000
+Wait 12
+Echo "=== machine ===" >DEV:Test/auto.log
+Avail >NIL: FLUSH
+Assign LIBS: DEV:GLSmoke/Libs ADD
+SetEnv RadeonGLCheck 1
+SetEnv RadeonGLLog DEV:Test/vpedge-lib.log
+DEV:GLSmoke/GLVPEdge >>DEV:Test/auto.log
+Echo "rc=$RC" >>DEV:Test/auto.log
+UnSetEnv RadeonGLLog
+UnSetEnv RadeonGLCheck
+Assign LIBS: DEV:GLSmoke/Libs REMOVE
+Search DEV:Test/vpedge-lib.log "checker" >>DEV:Test/auto.log
+Search DEV:Test/vpedge-lib.log "GL error" >>DEV:Test/auto.log
+Echo "=== done ===" >>DEV:Test/auto.log
+Echo >DEV:Test/AutoDone done

@@ -78,6 +78,11 @@ struct Rgl
     ULONG vram_ucr;             /* ... its refused grows (stat_uc_refused) */
     ULONG vram_tex;             /* textures that did not fit (not the retries) */
     ULONG vram_first;           /* the frame of the first refusal + 1, 0 none */
+    /* big locked draws in pieces (2026-12-04, docs/concept-locked-split-2026-12.md;
+     * rglsplit.c, rgltable.c's SPLIT slots, src/core/arraysplit.c); at the end */
+    struct CoreSplit split;
+    ULONG split_lock;           /* a lock past split_min is held: the SPLIT slots */
+    ULONG split_min;            /* Core_SplitMin, 0 = not worked out yet */
     /* 2026-12-04, vram-experimental: textures swapped out (texswap.c) seen
      * so far -- each one is a heap fail retried, not a texture that did not fit */
     ULONG vram_swp;
@@ -143,6 +148,9 @@ struct Core *Rglc_TaskCore(void);       /* the calling task's newest context */
 BOOL Rgldl_Get(struct Rgl *r, ULONG pname, LONG *out);
 void Rglc_GetFloatv(struct Core *c, ULONG pname, float *out);
 void RglHook_MGLSetState(GLcontext context, GLenum cap, GLboolean state);  /* rgl.c, from rglsmooth.c */
+/* rgl.c's glLockArrays hook up to 0.60, kept for its bytes: rglsplit.c's
+ * Hook_GLLockArrays does its work and the split's one compare */
+void RglHook_GLLockArrays(GLcontext context, GLuint first, GLsizei count);
 /* supersampling (rglss.c) wraps these, 2026-11-30 */
 void RglHook_GLViewport(GLcontext context, GLint x, GLint y, GLsizei width, GLsizei height);   /* rgl.c */
 void RglHook_GLScissor(GLcontext context, GLint x, GLint y, GLsizei width, GLsizei height);    /* rgl.c */

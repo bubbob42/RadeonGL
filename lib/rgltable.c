@@ -26,6 +26,11 @@
  *   PM   glBegin, glEnd, glDrawElements, glDrawArrays while a polygon mode
  *        other than GL_FILL is set (c->pm_mask): the core's ...X calls
  *        (polymode.c), which draw such polygons as edges or points.
+ *   SPLIT glDrawElements, glDrawArrays, glUnlockArrays while a lock past
+ *        split_min is held (2026-12-04, rglsplit.c arms it): a draw the
+ *        stream cannot hold goes in pieces (src/core/arraysplit.c); the
+ *        unlock hands the slots back. Under PM the big draws stay as
+ *        before; under VP the program's hooks go to the split draws.
  *
  * Which slots the table holds follows the core: texgen.c (vnorm) and
  * polymode.c (pm_mask) report every change through Core_SetStateHook once a
@@ -70,6 +75,7 @@ extern const MGLDispatchTable MiniGLDispatchTable;
 #define TAB_LIT     1UL
 #define TAB_PM      2UL
 #define TAB_VP      4UL             /* a vertex program runs (r200shaders, vprog.c) */
+#define TAB_SPLIT   8UL             /* a lock past split_min (rglsplit.c, arraysplit.c) */
 #define TAB_UNKNOWN 0x80000000UL    /* a list's recorders changed slots */
 
 /* --- LIT ---------------------------------------------------------------------- */
@@ -167,6 +173,92 @@ static void Pm_GLDrawArrays(GLcontext context, GLenum mode, GLint first, GLsizei
     NOTE(c, "glDrawArrays", mode);
 }
 
+/* --- SPLIT ---------------------------------------------------------------------- */
+
+static void Sync(struct Core *c);
+
+/* the lock went without our unlock (a context's second task, a list's
+ * recorder): the slots back */
+static ULONG SplitGone(struct Rgl *r)
+{
+    if (r->core.lock_count > 0)
+        return 0;
+    r->split_lock = 0;
+    Sync(&r->core);
+    return 1;
+}
+
+static void Split_DrawElements(struct Rgl *r, GLenum mode, GLsizei count, GLenum type,
+                               const GLvoid *indices)
+{
+    if (!r->split_lock || SplitGone(r))
+        LIB.GLDrawElements((GLcontext) r, mode, count, type, indices);
+    else
+    {
+        Core_DrawElementsSplit(&r->core, &r->split, mode, count, type, indices);
+        NOTE(&r->core, "glDrawElements", type);
+    }
+}
+
+static void Split_DrawArrays(struct Rgl *r, GLenum mode, GLint first, GLsizei count)
+{
+    if (!r->split_lock || SplitGone(r))
+        LIB.GLDrawArrays((GLcontext) r, mode, first, count);
+    else
+    {
+        Core_DrawArraysSplit(&r->core, &r->split, mode, first, count);
+        NOTE(&r->core, "glDrawArrays", mode);
+    }
+}
+
+static void Split_GLDrawElements(GLcontext context, GLenum mode, GLsizei count, GLenum type,
+                                 const GLvoid *indices)
+{
+    if (context != NULL)
+        Split_DrawElements((struct Rgl *) context, mode, count, type, indices);
+}
+
+static void Split_GLDrawArrays(GLcontext context, GLenum mode, GLint first, GLsizei count)
+{
+    if (context != NULL)
+        Split_DrawArrays((struct Rgl *) context, mode, first, count);
+}
+
+static void Split_GLUnlockArrays(GLcontext context)
+{
+    struct Rgl *r;
+
+    if ((r = (struct Rgl *) context) == NULL)
+        return;
+    LIB.GLUnlockArrays(context);
+    if (r->split_lock && r->core.lock_count == 0)
+    {
+        r->split_lock = 0;
+        Sync(&r->core);
+    }
+}
+
+void Rgltab_SplitLock(struct Rgl *r, ULONG count)
+{
+    struct Core *c;
+
+    c = &r->core;
+    if (r->split_min == 0)
+    {
+        /* the context's first lock: from now on one compare a lock */
+        r->split_min = Core_SplitMin(c);
+        if (count <= r->split_min)
+            return;
+    }
+    if (c->lock_count <= 0 || r->split_lock)
+        return;                     /* refused, or held already */
+    r->split_lock = 1;
+    if (r->tab_armed)
+        Sync(c);
+    else
+        Rgltab_Arm(c);              /* arms, then Sync */
+}
+
 /* --- VP ------------------------------------------------------------------------ */
 /* 2026-12-03, r200shaders: while a vertex program or a fragment shader runs,
  * the draws send its state first (VProg_Prepare: SE_VAP_CNTL's program bit
@@ -196,6 +288,8 @@ static void Vp_GLDrawElements(GLcontext context, GLenum mode, GLsizei count, GLe
         return;                     /* enabled but not valid: refused */
     if (c->pm_mask)
         Pm_GLDrawElements(context, mode, count, type, indices);
+    else if (((struct Rgl *) c)->split_lock)
+        Split_DrawElements((struct Rgl *) c, mode, count, type, indices);
     else
         LIB.GLDrawElements(context, mode, count, type, indices);
 }
@@ -210,6 +304,8 @@ static void Vp_GLDrawArrays(GLcontext context, GLenum mode, GLint first, GLsizei
         return;                     /* enabled but not valid: refused */
     if (c->pm_mask)
         Pm_GLDrawArrays(context, mode, first, count);
+    else if (((struct Rgl *) c)->split_lock)
+        Split_DrawArrays((struct Rgl *) c, mode, first, count);
     else
         LIB.GLDrawArrays(context, mode, first, count);
 }
@@ -277,9 +373,12 @@ static void Vp_MGLSwitchDisplay(GLcontext context)
 static void AimArrays(MGLDispatchTable *t, ULONG want)
 {
     t->GLDrawElements = (want & TAB_VP) ? Vp_GLDrawElements
-                      : (want & TAB_PM) ? Pm_GLDrawElements : LIB.GLDrawElements;
+                      : (want & TAB_PM) ? Pm_GLDrawElements
+                      : (want & TAB_SPLIT) ? Split_GLDrawElements : LIB.GLDrawElements;
     t->GLDrawArrays = (want & TAB_VP) ? Vp_GLDrawArrays
-                    : (want & TAB_PM) ? Pm_GLDrawArrays : LIB.GLDrawArrays;
+                    : (want & TAB_PM) ? Pm_GLDrawArrays
+                    : (want & TAB_SPLIT) ? Split_GLDrawArrays : LIB.GLDrawArrays;
+    t->GLUnlockArrays = (want & TAB_SPLIT) ? Split_GLUnlockArrays : LIB.GLUnlockArrays;
     t->GLMultiDrawArrays = (want & TAB_VP) ? Vp_GLMultiDrawArrays : LIB.GLMultiDrawArrays;
     t->MGLDrawMultitexBuffer = (want & TAB_VP) ? Vp_MGLDrawMultitexBuffer : LIB.MGLDrawMultitexBuffer;
 }
@@ -305,7 +404,8 @@ static void Aim(MGLDispatchTable *t, ULONG want)
 static ULONG Want(struct Core *c)
 {
     return (c->vnorm ? TAB_LIT : 0UL) | (c->pm_mask ? TAB_PM : 0UL)
-         | ((c->vp != NULL && (c->vp->enabled || c->vp->fs_enabled)) ? TAB_VP : 0UL);
+         | ((c->vp != NULL && (c->vp->enabled || c->vp->fs_enabled)) ? TAB_VP : 0UL)
+         | (((struct Rgl *) c)->split_lock ? TAB_SPLIT : 0UL);
 }
 
 /* The groups a task's table must hold: every armed context drawing through
@@ -397,6 +497,8 @@ void Rgltab_Free(struct Rgl *r)
     MGLDispatchTable *t;
     ULONG want;
 
+    r->split_lock = 0;
+    Core_SplitFree(&r->core, &r->split);
     t = r->tab_table;
     if (r->tab_hooks != 0 && t != NULL && Shell_TaskTable() == t)
     {
