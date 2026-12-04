@@ -200,7 +200,7 @@ static void Fragment(GLuint tex)
     glBindTexture(GL_TEXTURE_2D, tex);
     glEnable(GL_TEXTURE_2D);
     glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
-    s = r2sGenFragmentShadersATI(3);
+    s = r2sGenFragmentShadersATI(4);
 
     /* P: R1 written by pass 1's arithmetic, read by pass 2's */
     r2sBindFragmentShaderATI(s);
@@ -222,6 +222,33 @@ static void Fragment(GLuint tex)
         r2sEnable(GL_FRAGMENT_SHADER_ATI);
         Frame(px);
         Verdict("P  pass-1 R1 read in pass 2 (64 128 191)", Near(px[0], 64) && Near(px[1], 128)
+                && Near(px[2], 191), px);
+        r2sDisable(GL_FRAGMENT_SHADER_ATI);
+    }
+
+    /* P2: the same, R1 routed into pass 2 by PassTexCoordATI(REG_1, REG_1) --
+     * the ATI_fragment_shader way to carry a pass-1 result (is P's FAIL the
+     * card's rule, and does this workaround hold?) */
+    r2sBindFragmentShaderATI(s + 3);
+    r2sBeginFragmentShaderATI();
+    r2sSetFragmentShaderConstantATI(GL_CON_0_ATI, c0);
+    r2sPassTexCoordATI(GL_REG_0_ATI, GL_TEXTURE0_ARB, GL_SWIZZLE_STR_ATI);
+    r2sColorFragmentOp1ATI(GL_MOV_ATI, GL_REG_1_ATI, GL_NONE, GL_NONE, GL_CON_0_ATI, GL_NONE, GL_NONE);
+    r2sSampleMapATI(GL_REG_2_ATI, GL_TEXTURE0_ARB, GL_SWIZZLE_STR_ATI);
+    r2sPassTexCoordATI(GL_REG_1_ATI, GL_REG_1_ATI, GL_SWIZZLE_STR_ATI);
+    r2sColorFragmentOp1ATI(GL_MOV_ATI, GL_REG_0_ATI, GL_NONE, GL_NONE, GL_REG_1_ATI, GL_NONE, GL_NONE);
+    r2sAlphaFragmentOp1ATI(GL_MOV_ATI, GL_REG_0_ATI, GL_NONE, GL_ONE, GL_NONE, GL_NONE);
+    r2sEndFragmentShaderATI();
+    if (glGetError() != GL_NO_ERROR)
+    {
+        PutStr("P2 the two-pass shader with PassTexCoord(REG_1) was refused\n");
+        fails++;
+    }
+    else
+    {
+        r2sEnable(GL_FRAGMENT_SHADER_ATI);
+        Frame(px);
+        Verdict("P2 R1 routed by PassTexCoord (64 128 191)", Near(px[0], 64) && Near(px[1], 128)
                 && Near(px[2], 191), px);
         r2sDisable(GL_FRAGMENT_SHADER_ATI);
     }
@@ -271,6 +298,7 @@ static void Fragment(GLuint tex)
     r2sDeleteFragmentShaderATI(s);
     r2sDeleteFragmentShaderATI(s + 1);
     r2sDeleteFragmentShaderATI(s + 2);
+    r2sDeleteFragmentShaderATI(s + 3);
 }
 
 int main(void)
