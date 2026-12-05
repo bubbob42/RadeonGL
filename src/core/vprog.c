@@ -6,11 +6,17 @@
  * transform and lighting.
  *
  * WHERE IT LIVES ON THE CARD: instructions 64..127 (vector memory
- * 0x180..) and parameters 96..191 (0x100..), the second banks -- which the
- * fixed-function path never writes (lights 0x028-0x05f, matrices
- * 0x080-0x0a3, materials 0x0b0-0x0b7, fog 0x05d). So nothing the core
- * already emits can overwrite a bound program. VProg_Load moves the
- * program's parameter indices up by 96; VAP_PVS_CNTL_1 starts it at 64.
+ * 0x180..) and parameters 96..191 (0x100..), the second banks. VProg_Load
+ * moves the program's parameter indices up by 96; VAP_PVS_CNTL_1 starts it
+ * at 64. MEASURED 2026-12-05 (GLBench GLBenchToggleProg, Hamiller): the
+ * instruction "banks" are ONE store -- instruction i at 0x180 + i is the
+ * fixed function's vector 0x080 + i (matrices 0x080-0x0a3, materials
+ * 0x0b0-0x0b7): an 8-instruction program left the fixed function's MVP
+ * (0x088) alone, a 12-instruction one spoilt it. So a program and the
+ * fixed function overwrite each other: every activation sends the code
+ * (Update), and a disable forgets the fixed function's vectors
+ * (ForgetFixedVectors). Whether the parameter bank 0x100 aliases 0x000
+ * (lights from 0x028) is untested.
  * v1: at most 64 instructions and 96 parameters. RadeonGLVProgBank0=1
  * (VProg_Bank0) puts it where Mesa does (instructions 0.., parameters
  * 0..) and sends it again before every draw -- the comparison for the
@@ -461,13 +467,13 @@ static void Hook(struct Core *c)
  * a program goes off: the next draw sends it again although the shadows
  * say it is there. MEASURED 2026-12-05 (GLBench shader.vp.toggle,
  * Hamiller; RadeonGL docs/TODO.md): after long.vp (64 instructions,
- * temporaries) ran, every fixed-function grid drew 5 of its 10 strips --
- * the matrices it had sent before the program were no longer usable,
- * though nothing of ours wrote 0x080-0x0a3 meanwhile (the program sits in
- * the second banks). Forgetting the matrix versions alone fixed it (the
- * light controls, vertex-format units, texture and combiner registers did
- * not); the lights, materials, texture matrices and fog parameters live in
- * the same memory and are forgotten with them. Registers are not: their
+ * temporaries) ran, every fixed-function grid drew 5 of its 10 strips:
+ * the program's code (0x180 + i) IS the fixed function's vector
+ * 0x080 + i (see the top of this file), so its upload overwrote the MVP
+ * and the rest. Forgetting the matrix versions alone fixed it (the light
+ * controls, vertex-format units, texture and combiner registers did not);
+ * the lights, materials, texture matrices and fog parameters live in the
+ * same memory and are forgotten with them. Registers are not: their
  * shadows stay. */
 static void ForgetFixedVectors(struct Core *c)
 {
