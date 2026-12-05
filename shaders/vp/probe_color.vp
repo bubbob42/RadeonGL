@@ -1,0 +1,16 @@
+!!ARBvp1.0
+# probe_color.vp -- GLVPHang (glsmoke/glvphang.c, 2026-12-05): GLQuake's water
+# draw reduced -- the position through the MVP, texture coordinates passed on,
+# the colour from program.local[0] (turb.vp writes result.color the same way).
+
+ATTRIB p      = vertex.position;
+PARAM  mvp[4] = { state.matrix.mvp };
+PARAM  col    = program.local[0];
+
+DPH result.position.x, p, mvp[0];
+DPH result.position.y, p, mvp[1];
+DPH result.position.z, p, mvp[2];
+DPH result.position.w, p, mvp[3];
+SWZ result.texcoord[0], vertex.texcoord[0], x, y, 0, 1;
+MOV result.color, col;
+END

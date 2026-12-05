@@ -1,0 +1,13 @@
+!!ARBvp1.0
+# probe_plain.vp -- GLVPHang (glsmoke/glvphang.c, 2026-12-05): GLQuake's water
+# draw reduced -- the position through the MVP, texture coordinates passed on,
+
+ATTRIB p      = vertex.position;
+PARAM  mvp[4] = { state.matrix.mvp };
+
+DPH result.position.x, p, mvp[0];
+DPH result.position.y, p, mvp[1];
+DPH result.position.z, p, mvp[2];
+DPH result.position.w, p, mvp[3];
+SWZ result.texcoord[0], vertex.texcoord[0], x, y, 0, 1;
+END
