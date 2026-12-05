@@ -482,6 +482,10 @@ static void Update(struct Core *c, struct CoreVPState *s, ULONG force)
         c->dirty |= D_VTXFMT;
         if (!on)
         {
+            /* the TCL state flushed now, ahead of the fixed function's
+             * SE_VAP_CNTL the next draw's ValidateOnce writes (see Send):
+             * the draws in between are none, only state */
+            R2E_Reg(c->cs, R_SE_TCL_STATE_FLUSH, 0);
             c->dirty |= D_VAP;      /* SE_VAP_CNTL without the program bit (ValidateOnce) */
             c->dirty |= D_MATRIX | D_LIGHT | D_TEXGEN;  /* held while it ran (HoldFixed) */
             if (s->b0_used)
@@ -709,6 +713,16 @@ static LONG Send(struct Core *c, struct CoreVPState *s)
         }
         if (!s->sent_vap)
         {
+            /* 2026-12-05: the TCL state flushed before SE_VAP_CNTL turns the
+             * program on (and in Update before the fixed function's comes
+             * back) -- as the DRM does before every VAP_CNTL access; Mesa's
+             * r200_state.c names it as the fix for Doom 3's vertex-program
+             * lock-ups. Without it GLQuake's water under a program hung the
+             * R200 4-13 times a demo2 run (RBBM_STATUS 0x80116100); with it,
+             * as the probe RadeonGLTclFlush=1: none. Here, in vprog.o behind
+             * the hot code, and not in r2emit.h's R2E_VapCntl, which moved
+             * the hot code and cost GLQuake 0.54 % (ab_tclflush.sh). */
+            R2E_Reg(c->cs, R_SE_TCL_STATE_FLUSH, 0);
             R2E_VapCntl(c->cs, R_VAP_TCL_ENABLE | R2PVS_VAP_PROG_VTX_SHADER_ENABLE
                         | (9UL << R_VAP_VF_MAX_VTX_NUM_SHIFT));
             s->sent_vap = 1;
