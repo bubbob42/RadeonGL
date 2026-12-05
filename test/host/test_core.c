@@ -3195,6 +3195,62 @@ static void test_packfast(void)
         CHECK(memcmp(pf_out[0], pf_out[1], pf_n * 4) == 0);
         CHECK_INT(Core_GetError(&core), GL_NO_ERROR);
     }
+
+    /* GLQuake's interpolated models (card effects step 4, qglalerp_t): x y z
+     * and nx ny nz floats, A R G B bytes, s t floats in 36-byte records --
+     * arraylit.c's straight-through PackXyzNArgbSt (2026-12-05) against
+     * Core_PackLit's general loop; lighting on makes the vertices carry the
+     * normal (vnorm), as alerp.vp reading vertex.normal does */
+    for (swap = 0; swap < 2; swap++)
+    {
+        static UBYTE la[40 * 36];
+        static const UWORD lidx[6] = { 0, 1, 2, 3, 4, 5 };
+        float f;
+        ULONG fast;
+
+        for (i = 0; i < 40 * 9; i++)
+        {
+            f = (float) i * 0.41f - 13.0f;
+            if (i % 9 == 6)
+            {
+                la[i * 4] = (UBYTE) (i * 11 + 5);
+                la[i * 4 + 1] = (UBYTE) (i * 7 + 3);
+                la[i * 4 + 2] = (UBYTE) (i * 5 + 2);
+                la[i * 4 + 3] = (UBYTE) (i * 3 + 1);
+            }
+            else
+                memcpy(&la[i * 4], &f, 4);
+        }
+        Fresh(swap);
+        Core_VertexPointer(&core, 3, GL_FLOAT, 36, la);
+        Core_NormalPointer(&core, GL_FLOAT, 36, la + 12);
+        Core_ColorPointer(&core, 4, MGL_UBYTE_ARGB, 36, la + 24);
+        Core_TexCoordPointer(&core, 2, GL_FLOAT, 36, la + 28);
+        Core_EnableClientState(&core, GL_VERTEX_ARRAY, 1);
+        Core_EnableClientState(&core, GL_NORMAL_ARRAY, 1);
+        Core_EnableClientState(&core, GL_COLOR_ARRAY, 1);
+        Core_EnableClientState(&core, GL_TEXTURE_COORD_ARRAY, 1);
+        Core_BindTexture(&core, GL_TEXTURE_2D, 1);
+        Core_TexImage2D(&core, GL_TEXTURE_2D, 0, 4, 2, 2, 0, GL_RGBA, GL_UNSIGNED_BYTE, texel);
+        Core_Enable(&core, GL_TEXTURE_2D, 1);
+        Core_Enable(&core, GL_LIGHTING, 1);
+        CHECK_INT(core.vnorm, 1);
+        for (fast = 0; fast < 2; fast++)
+        {
+            core.no_fast = fast ? 0 : 1;
+            Core_LockArrays(&core, 0, 40);
+            Core_DrawElements(&core, GL_TRIANGLES, 6, GL_UNSIGNED_SHORT, lidx);
+            Core_UnlockArrays(&core);
+            pf_n = 40 * 9;
+            memcpy(pf_out[fast], &vram[(core.lk_gpu - TEX_GPU) / 4], pf_n * 4);
+        }
+        if (memcmp(pf_out[0], pf_out[1], pf_n * 4) != 0)
+            printf("  packfast: the interpolated models' layout (swap %lu) differs\n",
+                   (unsigned long) swap);
+        CHECK(memcmp(pf_out[0], pf_out[1], pf_n * 4) == 0);
+        CHECK_INT(Core_GetError(&core), GL_NO_ERROR);
+        Core_Enable(&core, GL_LIGHTING, 0);
+    }
     core.no_fast = 0;
 }
 
