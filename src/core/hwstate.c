@@ -232,7 +232,7 @@ LONG Core_Validate(struct Core *c)
     if ((c->dirty & ~D_VTXFMT) == 0)
         return R2_OK;               /* most draws: nothing to send */
 #ifndef RGL_PROBES
-    if ((c->enables & EN_BLEND) | c->blend_since)
+    if ((c->enables & (EN_BLEND | EN_ALPHA_TEST)) | c->blend_since)
         Compat_HangWait(c);         /* the R200 hang's waits (compat.c) */
 #endif
     e = VALIDATE_ONCE(c);
