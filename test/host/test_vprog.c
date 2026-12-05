@@ -654,6 +654,51 @@ static void test_toggle64(void)
     CHECK_INT(lit_off, 1152);
 }
 
+/* For a look (2026-12-05): the stream up to an off grid's first strip, in
+ * two histories -- the program never enabled, and on (one grid) then off --
+ * written to build/host/vp-state-{never,after}.bin; a script diffs the
+ * registers they leave. */
+static void StateDump(int after)
+{
+    const char *why;
+    ULONG n;
+    FILE *f;
+
+    Fresh();
+    Core_Viewport(&core, 0, 0, 64, 64);
+    Core_ClearColor(&core, 0.0f, 0.0f, 0.0f, 0.0f);
+    Core_Clear(&core, GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    Core_MatrixMode(&core, GL_PROJECTION);
+    Core_LoadIdentity(&core);
+    Core_Ortho(&core, 0.0, 64.0, 0.0, 64.0, -1.0, 1.0);
+    Core_MatrixMode(&core, GL_MODELVIEW);
+    Core_LoadIdentity(&core);
+    Core_Color4f(&core, 0.25f, 0.5f, 0.75f, 1.0f);
+    memset(&prog_a, 0, sizeof(prog_a));
+    CHECK_INT(VProg_Load(&prog_a, vp_long, sizeof(vp_long), &why), 0);
+    VProg_Bind(&core, &prog_a);
+    if (after)
+    {
+        VProg_Enable(&core, 1);
+        GridQuad64(1, 1.0f, 1.0f, 7.0f, 7.0f);
+        VProg_Enable(&core, 0);
+    }
+    GridQuad64(0, 9.0f, 1.0f, 15.0f, 7.0f);
+    n = Streamed();
+    f = fopen(after ? "build/host/vp-state-after.bin" : "build/host/vp-state-never.bin", "wb");
+    if (f != NULL)
+    {
+        fwrite(stream, 4, n, f);
+        fclose(f);
+    }
+}
+
+static void test_statedump(void)
+{
+    StateDump(0);
+    StateDump(1);
+}
+
 /* A texture-matrix change between two draws reaches state.matrix.texture
  * (audit vcore-3: the texture matrices had no version, nothing was sent) */
 static void test_texmatrix(void)
@@ -1080,6 +1125,35 @@ static void test_holdfixed(void)
     VProg_Free(&core);
 }
 
+/* A program switched off with no matrix change in between: the fixed
+ * function's next draw sends its MVP again all the same, once (the
+ * card spoils what the fixed function keeps in vector memory while a
+ * program runs: GLBench shader.vp.toggle, 2026-12-05, vprog.c
+ * ForgetFixedVectors), and the draw after that does not. */
+static void test_forgetvec(void)
+{
+    ULONG size;
+    ULONG *mark;
+
+    Fresh();
+    SceneState();
+    Tri(0, 0.0f);                       /* the fixed function: MVP sent */
+    memset(&prog_a, 0, sizeof(prog_a));
+    size = ProgA();
+    Use(&prog_a, size);
+    Tri(1, 0.0f);
+    mark = cs.ptr;
+    VProg_Enable(&core, 0);
+    Tri(0, 0.0f);
+    CHECK_INT(VecWrites(mark, cs.ptr, R_VS_MATRIX_2_MVP, R_VS_MATRIX_2_MVP + 4), 1);
+    mark = cs.ptr;
+    Tri(0, 0.0f);
+    CHECK_INT(VecWrites(mark, cs.ptr, 0x000, 0x0c0), 0);
+    Render(Streamed(), "forgetvec");
+    Checked((ULONG) (cs.ptr - stream), "forgetvec");
+    VProg_Free(&core);
+}
+
 /* --- fragment shaders ----------------------------------------------------------- */
 
 static struct CoreFShader fs;
@@ -1205,6 +1279,7 @@ int main(void)
     test_switch();
     test_toggle();
     test_toggle64();
+    test_statedump();
     test_texmatrix();
     test_refused();
     test_blob();
@@ -1215,6 +1290,7 @@ int main(void)
     test_bank0off();
     test_reenable();
     test_holdfixed();
+    test_forgetvec();
     test_stq();
     test_fsbind();
     test_cube();

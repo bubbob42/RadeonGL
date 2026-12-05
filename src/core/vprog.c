@@ -457,6 +457,32 @@ static void Hook(struct Core *c)
         core_state_hook(c);         /* the task's table: the VP group (lib/rgltable.c) */
 }
 
+/* What the fixed function keeps in the TCL's vector memory, forgotten when
+ * a program goes off: the next draw sends it again although the shadows
+ * say it is there. MEASURED 2026-12-05 (GLBench shader.vp.toggle,
+ * Hamiller; RadeonGL docs/TODO.md): after long.vp (64 instructions,
+ * temporaries) ran, every fixed-function grid drew 5 of its 10 strips --
+ * the matrices it had sent before the program were no longer usable,
+ * though nothing of ours wrote 0x080-0x0a3 meanwhile (the program sits in
+ * the second banks). Forgetting the matrix versions alone fixed it (the
+ * light controls, vertex-format units, texture and combiner registers did
+ * not); the lights, materials, texture matrices and fog parameters live in
+ * the same memory and are forgotten with them. Registers are not: their
+ * shadows stay. */
+static void ForgetFixedVectors(struct Core *c)
+{
+    ULONG u;
+
+    c->hw_mv_ver = 0xffffffffUL;    /* MVP (hwvalid.h) */
+    c->hw_proj_ver = 0xffffffffUL;
+    c->hw_mvl_ver = 0xffffffffUL;   /* MV and its inverse transpose (Light_Matrices) */
+    c->light_dirty = LD_ALL;        /* lights, materials, the light model (Light_Emit) */
+    c->hw_fog[1] = 0xffffffffUL;    /* VS_FOG_PARAM (Fog_Emit) */
+    c->hw_fog[2] = 0xffffffffUL;
+    for (u = 0; u < CORE_UNITS; u++)
+        c->hw_tm[u][0] = -12345.0f; /* the texture matrices (texgen.c; one element differs: all go) */
+}
+
 /* active follows enabled, the bound program and whether it was loaded;
  * when it changes the vertex format, COMP_SEL and SE_VAP_CNTL follow */
 static void Update(struct Core *c, struct CoreVPState *s, ULONG force)
@@ -486,6 +512,7 @@ static void Update(struct Core *c, struct CoreVPState *s, ULONG force)
              * SE_VAP_CNTL the next draw's ValidateOnce writes (see Send):
              * the draws in between are none, only state */
             R2E_Reg(c->cs, R_SE_TCL_STATE_FLUSH, 0);
+            ForgetFixedVectors(c);  /* the program's run spoilt them (see there) */
             c->dirty |= D_VAP;      /* SE_VAP_CNTL without the program bit (ValidateOnce) */
             c->dirty |= D_MATRIX | D_LIGHT | D_TEXGEN;  /* held while it ran (HoldFixed) */
             if (s->b0_used)
