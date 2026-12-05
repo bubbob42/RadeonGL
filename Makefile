@@ -1158,6 +1158,13 @@ build/host/test_afs: build/host/test_afs.o build/host/r200sim.o $(HOST_CORE_OBJS
 # driven as the library's hooks drive it, rendered in the reference
 # rasteriser and run through the checker; a check for each of the
 # 2026-12-03 audit's fixes, build/host/vp-*.ppm
+# test_vprog's test_toggle64 runs GLBench's long.vp (shaders/vp/long.vp)
+build/host/vp_long.h: shaders/vp/long.vp tools/vpcompile.py
+	@mkdir -p build/host
+	$(PYTHON) -I tools/vpcompile.py $< -o $@ --c-array vp_long
+build/host/test_vprog.o: test/host/test_vprog.c build/host/vp_long.h
+	@mkdir -p build/host
+	$(HOSTCC) $(HOST_TST_CFLAGS) $(HOST_INC) -Isrc/core -Isrc/probe -Ibuild/host -c $< -o $@
 build/host/test_vprog: build/host/test_vprog.o build/host/r200sim.o $(HOST_CORE_OBJS) $(HOST_R200_OBJS)
 	$(HOSTCC) $^ -o $@ -lm
 

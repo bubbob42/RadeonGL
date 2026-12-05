@@ -1,0 +1,85 @@
+!!ARBvp1.0
+# Copied from GLBench (GLBenchScores client/glbench/shaders/long.vp) on
+# 2026-12-05 for RadeonGL's test_vprog test_toggle64 (GLBench's
+# shader.vp.toggle on the host).
+# long.vp -- GLBench shader.vp.long: a program of 64 instructions, v1's limit.
+# The position is transform.vp's (MVP x vertex.position); the colour goes
+# through 58 additions of 1/128 to red (exact in float: +0.453125), so the
+# vertex unit runs the longest program v1 accepts and the check knows the
+# picture. The fixed function would leave red as it came: a program that
+# failed to load draws the fixed function without an error (RadeonGL audit
+# 2026-12-03, lib-7), and a program cut short adds less.
+#
+# 64 hardware instructions (tools: RadeonGL tools/vpcompile.py --disasm).
+
+ATTRIB pos    = vertex.position;
+PARAM  mvp[4] = { state.matrix.mvp };
+PARAM  d      = { 0.0078125, 0.0, 0.0, 0.0 };
+TEMP   c;
+
+DP4 result.position.x, mvp[0], pos;
+DP4 result.position.y, mvp[1], pos;
+DP4 result.position.z, mvp[2], pos;
+DP4 result.position.w, mvp[3], pos;
+
+MOV c, vertex.color;
+ADD c, c, d;
+ADD c, c, d;
+ADD c, c, d;
+ADD c, c, d;
+ADD c, c, d;
+ADD c, c, d;
+ADD c, c, d;
+ADD c, c, d;
+ADD c, c, d;
+ADD c, c, d;
+ADD c, c, d;
+ADD c, c, d;
+ADD c, c, d;
+ADD c, c, d;
+ADD c, c, d;
+ADD c, c, d;
+ADD c, c, d;
+ADD c, c, d;
+ADD c, c, d;
+ADD c, c, d;
+ADD c, c, d;
+ADD c, c, d;
+ADD c, c, d;
+ADD c, c, d;
+ADD c, c, d;
+ADD c, c, d;
+ADD c, c, d;
+ADD c, c, d;
+ADD c, c, d;
+ADD c, c, d;
+ADD c, c, d;
+ADD c, c, d;
+ADD c, c, d;
+ADD c, c, d;
+ADD c, c, d;
+ADD c, c, d;
+ADD c, c, d;
+ADD c, c, d;
+ADD c, c, d;
+ADD c, c, d;
+ADD c, c, d;
+ADD c, c, d;
+ADD c, c, d;
+ADD c, c, d;
+ADD c, c, d;
+ADD c, c, d;
+ADD c, c, d;
+ADD c, c, d;
+ADD c, c, d;
+ADD c, c, d;
+ADD c, c, d;
+ADD c, c, d;
+ADD c, c, d;
+ADD c, c, d;
+ADD c, c, d;
+ADD c, c, d;
+ADD c, c, d;
+ADD c, c, d;
+MOV result.color, c;
+END

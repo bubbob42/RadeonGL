@@ -34,6 +34,7 @@
 #include "r2check.h"
 #include "fshader.h"
 #include "r200sim.h"
+#include "vp_long.h"            /* build/host: GLBench's long.vp (tools/vpcompile.py) */
 
 /* --- assembling (test_pvs.c's macros) ------------------------------------------ */
 
@@ -563,6 +564,94 @@ static void test_toggle(void)
         CHECK_INT(lit, (x1 - x0) * (y1 - y0));
     }
     (void) want;
+}
+
+/* The same as GLBench draws it: a 64 x 64 frame in glOrtho, 64 grids of 10
+ * strips of 22 vertices (0.6-pixel strips), glVertex2f's way in
+ * (Core_VertexBits), long.vp (64 instructions) on where column + row is
+ * even, the VP hooks' VProg_Prepare only while it is enabled (rgltable.c
+ * Vp_GLBegin). Every cell must be full. */
+static ULONG FBits(float f)
+{
+    union { float f; ULONG u; } v;
+
+    v.f = f;
+    return v.u;
+}
+
+static void GridQuad64(int vp, float x0, float y0, float x1, float y1)
+{
+    int i, j;
+
+    for (j = 0; j < 10; j++)
+    {
+        float ya = y0 + (y1 - y0) * (float) j / 10.0f;
+        float yb = y0 + (y1 - y0) * (float) (j + 1) / 10.0f;
+
+        if (vp && VProg_Prepare(&core))
+            return;
+        Core_Begin(&core, GL_TRIANGLE_STRIP);
+        for (i = 0; i <= 10; i++)
+        {
+            float x = x0 + (x1 - x0) * (float) i / 10.0f;
+
+            Core_VertexBits(&core, FBits(x), FBits(yb), 0);
+            Core_VertexBits(&core, FBits(x), FBits(ya), 0);
+        }
+        Core_End(&core);
+    }
+}
+
+static void test_toggle64(void)
+{
+    ULONG n, k, on, x, y, lit_on, lit_off, r, g, b;
+    const char *why;
+
+    Fresh();
+    Core_Viewport(&core, 0, 0, 64, 64);
+    Core_ClearColor(&core, 0.0f, 0.0f, 0.0f, 0.0f);
+    Core_Clear(&core, GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    Core_MatrixMode(&core, GL_PROJECTION);
+    Core_LoadIdentity(&core);
+    Core_Ortho(&core, 0.0, 64.0, 0.0, 64.0, -1.0, 1.0);
+    Core_MatrixMode(&core, GL_MODELVIEW);
+    Core_LoadIdentity(&core);
+    Core_Color4f(&core, 0.25f, 0.5f, 0.75f, 1.0f);
+    memset(&prog_a, 0, sizeof(prog_a));
+    CHECK_INT(VProg_Load(&prog_a, vp_long, sizeof(vp_long), &why), 0);
+    VProg_Bind(&core, &prog_a);
+    for (k = 0; k < 64; k++)
+    {
+        on = (((k % 8) + (k / 8)) & 1) == 0;
+        VProg_Enable(&core, on);
+        GridQuad64((int) on, 1.0f + (float) (k % 8) * 8.0f, 1.0f + (float) (k / 8) * 8.0f,
+                   7.0f + (float) (k % 8) * 8.0f, 7.0f + (float) (k / 8) * 8.0f);
+    }
+    VProg_Enable(&core, 0);
+    n = Streamed();
+    Render(n, "toggle64");
+    Checked(n, "toggle64");
+    lit_on = lit_off = 0;
+    for (k = 0; k < 64; k++)
+    {
+        on = (((k % 8) + (k / 8)) & 1) == 0;
+        for (y = 1 + (k / 8) * 8; y < 7 + (k / 8) * 8; y++)
+            for (x = 1 + (k % 8) * 8; x < 7 + (k % 8) * 8; x++)
+            {
+                Px((LONG) x, (LONG) y, &r, &g, &b);
+                if (g > 60)
+                {
+                    if (on)
+                        lit_on++;
+                    else
+                        lit_off++;
+                }
+            }
+    }
+    printf("  toggle64: program-on pixels %lu of 1152, program-off %lu of 1152\n",
+           (unsigned long) lit_on, (unsigned long) lit_off);
+    CHECK_INT(lit_on, 1152);
+    CHECK_INT(lit_off, 1152);
 }
 
 /* A texture-matrix change between two draws reaches state.matrix.texture
@@ -1115,6 +1204,7 @@ int main(void)
     test_frames();
     test_switch();
     test_toggle();
+    test_toggle64();
     test_texmatrix();
     test_refused();
     test_blob();
