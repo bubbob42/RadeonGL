@@ -47,20 +47,30 @@ Warp3D or a software renderer.
 
     * draws textured, coloured and blended triangles with the Radeon's
       own transformation and rasterising hardware, and lets it light
-      them, fog them and compute texture coordinates
+      them, fog them and compute texture coordinates; with GL 1.3's
+      texturing: six texture units, cube maps, combiners
     * opens a Picasso96 screen of its own for the program, in 16 or 32
       bit, or draws in a window on the Workbench, or into the program's
       own bitmap
-    * lets several programs draw at once
-    * keeps textures in the card's memory
+    * supersampling: a screen drawn at twice the size and filtered down
+      by the Radeon, for smooth edges at little cost
+    * lets several programs draw at once; a game on a screen of its own
+      keeps the card while its screen is in front
+    * keeps textures in the card's memory, and says so when they did
+      not all fit
     * checks every list of commands before the Radeon runs it, and
       stops a faulty one before it reaches the card (this can be turned
-      off for speed)
+      off for speed); a watchdog resets the 3D engine when a frame stands
+      still, and the program goes on
     * leaves the Workbench and every other program running
+    * comes with a preferences editor (SYS:Prefs/RadeonGL) and
+      RadeonStat, which shows the card's load, memory and display
 
-RadeonGL is new. It has been written and tested with GLQuake on one
-machine (see @{" Speed " link Speed}). Other programs may need functions
-it does not have yet: see @{" Which programs work " link Programs}.
+RadeonGL is young. It is developed on one machine and tested by users
+on others (see @{" What you need " link Requirements}); GLQuake,
+DevilutionX, GLTron, Zod Engine and Herald run on it. Other programs
+may need functions it does not have yet: see
+@{" Which programs work " link Programs}.
 @endnode
 
 @node Requirements "What you need"
@@ -81,6 +91,8 @@ it does not have yet: see @{" Which programs work " link Programs}.
       for the 68060; on a 68040 it needs the 68040.library as usual. A
       build on a CPU it cannot run on does not open at all.
     * @{b}AmigaOS 3.1 or newer@{ub}. It has been tested on AmigaOS 3.2.
+      RadeonStat's window needs the ReAction classes (V44: AmigaOS 3.2,
+      or 3.5/3.9); the library and the preferences editor run on 3.1.
     * @{b}Screen modes@{ub} on the Radeon in the sizes your programs use,
       for example 320 x 240 or 640 x 480, made with the Picasso96Mode
       preferences: see @{" The screen " link Screen}.
@@ -113,8 +125,11 @@ Double-click @{b}Install@{ub} in the RadeonGL drawer. The Installer
       as LIBS:minigl.library.old (or .old1, when there is an .old
       already),
     * makes a RadeonGL drawer with these manuals, the card test, the card
-      report, the demos and the licences, where you choose (Work: by
-      default),
+      report, RadeonStat, the demos and the licences, where you choose
+      (Work: by default),
+    * puts the preferences editor into SYS:Prefs (SYS:Prefs/RadeonGL;
+      its copy RadeonGLPrefs stays in the drawer) and its German texts
+      into LOCALE:Catalogs/deutsch (RadeonGL_prefs.catalog),
     * asks whether the command check stays on (see @{" Settings " link Settings});
       at the Novice level it keeps what is set.
 
@@ -127,12 +142,18 @@ package into LIBS:, after renaming the old one. Then, or reboot:
     Avail FLUSH
 
 A library stays in memory until it is flushed, so without this the next
-program would still meet the old one.
+program would still meet the old one. The preferences editor, if you
+want it: Files/RadeonGL/RadeonGLPrefs (with its icon) to SYS:Prefs as
+RadeonGL, and Files/Catalogs/deutsch/RadeonGL_prefs.catalog to
+LOCALE:Catalogs/deutsch for its German texts.
 
 @{b}Going back@{ub}
 
 Rename LIBS:minigl.library.old back to LIBS:minigl.library (delete
-RadeonGL's first), then Avail FLUSH or reboot.
+RadeonGL's first), then Avail FLUSH or reboot. The rest goes with the
+RadeonGL drawer, SYS:Prefs/RadeonGL and its icon,
+LOCALE:Catalogs/deutsch/RadeonGL_prefs.catalog and the settings the
+editor saved (the RadeonGL variables in ENVARC: and ENV:).
 @endnode
 
 @node Test "Testing the card"
@@ -391,7 +412,8 @@ then at 50 Hz, and never at 1280 x 720.
 RadeonGL reads a few environment variables when a program opens its
 display. The easiest way to set them is the preferences editor,
 SYS:Prefs/RadeonGL (RadeonGLPrefs in the RadeonGL drawer): the settings
-below on four pages, each explained where the pointer rests, Save (for
+below on four pages (all but RadeonGLVramRequester, which is set by
+hand), each explained where the pointer rests, Save (for
 good), Use (until the next reboot) and Cancel; presets with Project >
 Open and Save As; and a list of RadeonGL's test switches left set, with a
 button to remove them. In a script: RadeonGL FROM <preset> USE (or SAVE)
@@ -437,6 +459,18 @@ editor's Use sets a default over a saved value.
     finds no room: half at a time down to 1 MB, then all of it (a
     missing texture is worse than a slower frame). Given up, it stays
     off for the rest of the program.
+
+@{b}RadeonGLHeapMax@{ub}  (default: 16 MB on a screen of its own, 8 MB in a window or bitmap)
+    The most card memory a program's textures may take, in MB: 4 to 32
+    for a program on a screen of its own, 2 to 32 (in steps of 2) for one
+    in a window or a bitmap. Above 16 MB only where the card has the
+    room; when it has less, RadeonGL takes what there is. More is for
+    big maps and 8-bit textures (GL_RGBA8, GLQuake's -rgba8, which asks
+    for 32 MB itself); less tries how a program fares on a smaller card.
+    The requester about textures that did not fit names it. In the
+    preferences editor: Speed > Texture heap.
+
+        SetEnv SAVE RadeonGLHeapMax 32
 
 @{b}RadeonGLWatchdog@{ub}  (default: 50)
     How many vertical blanks (50 a second on PAL) a frame may stand still
@@ -540,9 +574,13 @@ editor's Use sets a default over a saved value.
         SetEnv SAVE RadeonGLFlip csb
 
 @{b}RadeonGLVramRequester@{ub}  (default: on)
-    0 turns off the requester that says, when a program ends, that its
-    textures did not all fit in the card's memory (since 0.28). The log
-    and RadeonStat still say so.
+    0 turns off the requester that says, when a program on a screen of
+    its own (a game) ends, that its textures did not all fit in the
+    card's memory (since 0.28). The log and RadeonStat still say so. Set
+    by hand only: the preferences editor lists it under its test switches
+    left set -- do not remove it there if you want it kept.
+
+        SetEnv SAVE RadeonGLVramRequester 0
 
 @{b}RadeonGLSupersample@{ub}  (default: off)
     2x2 draws a program on a screen of its own at twice the width and
@@ -688,10 +726,10 @@ To have no log at all:
 
 @{b}White or missing textures@{ub}
     The texture memory is full (see @{" Limits " link Limits}). Since
-    0.28 a requester says so when the program ends: how many textures did
-    not fit, who holds the card's memory, and what to do -- a bigger
-    RadeonGLHeapMax when the card still has room, otherwise close other
-    programs on the Radeon. The log and RadeonStat (Did not fit) say the
+    0.28 a requester says so when a game on a screen of its own ends: how
+    many textures did not fit, who holds the card's memory, and what to
+    do -- a bigger RadeonGLHeapMax when the card still has room,
+    otherwise close other programs on the Radeon. The log and RadeonStat (Did not fit) say the
     same. SetEnv RadeonGLVramRequester 0 turns the requester off.
 
 @{b}A program gets no GL window while a game runs@{ub}

@@ -47,21 +47,32 @@ oder eines Software-Renderers.
 
     * zeichnet texturierte, farbige und überblendete Dreiecke mit der
       Transformations- und Rasterhardware der Radeon, und lässt sie dort
-      beleuchten, vernebeln und mit berechneten Texturkoordinaten versehen
+      beleuchten, vernebeln und mit berechneten Texturkoordinaten
+      versehen; mit den Texturen von GL 1.3: sechs Textureinheiten,
+      Cube-Maps, Combiner
     * öffnet für das Programm einen eigenen Picasso96-Bildschirm, in 16
       oder 32 Bit, oder zeichnet in ein Fenster auf der Workbench oder in
       die Bitmap des Programms
-    * lässt mehrere Programme gleichzeitig zeichnen
-    * hält die Texturen im Speicher der Karte
+    * Supersampling: ein Bildschirm in doppelter Größe gezeichnet und von
+      der Radeon heruntergefiltert, für glatte Kanten zu geringen Kosten
+    * lässt mehrere Programme gleichzeitig zeichnen; ein Spiel auf einem
+      eigenen Bildschirm behält die Karte, solange sein Bildschirm vorne
+      ist
+    * hält die Texturen im Speicher der Karte und sagt es, wenn nicht
+      alle hineinpassten
     * prüft jede Befehlsliste, bevor die Radeon sie ausführt, und hält
       eine fehlerhafte auf, bevor sie die Karte erreicht (abschaltbar,
-      für mehr Geschwindigkeit)
+      für mehr Geschwindigkeit); ein Wächter setzt die 3D-Einheit zurück,
+      wenn ein Bild stehen bleibt, und das Programm läuft weiter
     * lässt die Workbench und alle anderen Programme weiterlaufen
+    * bringt einen Einsteller mit (SYS:Prefs/RadeonGL) und RadeonStat,
+      das Last, Speicher und Anzeige der Karte zeigt
 
-RadeonGL ist neu. Sie wurde mit GLQuake auf einem Rechner entwickelt und
-getestet (siehe @{" Geschwindigkeit " link Speed}). Andere Programme
-brauchen vielleicht Funktionen, die sie noch nicht hat: siehe
-@{" Welche Programme laufen " link Programs}.
+RadeonGL ist jung. Sie wird auf einem Rechner entwickelt und von
+Anwendern auf anderen getestet (siehe @{" Was Sie brauchen " link Requirements});
+GLQuake, DevilutionX, GLTron, Zod Engine und Herald laufen damit.
+Andere Programme brauchen vielleicht Funktionen, die sie noch nicht hat:
+siehe @{" Welche Programme laufen " link Programs}.
 @endnode
 
 @node Requirements "Was Sie brauchen"
@@ -84,6 +95,9 @@ brauchen vielleicht Funktionen, die sie noch nicht hat: siehe
       68040 braucht sie wie üblich die 68040.library. Eine Fassung auf
       einer CPU, auf der sie nicht laufen kann, öffnet sich gar nicht.
     * @{b}AmigaOS 3.1 oder neuer@{ub}. Getestet ist sie unter AmigaOS 3.2.
+      Das Fenster von RadeonStat braucht die ReAction-Klassen (V44:
+      AmigaOS 3.2, oder 3.5/3.9); Bibliothek und Einsteller laufen unter
+      3.1.
     * @{b}Bildschirmmodi@{ub} auf der Radeon in den Größen, die Ihre
       Programme verwenden, zum Beispiel 320 x 240 oder 640 x 480, angelegt
       mit dem Einsteller Picasso96Mode: siehe
@@ -119,8 +133,11 @@ Installationsprogramm
       als LIBS:minigl.library.old (oder .old1, wenn es schon eine .old
       gibt),
     * legt eine RadeonGL-Schublade mit diesen Anleitungen, dem
-      Kartentest, dem Kartenbericht, den Demos und den Lizenzen an, wo
-      Sie wollen (vorgegeben: Work:),
+      Kartentest, dem Kartenbericht, RadeonStat, den Demos und den
+      Lizenzen an, wo Sie wollen (vorgegeben: Work:),
+    * legt den Einsteller nach SYS:Prefs (SYS:Prefs/RadeonGL; seine
+      Kopie RadeonGLPrefs bleibt in der Schublade) und seine deutschen
+      Texte nach LOCALE:Catalogs/deutsch (RadeonGL_prefs.catalog),
     * fragt, ob die Befehlsprüfung eingeschaltet bleibt (siehe
       @{" Einstellungen " link Settings}); in der Stufe Einsteiger
       behält es, was eingestellt ist.
@@ -134,12 +151,19 @@ LIBS:, nachdem Sie die alte umbenannt haben. Danach, oder neu starten:
     Avail FLUSH
 
 Eine Bibliothek bleibt im Speicher, bis er geleert wird; ohne das bekäme
-das nächste Programm noch die alte.
+das nächste Programm noch die alte. Den Einsteller, wenn Sie ihn wollen:
+Files/RadeonGL/RadeonGLPrefs (mit Piktogramm) als RadeonGL nach
+SYS:Prefs, und Files/Catalogs/deutsch/RadeonGL_prefs.catalog nach
+LOCALE:Catalogs/deutsch für seine deutschen Texte.
 
 @{b}Zurück@{ub}
 
 Benennen Sie LIBS:minigl.library.old wieder in LIBS:minigl.library um
-(RadeonGLs vorher löschen), dann Avail FLUSH oder neu starten.
+(RadeonGLs vorher löschen), dann Avail FLUSH oder neu starten. Der Rest
+geht mit der RadeonGL-Schublade, SYS:Prefs/RadeonGL samt Piktogramm,
+LOCALE:Catalogs/deutsch/RadeonGL_prefs.catalog und den Einstellungen,
+die der Einsteller gesichert hat (die RadeonGL-Variablen in ENVARC: und
+ENV:).
 @endnode
 
 @node Test "Die Karte testen"
@@ -419,7 +443,8 @@ setzte der Monitor bei einer Workbench mit 1920 x 1080 und 60 Hz aus, bei
 RadeonGL liest ein paar Umgebungsvariablen, wenn ein Programm seine
 Anzeige öffnet. Am einfachsten stellen Sie sie mit dem Einsteller ein,
 SYS:Prefs/RadeonGL (RadeonGLPrefs in der RadeonGL-Schublade): die
-Einstellungen unten auf vier Seiten, jede dort erklärt, wo der Mauszeiger
+Einstellungen unten auf vier Seiten (alle außer RadeonGLVramRequester,
+das von Hand gesetzt wird), jede dort erklärt, wo der Mauszeiger
 ruht, Sichern (dauerhaft), Benutzen (bis zum nächsten Neustart) und
 Abbrechen; Voreinstellungen über Projekt > Öffnen und Sichern als; und
 eine Liste der noch gesetzten Testschalter von RadeonGL mit einem Knopf,
@@ -431,7 +456,7 @@ dauerhaft mit SetEnv SAVE (AmigaOS 3.2) oder indem Sie sie von ENV: nach
 ENVARC: kopieren. Eine nicht gesetzte Variable bedeutet die Vorgabe,
 ebenso das Wort default (SetEnv RadeonGLBuffers default): Unter AmigaOS
 3.2, wo eine gelöschte ENV:-Variable die gesicherte aus ENVARC:
-durchscheinen lässt, setzt der Einsteller mit Use so eine Vorgabe
+durchscheinen lässt, setzt der Einsteller mit Benutzen so eine Vorgabe
 über einen gesicherten Wert.
 
 @{b}RadeonGLCheck@{ub}  (Vorgabe: an)
@@ -470,6 +495,20 @@ durchscheinen lässt, setzt der Einsteller mit Use so eine Vorgabe
     jeweils die Hälfte bis hinunter zu 1 MB, dann alles (eine fehlende
     Textur ist schlimmer als ein langsameres Bild). Einmal aufgegeben,
     bleibt er für den Rest des Programms aus.
+
+@{b}RadeonGLHeapMax@{ub}  (Vorgabe: 16 MB auf eigenem Bildschirm, 8 MB im Fenster oder in einer Bitmap)
+    Wie viel Kartenspeicher die Texturen eines Programms höchstens
+    belegen dürfen, in MB: 4 bis 32 für ein Programm auf eigenem
+    Bildschirm, 2 bis 32 (in Schritten von 2) für eines im Fenster oder
+    in einer Bitmap. Über 16 MB nur, wo die Karte den Platz hat; hat sie
+    weniger, nimmt RadeonGL, was da ist. Mehr ist für große Karten und
+    8-Bit-Texturen (GL_RGBA8, GLQuakes -rgba8, das selbst 32 MB
+    anfordert); weniger probiert, wie ein Programm mit einer kleineren
+    Karte zurechtkommt. Der Requester über Texturen, die nicht passten,
+    nennt diese Einstellung. Im Einsteller: Geschwindigkeit >
+    Texturspeicher.
+
+        SetEnv SAVE RadeonGLHeapMax 32
 
 @{b}RadeonGLWatchdog@{ub}  (Vorgabe: 50)
     Wie viele vertikale Austastlücken (50 je Sekunde bei PAL) ein Bild
@@ -585,9 +624,14 @@ durchscheinen lässt, setzt der Einsteller mit Use so eine Vorgabe
         SetEnv SAVE RadeonGLFlip csb
 
 @{b}RadeonGLVramRequester@{ub}  (Vorgabe: an)
-    0 schaltet den Requester ab, der beim Ende eines Programms meldet,
-    dass nicht alle seine Texturen in den Kartenspeicher passten (seit
-    0.28). Protokoll und RadeonStat sagen es weiterhin.
+    0 schaltet den Requester ab, der beim Ende eines Programms auf
+    eigenem Bildschirm (eines Spiels) meldet, dass nicht alle seine
+    Texturen in den Kartenspeicher passten (seit 0.28). Protokoll und
+    RadeonStat sagen es weiterhin. Nur von Hand gesetzt: der Einsteller
+    führt es bei den noch gesetzten Testschaltern -- entfernen Sie es
+    dort nicht, wenn es bleiben soll.
+
+        SetEnv SAVE RadeonGLVramRequester 0
 
 @{b}RadeonGLSupersample@{ub}  (Vorgabe: aus)
     2x2 zeichnet ein Programm mit eigenem Bildschirm in doppelter Breite
@@ -743,10 +787,11 @@ Für gar kein Protokoll:
 
 @{b}Weiße oder fehlende Texturen@{ub}
     Der Texturspeicher ist voll (siehe @{" Grenzen " link Limits}). Seit
-    0.28 sagt das ein Requester, wenn das Programm endet: wie viele
-    Texturen nicht passten, wer den Kartenspeicher belegt und was zu tun
-    ist -- ein größeres RadeonGLHeapMax, wenn die Karte noch Platz hat,
-    sonst andere Programme auf der Radeon schließen. Das Protokoll und
+    0.28 sagt das ein Requester, wenn ein Spiel auf eigenem Bildschirm
+    endet: wie viele Texturen nicht passten, wer den Kartenspeicher
+    belegt und was zu tun ist -- ein größeres RadeonGLHeapMax, wenn die
+    Karte noch Platz hat, sonst andere Programme auf der Radeon
+    schließen. Das Protokoll und
     RadeonStat (Did not fit) sagen dasselbe. SetEnv RadeonGLVramRequester
     0 schaltet den Requester ab.
 

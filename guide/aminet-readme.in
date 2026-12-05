@@ -52,8 +52,10 @@ FEATURES
   * Lighting on the Radeon: eight lights, directional, local and spot,
     with attenuation, two-sided; materials, colour material, normal
     arrays
-  * Texture coordinate generation (object linear, eye linear, sphere
-    map), texture matrices, fog, wide lines, glReadPixels
+  * Texture coordinate generation (object linear, eye linear, sphere,
+    reflection and normal maps), texture matrices, fog, wide lines,
+    polygons as lines or points, glReadPixels
+  * Display lists, drawn from arrays in the card's memory
   * Blending, alpha test, depth test, polygon offset, culling, scissor,
     colour mask, flat and smooth shading, point size, smooth lines
   * Supersampling (RadeonGLSupersample): smooth edges, drawn by the Radeon
@@ -73,7 +75,7 @@ FEATURES
     off for speed); one Picasso96 lock a frame
   * Installer, manuals in English and German, a preferences editor
     (SYS:Prefs/RadeonGL, English and German), a card test, a card report
-    for bug reports, four demos
+    for bug reports, five demos
   * RadeonStat: the card's engine load, command queue, card memory with
     the programs on the card, and display, live in a window with a busy
     history (read-only)
@@ -83,8 +85,8 @@ NOT IMPLEMENTED YET
 
 All 205 functions of minigl.library 29.1 are there. Not yet:
 
-  * Polygons as lines or points, stencil and accumulation buffers,
-    stipple, logic operations, reading the depth buffer
+  * Stencil and accumulation buffers, stipple, logic operations,
+    reading the depth buffer
   * Generic 32-bit textures are stored with 16 bits (GL_RGBA8 and
     GL_RGB8 keep 8)
   * Contexts on 24- and 8-bit screens; textures beyond the heap are not
@@ -122,7 +124,12 @@ bridge, RadeonGL 0.6, check off, demo1 at 320 x 240 without sound):
 INSTALLATION
 
 Double-click Install. It keeps a minigl.library that is not RadeonGL's
-as LIBS:minigl.library.old. RadeonGL.guide explains going back.
+as LIBS:minigl.library.old, puts the preferences editor into SYS:Prefs
+(and its German catalog into LOCALE:), and makes a RadeonGL drawer with
+the manuals, the card test, the card report, RadeonStat and the demos.
+RadeonGL.guide explains going back. RadeonStat's window needs the
+ReAction classes (V44: AmigaOS 3.2, or 3.5/3.9); the library and the
+preferences editor run on 3.1.
 
 
 MADE WITH AI
