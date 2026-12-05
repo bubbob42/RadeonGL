@@ -464,6 +464,107 @@ static void test_switch(void)
     Checked(n, "switch");
 }
 
+/* GLBench's shader.vp.toggle (2026-12-05): the program on and off between
+ * grids of immediate strips -- a grid is 10 GL_TRIANGLE_STRIPs of 22 vertices.
+ * On the card with the TCL state flush in, every grid drawn after a disable
+ * showed only its first 5 strips. Here: on, a grid, off, a grid, on, a grid,
+ * off, a grid, each in its own quarter of the frame; every grid must cover
+ * its quarter (rows and columns), and the stream must pass the checker.
+ * PASSES here (the simulator draws every strip): the card's missing strips
+ * are timing the simulator does not model (docs/TODO.md, 2026-12-05). */
+static void Grid(int vp, float x0, float y0, float w, float h)
+{
+    int k, j;
+
+    for (k = 0; k < 10; k++)
+    {
+        float ya = y0 + h * (float) k / 10.0f;
+        float yb = y0 + h * (float) (k + 1) / 10.0f;
+
+        if (Hook(vp))
+            return;
+        Core_Begin(&core, GL_TRIANGLE_STRIP);
+        for (j = 0; j < 11; j++)
+        {
+            float x = x0 + w * (float) j / 10.0f;
+
+            Core_Vertex3f(&core, x, ya, 0.0f);
+            Core_Vertex3f(&core, x, yb, 0.0f);
+        }
+        Core_End(&core);
+    }
+}
+
+/* lit pixels in the GL rectangle [x0, x1) x [y0, y1) */
+static ULONG LitIn(ULONG x0, ULONG y0, ULONG x1, ULONG y1)
+{
+    ULONG r, g, b, x, y, n = 0;
+
+    for (y = y0; y < y1; y++)
+        for (x = x0; x < x1; x++)
+        {
+            Px((LONG) x, (LONG) y, &r, &g, &b);
+            if (g > 60)
+                n++;
+        }
+    return n;
+}
+
+static void test_toggle(void)
+{
+    ULONG n, size, q, lit, want;
+    static const float qx[4] = { -0.9f, 0.1f, -0.9f, 0.1f };
+    static const float qy[4] = { 0.1f, 0.1f, -0.9f, -0.9f };
+
+    Fresh();
+    Core_ClearColor(&core, 0.0f, 0.0f, 0.0f, 0.0f);
+    Core_Clear(&core, GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    Core_MatrixMode(&core, GL_PROJECTION);
+    Core_LoadIdentity(&core);
+    Core_MatrixMode(&core, GL_MODELVIEW);
+    Core_LoadIdentity(&core);
+    Core_Color4f(&core, 0.25f, 0.5f, 0.75f, 1.0f);
+    memset(&prog_a, 0, sizeof(prog_a));
+    size = ProgA();
+    Use(&prog_a, size);                 /* on */
+    for (q = 0; q < 4; q++)
+    {
+        VProg_Enable(&core, (q & 1) ? 0UL : 1UL);       /* on, off, on, off */
+        Grid(1, qx[q], qy[q], 0.8f, 0.8f);
+    }
+    VProg_Enable(&core, 0);
+    n = Streamed();
+    {
+        /* the stream for a look (decoded 2026-12-05: the flush, the fixed
+         * function's SE_VAP_CNTL, its matrices again, then all strips) */
+        FILE *f = fopen("build/host/vp-toggle.bin", "wb");
+
+        if (f != NULL)
+        {
+            fwrite(stream, 4, n, f);
+            fclose(f);
+        }
+    }
+    Render(n, "toggle");
+    Checked(n, "toggle");
+    /* each grid: 0.8 x 0.8 of the frame's half: 0.4 W_ x 0.4 H_ pixels */
+    want = (ULONG) (0.4f * W_) * (ULONG) (0.4f * H_);
+    for (q = 0; q < 4; q++)
+    {
+        ULONG x0 = (ULONG) ((qx[q] + 1.0f) * 0.5f * W_) + 2;
+        ULONG y0 = (ULONG) ((qy[q] + 1.0f) * 0.5f * H_) + 2;
+        ULONG x1 = x0 + (ULONG) (0.4f * W_) - 4;
+        ULONG y1 = y0 + (ULONG) (0.4f * H_) - 4;
+
+        lit = LitIn(x0, y0, x1, y1);
+        if (lit < (x1 - x0) * (y1 - y0))
+            printf("  toggle: grid %lu (program %s) lit %lu of %lu\n", (unsigned long) q,
+                   (q & 1) ? "off" : "on", (unsigned long) lit, (unsigned long) ((x1 - x0) * (y1 - y0)));
+        CHECK_INT(lit, (x1 - x0) * (y1 - y0));
+    }
+    (void) want;
+}
+
 /* A texture-matrix change between two draws reaches state.matrix.texture
  * (audit vcore-3: the texture matrices had no version, nothing was sent) */
 static void test_texmatrix(void)
@@ -1013,6 +1114,7 @@ int main(void)
     memset(&core, 0, sizeof(core));
     test_frames();
     test_switch();
+    test_toggle();
     test_texmatrix();
     test_refused();
     test_blob();
