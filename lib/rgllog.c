@@ -361,6 +361,16 @@ static void WriteCardLog(struct Rgl *r, struct LogOut *f)
     Put(f, ", with unit 1+ ");
     Put(f, R2E_BlendMtWait ? "on" : "off (RadeonGLBlendWait=0)");
     Put(f, " -- waits sent: "); PutU(f, r->core.stat_unit_waits);
+#ifdef RGL_HANGDIAG
+    {
+        extern ULONG HangDiag_Calls, HangDiag_AlphaOnly, HangDiag_Blend;
+
+        Put(f, "\nhang diag: calls "); PutU(f, HangDiag_Calls);
+        Put(f, ", alpha only "); PutU(f, HangDiag_AlphaOnly);
+        Put(f, ", blending "); PutU(f, HangDiag_Blend);
+        Put(f, ", state blocks "); PutU(f, r->core.stat_state_emits);
+    }
+#endif
 #else
     Put(f, "\nthe R200 hang's waits: PpWait "); PutU(f, R2E_PpWait);
     if (R2E_PpWaitNoClean)

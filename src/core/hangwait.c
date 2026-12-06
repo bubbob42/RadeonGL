@@ -43,12 +43,24 @@
  * hang_units follows every state block while guarded pixels may be in
  * flight; at the first call after an unguarded stretch none are, so a
  * stale value there can only add a wait, never miss one. */
+#ifdef RGL_HANGDIAG
+/* diagnostic counters (never in a release): who calls in, and why */
+ULONG HangDiag_Calls, HangDiag_AlphaOnly, HangDiag_Blend;
+#endif
+
 void Compat_HangWait(struct Core *c)
 {
     ULONG units;
     ULONG waited;
     ULONG flight;
 
+#ifdef RGL_HANGDIAG
+    HangDiag_Calls++;
+    if (c->enables & EN_BLEND)
+        HangDiag_Blend++;
+    else if (!(c->blend_since & HANG_BLENDED))
+        HangDiag_AlphaOnly++;
+#endif
     units = Core_UnitsOn(c);
     waited = 0;
     if ((R2E_BlendMtWait && (units & ~1UL)
