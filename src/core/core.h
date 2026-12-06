@@ -240,6 +240,11 @@ struct CoreArray
 #define EN_SMOOTH       0x80000UL   /* point, line, polygon smoothing */
 #define EN_LIGHT0       0x100000UL  /* lights 0..7: bits 20..27 */
 
+/* struct Core.blend_since, the R200 hang's waits (compat.c): which pixels
+ * may still be in flight since the engine was last idle */
+#define HANG_BLENDED    0x0001UL    /* blended: a unit switch and every unit 1+ block wait */
+#define HANG_ALPHA      0x0002UL    /* alpha-tested: a unit switch waits (2026-12-06) */
+
 /* A light, as GL keeps it: position and spot direction in eye
  * coordinates (glLightfv transforms them by the modelview of its call). */
 struct CoreLight
@@ -432,7 +437,8 @@ struct Core
     ULONG hw_tex[CORE_UNITS][7];    /* TXFILTER..TXPITCH, TXMULTI_CTL, TXOFFSET */
     ULONG hw_comb[CORE_UNITS][4];   /* TXCBLEND, TXCBLEND2, TXABLEND, TXABLEND2 */
     ULONG hw_ppcntl;
-    ULONG blend_since;              /* blending on since the engine was last idle (hwvalid.h, the unit wait) */
+    ULONG blend_since;              /* pixels the unit wait guards may be in flight since the engine was
+                                     * last idle: HANG_BLENDED, HANG_ALPHA (compat.c Compat_HangWait) */
     ULONG mat_ver;          /* the last matrix version handed out */
     ULONG hw_mv_ver;        /* the modelview and projection versions whose */
     ULONG hw_proj_ver;      /* product is in the TCL's MVP now (~0: none) */

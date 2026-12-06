@@ -6256,6 +6256,142 @@ static void test_line_smooth(void)
     CHECK_INT(Core_GetError(&core), GL_NO_ERROR);
 }
 
+/* How often reg was written in the stream since dword start. */
+static ULONG RegCountSince(ULONG start, ULONG reg)
+{
+    ULONG i;
+    ULONG n;
+    ULONG h;
+    ULONG k;
+    ULONG count;
+
+    count = 0;
+    n = (ULONG) (cs.ptr - stream);
+    for (i = start; i < n; i += (R2_PKT_TYPE(h) == 2) ? 1 : 2 + R2_PKT_COUNT(h))
+    {
+        h = V(i);
+        if (R2_PKT_TYPE(h) != 0)
+            continue;
+        for (k = 0; k <= R2_PKT_COUNT(h); k++)
+            if ((R2_PKT0_ONE_REG_WR(h) ? R2_PKT0_REG(h) : R2_PKT0_REG(h) + 4 * k) == reg)
+                count++;
+    }
+    return count;
+}
+
+/* One draw; returns how many of the R200 hang's waits it sent (the
+ * counter), and checks that the stream carries as many WAIT_UNTILs. */
+static ULONG HangDraw(void)
+{
+    ULONG at;
+    ULONG before;
+    ULONG waits;
+
+    at = (ULONG) (cs.ptr - stream);
+    before = core.stat_unit_waits;
+    Draw1();
+    waits = core.stat_unit_waits - before;
+    CHECK_INT(RegCountSince(at, R_WAIT_UNTIL), waits);
+    return waits;
+}
+
+/* The R200 hang's waits (compat.c Compat_HangWait). A texture unit switched
+ * while blended pixels may be in flight waits for an idle 3D engine, and
+ * while blending every block with unit 1+ waits (November). 2026-12-06:
+ * alpha-tested pixels in flight count too -- DevilutionX's seams build hung
+ * the engine switching unit 1 on and off around an alpha-tested unit-0
+ * pass with no blending anywhere (Diablo: 2 hangs a run; glFinish or a
+ * GL_ONE/GL_ZERO blend around the pass: 0). Unblended, untested draws
+ * never wait (GLQuake's world and models), and alpha-tested ones wait only
+ * at a unit switch, not at every block. */
+static void test_hang_alpha(void)
+{
+    UBYTE rgba[8 * 8 * 4];
+    ULONG i;
+
+    Fresh(1);
+    for (i = 0; i < sizeof(rgba); i++)
+        rgba[i] = (UBYTE) i;
+    Core_ActiveTexture(&core, GL_TEXTURE1_ARB);
+    Core_BindTexture(&core, GL_TEXTURE_2D, 6);
+    Core_TexImage2D(&core, GL_TEXTURE_2D, 0, 4, 8, 8, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+    Core_TexEnvi(&core, GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
+    Core_ActiveTexture(&core, GL_TEXTURE0_ARB);
+    Core_BindTexture(&core, GL_TEXTURE_2D, 7);
+    Core_TexImage2D(&core, GL_TEXTURE_2D, 0, 4, 8, 8, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+    Core_BindTexture(&core, GL_TEXTURE_2D, 5);
+    Core_TexImage2D(&core, GL_TEXTURE_2D, 0, 4, 8, 8, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+    Core_Enable(&core, GL_TEXTURE_2D, 1);
+    Core_GpuIdle(&core);
+
+    /* GLQuake's way: unit 1 on and off between plain draws, no wait */
+    CHECK_INT(HangDraw(), 0);
+    Core_ActiveTexture(&core, GL_TEXTURE1_ARB);
+    Core_Enable(&core, GL_TEXTURE_2D, 1);
+    Core_ActiveTexture(&core, GL_TEXTURE0_ARB);
+    CHECK_INT(Core_UnitsOn(&core), 3);
+    CHECK_INT(HangDraw(), 0);
+    Core_ActiveTexture(&core, GL_TEXTURE1_ARB);
+    Core_Enable(&core, GL_TEXTURE_2D, 0);
+    Core_ActiveTexture(&core, GL_TEXTURE0_ARB);
+    CHECK_INT(HangDraw(), 0);
+
+    /* the seams build: an alpha-tested unit-0 pass, then unit 1 on with
+     * no blending -- the switch waits */
+    Core_Enable(&core, GL_ALPHA_TEST, 1);
+    (void) HangDraw();              /* the first call after an unguarded stretch:
+                                     * a stale unit set may add a wait (compat.c) */
+    Core_BindTexture(&core, GL_TEXTURE_2D, 7);
+    CHECK_INT(HangDraw(), 0);       /* a block, no unit switch */
+    Core_ActiveTexture(&core, GL_TEXTURE1_ARB);
+    Core_Enable(&core, GL_TEXTURE_2D, 1);
+    Core_ActiveTexture(&core, GL_TEXTURE0_ARB);
+    CHECK_INT(HangDraw(), 1);       /* unit 1 on under alpha-tested pixels */
+    /* alpha-tested two-unit blocks: no wait at every block (blend only) */
+    Core_BindTexture(&core, GL_TEXTURE_2D, 5);
+    CHECK_INT(HangDraw(), 0);
+    /* unit 1 off after the pass, the alpha test already off: still the
+     * pass's alpha-tested pixels in flight -- the switch waits */
+    Core_Enable(&core, GL_ALPHA_TEST, 0);
+    Core_ActiveTexture(&core, GL_TEXTURE1_ARB);
+    Core_Enable(&core, GL_TEXTURE_2D, 0);
+    Core_ActiveTexture(&core, GL_TEXTURE0_ARB);
+    CHECK_INT(HangDraw(), 1);
+    /* that wait drained them: plain draws after it switch without one */
+    Core_ActiveTexture(&core, GL_TEXTURE1_ARB);
+    Core_Enable(&core, GL_TEXTURE_2D, 1);
+    Core_ActiveTexture(&core, GL_TEXTURE0_ARB);
+    CHECK_INT(HangDraw(), 0);
+
+    /* an idle engine (a frame's fence) forgets the alpha-tested pixels */
+    Core_Enable(&core, GL_ALPHA_TEST, 1);
+    (void) HangDraw();              /* first call after an unguarded stretch */
+    Core_GpuIdle(&core);
+    Core_Enable(&core, GL_ALPHA_TEST, 0);
+    Core_ActiveTexture(&core, GL_TEXTURE1_ARB);
+    Core_Enable(&core, GL_TEXTURE_2D, 0);
+    Core_ActiveTexture(&core, GL_TEXTURE0_ARB);
+    CHECK_INT(HangDraw(), 0);
+
+    /* November's rules unchanged: blending with unit 1 waits at every
+     * block, and a switch after a blended draw waits */
+    Core_Enable(&core, GL_BLEND, 1);
+    (void) HangDraw();              /* the first call after an unguarded stretch:
+                                     * a stale unit set may add a wait (compat.c) */
+    Core_ActiveTexture(&core, GL_TEXTURE1_ARB);
+    Core_Enable(&core, GL_TEXTURE_2D, 1);
+    Core_ActiveTexture(&core, GL_TEXTURE0_ARB);
+    CHECK_INT(HangDraw(), 1);
+    Core_BindTexture(&core, GL_TEXTURE_2D, 7);
+    CHECK_INT(HangDraw(), 1);
+    Core_Enable(&core, GL_BLEND, 0);
+    Core_ActiveTexture(&core, GL_TEXTURE1_ARB);
+    Core_Enable(&core, GL_TEXTURE_2D, 0);
+    Core_ActiveTexture(&core, GL_TEXTURE0_ARB);
+    CHECK_INT(HangDraw(), 1);
+    CHECK_INT(Core_GetError(&core), GL_NO_ERROR);
+}
+
 static void test_le_arrays(void)
 {
     static const float pos[12] = { 0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0.5f };
@@ -6431,6 +6567,7 @@ int main(void)
     test_extension_tokens();
     test_le_arrays();
     test_line_smooth();
+    test_hang_alpha();
     (void) t;
     (void) e;
     return tk_done("test_core");
