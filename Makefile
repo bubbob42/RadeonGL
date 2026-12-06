@@ -1400,8 +1400,16 @@ $(R2S_LIB): lib/r2s/r2sshell.c lib/rglport.h lib/rglprog.h
 	@mkdir -p $(dir $@)
 	$(GCC_CC) $(R2S_CFLAGS) -nostdlib -nostartfiles -nodefaultlibs -o $@ lib/r2s/r2sshell.c -lgcc
 rgl-lib: $(R2S_LIB)
-.PHONY: r2s-lib r2s-headers
+.PHONY: r2s-lib r2s-headers r2s-autodoc
 r2s-lib: $(R2S_LIB)
+# The AutoDoc for programmers, lib/r2s/r200shaders.doc, from the comment
+# headers in r2sshell.c (classic Commodore rules; the native extractor,
+# AmigaTools/autodoc). The release's Source drawer carries it beside the
+# client headers and the FD (tools/source_list.py takes lib/).
+AUTODOC ?= $(HOME)/.local/bin/autodoc
+r2s-autodoc: lib/r2s/r2sshell.c
+	$(AUTODOC) lib/r2s/r2sshell.c > lib/r2s/r200shaders.doc.tmp
+	mv lib/r2s/r200shaders.doc.tmp lib/r2s/r200shaders.doc
 r2s-headers: lib/r2s/r200shaders_lib.sfd
 	cd lib/r2s && $(PREFIX)/bin/sfdc --mode=clib --target=m68k-amigaos -o include/clib/r200shaders_protos.h r200shaders_lib.sfd
 	cd lib/r2s && $(PREFIX)/bin/sfdc --mode=proto --target=m68k-amigaos -o include/proto/r200shaders.h r200shaders_lib.sfd
@@ -1975,6 +1983,7 @@ release-stage: rgl-lib $(GLSMOKE) $(GLSMOKE030) dist/Probe/C/R200Info dist/Probe
 	         $(foreach d,$(DEMO_NAMES),Files/RadeonGL/Demos/$(d) Files/RadeonGL/Demos/$(d).info \
 	                                   Files/RadeonGL/Demos/C/$(d)) \
 	         Source/Makefile Source/LICENSE Source/README.md Source/lib/rgl.c Source/src/core/array.c \
+	         Source/lib/r2s/r200shaders.doc \
 	         Source/install/Install Source/demos/demos.mk Source/sdk/minigl-29.1/lib/libminigl.a; do \
 		test -s "$(RELDRAWER)/$$f" || { echo "  MISSING $$f"; ok=0; }; \
 	done; \
