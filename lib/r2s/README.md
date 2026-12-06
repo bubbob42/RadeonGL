@@ -162,6 +162,8 @@ unlocked or locked without the hint, and at 55.8 fps locked with it.
   size all match exactly.
 - `r200shaders_lib.sfd` is the source of the client headers
   (`gmake r2s-headers` runs sfdc).
+- `r200shaders.doc` is the AutoDoc of every call, extracted from the
+  comment headers in `r2sshell.c` (`gmake r2s-autodoc`).
 - The work happens in RadeonGL:
   - `src/core/vprog.c` sends both kinds of shader.
   - `src/core/fshader.c` compiles the fragment shader calls into register
