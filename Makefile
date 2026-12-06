@@ -663,7 +663,7 @@ glquake glquake-data clean-glquake:
 
 # The GL core's modules (src/core): defined here, before the probe rules
 # that list them as prerequisites (those expand when the Makefile is read).
-CORE_MODULES    := core vram state matrix hwstate vertex texture get frame array light texgen fog arraylit compat polymode texview ucgrow tex13 arrayrun widelock extras ssaa vprog fshader hangwait
+CORE_MODULES    := core vram state matrix hwstate vertex texture get frame array light texgen fog arraylit compat polymode texview ucgrow tex13 arrayrun widelock extras ssaa vprog fshader hangwait vpfinal
 CORE_HDRS       := $(wildcard src/core/*.h)
 
 # --- Probes: the day-one tools for the real machine (docs/probes.md) --------
@@ -1272,7 +1272,7 @@ LIB_LAST   := rglsmooth rglss rglctx rgldlfix rglprog
 # grown to guard alpha-tested pixels too; inside compat.o the growth moved
 # every object behind it by 36 bytes. compat.o keeps 0.60's bytes (its old
 # body stays there as Compat_HangWaitLayout)
-CORE_FINAL := hangwait
+CORE_FINAL := hangwait vpfinal
 # 2026-12-03, r200shaders: vertex-program objects and r200shaders.library's door (rglprog.c)
 # The dispatch object shrinks by a stub for every slot that becomes a hook
 # (the 29.1 calls of 2026-11-08: 708 bytes less), and the core in front of

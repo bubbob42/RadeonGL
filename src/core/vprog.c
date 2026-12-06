@@ -463,76 +463,11 @@ static void Hook(struct Core *c)
         core_state_hook(c);         /* the task's table: the VP group (lib/rgltable.c) */
 }
 
-/* What the fixed function keeps in the TCL's vector memory, forgotten when
- * a program goes off: the next draw sends it again although the shadows
- * say it is there. MEASURED 2026-12-05 (GLBench shader.vp.toggle,
- * Hamiller; RadeonGL docs/TODO.md): after long.vp (64 instructions,
- * temporaries) ran, every fixed-function grid drew 5 of its 10 strips:
- * the program's code (0x180 + i) IS the fixed function's vector
- * 0x080 + i (see the top of this file), so its upload overwrote the MVP
- * and the rest. Forgetting the matrix versions alone fixed it (the light
- * controls, vertex-format units, texture and combiner registers did not);
- * the lights, materials, texture matrices and fog parameters live in the
- * same memory and are forgotten with them. Registers are not: their
- * shadows stay. */
-static void ForgetFixedVectors(struct Core *c)
-{
-    ULONG u;
-
-    c->hw_mv_ver = 0xffffffffUL;    /* MVP (hwvalid.h) */
-    c->hw_proj_ver = 0xffffffffUL;
-    c->hw_mvl_ver = 0xffffffffUL;   /* MV and its inverse transpose (Light_Matrices) */
-    c->light_dirty = LD_ALL;        /* lights, materials, the light model (Light_Emit) */
-    c->hw_fog[1] = 0xffffffffUL;    /* VS_FOG_PARAM (Fog_Emit) */
-    c->hw_fog[2] = 0xffffffffUL;
-    for (u = 0; u < CORE_UNITS; u++)
-        c->hw_tm[u][0] = -12345.0f; /* the texture matrices (texgen.c; one element differs: all go) */
-}
-
-/* active follows enabled, the bound program and whether it was loaded;
- * when it changes the vertex format, COMP_SEL and SE_VAP_CNTL follow */
-static void Update(struct Core *c, struct CoreVPState *s, ULONG force)
-{
-    ULONG on;
-
-    on = (s->enabled && s->prog != NULL && s->prog->loaded) ? 1UL : 0UL;
-    if (on != s->active || force)
-    {
-        /* Every activation sends it all, as its first use does: SE_VAP_CNTL
-         * with the program bit, the code with its TCL state flush and
-         * VAP_PVS_CNTL_1/2, the parameters. MEASURED 2026-12-03 (GLBench,
-         * Hamiller): a program with temporaries enabled AGAIN after fixed-
-         * function drawing, with only the program bit and parameters sent
-         * (the code was still in bank 1), stopped the CP at its first draw;
-         * its first use never did (transform.vp, no temporaries, survived
-         * both). VProg_Rare does not run while the program is off. */
-        if (on)
-            s->sent_gen = ~c->rebase_gen;
-        s->active = on;
-        s->sent_vap = 0;
-        Core_UpdateVnorm(c);        /* vnorm from the state, then Core_Extras: VProg_Extras */
-        c->dirty |= D_VTXFMT;
-        if (!on)
-        {
-            /* the TCL state flushed now, ahead of the fixed function's
-             * SE_VAP_CNTL the next draw's ValidateOnce writes (see Send):
-             * the draws in between are none, only state */
-            R2E_Reg(c->cs, R_SE_TCL_STATE_FLUSH, 0);
-            ForgetFixedVectors(c);  /* the program's run spoilt them (see there) */
-            c->dirty |= D_VAP;      /* SE_VAP_CNTL without the program bit (ValidateOnce) */
-            c->dirty |= D_MATRIX | D_LIGHT | D_TEXGEN;  /* held while it ran (HoldFixed) */
-            if (s->b0_used)
-            {
-                /* RadeonGLVProgBank0=1: the program sat on the fixed
-                 * function's matrices and lights (r2pvs.h): all of the
-                 * TCL's state again, as at a present (audit vcore-10) */
-                c->dirty |= D_INIT;
-                s->b0_used = 0;
-            }
-        }
-    }
-    Hook(c);
-}
+/* Update (a program on or off: SE_VAP_CNTL, the TCL state flush, the fixed
+ * function's vectors forgotten) lives in vpfinal.c as VProg_Update, linked
+ * behind everything: tcl-flush's growth (144 bytes) moved every object
+ * behind vprog.o, and the 0.61 candidate ran GLQuake +0.3 % against 0.60
+ * (2026-12-06). vprog.o keeps 0.60's size with VProg_LayoutPad below. */
 
 void VProg_Bind(struct Core *c, struct CoreVProg *p)
 {
@@ -545,7 +480,7 @@ void VProg_Bind(struct Core *c, struct CoreVProg *p)
         s->sent_serial = 0;         /* serials count per object: another one's code (audit vcore-2) */
     s->prog = p;
     s->p_serial = 0;                /* the parameters again */
-    Update(c, s, 1);                /* another program: other inputs and outputs */
+    VProg_Update(c, s, 1);                /* another program: other inputs and outputs */
 }
 
 void VProg_Enable(struct Core *c, ULONG on)
@@ -556,7 +491,7 @@ void VProg_Enable(struct Core *c, ULONG on)
     if (s == NULL)
         return;
     s->enabled = on ? 1UL : 0UL;
-    Update(c, s, 0);
+    VProg_Update(c, s, 0);
 }
 
 void VProg_Env(struct Core *c, ULONG i, const float *v)
@@ -1274,3 +1209,6 @@ void VProg_FsChanged(struct Core *c)
     c->vp->fs_src_ver++;
     FsUpdate(c, c->vp);
 }
+
+/* vprog.o at 0.60's 10,832 bytes (see VProg_Update above): nothing reads it */
+const char VProg_LayoutPad[216] = "layout pad (vprog.c)";
