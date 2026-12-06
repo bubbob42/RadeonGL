@@ -6392,6 +6392,65 @@ static void test_hang_alpha(void)
     CHECK_INT(Core_GetError(&core), GL_NO_ERROR);
 }
 
+/* glClear and the R200 hang's in-flight bits (clrfinal.c): the clear
+ * validates the client's state but draws none of it (no alpha test, no
+ * texture, no blending), so it marks nothing in flight. GLQuake clears the
+ * depth buffer at every frame's start with the 2D pass's alpha test still
+ * on; the world's first switch to unit 1 after it waited for nothing (with
+ * hang-alpha ~1 wait a frame). Pixels in flight before a clear stay
+ * guarded. */
+static void test_hang_clear(void)
+{
+    UBYTE rgba[8 * 8 * 4];
+    ULONG i;
+
+    Fresh(1);
+    for (i = 0; i < sizeof(rgba); i++)
+        rgba[i] = (UBYTE) i;
+    Core_ActiveTexture(&core, GL_TEXTURE1_ARB);
+    Core_BindTexture(&core, GL_TEXTURE_2D, 6);
+    Core_TexImage2D(&core, GL_TEXTURE_2D, 0, 4, 8, 8, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+    Core_TexEnvi(&core, GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
+    Core_ActiveTexture(&core, GL_TEXTURE0_ARB);
+    Core_BindTexture(&core, GL_TEXTURE_2D, 7);
+    Core_TexImage2D(&core, GL_TEXTURE_2D, 0, 4, 8, 8, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+    Core_Enable(&core, GL_TEXTURE_2D, 1);
+
+    /* the last frame's 2D pass: alpha-tested, unit 0; then the frame's
+     * fence (an idle engine) */
+    Core_Enable(&core, GL_ALPHA_TEST, 1);
+    (void) HangDraw();
+    Core_GpuIdle(&core);
+    /* GLQuake's R_Clear with the alpha test still on, a block dirty */
+    Core_AlphaFunc(&core, GL_GREATER, 0.666f);
+    Core_Clear(&core, GL_DEPTH_BUFFER_BIT);
+    CHECK_INT(core.blend_since, 0);
+    /* R_SetupGL: the alpha test off; the world with unit 1 -- no wait */
+    Core_Enable(&core, GL_ALPHA_TEST, 0);
+    Core_ActiveTexture(&core, GL_TEXTURE1_ARB);
+    Core_Enable(&core, GL_TEXTURE_2D, 1);
+    Core_ActiveTexture(&core, GL_TEXTURE0_ARB);
+    CHECK_INT(HangDraw(), 0);
+
+    /* blended unit-0 pixels in flight, then a clear: still guarded, the
+     * next unit switch waits */
+    Core_ActiveTexture(&core, GL_TEXTURE1_ARB);
+    Core_Enable(&core, GL_TEXTURE_2D, 0);
+    Core_ActiveTexture(&core, GL_TEXTURE0_ARB);
+    Core_Enable(&core, GL_BLEND, 1);
+    (void) HangDraw();              /* first call after an unguarded stretch */
+    CHECK_INT(core.blend_since, HANG_BLENDED);
+    Core_Enable(&core, GL_BLEND, 0);
+    Core_AlphaFunc(&core, GL_GREATER, 0.5f);
+    Core_Clear(&core, GL_DEPTH_BUFFER_BIT);
+    CHECK_INT(core.blend_since, HANG_BLENDED);
+    Core_ActiveTexture(&core, GL_TEXTURE1_ARB);
+    Core_Enable(&core, GL_TEXTURE_2D, 1);
+    Core_ActiveTexture(&core, GL_TEXTURE0_ARB);
+    CHECK_INT(HangDraw(), 1);
+    CHECK_INT(Core_GetError(&core), GL_NO_ERROR);
+}
+
 static void test_le_arrays(void)
 {
     static const float pos[12] = { 0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0.5f };
@@ -6568,6 +6627,7 @@ int main(void)
     test_le_arrays();
     test_line_smooth();
     test_hang_alpha();
+    test_hang_clear();
     (void) t;
     (void) e;
     return tk_done("test_core");

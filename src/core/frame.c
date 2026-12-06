@@ -16,7 +16,13 @@
 #define CLEAR_BITS (GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT \
                     | GL_ACCUM_BUFFER_BIT)
 
-void Core_Clear(struct Core *c, ULONG mask)
+/* 0.60's Core_Clear, kept byte for byte under another name and never
+ * called: frame.o keeps its bytes, so the hot objects behind it (array.o,
+ * r2emit.o) stay where they are (the 68060's layout lottery). The live
+ * clear, which leaves the R200 hang's in-flight bits as they were
+ * (2026-12-06), is clrfinal.c, linked behind everything. */
+void Core_ClearLayout(struct Core *c, ULONG mask);
+void Core_ClearLayout(struct Core *c, ULONG mask)
 {
     struct R2Cs *cs;
     ULONG v[12];
