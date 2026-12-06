@@ -540,10 +540,10 @@ durchscheinen lässt, setzt der Einsteller mit Use so eine Vorgabe
 
 @{b}RadeonGLPpWait@{ub}, @{b}RadeonGLBlendWait@{ub}  (Vorgabe: an)
     0 schaltet die Wartepausen ab, die die R200 vor dem Hängen bewahren,
-    wenn sich die Textureinstellung unter überblendetem Zeichnen ändert
-    (nur zum Vergleichen: Programme, die mit zwei Textureinheiten
-    überblenden, hängen dann ab und zu, und der Wächter holt die Einheit
-    zurück).
+    wenn sich die Textureinstellung unter überblendetem oder
+    alphagetestetem Zeichnen ändert (nur zum Vergleichen: Programme, die
+    mit zwei Textureinheiten überblenden oder den Alpha-Test nutzen,
+    hängen dann ab und zu, und der Wächter holt die Einheit zurück).
 
 @{b}RadeonGLSerial@{ub}  (Vorgabe: aus)
     1 schreibt eine Zeile auf die serielle Schnittstelle (9600 Baud),
@@ -940,11 +940,13 @@ Picasso96 und die Workbench die Karte wie immer.
       Speicher der Karte und werden nicht zweimal geschickt.
     * Die Befehlsprüfung läuft vor der Sperre, auf den Befehlen im
       Fast-RAM.
-    * Ein Vertex-Programm liegt in einem Teil des Vertex-Programmspeichers
-      der Radeon, den die feste Funktion nie beschreibt. RadeonGL schickt
-      es, seine Parameter und die Register des Fragment-Shaders mit den
-      Zeichenbefehlen, die sie brauchen, und gibt die Karte danach der
-      festen Funktion zurück.
+    * Ein Vertex-Programm teilt sich den Vektorspeicher der Radeon mit
+      der festen Funktion: Seine Befehle liegen über deren Matrizen und
+      Materialien. RadeonGL schickt das Programm, seine Parameter und die
+      Register des Fragment-Shaders mit den Zeichenbefehlen, die sie
+      brauchen, und schickt die Matrizen, Lichter und Materialien der
+      festen Funktion mit dem nächsten Zeichenbefehl neu, wenn das
+      Programm ausgeht (seit 0.61).
 @endnode
 
 @node Licences "Lizenz, Dank und KI"
@@ -1013,6 +1015,21 @@ Hardware getestet.
 @prev Licences
 
 @{b}Versionen@{ub}
+
+0.61 (6.12.2026)
+    * Behoben: Die R200 konnte hängen, wenn eine Textureinheit gleich
+      nach alphagetestetem Zeichnen ohne jedes Überblenden eingeschaltet
+      wurde (DevilutionX' Seams-Fassung: ein oder zwei Hänger pro Lauf,
+      und der Wächter holte die Einheit zurück). RadeonGL wartet jetzt
+      auch dort auf die Einheit; wo nichts hängen kann, wartet es nicht
+      öfter als 0.60
+    * Behoben: Ein Vertex-Programm zwischen Zeichenbefehlen der festen
+      Funktion ein- und auszuschalten konnte die R200 hängen lassen, und
+      ein Programm mit mehr als 8 Befehlen verdarb die Matrizen der festen
+      Funktion, sodass ihre Zeichenbefehle danach Teile des Bildes
+      verloren (GLBenchs Shader-Umschalttest)
+    * Programme laufen so schnell wie mit 0.60 (GLQuake: innerhalb von
+      0,3 %)
 
 0.60 (4.12.2026)
     * Shader: Die r200shaders.library, eine zweite Bibliothek neben der

@@ -170,8 +170,14 @@ unlocked or locked without the hint, and at 55.8 fps locked with it.
 - The contracts between the parts are `src/r200/r2pvs.h` (vertex) and
   `src/r200/r2afs.h` (pixel).
 - A bound vertex program lives in the second banks of the PVS memory
-  (instructions from 0x180, parameters from 0x100), which the
-  fixed-function path never writes.
+  (instructions from 0x180, parameters from 0x100). The instruction
+  store is one, though: instruction i at 0x180 + i is the fixed
+  function's vector 0x080 + i (matrices 0x080-0x0a3, materials
+  0x0b0-0x0b7), so a program of more than 8 instructions overwrites the
+  MVP (measured with GLBench's shader toggle on the card). Every
+  activation therefore sends the code again, and a disable forgets the
+  fixed function's vectors so the next fixed-function draw sends them
+  (0.61). Whether the parameter bank aliases 0x000 is untested.
 
 Tests:
 - Host (`gmake test`):

@@ -165,6 +165,16 @@ the package (the installed drawer's Licences, and Source/LICENSE).
 
 HISTORY
 
+0.61 (6.12.2026)
+  - fixed: the R200 could hang when a texture unit went on right after
+    alpha-tested drawing (DevilutionX's dungeon seams build: one or two
+    hangs a run); RadeonGL waits for the engine there too, and nowhere
+    more often than 0.60 did
+  - fixed: switching a vertex program on and off between fixed-function
+    draws could hang the R200, and a program of more than 8 instructions
+    spoilt the fixed function's matrices (parts of the picture missing)
+  - programs run as fast as with 0.60 (GLQuake: within 0.3 %)
+
 0.60 (4.12.2026)
   - shaders: r200shaders.library, a second library beside minigl.library,
     gives programs the R200's vertex programs (ARB_vertex_program, up to

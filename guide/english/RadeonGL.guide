@@ -500,9 +500,10 @@ editor's Use sets a default over a saved value.
 
 @{b}RadeonGLPpWait@{ub}, @{b}RadeonGLBlendWait@{ub}  (default: on)
     0 turns off the waits that keep the R200 from hanging when the
-    texture setup changes under blended drawing (for comparing only:
-    programs that blend with two texture units then hang now and then,
-    and the watchdog brings the engine back).
+    texture setup changes under blended or alpha-tested drawing (for
+    comparing only: programs that blend or alpha-test with two texture
+    units then hang now and then, and the watchdog brings the engine
+    back).
 
 @{b}RadeonGLSerial@{ub}  (default: off)
     1 writes a line to the serial port (9600 baud) each time a frame
@@ -867,10 +868,12 @@ always.
       for most of its world and models) stay in the card's memory and are
       not sent twice.
     * The command check runs before the lock, on the commands in fast RAM.
-    * A vertex program lives in a part of the Radeon's vertex program
-      memory that the fixed function never writes. RadeonGL sends it, its
-      parameters and the fragment shader's registers with the draws that
-      use them, and hands the card back to the fixed function after them.
+    * A vertex program shares the Radeon's vector memory with the fixed
+      function: its instructions lie over the fixed function's matrices
+      and materials. RadeonGL sends the program, its parameters and the
+      fragment shader's registers with the draws that use them, and when
+      the program goes off it sends the fixed function's matrices, lights
+      and materials again with the next draw (since 0.61).
 @endnode
 
 @node Licences "Licence, credits and AI"
@@ -936,6 +939,20 @@ was tested on real hardware.
 @prev Licences
 
 @{b}History@{ub}
+
+0.61 (6.12.2026)
+    * fixed: the R200 could hang when a texture unit was switched on
+      right after alpha-tested drawing, without any blending
+      (DevilutionX's dungeon seams build: one or two hangs a run, and the
+      watchdog brought the engine back). RadeonGL now waits for the
+      engine there too; where nothing can hang, it waits no more often
+      than 0.60 did
+    * fixed: switching a vertex program on and off between fixed-function
+      draws could hang the R200, and a program of more than 8
+      instructions spoilt the fixed function's matrices, so the
+      fixed-function draws after it lost parts of the picture (GLBench's
+      shader toggle test)
+    * programs run as fast as with 0.60 (GLQuake: within 0.3 %)
 
 0.60 (4.12.2026)
     * shaders: r200shaders.library, a second library beside

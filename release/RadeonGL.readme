@@ -2,14 +2,14 @@ Short:        minigl.library for R200 Radeons on P96
 Uploader:     marcus.gerards@googlemail.com (Marcus Gerards)
 Author:       marcus.gerards@googlemail.com (Marcus Gerards)
 Type:         driver/video
-Version:      0.60
+Version:      0.61
 Architecture: m68k-amigaos >= 3.1
 Distribution: Aminet
 Replaces:     driver/video/RadeonGL.lha
 Requires:     R200 Radeon 8500-9250, Picasso96 3.6+, 68020+ with FPU
 Kurz:         minigl.library fuer R200-Radeons an P96
 
-RadeonGL 0.60  --  4.12.2026
+RadeonGL 0.61  --  6.12.2026
 
 
 WHAT IT IS
@@ -164,6 +164,16 @@ the package (the installed drawer's Licences, and Source/LICENSE).
 
 
 HISTORY
+
+0.61 (6.12.2026)
+  - fixed: the R200 could hang when a texture unit went on right after
+    alpha-tested drawing (DevilutionX's dungeon seams build: one or two
+    hangs a run); RadeonGL waits for the engine there too, and nowhere
+    more often than 0.60 did
+  - fixed: switching a vertex program on and off between fixed-function
+    draws could hang the R200, and a program of more than 8 instructions
+    spoilt the fixed function's matrices (parts of the picture missing)
+  - programs run as fast as with 0.60 (GLQuake: within 0.3 %)
 
 0.60 (4.12.2026)
   - shaders: r200shaders.library, a second library beside minigl.library,

@@ -225,7 +225,11 @@ needs.
   hang itself: the chip stalls when the texture setup changes while
   blended pixels are still in flight, so it waits for the engine at
   exactly those moments (DevilutionX: 51 hangs in 2149 frames before,
-  none in 3503 now).
+  none in 3503 now). Since 0.61 alpha-tested pixels count too: a texture
+  unit switched on right after alpha-tested drawing hung the chip as well
+  (DevilutionX's dungeon seams build: one or two hangs a run on 0.60,
+  none now), and everywhere else the library waits no more often than
+  0.60 did.
 - **The package:** an Installer, manuals in English and German, a card test,
   a card report for bug reports and four demos (`demos/`), and Trio, which
   runs three of them at once, each a program of its own in a window of its
