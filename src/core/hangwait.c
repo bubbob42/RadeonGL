@@ -42,7 +42,16 @@
  *
  * hang_units follows every state block while guarded pixels may be in
  * flight; at the first call after an unguarded stretch none are, so a
- * stale value there can only add a wait, never miss one. */
+ * stale value there can only add a wait, never miss one.
+ *
+ * 2026-12-06 (branch hang-stale): a block called in only for the alpha
+ * test, with nothing guarded in flight (blend_since 0: no blended or
+ * alpha-tested pixel since the last wait or idle), skips the unit-switch
+ * wait -- the pixels in flight are unguarded. The suspect for
+ * DevilutionX 1.4's ~2 extra waits a frame with the alpha guard (1,340 ->
+ * 2,678 a demo-1 run): a stale hang_units at its first alpha-tested block
+ * after an unguarded stretch. While blending, November's rule stands unchanged: a
+ * blended block waits at a unit switch even with nothing in flight. */
 void Compat_HangWait(struct Core *c)
 {
     ULONG units;
@@ -53,7 +62,8 @@ void Compat_HangWait(struct Core *c)
     waited = 0;
     if ((R2E_BlendMtWait && (units & ~1UL)
          && ((c->enables & EN_BLEND) || (c->blend_since & HANG_BLENDED)))
-        || (R2E_PpWait && units != c->hang_units))
+        || (R2E_PpWait && units != c->hang_units
+            && ((c->enables & EN_BLEND) || c->blend_since)))
     {
         (void) R2E_Reg(c->cs, R_WAIT_UNTIL, R_WAIT_3D_IDLE);
         c->stat_unit_waits++;

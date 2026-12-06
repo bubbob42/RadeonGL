@@ -6451,6 +6451,65 @@ static void test_hang_clear(void)
     CHECK_INT(Core_GetError(&core), GL_NO_ERROR);
 }
 
+/* A block called in only for the alpha test, with nothing guarded in
+ * flight, skips the unit-switch wait (hangwait.c, branch hang-stale): the
+ * stale hang_units of an unguarded stretch no longer waits for nothing.
+ * Alpha-tested pixels in flight still guard the next switch, and a blended
+ * block still waits at a switch even with nothing in flight (November). */
+static void test_hang_stale(void)
+{
+    UBYTE rgba[8 * 8 * 4];
+    ULONG i;
+
+    Fresh(1);
+    for (i = 0; i < sizeof(rgba); i++)
+        rgba[i] = (UBYTE) i;
+    Core_ActiveTexture(&core, GL_TEXTURE1_ARB);
+    Core_BindTexture(&core, GL_TEXTURE_2D, 6);
+    Core_TexImage2D(&core, GL_TEXTURE_2D, 0, 4, 8, 8, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+    Core_TexEnvi(&core, GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
+    Core_ActiveTexture(&core, GL_TEXTURE0_ARB);
+    Core_BindTexture(&core, GL_TEXTURE_2D, 7);
+    Core_TexImage2D(&core, GL_TEXTURE_2D, 0, 4, 8, 8, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+    Core_Enable(&core, GL_TEXTURE_2D, 1);
+
+    /* an alpha-tested unit-0 pass, then the frame's idle engine */
+    Core_Enable(&core, GL_ALPHA_TEST, 1);
+    (void) HangDraw();
+    CHECK_INT(core.hang_units, 1);
+    Core_GpuIdle(&core);
+    /* an unguarded stretch with unit 1: hang_units stays stale (1) */
+    Core_Enable(&core, GL_ALPHA_TEST, 0);
+    Core_ActiveTexture(&core, GL_TEXTURE1_ARB);
+    Core_Enable(&core, GL_TEXTURE_2D, 1);
+    Core_ActiveTexture(&core, GL_TEXTURE0_ARB);
+    CHECK_INT(HangDraw(), 0);
+    CHECK_INT(core.hang_units, 1);
+    /* the alpha test on again, nothing in flight: no wait for the stale set */
+    Core_Enable(&core, GL_ALPHA_TEST, 1);
+    CHECK_INT(HangDraw(), 0);
+    CHECK_INT(core.hang_units, 3);
+    /* its alpha-tested pixels guard the next switch */
+    Core_ActiveTexture(&core, GL_TEXTURE1_ARB);
+    Core_Enable(&core, GL_TEXTURE_2D, 0);
+    Core_ActiveTexture(&core, GL_TEXTURE0_ARB);
+    CHECK_INT(HangDraw(), 1);
+
+    /* blending: a switch waits even with nothing in flight (November) */
+    Core_Enable(&core, GL_ALPHA_TEST, 0);
+    Core_Enable(&core, GL_BLEND, 1);
+    Core_ActiveTexture(&core, GL_TEXTURE1_ARB);
+    Core_Enable(&core, GL_TEXTURE_2D, 1);
+    Core_ActiveTexture(&core, GL_TEXTURE0_ARB);
+    CHECK_INT(HangDraw(), 1);       /* blended with unit 1: every block */
+    Core_GpuIdle(&core);
+    Core_ActiveTexture(&core, GL_TEXTURE1_ARB);
+    Core_Enable(&core, GL_TEXTURE_2D, 0);
+    Core_ActiveTexture(&core, GL_TEXTURE0_ARB);
+    CHECK_INT(HangDraw(), 1);
+    CHECK_INT(Core_GetError(&core), GL_NO_ERROR);
+}
+
 static void test_le_arrays(void)
 {
     static const float pos[12] = { 0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0.5f };
@@ -6628,6 +6687,7 @@ int main(void)
     test_line_smooth();
     test_hang_alpha();
     test_hang_clear();
+    test_hang_stale();
     (void) t;
     (void) e;
     return tk_done("test_core");
