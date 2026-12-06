@@ -6350,14 +6350,24 @@ static void test_hang_alpha(void)
     /* alpha-tested two-unit blocks: no wait at every block (blend only) */
     Core_BindTexture(&core, GL_TEXTURE_2D, 5);
     CHECK_INT(HangDraw(), 0);
-    /* unit 1 off after the pass, the alpha test already off: still the
-     * pass's alpha-tested pixels in flight -- the switch waits */
+    /* unit 1 off after the pass, the alpha test already off: the pass's
+     * alpha-tested pixels are still in flight, but a unit switched OFF
+     * under them is harmless (Diablo's ON/OFF probe, 2026-12-06) */
     Core_Enable(&core, GL_ALPHA_TEST, 0);
     Core_ActiveTexture(&core, GL_TEXTURE1_ARB);
     Core_Enable(&core, GL_TEXTURE_2D, 0);
     Core_ActiveTexture(&core, GL_TEXTURE0_ARB);
+    CHECK_INT(HangDraw(), 0);
+    /* unit 1 on again: nothing drained them yet -- the ON switch waits */
+    Core_ActiveTexture(&core, GL_TEXTURE1_ARB);
+    Core_Enable(&core, GL_TEXTURE_2D, 1);
+    Core_ActiveTexture(&core, GL_TEXTURE0_ARB);
     CHECK_INT(HangDraw(), 1);
     /* that wait drained them: plain draws after it switch without one */
+    Core_ActiveTexture(&core, GL_TEXTURE1_ARB);
+    Core_Enable(&core, GL_TEXTURE_2D, 0);
+    Core_ActiveTexture(&core, GL_TEXTURE0_ARB);
+    CHECK_INT(HangDraw(), 0);
     Core_ActiveTexture(&core, GL_TEXTURE1_ARB);
     Core_Enable(&core, GL_TEXTURE_2D, 1);
     Core_ActiveTexture(&core, GL_TEXTURE0_ARB);
@@ -6489,11 +6499,20 @@ static void test_hang_stale(void)
     Core_Enable(&core, GL_ALPHA_TEST, 1);
     CHECK_INT(HangDraw(), 0);
     CHECK_INT(core.hang_units, 3);
-    /* its alpha-tested pixels guard the next switch */
+    /* its alpha-tested pixels guard the next switch that adds a unit:
+     * unit 1 off passes (hang-on), on again waits, off again passes */
     Core_ActiveTexture(&core, GL_TEXTURE1_ARB);
     Core_Enable(&core, GL_TEXTURE_2D, 0);
     Core_ActiveTexture(&core, GL_TEXTURE0_ARB);
+    CHECK_INT(HangDraw(), 0);
+    Core_ActiveTexture(&core, GL_TEXTURE1_ARB);
+    Core_Enable(&core, GL_TEXTURE_2D, 1);
+    Core_ActiveTexture(&core, GL_TEXTURE0_ARB);
     CHECK_INT(HangDraw(), 1);
+    Core_ActiveTexture(&core, GL_TEXTURE1_ARB);
+    Core_Enable(&core, GL_TEXTURE_2D, 0);
+    Core_ActiveTexture(&core, GL_TEXTURE0_ARB);
+    CHECK_INT(HangDraw(), 0);
 
     /* blending: a switch waits even with nothing in flight (November) */
     Core_Enable(&core, GL_ALPHA_TEST, 0);

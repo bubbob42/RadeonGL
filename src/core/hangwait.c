@@ -51,7 +51,15 @@
  * DevilutionX 1.4's ~2 extra waits a frame with the alpha guard (1,340 ->
  * 2,678 a demo-1 run): a stale hang_units at its first alpha-tested block
  * after an unguarded stretch. While blending, November's rule stands unchanged: a
- * blended block waits at a unit switch even with nothing in flight. */
+ * blended block waits at a unit switch even with nothing in flight.
+ *
+ * 2026-12-06 (branch hang-on, Diablo's ON/OFF probe on 0.60, DevilutionX
+ * seams, demo 1): under alpha-tested pixels only a unit switched ON hangs
+ * -- glFinish before unit 1 went on: 2 of 2 runs clean; glFinish after the
+ * pass, before it went off: 2 of 2 hung (in that glFinish's fence: 1 s,
+ * then a CP reset). So with only alpha-tested pixels in flight a switch
+ * waits only when it adds a unit; blended pixels keep the November rule
+ * (any switch), which the probe did not cover. */
 void Compat_HangWait(struct Core *c)
 {
     ULONG units;
@@ -63,7 +71,8 @@ void Compat_HangWait(struct Core *c)
     if ((R2E_BlendMtWait && (units & ~1UL)
          && ((c->enables & EN_BLEND) || (c->blend_since & HANG_BLENDED)))
         || (R2E_PpWait && units != c->hang_units
-            && ((c->enables & EN_BLEND) || c->blend_since)))
+            && ((c->enables & EN_BLEND) || (c->blend_since & HANG_BLENDED)
+                || ((c->blend_since & HANG_ALPHA) && (units & ~c->hang_units)))))
     {
         (void) R2E_Reg(c->cs, R_WAIT_UNTIL, R_WAIT_3D_IDLE);
         c->stat_unit_waits++;
