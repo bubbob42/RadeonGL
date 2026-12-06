@@ -1210,5 +1210,6 @@ void VProg_FsChanged(struct Core *c)
     FsUpdate(c, c->vp);
 }
 
-/* vprog.o at 0.60's 10,832 bytes (see VProg_Update above): nothing reads it */
-const char VProg_LayoutPad[216] = "layout pad (vprog.c)";
+/* vprog.o + ssaa.o at 0.60's sizes together (VProg_Update above; ssaa.c's
+ * Core_Present grew 176 bytes with Compat_HangPresent): nothing reads it */
+const char VProg_LayoutPad[40] = "layout pad (vprog.c)";

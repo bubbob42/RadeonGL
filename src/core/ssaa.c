@@ -153,4 +153,5 @@ void Core_Present(struct Core *c, const struct CoreScreen *s, LONG x, LONG y)
         SsPresent(c, s, rx, ry);
     else
         Core_PresentBase(c, s, x, y);
+    Compat_HangPresent(c, s, x, y);     /* drained: no guarded pixel in flight (hangwait.c) */
 }

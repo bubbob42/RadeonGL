@@ -93,6 +93,7 @@ void  Core_UpdateVnorm(struct Core *c);
 /* Core_SetStateHook's function, or NULL (texgen.c) */
 extern CoreStateHook core_state_hook;
 void VProg_Update(struct Core *c, struct CoreVPState *s, ULONG force);    /* vpfinal.c: a program on or off */
+void Compat_HangPresent(struct Core *c, const struct CoreScreen *s, LONG x, LONG y);  /* hangwait.c: after a present */
 /* The x_ fields from lighting, fog, texgen, line width (light.c) */
 void  Core_Extras(struct Core *c);
 /* Validate's rare part: lighting, texgen, fog (light.c); d back, with

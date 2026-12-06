@@ -6392,6 +6392,62 @@ static void test_hang_alpha(void)
     CHECK_INT(Core_GetError(&core), GL_NO_ERROR);
 }
 
+/* A present drains the 3D engine (WAIT_UNTIL 3D_IDLECLEAN before it reads
+ * the back buffer): the next frame's first unit switch needs no wait
+ * (hangwait.c Compat_HangPresent). A present that returns early (wholly
+ * off the screen) drains nothing, and the pixels stay guarded. */
+static void test_hang_present(void)
+{
+    UBYTE rgba[8 * 8 * 4];
+    struct CoreScreen scr;
+    ULONG i;
+
+    Fresh(1);
+    for (i = 0; i < sizeof(rgba); i++)
+        rgba[i] = (UBYTE) i;
+    Core_ActiveTexture(&core, GL_TEXTURE1_ARB);
+    Core_BindTexture(&core, GL_TEXTURE_2D, 6);
+    Core_TexImage2D(&core, GL_TEXTURE_2D, 0, 4, 8, 8, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+    Core_ActiveTexture(&core, GL_TEXTURE0_ARB);
+    Core_BindTexture(&core, GL_TEXTURE_2D, 5);
+    Core_TexImage2D(&core, GL_TEXTURE_2D, 0, 4, 8, 8, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+    Core_Enable(&core, GL_TEXTURE_2D, 1);
+    scr.gpu = SCREEN_GPU;
+    scr.pitch = 1024;
+    scr.format = R_COLOR_FORMAT_ARGB8888;
+    scr.width = 1024;
+    scr.height = 768;
+    Core_GpuIdle(&core);
+
+    /* GLQuake's frame: the HUD alpha-tested and blended on unit 0, the
+     * present, the next frame's world with unit 1: no wait */
+    Core_Enable(&core, GL_ALPHA_TEST, 1);
+    Core_Enable(&core, GL_BLEND, 1);
+    (void) HangDraw();
+    CHECK(core.blend_since == (HANG_BLENDED | HANG_ALPHA));
+    Core_Present(&core, &scr, 192, 144);
+    CHECK_INT(core.blend_since, 0);
+    Core_Enable(&core, GL_ALPHA_TEST, 0);
+    Core_Enable(&core, GL_BLEND, 0);
+    Core_ActiveTexture(&core, GL_TEXTURE1_ARB);
+    Core_Enable(&core, GL_TEXTURE_2D, 1);
+    Core_ActiveTexture(&core, GL_TEXTURE0_ARB);
+    CHECK_INT(HangDraw(), 0);
+
+    /* a present wholly off the screen sends nothing: still guarded */
+    Core_Enable(&core, GL_ALPHA_TEST, 1);
+    (void) HangDraw();
+    CHECK(core.blend_since & HANG_ALPHA);
+    Core_Present(&core, &scr, 2000, 144);
+    CHECK(core.blend_since & HANG_ALPHA);
+    Core_Enable(&core, GL_ALPHA_TEST, 0);
+    Core_ActiveTexture(&core, GL_TEXTURE1_ARB);
+    Core_Enable(&core, GL_TEXTURE_2D, 0);
+    Core_ActiveTexture(&core, GL_TEXTURE0_ARB);
+    CHECK_INT(HangDraw(), 1);
+    CHECK_INT(Core_GetError(&core), GL_NO_ERROR);
+}
+
 static void test_le_arrays(void)
 {
     static const float pos[12] = { 0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0.5f };
@@ -6568,6 +6624,7 @@ int main(void)
     test_le_arrays();
     test_line_smooth();
     test_hang_alpha();
+    test_hang_present();
     (void) t;
     (void) e;
     return tk_done("test_core");

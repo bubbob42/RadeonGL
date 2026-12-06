@@ -72,3 +72,26 @@ void Compat_HangWait(struct Core *c)
     else
         c->blend_since |= flight;
 }
+
+/* 2026-12-06: a present drains the 3D engine -- frame.c Core_PresentBase
+ * and ssaa.c SsPresent flush the destination cache and WAIT_UNTIL
+ * 3D_IDLECLEAN before they read the back buffer -- so no guarded pixel is
+ * in flight after it, and the next frame's first unit switch needs no wait.
+ * Before this, the last frame's blended or alpha-tested pixels (GLQuake's
+ * particles and HUD) counted as in flight until the CPU saw the engine
+ * idle (Core_GpuIdle), and the next frame's world paid a wait for nothing.
+ * ssaa.c Core_Present calls this after either present; their early returns
+ * (inside glBegin; wholly off the screen) send no wait, so the pixels stay
+ * guarded then. */
+void Compat_HangPresent(struct Core *c, const struct CoreScreen *s, LONG x, LONG y)
+{
+    if (IN_BEGIN(c))
+        return;
+    if (x < 0)
+        x = 0;
+    if (y < 0)
+        y = 0;
+    if ((ULONG) x >= s->width || (ULONG) y >= s->height)
+        return;
+    c->blend_since = 0;
+}
