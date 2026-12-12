@@ -328,6 +328,10 @@ struct V31Buf
     UBYTE *data;                /* AllocVec'd, size bytes; NULL: no storage yet */
     ULONG mapped, access;
     ULONG bound_once;           /* a name from glGenBuffers is a buffer from its first bind */
+    ULONG gen;                  /* counts writes to it */
+    /* the last element draw's index range (V31_Ebo_GLDrawElements), valid
+     * while gen is r_gen and the draw the same */
+    ULONG r_gen, r_off, r_count, r_type, r_min, r_max, r_valid;
 };
 
 struct V31Arr
@@ -573,9 +577,11 @@ static void Err(struct Rgl *r, ULONG e, const char *where)
  * address keys (glHint GL_RGL_STATIC_ARRAYS/INDICES, which GLBench sets) take
  * an array's bytes as promised unchanged -- a new generation forgets them
  * (as GL_FASTEST does), so the next draw reads the buffer again */
-static void Changed(struct V31Ctx *v)
+static void Changed(struct V31Ctx *v, struct V31Buf *b)
 {
     v->r->core.static_gen++;
+    if (b != NULL)
+        b->gen++;
 }
 
 /* the buffer bound to target; NULL with the error said */
@@ -661,7 +667,7 @@ void Hook_GLDeleteBuffers(GLcontext context, GLsizei n, const GLuint *buffers)
             v->bind_element = 0;
             Rgltab_TableReset(v->r);
         }
-        Changed(v);
+        Changed(v, NULL);
         if (b->data != NULL)
         {
             /* the arrays first (their records are kept, the buffer gone) */
@@ -777,7 +783,7 @@ void Hook_GLBufferData(GLcontext context, GLenum target, GLsizeiptr size, const 
     if (data != NULL && size > 0)
         CopyMem((APTR) data, b->data, (ULONG) size);
     b->usage = usage;
-    Changed(v);
+    Changed(v, b);
 }
 
 void Hook_GLBufferSubData(GLcontext context, GLenum target, GLintptr offset, GLsizeiptr size, const GLvoid *data)
@@ -801,7 +807,7 @@ void Hook_GLBufferSubData(GLcontext context, GLenum target, GLintptr offset, GLs
     }
     if (data != NULL && size > 0)
         CopyMem((APTR) data, b->data + offset, (ULONG) size);
-    Changed(v);
+    Changed(v, b);
 }
 
 void Hook_GLGetBufferParameteriv(GLcontext context, GLenum target, GLenum pname, GLint *params)
@@ -865,7 +871,7 @@ GLboolean Hook_GLUnmapBuffer(GLcontext context, GLenum target)
     }
     b->mapped = 0;
     if (b->access != GL_READ_ONLY)
-        Changed(v);
+        Changed(v, b);
     return GL_TRUE;
 }
 
@@ -914,7 +920,57 @@ void V31_Ebo_GLDrawElements(GLcontext context, GLenum mode, GLsizei count, GLenu
         Err(v->r, (n == 0) ? GL_INVALID_ENUM : GL_INVALID_OPERATION, "glDrawElements (element buffer)");
         return;
     }
-    Rgltab_DrawElementsNoEbo(context, mode, count, type, b->data + off);
+    if (((struct Rgl *) context)->core.lock_count != 0 || count == 0)
+    {
+        /* the program's own lock holds the arrays: as it is */
+        Rgltab_DrawElementsNoEbo(context, mode, count, type, b->data + off);
+        return;
+    }
+    /* Locked for the draw: RadeonGL's fast route for indexed draws takes a
+     * lock (the vertices go to the card once, in the upload cache, and the
+     * indices point into them); unlocked it sends vertex after vertex
+     * (GLBench 2026-12-12: geom.vbo.static 0.036 Mtri/s, the same mesh
+     * locked 0.226). The range comes from the indices, kept per buffer
+     * while its bytes and the draw stay the same. */
+    if (!(b->r_valid && b->r_gen == b->gen && b->r_off == off && b->r_count == (ULONG) count
+          && b->r_type == type))
+    {
+        ULONG i, lo, hi, x;
+        const UBYTE *p8;
+        const UWORD *p16;
+        const ULONG *p32;
+
+        lo = 0xffffffffUL;
+        hi = 0;
+        p8 = b->data + off;
+        p16 = (const UWORD *) (const void *) p8;
+        p32 = (const ULONG *) (const void *) p8;
+        for (i = 0; i < (ULONG) count; i++)
+        {
+            x = (n == 1) ? p8[i] : (n == 2) ? p16[i] : p32[i];
+            if (x < lo)
+                lo = x;
+            if (x > hi)
+                hi = x;
+        }
+        b->r_min = lo;
+        b->r_max = hi;
+        b->r_gen = b->gen;
+        b->r_off = off;
+        b->r_count = (ULONG) count;
+        b->r_type = type;
+        b->r_valid = 1;
+    }
+    {
+        MGLDispatchTable *t;
+
+        t = Shell_TaskTable();
+        if (t == NULL)
+            t = (MGLDispatchTable *) &MiniGLDispatchTable;
+        t->GLLockArrays(context, b->r_min, (GLsizei) (b->r_max - b->r_min + 1));
+        Rgltab_DrawElementsNoEbo(context, mode, count, type, b->data + off);
+        t->GLUnlockArrays(context);
+    }
 }
 
 /* --- the context's end ----------------------------------------------------------- */
