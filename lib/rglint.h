@@ -173,6 +173,12 @@ const GLubyte *SsHook_GLGetString(GLcontext context, GLenum name);              
 void RglHook_GLColorTable(GLcontext context, GLenum target, GLenum internalformat, GLint width,
                           GLenum format, GLenum type, GLvoid *data);                       /* rglcompat.c */
 void RglHook_MGLDeleteContext(GLcontext context);                                                                /* rglread.c */
+/* v31: the sub-images, renamed alone; rgl31.c's hooks call them, then drop the texel cache */
+void RglHook_GLTexSubImage2D(GLcontext context, GLenum target, GLint level, GLint xoffset, GLint yoffset,
+                             GLsizei width, GLsizei height, GLenum format, GLenum type,
+                             const GLvoid *pixels);                                        /* rgl.c */
+void RglHook_GLCopyTexSubImage2D(GLcontext context, GLenum target, GLint level, GLint xoffset,
+                                 GLint yoffset, GLint x, GLint y, GLsizei width, GLsizei height); /* rglread.c */
 /* rgl31.c's answers to rgltable.c (an element array buffer bound, the draw through it) */
 ULONG V31_Want(struct Rgl *r);       /* rgltable.c's TAB_EBO (16) and TAB_X31 (32) for r */
 void V31_Prep(struct Rgl *r);        /* TAB_X31: validate, then core31.c's registers */

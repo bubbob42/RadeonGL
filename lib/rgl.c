@@ -1282,8 +1282,8 @@ void Hook_GLTexImage2D(GLcontext context, GLenum target, GLint level, GLint inte
     NOTE("glTexImage2D", internalformat);
 }
 
-void Hook_GLTexSubImage2D(GLcontext context, GLenum target, GLint level, GLint xoffset, GLint yoffset,
-                          GLsizei width, GLsizei height, GLenum format, GLenum type, const GLvoid *pixels)
+void RglHook_GLTexSubImage2D(GLcontext context, GLenum target, GLint level, GLint xoffset, GLint yoffset,
+                             GLsizei width, GLsizei height, GLenum format, GLenum type, const GLvoid *pixels)
 {
     (void) context; GUARD;
     Core_TexSubImage2DX(C, target, level, xoffset, yoffset, width, height, format, type, pixels);

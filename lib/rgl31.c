@@ -1667,6 +1667,25 @@ static void PalPrep(struct Rgl *r)
         PalExpandAll(v);
 }
 
+/* --- The texel cache after a 2D sub-image (core31.c's Core31_SubImaged) ----------- *
+ * rgl.c's and rglread.c's hooks renamed alone: their objects keep their bytes and
+ * GLQuake's hot code its place; the slots point here, linked behind everything. */
+void Hook_GLTexSubImage2D(GLcontext context, GLenum target, GLint level, GLint xoffset, GLint yoffset,
+                          GLsizei width, GLsizei height, GLenum format, GLenum type, const GLvoid *pixels)
+{
+    RglHook_GLTexSubImage2D(context, target, level, xoffset, yoffset, width, height, format, type, pixels);
+    if (context != NULL)
+        Core31_SubImaged(&((struct Rgl *) context)->core);
+}
+
+void Hook_GLCopyTexSubImage2D(GLcontext context, GLenum target, GLint level, GLint xoffset,
+                              GLint yoffset, GLint x, GLint y, GLsizei width, GLsizei height)
+{
+    RglHook_GLCopyTexSubImage2D(context, target, level, xoffset, yoffset, x, y, width, height);
+    if (context != NULL)
+        Core31_SubImaged(&((struct Rgl *) context)->core);
+}
+
 /* --- M5: S3TC compressed textures (core31.c) ------------------------------------- */
 void Hook_GLCompressedTexImage2D(GLcontext context, GLenum target, GLint level, GLenum internalformat,
                                  GLsizei width, GLsizei height, GLint border, GLsizei imageSize,

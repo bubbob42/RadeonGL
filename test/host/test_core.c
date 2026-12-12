@@ -7162,6 +7162,38 @@ static void test_v31_m10(void)
     Core31_Free(&core);
 }
 
+/* The texel cache after texture.c's sub-image (v31-texel): texture.c leaves
+ * the units alone (its bytes are GLQuake's), Core31_SubImaged then marks
+ * every unit drawing the active unit's texture -- its own registers and
+ * TXOFFSET's shadow, nothing else */
+static void test_v31_texel(void)
+{
+    static const UBYTE px[4 * 4 * 4] = { 0 };
+    ULONG u;
+
+    Fresh(1);
+    Core_BindTexture(&core, GL_TEXTURE_2D, 7);
+    Core_TexImage2D(&core, GL_TEXTURE_2D, 0, GL_RGBA, 4, 4, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
+    Core_ActiveTexture(&core, GL_TEXTURE1_ARB);
+    Core_BindTexture(&core, GL_TEXTURE_2D, 7);          /* the same texture on unit 1 */
+    Core_ActiveTexture(&core, GL_TEXTURE2_ARB);
+    Core_BindTexture(&core, GL_TEXTURE_2D, 8);          /* another one on unit 2 */
+    Core_ActiveTexture(&core, GL_TEXTURE0_ARB);
+    CHECK_INT(Core_GetError(&core), GL_NO_ERROR);
+    core.dirty = 0;
+    for (u = 0; u < CORE_UNITS; u++)
+        core.hw_tex[u][6] = 0x1000UL + u;               /* as if sent */
+    Core_TexSubImage2D(&core, GL_TEXTURE_2D, 0, 1, 1, 2, 2, GL_RGBA, GL_UNSIGNED_BYTE, px);
+    CHECK_INT(Core_GetError(&core), GL_NO_ERROR);
+    CHECK_INT(core.dirty & (0x3fUL * D_TEX0), 0);       /* texture.c: nothing (the gap) */
+    CHECK_INT(core.hw_tex[0][6], 0x1000);
+    Core31_SubImaged(&core);
+    CHECK_INT(core.dirty, D_TEX0 | (D_TEX0 << 1));      /* units 0 and 1, nothing else */
+    CHECK_INT(core.hw_tex[0][6], 0xffffffffUL);
+    CHECK_INT(core.hw_tex[1][6], 0xffffffffUL);
+    CHECK_INT(core.hw_tex[2][6], 0x1002);               /* unit 2 draws texture 8 */
+}
+
 int main(void)
 {
     struct CoreTarget t;
@@ -7236,6 +7268,7 @@ int main(void)
     test_v31_m4();
     test_v31_m8();
     test_v31_m10();
+    test_v31_texel();
     (void) t;
     (void) e;
     return tk_done("test_core");

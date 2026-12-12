@@ -36,6 +36,11 @@ void  Core31_ClipPlane(struct Core *c, ULONG plane, const double *eq);
 void  Core31_GetClipPlane(struct Core *c, ULONG plane, double *eq);
 LONG  Core31_Prep(struct Core *c);
 
+/* After a sub-image through texture.c (GLQuake's lightmaps) or
+ * glCopyTexSubImage2D: the units drawing the active unit's texture send
+ * TXOFFSET again, which drops the R200's texel cache */
+void  Core31_SubImaged(struct Core *c);
+
 /* M5: S3TC (DXT1, DXT3, DXT5) compressed textures, powers of two; a
  * compressed texture is one tex13.c stores and refuses texel uploads to */
 ULONG Core31_IsCompressed(const struct CoreTex *t);

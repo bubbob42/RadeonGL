@@ -531,8 +531,8 @@ void Hook_GLCopyTexImage2D(GLcontext context, GLenum target, GLint level, GLenum
     FreeVec(buf);
 }
 
-void Hook_GLCopyTexSubImage2D(GLcontext context, GLenum target, GLint level, GLint xoffset,
-                              GLint yoffset, GLint x, GLint y, GLsizei width, GLsizei height)
+void RglHook_GLCopyTexSubImage2D(GLcontext context, GLenum target, GLint level, GLint xoffset,
+                                 GLint yoffset, GLint x, GLint y, GLsizei width, GLsizei height)
 {
     struct Rgl *r;
     UBYTE *buf;

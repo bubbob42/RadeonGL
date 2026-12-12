@@ -51,6 +51,29 @@ static void Retake(struct Core *c, const struct CoreTex *t)
         }
 }
 
+/* The R200 keeps a bound texture's old texels in its texel cache until
+ * TXOFFSET is written, and the register's shadow keeps an unchanged
+ * address from going out (found 2026-12-12 with GLV31). texture.c's own
+ * glTexSubImage2D -- GLQuake's lightmaps -- never touched its units: a
+ * lightmap kept bound, drawn, changed and drawn again could show its
+ * old texels. Only the unit's own registers are marked (not DIRTY_UNIT's
+ * combiner and PP_CNTL), so the next draw sends TXOFFSET and nothing
+ * else changes. Cube maps, tex13.c's formats and 3D textures do this in
+ * tex13.c and Retake already. */
+void Core31_SubImaged(struct Core *c)
+{
+    ULONG u;
+    ULONG name;
+
+    name = c->bound[c->active_unit];
+    for (u = 0; u < CORE_UNITS; u++)
+        if (c->bound[u] == name)
+        {
+            c->dirty |= D_TEX0 << u;
+            c->hw_tex[u][6] = 0xffffffffUL;
+        }
+}
+
 static ULONG ByteOf(float f)
 {
     if (!(f > 0.0f))
