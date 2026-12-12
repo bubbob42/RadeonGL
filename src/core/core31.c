@@ -2061,8 +2061,14 @@ void Core31_TexSubImage3D(struct Core *c, ULONG target, LONG level, LONG x, LONG
  * GL_ACCUM_BUFFER_BIT is here. Every operation keeps to the scissor box
  * when it is on (GL 1.1 4.2.4). */
 
+/* GL: clamped to -1 .. 1 (here, not at the call: SAS/C 6.58 types a
+ * conditional of float constants double, Warning 88) */
 static WORD AccOf(float f)
 {
+    if (f > 1.0f)
+        f = 1.0f;
+    if (f < -1.0f)
+        f = -1.0f;
     f *= (float) CORE31_ACC_ONE;
     if (f > 32767.0f)
         return 32767;
@@ -2082,11 +2088,10 @@ void Core31_ClearAccum(struct Core *c, float r, float g, float b, float a)
     }
     if ((x = X31(c, 1)) == NULL)
         return;
-    /* GL: clamped to -1 .. 1 */
-    x->acc_clear[0] = AccOf(r < -1.0f ? -1.0f : r > 1.0f ? 1.0f : r);
-    x->acc_clear[1] = AccOf(g < -1.0f ? -1.0f : g > 1.0f ? 1.0f : g);
-    x->acc_clear[2] = AccOf(b < -1.0f ? -1.0f : b > 1.0f ? 1.0f : b);
-    x->acc_clear[3] = AccOf(a < -1.0f ? -1.0f : a > 1.0f ? 1.0f : a);
+    x->acc_clear[0] = AccOf(r);
+    x->acc_clear[1] = AccOf(g);
+    x->acc_clear[2] = AccOf(b);
+    x->acc_clear[3] = AccOf(a);
 }
 
 WORD *Core31_AccumBuf(struct Core *c, ULONG *w, ULONG *h)
