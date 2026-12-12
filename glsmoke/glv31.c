@@ -31,7 +31,7 @@
 #include <proto/dos.h>
 #include <proto/minigl.h>
 
-static const char ver[] = "$VER: GLV31 0.7 (12.12.2026)";
+static const char ver[] = "$VER: GLV31 0.8 (12.12.2026)";
 
 #define W 640
 #define H 480
@@ -582,6 +582,10 @@ static void CaseM4(void)
     mglSwitchDisplay();
 }
 
+#ifndef GL_TEXTURE_BASE_LEVEL
+#define GL_TEXTURE_BASE_LEVEL 0x813C        /* GL 1.2 (not in 29.1's gl.h) */
+#endif
+
 /* M8: a framebuffer object -- a 64 x 64 RGBA8 texture with a Z16
  * renderbuffer: cleared blue, a red quad in its lower left, green near and
  * red far over the upper right (GL_LESS keeps green), white cleared inside
@@ -689,6 +693,40 @@ static void CaseM8(void)
         Check("outside the box: blue", Is(px, 0, 0, 1));
     }
     mglSwitchDisplay();
+    /* glGenerateMipmapEXT: 2 x 2 checkers of black and white, level 2 grey */
+    {
+        static GLubyte ck[64 * 64 * 4];
+        int i;
+
+        for (i = 0; i < 64 * 64; i++)
+        {
+            GLubyte g = (GLubyte) ((((i % 64) / 2 + (i / 64) / 2) & 1) ? 255 : 0);
+
+            ck[4 * i] = ck[4 * i + 1] = ck[4 * i + 2] = g;
+            ck[4 * i + 3] = 255;
+        }
+        glBindTexture(GL_TEXTURE_2D, tex);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 64, 64, 0, GL_RGBA, GL_UNSIGNED_BYTE, ck);
+        glGenerateMipmapEXT(GL_TEXTURE_2D);
+        ErrCheck("glGenerateMipmapEXT", GL_NO_ERROR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_BASE_LEVEL, 2);
+        glClear(GL_COLOR_BUFFER_BIT);
+        glEnable(GL_TEXTURE_2D);
+        glBegin(GL_QUADS);
+        glTexCoord2f(0.0f, 0.0f); glVertex2f(400.0f, 300.0f);
+        glTexCoord2f(1.0f, 0.0f); glVertex2f(416.0f, 300.0f);
+        glTexCoord2f(1.0f, 1.0f); glVertex2f(416.0f, 316.0f);
+        glTexCoord2f(0.0f, 1.0f); glVertex2f(400.0f, 316.0f);
+        glEnd();
+        glDisable(GL_TEXTURE_2D);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_BASE_LEVEL, 0);
+        glBindTexture(GL_TEXTURE_2D, 0);
+        glFinish();
+        Px(407, 307, px);
+        if (seen)
+            Check("level 2 of 2 x 2 checkers: grey", px[0] > 100 && px[0] < 156 && px[1] > 100 && px[1] < 156);
+        mglSwitchDisplay();
+    }
     /* unsupported: a depth texture */
     glGenTextures(1, &dt);
     glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, fb);

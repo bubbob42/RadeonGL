@@ -2748,3 +2748,110 @@ static void FboFreeAll(struct Rgl *r)
         if (v->rb[i].name != 0)
             RbStorageFree(v, &v->rb[i]);
 }
+
+/* glGenerateMipmapEXT (slot 232): each level drawn from the one above on the
+ * card -- the texture's level l + 1 the FBO's target, level l its base
+ * (GL_TEXTURE_BASE_LEVEL), GL_LINEAR at the centre of each 2 x 2 block: the
+ * box filter. Powers of two in a format the R200 draws into (as an FBO);
+ * the fragment operations off for it (blending, the tests, fog, logic op,
+ * stipple, clip planes, the colour mask) and every state put back. */
+static const GLenum gm_caps[] = {
+    GL_BLEND, GL_ALPHA_TEST, GL_DEPTH_TEST, GL_STENCIL_TEST, GL_FOG, GL_SCISSOR_TEST,
+    GL_COLOR_LOGIC_OP, GL_POLYGON_STIPPLE, GL_LIGHTING, GL_DITHER,
+    GL_CLIP_PLANE0, GL_CLIP_PLANE1, GL_CLIP_PLANE2, GL_CLIP_PLANE3, GL_CLIP_PLANE4, GL_CLIP_PLANE5
+};
+#define GM_CAPS (sizeof(gm_caps) / sizeof(gm_caps[0]))
+
+void Hook_GLGenerateMipmap(GLcontext context, GLenum target)
+{
+    struct V31Ctx *v;
+    struct Core *c;
+    struct CoreTex *t;
+    struct PxState s;
+    GLboolean on[GM_CAPS];
+    GLint vp[4], base, minf, magf, fbtex;
+    ULONG name, l, w, h, lw, lh, i, cmask, fbo_level;
+
+    if ((v = Ctx31(context)) == NULL)
+        return;
+    c = &v->r->core;
+    if (IN_BEGIN(c))
+    {
+        Err(v->r, GL_INVALID_OPERATION, "glGenerateMipmapEXT");
+        return;
+    }
+    if (target != GL_TEXTURE_2D)
+    {
+        Err(v->r, GL_INVALID_ENUM, "glGenerateMipmapEXT (2D only)");
+        return;
+    }
+    name = c->x_route ? c->bound_2d[c->active_unit] : c->bound[c->active_unit];
+    t = (name != 0) ? c->tex[name] : NULL;
+    if (t == NULL || Core31_FboFormat(c, name, 0, &w, &h) == 0 || !t->pot)
+    {
+        Err(v->r, GL_INVALID_OPERATION, "glGenerateMipmapEXT (a texture the card draws into, powers of two)");
+        return;
+    }
+    if (w == 1 && h == 1)
+        return;
+    /* the state it needs, and back afterwards */
+    fbtex = (GLint) Core31_FboBound(c);
+    fbo_level = 0;
+    if (fbtex != 0)
+    {
+        ULONG k;
+
+        for (k = 0; k < V31_FBOS; k++)
+            if (v->fb[k].name != 0 && v->fb[k].name == v->fb_bound)
+                fbo_level = v->fb[k].level;
+    }
+    for (i = 0; i < GM_CAPS; i++)
+    {
+        on[i] = MiniGLDispatchTable.GLIsEnabled(context, gm_caps[i]);
+        if (on[i])
+            MiniGLDispatchTable.MGLSetState(context, gm_caps[i], GL_FALSE);
+    }
+    cmask = c->color_mask;
+    if (cmask != 0xf)
+        MiniGLDispatchTable.GLColorMask(context, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    vp[0] = c->vp_x; vp[1] = c->vp_y; vp[2] = c->vp_w; vp[3] = c->vp_h;
+    base = (GLint) t->base_level;
+    minf = (GLint) t->min_filter;
+    magf = (GLint) t->mag_filter;
+    for (l = 0; (w >> l) > 1 || (h >> l) > 1; l++)
+    {
+        lw = (w >> (l + 1)) ? (w >> (l + 1)) : 1;
+        lh = (h >> (l + 1)) ? (h >> (l + 1)) : 1;
+        t->levels |= 1UL << (l + 1);        /* its storage is there (powers of two: the chain) */
+        if (Core31_FboOn(c, name, l + 1, 0xffffffffUL, 0) != GL_NO_ERROR)
+        {
+            t->levels &= ~(1UL << (l + 1));
+            Err(v->r, GL_OUT_OF_MEMORY, "glGenerateMipmapEXT");
+            break;
+        }
+        Arm31(v->r);
+        MiniGLDispatchTable.GLViewport(context, 0, 0, (GLsizei) lw, (GLsizei) lh);
+        PxBegin(v, name, GL_REPLACE, &s);
+        MiniGLDispatchTable.GLTexParameteri(context, GL_TEXTURE_2D, GL_TEXTURE_BASE_LEVEL, (GLint) l);
+        MiniGLDispatchTable.GLTexParameteri(context, GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        MiniGLDispatchTable.GLTexParameteri(context, GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        /* PxBegin's ortho is over the viewport: the level's pixels */
+        PxQuad(context, 0.0f, 0.0f, (float) lw, (float) lh, 0.0f, 1.0f, 1.0f);
+        MiniGLDispatchTable.GLTexParameteri(context, GL_TEXTURE_2D, GL_TEXTURE_BASE_LEVEL, base);
+        MiniGLDispatchTable.GLTexParameteri(context, GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, minf);
+        MiniGLDispatchTable.GLTexParameteri(context, GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, magf);
+        PxEnd(v, &s);
+        Core31_FboOff(c);
+    }
+    if (fbtex != 0)
+        FbApply(v);                         /* the program's framebuffer again */
+    MiniGLDispatchTable.GLViewport(context, vp[0], vp[1], (GLsizei) vp[2], (GLsizei) vp[3]);
+    if (cmask != 0xf)
+        MiniGLDispatchTable.GLColorMask(context, (cmask & 1) ? GL_TRUE : GL_FALSE, (cmask & 2) ? GL_TRUE : GL_FALSE,
+                                        (cmask & 4) ? GL_TRUE : GL_FALSE, (cmask & 8) ? GL_TRUE : GL_FALSE);
+    for (i = GM_CAPS; i-- > 0; )
+        if (on[i])
+            MiniGLDispatchTable.MGLSetState(context, gm_caps[i], GL_TRUE);
+    (void) fbo_level;
+    NOTE31(v->r, "glGenerateMipmapEXT", name);
+}
