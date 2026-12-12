@@ -30,7 +30,7 @@
 #include <proto/dos.h>
 #include <proto/minigl.h>
 
-static const char ver[] = "$VER: GLV31 0.2 (12.12.2026)";
+static const char ver[] = "$VER: GLV31 0.3 (12.12.2026)";
 
 #define W 640
 #define H 480
@@ -424,6 +424,62 @@ static void CaseVBO(void)
     ErrCheck("the end of the case", GL_NO_ERROR);
 }
 
+
+/* M3: the logic op, the polygon stipple, user clip planes -- the state and
+ * its queries (the pictures: GLBench fill.logicop.xor, fill.stipple.exact,
+ * geom.clipplanes.six) */
+static void CaseM3(void)
+{
+    static const GLdouble eq[4] = { 1.0, -2.0, 0.5, 3.0 };
+    GLdouble got[4];
+    GLubyte pat[128], back[128];
+    GLint iv;
+    int i, ok;
+
+    PutStr("GLV31 M3: logic op, stipple, clip planes\n");
+    glGetIntegerv(GL_MAX_CLIP_PLANES, &iv);
+    if (glGetError() != GL_NO_ERROR || iv < 6)
+    {
+        Printf("  not offered (GL_MAX_CLIP_PLANES %ld)\n", (LONG) iv);
+        return;
+    }
+    Check("GL_MAX_CLIP_PLANES 6", iv == 6);
+    glMatrixMode(GL_MODELVIEW);
+    glLoadIdentity();
+    glClipPlane(GL_CLIP_PLANE3, eq);
+    glGetClipPlane(GL_CLIP_PLANE3, got);
+    Check("glClipPlane / glGetClipPlane (identity modelview)",
+          got[0] == 1.0 && got[1] == -2.0 && got[2] == 0.5 && got[3] == 3.0);
+    glEnable(GL_CLIP_PLANE3);
+    Check("glIsEnabled(GL_CLIP_PLANE3)", glIsEnabled(GL_CLIP_PLANE3) == GL_TRUE);
+    Check("glIsEnabled(GL_CLIP_PLANE2) off", glIsEnabled(GL_CLIP_PLANE2) == GL_FALSE);
+    glDisable(GL_CLIP_PLANE3);
+    glClipPlane(GL_CLIP_PLANE5 + 1, eq);
+    ErrCheck("glClipPlane(GL_CLIP_PLANE5 + 1): GL_INVALID_ENUM", GL_INVALID_ENUM);
+    glLogicOp(GL_XOR);
+    glGetIntegerv(GL_LOGIC_OP_MODE, &iv);
+    Check("GL_LOGIC_OP_MODE GL_XOR", iv == GL_XOR);
+    glEnable(GL_COLOR_LOGIC_OP);
+    Check("glIsEnabled(GL_COLOR_LOGIC_OP)", glIsEnabled(GL_COLOR_LOGIC_OP) == GL_TRUE);
+    glDisable(GL_COLOR_LOGIC_OP);
+    glLogicOp(GL_COPY);
+    glLogicOp(0x1600);
+    ErrCheck("glLogicOp(a wrong op): GL_INVALID_ENUM", GL_INVALID_ENUM);
+    for (i = 0; i < 128; i++)
+        pat[i] = (GLubyte) (i * 37 + 5);
+    glPolygonStipple(pat);
+    glGetPolygonStipple(back);
+    ok = 1;
+    for (i = 0; i < 128; i++)
+        if (pat[i] != back[i])
+            ok = 0;
+    Check("glPolygonStipple / glGetPolygonStipple", ok);
+    glEnable(GL_POLYGON_STIPPLE);
+    Check("glIsEnabled(GL_POLYGON_STIPPLE)", glIsEnabled(GL_POLYGON_STIPPLE) == GL_TRUE);
+    glDisable(GL_POLYGON_STIPPLE);
+    ErrCheck("the end of the case", GL_NO_ERROR);
+}
+
 /* --- main ------------------------------------------------------------------- */
 
 int main(void)
@@ -489,6 +545,7 @@ int main(void)
     glDisable(GL_CULL_FACE);
     glGetError();
     CaseVBO();
+    CaseM3();
 
     Printf("GLV31: GL error 0x%04lx at the end; %ld failed\n", (LONG) glGetError(), (LONG) fails);
     glDeleteTextures(1, &tex);

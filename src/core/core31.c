@@ -12,6 +12,8 @@
 #include "core.h"
 #include "coreint.h"
 #include "gl31.h"
+#include "r200reg.h"
+#include "r2emit.h"
 #include "core31.h"
 
 /* --- The texture a texture call names ---------------------------------------- */
@@ -415,4 +417,459 @@ ULONG Core31_GetColorTableParameter(struct Core *c, ULONG target, ULONG pname, f
     }
     Core_Error(c, GL_INVALID_ENUM);
     return 0;
+}
+
+/* --- M3: the logic op, the polygon stipple, user clip planes -------------------
+ * Their state is in a side list (struct Core keeps its size: everything
+ * behind a new field would move), one entry per core that used one of them,
+ * freed by Core31_Free. The R200 has all three (Mesa r200_reg.h):
+ * RB3D_CNTL's ROP_ENABLE with RB3D_ROPCNTL, RE_CNTL's STIPPLE_ENABLE with 32
+ * rows through RE_STIPPLE_DATA, UCP_VERT_BLEND_CTL's UCP_ENABLE_0..5 with
+ * the planes at TCL vector 0x60 + i, in clip space.
+ *
+ * The registers they need are built in hwvalid.h, which GLQuake's narrow
+ * validate shares: nothing is added there. While one of them is on, the
+ * library's table sends the draws through Core31_Prep first (lib/rgltable.c,
+ * TAB_X31): it validates the state as the draw would, then writes the
+ * registers again with these bits in; the draw's own validate then finds
+ * nothing to send and leaves them.
+ *
+ * GL_COLOR_LOGIC_OP and GL_POLYGON_STIPPLE are 29.1 caps the core stores
+ * itself (state.c: EN_LOGIC_OP, EN_POLY_STIPPLE, no effect, nothing told):
+ * a core that used glLogicOp or glPolygonStipple keeps its draws on
+ * Core31_Prep, which reads those bits at each draw and puts the registers
+ * back when they went off. The clip planes' caps are new: they come here
+ * from the end of glEnable's unknown-cap path (tex13.c), which GLQuake's
+ * caps never reach. */
+
+#define R31_ROP_ENABLE          (1UL << 6)      /* RB3D_CNTL */
+#define R31_RE_STIPPLE_ADDR     0x1cc8UL
+#define R31_RE_STIPPLE_DATA     0x1cccUL
+#define R31_STIPPLE_ENABLE      0x1UL           /* RE_CNTL */
+#define R31_UCP_ENABLE_0        (1UL << 2)      /* UCP_VERT_BLEND_CTL, 6 bits */
+#define R31_VS_UCP_ADDR         0x60UL          /* TCL vector memory */
+
+struct Core31X
+{
+    struct Core31X *next;
+    struct Core *c;
+    ULONG logic_used, logic_op;     /* glLogicOp called; its GL name */
+    ULONG rop_sent;                 /* RB3D_CNTL went out with the op */
+    ULONG stip_used;                /* glPolygonStipple called */
+    ULONG stip_en_sent;             /* RE_CNTL went out with the stipple on */
+    ULONG stip[32];                 /* rows, GL's order (row 0 at the window's bottom), x 0 in bit 31 */
+    ULONG stip_sent, stip_gen, stip_h;  /* the rows on the card: rebase_gen and height they went with */
+    ULONG ucp_on;                   /* bit i: GL_CLIP_PLANEi */
+    float ucp[6][4];                /* the planes in eye space, as glClipPlane leaves them */
+};
+
+static struct Core31X *x31_list = NULL;
+
+static struct Core31X *X31(struct Core *c, ULONG make)
+{
+    struct Core31X *x;
+    ULONG i;
+
+    for (x = x31_list; x != NULL && x->c != c; x = x->next)
+        ;
+    if (x != NULL || !make)
+        return x;
+    x = (struct Core31X *) c->env.alloc(c->env.env, sizeof(*x));
+    if (x == NULL)
+    {
+        Core_Error(c, GL_OUT_OF_MEMORY);
+        return NULL;
+    }
+    x->c = c;
+    x->logic_used = 0;
+    x->logic_op = GL_COPY;
+    x->rop_sent = 0;
+    x->stip_used = 0;
+    x->stip_en_sent = 0;
+    for (i = 0; i < 32; i++)
+        x->stip[i] = 0xffffffffUL;          /* GL's default: every pixel */
+    x->stip_sent = 0;
+    x->stip_gen = 0;
+    x->stip_h = 0;
+    x->ucp_on = 0;
+    for (i = 0; i < 6 * 4; i++)
+        x->ucp[i / 4][i % 4] = 0.0f;
+    x->next = x31_list;
+    x31_list = x;
+    return x;
+}
+
+void Core31_Free(struct Core *c)
+{
+    struct Core31X **pp;
+    struct Core31X *x;
+
+    for (pp = &x31_list; *pp != NULL && (*pp)->c != c; pp = &(*pp)->next)
+        ;
+    if ((x = *pp) == NULL)
+        return;
+    *pp = x->next;
+    c->env.free(c->env.env, x, sizeof(*x));
+}
+
+ULONG Core31_Active(struct Core *c)
+{
+    struct Core31X *x;
+
+    x = X31(c, 0);
+    return (x != NULL && (x->logic_used || x->stip_used || x->ucp_on)) ? 1UL : 0UL;
+}
+
+/* the library's table follows (rgltable.c's Sync, when armed) */
+static void Tell(struct Core *c)
+{
+    if (core_state_hook != NULL)
+        core_state_hook(c);
+}
+
+ULONG Core31_Enable(struct Core *c, ULONG cap, ULONG on)
+{
+    struct Core31X *x;
+    ULONG bit;
+
+    if (!(cap >= GL_CLIP_PLANE0 && cap <= GL_CLIP_PLANE5))
+        return 0;
+    if ((x = X31(c, 1)) == NULL)
+        return 1;                           /* said: out of memory */
+    bit = 1UL << (cap - GL_CLIP_PLANE0);
+    if (((x->ucp_on & bit) != 0) == (on != 0))
+        return 1;
+    x->ucp_on ^= bit;
+    c->dirty |= D_SECNTL;                   /* UCP_VERT_BLEND_CTL again (cull, fog, the enables) */
+    Tell(c);
+    return 1;
+}
+
+ULONG Core31_IsEnabled(struct Core *c, ULONG cap, ULONG *on)
+{
+    struct Core31X *x;
+
+    if (!(cap >= GL_CLIP_PLANE0 && cap <= GL_CLIP_PLANE5))
+        return 0;
+    x = X31(c, 0);
+    *on = (x != NULL) ? ((x->ucp_on >> (cap - GL_CLIP_PLANE0)) & 1UL) : 0UL;
+    return 1;
+}
+
+void Core31_LogicOp(struct Core *c, ULONG op)
+{
+    struct Core31X *x;
+
+    if (IN_BEGIN(c))
+    {
+        Core_Error(c, GL_INVALID_OPERATION);
+        return;
+    }
+    if (op < GL_CLEAR || op > GL_SET)
+    {
+        Core_Error(c, GL_INVALID_ENUM);
+        return;
+    }
+    if ((x = X31(c, 1)) != NULL)
+    {
+        x->logic_op = op;
+        if (!x->logic_used)
+        {
+            x->logic_used = 1;
+            Tell(c);
+        }
+    }
+}
+
+ULONG Core31_LogicOpMode(struct Core *c)
+{
+    struct Core31X *x;
+
+    x = X31(c, 0);
+    return (x != NULL) ? x->logic_op : (ULONG) GL_COPY;
+}
+
+/* glPolygonStipple's 32 x 32 bits, as the default unpack lays them: four
+ * bytes a row from the bottom row up, the leftmost pixel in a byte's MSB */
+void Core31_PolygonStipple(struct Core *c, const UBYTE *mask)
+{
+    struct Core31X *x;
+    ULONG r;
+
+    if (IN_BEGIN(c))
+    {
+        Core_Error(c, GL_INVALID_OPERATION);
+        return;
+    }
+    if (mask == NULL || (x = X31(c, 1)) == NULL)
+        return;
+    for (r = 0; r < 32; r++)
+        x->stip[r] = ((ULONG) mask[4 * r] << 24) | ((ULONG) mask[4 * r + 1] << 16)
+                   | ((ULONG) mask[4 * r + 2] << 8) | mask[4 * r + 3];
+    x->stip_sent = 0;
+    if (!x->stip_used)
+    {
+        x->stip_used = 1;
+        Tell(c);
+    }
+}
+
+void Core31_GetPolygonStipple(struct Core *c, UBYTE *mask)
+{
+    struct Core31X *x;
+    ULONG r;
+    ULONG v;
+
+    if (IN_BEGIN(c))
+    {
+        Core_Error(c, GL_INVALID_OPERATION);
+        return;
+    }
+    if (mask == NULL)
+        return;
+    x = X31(c, 0);
+    for (r = 0; r < 32; r++)
+    {
+        v = (x != NULL) ? x->stip[r] : 0xffffffffUL;
+        mask[4 * r] = (UBYTE) (v >> 24);
+        mask[4 * r + 1] = (UBYTE) (v >> 16);
+        mask[4 * r + 2] = (UBYTE) (v >> 8);
+        mask[4 * r + 3] = (UBYTE) v;
+    }
+}
+
+/* the inverse of a column-major 4 x 4 (the cofactors over the determinant);
+ * 0 when it has none */
+static ULONG Invert(const float *m, float *inv)
+{
+    double t[16], det;
+    ULONG i;
+
+    t[0] = m[5] * m[10] * m[15] - m[5] * m[11] * m[14] - m[9] * m[6] * m[15]
+         + m[9] * m[7] * m[14] + m[13] * m[6] * m[11] - m[13] * m[7] * m[10];
+    t[4] = -m[4] * m[10] * m[15] + m[4] * m[11] * m[14] + m[8] * m[6] * m[15]
+         - m[8] * m[7] * m[14] - m[12] * m[6] * m[11] + m[12] * m[7] * m[10];
+    t[8] = m[4] * m[9] * m[15] - m[4] * m[11] * m[13] - m[8] * m[5] * m[15]
+         + m[8] * m[7] * m[13] + m[12] * m[5] * m[11] - m[12] * m[7] * m[9];
+    t[12] = -m[4] * m[9] * m[14] + m[4] * m[10] * m[13] + m[8] * m[5] * m[14]
+          - m[8] * m[6] * m[13] - m[12] * m[5] * m[10] + m[12] * m[6] * m[9];
+    t[1] = -m[1] * m[10] * m[15] + m[1] * m[11] * m[14] + m[9] * m[2] * m[15]
+         - m[9] * m[3] * m[14] - m[13] * m[2] * m[11] + m[13] * m[3] * m[10];
+    t[5] = m[0] * m[10] * m[15] - m[0] * m[11] * m[14] - m[8] * m[2] * m[15]
+         + m[8] * m[3] * m[14] + m[12] * m[2] * m[11] - m[12] * m[3] * m[10];
+    t[9] = -m[0] * m[9] * m[15] + m[0] * m[11] * m[13] + m[8] * m[1] * m[15]
+         - m[8] * m[3] * m[13] - m[12] * m[1] * m[11] + m[12] * m[3] * m[9];
+    t[13] = m[0] * m[9] * m[14] - m[0] * m[10] * m[13] - m[8] * m[1] * m[14]
+          + m[8] * m[2] * m[13] + m[12] * m[1] * m[10] - m[12] * m[2] * m[9];
+    t[2] = m[1] * m[6] * m[15] - m[1] * m[7] * m[14] - m[5] * m[2] * m[15]
+         + m[5] * m[3] * m[14] + m[13] * m[2] * m[7] - m[13] * m[3] * m[6];
+    t[6] = -m[0] * m[6] * m[15] + m[0] * m[7] * m[14] + m[4] * m[2] * m[15]
+         - m[4] * m[3] * m[14] - m[12] * m[2] * m[7] + m[12] * m[3] * m[6];
+    t[10] = m[0] * m[5] * m[15] - m[0] * m[7] * m[13] - m[4] * m[1] * m[15]
+          + m[4] * m[3] * m[13] + m[12] * m[1] * m[7] - m[12] * m[3] * m[5];
+    t[14] = -m[0] * m[5] * m[14] + m[0] * m[6] * m[13] + m[4] * m[1] * m[14]
+          - m[4] * m[2] * m[13] - m[12] * m[1] * m[6] + m[12] * m[2] * m[5];
+    t[3] = -m[1] * m[6] * m[11] + m[1] * m[7] * m[10] + m[5] * m[2] * m[11]
+         - m[5] * m[3] * m[10] - m[9] * m[2] * m[7] + m[9] * m[3] * m[6];
+    t[7] = m[0] * m[6] * m[11] - m[0] * m[7] * m[10] - m[4] * m[2] * m[11]
+         + m[4] * m[3] * m[10] + m[8] * m[2] * m[7] - m[8] * m[3] * m[6];
+    t[11] = -m[0] * m[5] * m[11] + m[0] * m[7] * m[9] + m[4] * m[1] * m[11]
+          - m[4] * m[3] * m[9] - m[8] * m[1] * m[7] + m[8] * m[3] * m[5];
+    t[15] = m[0] * m[5] * m[10] - m[0] * m[6] * m[9] - m[4] * m[1] * m[10]
+          + m[4] * m[2] * m[9] + m[8] * m[1] * m[6] - m[8] * m[2] * m[5];
+    det = m[0] * t[0] + m[1] * t[4] + m[2] * t[8] + m[3] * t[12];
+    if (det == 0.0)
+        return 0;
+    det = 1.0 / det;
+    for (i = 0; i < 16; i++)
+        inv[i] = (float) (t[i] * det);
+    return 1;
+}
+
+/* a plane (row vector) times a column-major matrix: p'_j = sum_i p_i M[i][j],
+ * M[i][j] = m[j * 4 + i] */
+static void PlaneTimes(const float *p, const float *m, float *out)
+{
+    ULONG j;
+
+    for (j = 0; j < 4; j++)
+        out[j] = p[0] * m[j * 4] + p[1] * m[j * 4 + 1] + p[2] * m[j * 4 + 2] + p[3] * m[j * 4 + 3];
+}
+
+/* glClipPlane: the plane goes into eye space with the modelview matrix of
+ * the moment (GL 1.1 2.11: p_eye = p * M^-1) */
+void Core31_ClipPlane(struct Core *c, ULONG plane, const double *eq)
+{
+    struct Core31X *x;
+    float p[4], inv[16];
+    ULONG i;
+
+    if (IN_BEGIN(c))
+    {
+        Core_Error(c, GL_INVALID_OPERATION);
+        return;
+    }
+    if (plane < GL_CLIP_PLANE0 || plane > GL_CLIP_PLANE5)
+    {
+        Core_Error(c, GL_INVALID_ENUM);
+        return;
+    }
+    if (eq == NULL || (x = X31(c, 1)) == NULL)
+        return;
+    for (i = 0; i < 4; i++)
+        p[i] = (float) eq[i];
+    if (!Invert(c->mv[c->mv_top].m, inv))
+    {
+        for (i = 0; i < 4; i++)
+            x->ucp[plane - GL_CLIP_PLANE0][i] = p[i];
+        return;
+    }
+    PlaneTimes(p, inv, x->ucp[plane - GL_CLIP_PLANE0]);
+}
+
+void Core31_GetClipPlane(struct Core *c, ULONG plane, double *eq)
+{
+    struct Core31X *x;
+    ULONG i;
+
+    if (IN_BEGIN(c))
+    {
+        Core_Error(c, GL_INVALID_OPERATION);
+        return;
+    }
+    if (plane < GL_CLIP_PLANE0 || plane > GL_CLIP_PLANE5)
+    {
+        Core_Error(c, GL_INVALID_ENUM);
+        return;
+    }
+    if (eq == NULL)
+        return;
+    x = X31(c, 0);
+    for (i = 0; i < 4; i++)
+        eq[i] = (x != NULL) ? (double) x->ucp[plane - GL_CLIP_PLANE0][i] : 0.0;
+}
+
+/* GL's logic ops to the R200's ROP codes (Mesa's gl_logicop_mode order) */
+static const UBYTE rop_of[16] = {
+    0,      /* GL_CLEAR */
+    8,      /* GL_AND */
+    4,      /* GL_AND_REVERSE */
+    12,     /* GL_COPY */
+    2,      /* GL_AND_INVERTED */
+    10,     /* GL_NOOP */
+    6,      /* GL_XOR */
+    14,     /* GL_OR */
+    1,      /* GL_NOR */
+    9,      /* GL_EQUIV */
+    5,      /* GL_INVERT */
+    13,     /* GL_OR_REVERSE */
+    3,      /* GL_COPY_INVERTED */
+    11,     /* GL_OR_INVERTED */
+    7,      /* GL_NAND */
+    15      /* GL_SET */
+};
+
+/* RB3D_CNTL as the validate builds it (hwvalid.h Rb3dCntl, kept in step) */
+static ULONG Rb3d(struct Core *c)
+{
+    ULONG v;
+
+    v = c->target.color_format;
+    if (c->enables & EN_DEPTH_TEST)
+        v |= R_Z_ENABLE;
+    if (c->enables & EN_BLEND)
+        v |= R_ALPHA_BLEND_ENABLE | c->blend_x * R_SEPARATE_ALPHA_ENABLE;
+    if (c->color_mask != 0xf)
+        v |= R_PLANE_MASK_ENABLE;
+    if ((c->enables & EN_DITHER) && (c->target.color_format == R_COLOR_FORMAT_RGB565
+                                     || c->target.color_format == R_COLOR_FORMAT_ARGB1555))
+        v |= R_DITHER_ENABLE;
+    else
+        v |= R_ROUND_ENABLE;
+    return v;
+}
+
+/* UCP_VERT_BLEND_CTL as the validate builds it (hwstate.c UcpCtl) */
+static ULONG Ucp(struct Core *c)
+{
+    ULONG v;
+
+    v = R_UCP_IN_CLIP_SPACE | c->x_ucp;
+    if (c->front_face == GL_CCW)
+        v |= R_CULL_FRONT_IS_CCW;
+    if (c->enables & EN_CULL_FACE)
+    {
+        if (c->cull_mode != GL_BACK)
+            v |= R_CULL_FRONT;
+        if (c->cull_mode != GL_FRONT)
+            v |= R_CULL_BACK;
+    }
+    return v;
+}
+
+LONG Core31_Prep(struct Core *c)
+{
+    struct Core31X *x;
+    LONG e;
+    ULONG i, j, k;
+    ULONG vals[4];
+    float inv[16], p[4];
+
+    x = X31(c, 0);
+    e = Core_Validate(c);
+    if (x == NULL || e != R2_OK)
+        return e;
+    if (x->logic_used && (c->enables & EN_LOGIC_OP))
+    {
+        /* GL 1.1 4.1.8: the logic op replaces blending */
+        (void) R2E_Reg(c->cs, R_RB3D_CNTL, (Rb3d(c) & ~(R_ALPHA_BLEND_ENABLE | R_SEPARATE_ALPHA_ENABLE))
+                                           | R31_ROP_ENABLE);
+        (void) R2E_Reg(c->cs, R_RB3D_ROPCNTL, (ULONG) rop_of[(x->logic_op - GL_CLEAR) & 15] << 8);
+        x->rop_sent = 1;
+    }
+    else if (x->rop_sent)
+    {
+        /* off since: the validate's own (state.c told nobody) */
+        (void) R2E_Reg(c->cs, R_RB3D_CNTL, Rb3d(c));
+        x->rop_sent = 0;
+    }
+    if (x->stip_used && !(c->enables & EN_POLY_STIPPLE) && x->stip_en_sent)
+    {
+        (void) R2E_Reg(c->cs, R_RE_CNTL, R_PERSPECTIVE_ENABLE | R_SCISSOR_ENABLE | c->hw_stq_d3d);
+        x->stip_en_sent = 0;
+    }
+    if (x->stip_used && (c->enables & EN_POLY_STIPPLE))
+    {
+        if (!x->stip_sent || x->stip_gen != c->rebase_gen || x->stip_h != c->target.height)
+        {
+            /* the card's row k is the screen's line k from the top: GL's
+             * pattern is window-aligned from the bottom, so line k takes
+             * row (height - 1 - k) mod 32 */
+            (void) R2E_Reg(c->cs, R31_RE_STIPPLE_ADDR, 0);
+            for (k = 0; k < 32; k++)
+                (void) R2E_Reg(c->cs, R31_RE_STIPPLE_DATA,
+                               x->stip[(c->target.height - 1 - k) & 31UL]);
+            x->stip_sent = 1;
+            x->stip_gen = c->rebase_gen;
+            x->stip_h = c->target.height;
+        }
+        (void) R2E_Reg(c->cs, R_RE_CNTL, R_PERSPECTIVE_ENABLE | R_SCISSOR_ENABLE | c->hw_stq_d3d
+                                         | R31_STIPPLE_ENABLE);
+        x->stip_en_sent = 1;
+    }
+    if (x->ucp_on)
+    {
+        (void) R2E_Reg(c->cs, R_SE_TCL_UCP_VERT_BLEND_CTL, Ucp(c) | (x->ucp_on << 2));
+        /* the planes in clip space: p_clip = p_eye * P^-1 (UCP_IN_CLIP_SPACE) */
+        if (Invert(c->proj[c->proj_top].m, inv))
+            for (i = 0; i < 6; i++)
+                if (x->ucp_on & (1UL << i))
+                {
+                    PlaneTimes(x->ucp[i], inv, p);
+                    for (j = 0; j < 4; j++)
+                        vals[j] = R2Cs_FloatBits(p[j]);
+                    (void) R2E_Vectors(c->cs, R31_VS_UCP_ADDR + i, 4, vals);
+                }
+    }
+    return R2_OK;
 }

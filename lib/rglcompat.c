@@ -731,7 +731,7 @@ void Hook_GLBlendFuncSeparate(GLcontext context, GLenum srcRGB, GLenum dstRGB, G
 
 const char Rglc_Extensions[] = CORE_EXTENSIONS CORE_EXTENSIONS_13 RGL_PALETTE_EXTENSIONS;
 
-void Hook_GLColorTable(GLcontext context, GLenum target, GLenum internalformat, GLint width,
+void RglHook_GLColorTable(GLcontext context, GLenum target, GLenum internalformat, GLint width,
                        GLenum format, GLenum type, GLvoid *data)
 {
     struct Core *c;

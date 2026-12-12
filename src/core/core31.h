@@ -19,4 +19,21 @@ void  Core31_ColorSubTable(struct Core *c, ULONG target, LONG start, LONG count,
 void  Core31_GetColorTable(struct Core *c, ULONG target, ULONG format, ULONG type, void *table);
 ULONG Core31_GetColorTableParameter(struct Core *c, ULONG target, ULONG pname, float *v);
 
+/* M3: the logic op, the polygon stipple, user clip planes (their state in a
+ * side list, freed by Core31_Free). Core31_Enable / _IsEnabled: 1 when the
+ * cap is theirs (glEnable's unknown-cap path, tex13.c), 0 to say nothing.
+ * Core31_Active: one of them is on -- the library sends draws through
+ * Core31_Prep first (validate, then their registers). */
+void  Core31_Free(struct Core *c);
+ULONG Core31_Active(struct Core *c);
+ULONG Core31_Enable(struct Core *c, ULONG cap, ULONG on);
+ULONG Core31_IsEnabled(struct Core *c, ULONG cap, ULONG *on);
+void  Core31_LogicOp(struct Core *c, ULONG op);
+ULONG Core31_LogicOpMode(struct Core *c);
+void  Core31_PolygonStipple(struct Core *c, const UBYTE *mask);
+void  Core31_GetPolygonStipple(struct Core *c, UBYTE *mask);
+void  Core31_ClipPlane(struct Core *c, ULONG plane, const double *eq);
+void  Core31_GetClipPlane(struct Core *c, ULONG plane, double *eq);
+LONG  Core31_Prep(struct Core *c);
+
 #endif /* CORE_CORE31_H */

@@ -78,6 +78,9 @@ extern const MGLDispatchTable MiniGLDispatchTable;
 #define TAB_SPLIT   8UL             /* a lock past split_min (rglsplit.c, arraysplit.c) */
 #define TAB_EBO     16UL            /* an element array buffer bound (rgl31.c, minigl 31's VBOs):
                                      * glDrawElements' indices are an offset into it */
+#define TAB_X31     32UL            /* the logic op, the stipple or a clip plane on (core31.c):
+                                     * each draw validates first and gets their registers
+                                     * (Core31_Prep) */
 #define TAB_UNKNOWN 0x80000000UL    /* a list's recorders changed slots */
 
 /* --- LIT ---------------------------------------------------------------------- */
@@ -369,21 +372,92 @@ static void Vp_MGLSwitchDisplay(GLcontext context)
 /* (glCallList needs no hook: the replay prepares before each of the list's
  * draws, rgldlist.c) */
 
+static ULONG Want(struct Core *c);
+
+/* --- minigl 31's logic op, stipple and clip planes (TAB_X31): validate, their
+ * registers, then on as the table would have sent the draw ------------------- */
+static void X31_GLBegin(GLcontext context, GLenum mode)
+{
+    ULONG want;
+
+    if (context == NULL)
+        return;
+    want = Want((struct Core *) context);
+    V31_Prep((struct Rgl *) context);
+    if (want & TAB_VP)
+        Vp_GLBegin(context, mode);
+    else if (want & TAB_PM)
+        Rgltab_GLBegin(context, mode);
+    else
+        LIB.GLBegin(context, mode);
+}
+
+static void X31_GLDrawArrays(GLcontext context, GLenum mode, GLint first, GLsizei count)
+{
+    ULONG want;
+
+    if (context == NULL)
+        return;
+    want = Want((struct Core *) context);
+    V31_Prep((struct Rgl *) context);
+    if (want & TAB_VP)
+        Vp_GLDrawArrays(context, mode, first, count);
+    else if (want & TAB_PM)
+        Pm_GLDrawArrays(context, mode, first, count);
+    else if (want & TAB_SPLIT)
+        Split_GLDrawArrays(context, mode, first, count);
+    else
+        LIB.GLDrawArrays(context, mode, first, count);
+}
+
+static void X31_GLMultiDrawArrays(GLcontext context, GLenum mode, const GLint *first, const GLsizei *count,
+                                  GLsizei primcount)
+{
+    ULONG want;
+
+    if (context == NULL)
+        return;
+    want = Want((struct Core *) context);
+    V31_Prep((struct Rgl *) context);
+    if (want & TAB_VP)
+        Vp_GLMultiDrawArrays(context, mode, first, count, primcount);
+    else
+        LIB.GLMultiDrawArrays(context, mode, first, count, primcount);
+}
+
+static void X31_MGLDrawMultitexBuffer(GLcontext context, GLenum bsrc, GLenum bdst, GLenum env)
+{
+    ULONG want;
+
+    if (context == NULL)
+        return;
+    want = Want((struct Core *) context);
+    V31_Prep((struct Rgl *) context);
+    if (want & TAB_VP)
+        Vp_MGLDrawMultitexBuffer(context, bsrc, bdst, env);
+    else
+        LIB.MGLDrawMultitexBuffer(context, bsrc, bdst, env);
+}
+
 /* --- the table ------------------------------------------------------------------ */
 
 /* The slots a list's recorders do not own (rgldlist.c): the array draws */
 static void AimArrays(MGLDispatchTable *t, ULONG want)
 {
     t->GLDrawElements = (want & TAB_EBO) ? V31_Ebo_GLDrawElements
+                      : (want & TAB_X31) ? Rgltab_DrawElementsNoEbo
                       : (want & TAB_VP) ? Vp_GLDrawElements
                       : (want & TAB_PM) ? Pm_GLDrawElements
                       : (want & TAB_SPLIT) ? Split_GLDrawElements : LIB.GLDrawElements;
-    t->GLDrawArrays = (want & TAB_VP) ? Vp_GLDrawArrays
+    t->GLDrawArrays = (want & TAB_X31) ? X31_GLDrawArrays
+                    : (want & TAB_VP) ? Vp_GLDrawArrays
                     : (want & TAB_PM) ? Pm_GLDrawArrays
                     : (want & TAB_SPLIT) ? Split_GLDrawArrays : LIB.GLDrawArrays;
     t->GLUnlockArrays = (want & TAB_SPLIT) ? Split_GLUnlockArrays : LIB.GLUnlockArrays;
-    t->GLMultiDrawArrays = (want & TAB_VP) ? Vp_GLMultiDrawArrays : LIB.GLMultiDrawArrays;
-    t->MGLDrawMultitexBuffer = (want & TAB_VP) ? Vp_MGLDrawMultitexBuffer : LIB.MGLDrawMultitexBuffer;
+    t->GLMultiDrawArrays = (want & TAB_X31) ? X31_GLMultiDrawArrays
+                         : (want & TAB_VP) ? Vp_GLMultiDrawArrays : LIB.GLMultiDrawArrays;
+    t->MGLDrawMultitexBuffer = (want & TAB_X31) ? X31_MGLDrawMultitexBuffer
+                             : (want & TAB_VP) ? Vp_MGLDrawMultitexBuffer : LIB.MGLDrawMultitexBuffer;
 }
 
 static void Aim(MGLDispatchTable *t, ULONG want)
@@ -395,7 +469,8 @@ static void Aim(MGLDispatchTable *t, ULONG want)
     t->GLVertex3fv = lit ? Lit_GLVertex3fv : LIB.GLVertex3fv;
     t->GLNormal3f = lit ? Lit_GLNormal3f : LIB.GLNormal3f;
     t->GLNormal3fv = lit ? Lit_GLNormal3fv : LIB.GLNormal3fv;
-    t->GLBegin = (want & TAB_VP) ? Vp_GLBegin : (want & TAB_PM) ? Rgltab_GLBegin : LIB.GLBegin;
+    t->GLBegin = (want & TAB_X31) ? X31_GLBegin
+               : (want & TAB_VP) ? Vp_GLBegin : (want & TAB_PM) ? Rgltab_GLBegin : LIB.GLBegin;
     t->GLEnd = (want & TAB_PM) ? Rgltab_GLEnd : LIB.GLEnd;
     t->GLClear = (want & TAB_VP) ? Rgltab_GLClear : LIB.GLClear;
     t->MGLSwitchDisplay = (want & TAB_VP) ? Vp_MGLSwitchDisplay : LIB.MGLSwitchDisplay;
@@ -409,13 +484,15 @@ static ULONG Want(struct Core *c)
     return (c->vnorm ? TAB_LIT : 0UL) | (c->pm_mask ? TAB_PM : 0UL)
          | ((c->vp != NULL && (c->vp->enabled || c->vp->fs_enabled)) ? TAB_VP : 0UL)
          | (((struct Rgl *) c)->split_lock ? TAB_SPLIT : 0UL)
-         | (V31_EboBound((struct Rgl *) c) ? TAB_EBO : 0UL);
+         | V31_Want((struct Rgl *) c);     /* TAB_EBO, TAB_X31 (rgl31.c) */
 }
 
-/* 2026-12-12, v31 M2: the EBO group grew this object by 232 bytes; these 24
- * make it 256, so what follows (cardflip.o on, CORE_FINAL's hot waits among it)
- * keeps its alignment to the 68060's cache lines */
-const unsigned char Rgltab_Pad31[24] = { 0x52 };
+/* 2026-12-12, v31: the EBO group (M2) and the X31 group (M3) grew this
+ * object; the pad makes what follows (cardflip.o on, CORE_FINAL's hot waits
+ * among it) sit 0x400 bytes behind 0.61's places with tex13.o's 32 (M3),
+ * so it keeps its alignment to the 68060's cache lines. Resize it with
+ * every change here: cardflip.o at 0.61's place + 0x400 (build/rgl/minigl.map) */
+const unsigned char Rgltab_Pad31[204] = { 0x52 };
 
 /* rgl31.c's EBO draw, the offset made an address: on as AimArrays would
  * have sent it with no element buffer bound */
@@ -427,6 +504,8 @@ void Rgltab_DrawElementsNoEbo(GLcontext context, GLenum mode, GLsizei count, GLe
     if (context == NULL)
         return;
     want = Want((struct Core *) context);
+    if (want & TAB_X31)
+        V31_Prep((struct Rgl *) context);
     if (want & TAB_VP)
         Vp_GLDrawElements(context, mode, count, type, indices);
     else if (want & TAB_PM)

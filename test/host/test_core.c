@@ -6737,6 +6737,93 @@ static void test_v31_m1(void)
     Core_Enable(&core, GL_TEXTURE_2D, 0);
 }
 
+
+/* minigl.library 31, M3 (core31.c): the caps through glEnable's unknown-cap
+ * path, the logic op into RB3D_CNTL/ROPCNTL, the stipple rows flipped to the
+ * card's lines, a clip plane into eye space and on to the TCL in clip space;
+ * off again, the validate's own registers come back. */
+static void test_v31_m3(void)
+{
+    UBYTE pat[128], back[128];
+    static const double eq[4] = { 1.0, 0.0, 0.0, 0.5 };
+    double got[4];
+    ULONG i, k, row, hs[4];
+
+    Fresh(1);
+    Core31_Free(&core);
+    /* the logic op: the cap, the mode, the registers */
+    Core_Enable(&core, GL_BLEND, 1);
+    Core_Enable(&core, GL_COLOR_LOGIC_OP, 1);
+    CHECK_INT(Core_GetError(&core), 0);
+    CHECK_INT(Core_IsEnabled(&core, GL_COLOR_LOGIC_OP), 1);
+    CHECK_INT(Core31_Active(&core), 0);         /* the cap alone (GL_COPY): nothing to do */
+    Core31_LogicOp(&core, GL_XOR);
+    CHECK_INT(Core31_Active(&core), 1);
+    CHECK_INT(Core31_LogicOpMode(&core), GL_XOR);
+    Core31_LogicOp(&core, 0x1234);
+    CHECK_INT(Core_GetError(&core), GL_INVALID_ENUM);
+    CHECK_INT(Core31_Prep(&core), R2_OK);
+    CHECK_HEX(LastReg(R_RB3D_ROPCNTL), 6UL << 8);           /* XOR: the R200's 6 */
+    CHECK(LastReg(R_RB3D_CNTL) & (1UL << 6));                /* ROP_ENABLE */
+    CHECK(!(LastReg(R_RB3D_CNTL) & R_ALPHA_BLEND_ENABLE));   /* the op replaces blending */
+    /* off: state.c tells nobody, the next prep puts the validate's back */
+    Core_Enable(&core, GL_COLOR_LOGIC_OP, 0);
+    CHECK_INT(Core31_Prep(&core), R2_OK);
+    CHECK(!(LastReg(R_RB3D_CNTL) & (1UL << 6)));
+    CHECK(LastReg(R_RB3D_CNTL) & R_ALPHA_BLEND_ENABLE);
+    Core_Enable(&core, GL_BLEND, 0);
+
+    /* the stipple: stored, read back, and the card's line k takes GL's row
+     * (height - 1 - k) mod 32 */
+    for (i = 0; i < 128; i++)
+        pat[i] = (UBYTE) (i * 7 + 3);
+    Core31_PolygonStipple(&core, pat);
+    Core31_GetPolygonStipple(&core, back);
+    CHECK(memcmp(pat, back, 128) == 0);
+    Core_Enable(&core, GL_POLYGON_STIPPLE, 1);
+    CHECK_INT(Core_IsEnabled(&core, GL_POLYGON_STIPPLE), 1);
+    CHECK_INT(Core31_Prep(&core), R2_OK);
+    CHECK(LastReg(R_RE_CNTL) & 1UL);                         /* STIPPLE_ENABLE */
+    k = 31;
+    row = (core.target.height - 1 - k) & 31UL;
+    CHECK_HEX(LastReg(0x1ccc), ((ULONG) pat[4 * row] << 24) | ((ULONG) pat[4 * row + 1] << 16)
+                               | ((ULONG) pat[4 * row + 2] << 8) | pat[4 * row + 3]);
+    Core_Enable(&core, GL_POLYGON_STIPPLE, 0);
+    CHECK_INT(Core31_Prep(&core), R2_OK);
+    CHECK(!(LastReg(R_RE_CNTL) & 1UL));
+
+    /* a clip plane: eye space with the identity modelview, clip space with
+     * the identity projection -- the equation itself */
+    Core_MatrixMode(&core, GL_MODELVIEW);
+    Core_LoadIdentity(&core);
+    Core_MatrixMode(&core, GL_PROJECTION);
+    Core_LoadIdentity(&core);
+    Core31_ClipPlane(&core, GL_CLIP_PLANE0, eq);
+    Core31_GetClipPlane(&core, GL_CLIP_PLANE0, got);
+    CHECK(got[0] == 1.0 && got[1] == 0.0 && got[2] == 0.0 && got[3] == 0.5);
+    Core_Enable(&core, GL_CLIP_PLANE0, 1);
+    CHECK_INT(Core_IsEnabled(&core, GL_CLIP_PLANE0), 1);
+    CHECK_INT(Core_IsEnabled(&core, GL_CLIP_PLANE1), 0);
+    CHECK_INT(Core31_Prep(&core), R2_OK);
+    CHECK(LastReg(R_SE_TCL_UCP_VERT_BLEND_CTL) & (1UL << 2));    /* UCP_ENABLE_0 */
+    (void) DrawStates(hs, 0);
+    CHECK(NearF(vecmem[0x60 * 4 + 0], 1.0f) && NearF(vecmem[0x60 * 4 + 3], 0.5f));
+    /* a scaling projection: the plane follows into clip space (p * P^-1) */
+    Core_MatrixMode(&core, GL_PROJECTION);
+    Core_Scalef(&core, 2.0f, 1.0f, 1.0f);
+    CHECK_INT(Core31_Prep(&core), R2_OK);
+    (void) DrawStates(hs, 0);
+    CHECK(NearF(vecmem[0x60 * 4 + 0], 0.5f) && NearF(vecmem[0x60 * 4 + 3], 0.5f));
+    Core_Enable(&core, GL_CLIP_PLANE0, 0);
+    Draw1();
+    CHECK(!(LastReg(R_SE_TCL_UCP_VERT_BLEND_CTL) & (1UL << 2)));
+
+    /* an unknown cap is still GL_INVALID_ENUM */
+    Core_Enable(&core, 0x1234, 1);
+    CHECK_INT(Core_GetError(&core), GL_INVALID_ENUM);
+    Core31_Free(&core);
+}
+
 int main(void)
 {
     struct CoreTarget t;
@@ -6806,6 +6893,7 @@ int main(void)
     test_hang_clear();
     test_hang_stale();
     test_v31_m1();
+    test_v31_m3();
     (void) t;
     (void) e;
     return tk_done("test_core");

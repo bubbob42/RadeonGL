@@ -71,6 +71,12 @@ static ULONG V31Query(struct Rgl *r, GLenum pname, float *v)
         case GL_MAX_ELEMENTS_INDICES:
             v[0] = 65536.0f;
             return 1;
+        case GL_MAX_CLIP_PLANES:                    /* M3: the TCL's six */
+            v[0] = 6.0f;
+            return 1;
+        case GL_LOGIC_OP_MODE:
+            v[0] = (float) Core31_LogicOpMode(&r->core);
+            return 1;
     }
     return V31BufQuery(r, pname, v);
 }
@@ -165,6 +171,8 @@ const GLubyte *Hook_GLGetString(GLcontext context, GLenum name)
     return (const GLubyte *) ext31;
 }
 
+static void PalChanged(struct Rgl *r, GLenum target);   /* M1b, at the end */
+
 /* --- M1: texture parameters as floats and vectors, the palette's sub-table --
  * The core's part is core31.c. Like rgl.c's hooks, each notes the first GL
  * error with its call for the log. (Inside a display list these run at
@@ -251,6 +259,7 @@ void Hook_GLColorSubTable(GLcontext context, GLenum target, GLsizei start, GLsiz
         return;
     Core31_ColorSubTable(&r->core, target, start, count, format, type, data);
     NOTE31(r, "glColorSubTable", target);
+    PalChanged(r, target);              /* M1b: the textures that show it, again */
 }
 
 void Hook_GLGetColorTable(GLcontext context, GLenum target, GLenum format, GLenum type, GLvoid *table)
@@ -344,6 +353,9 @@ struct V31Arr
     ULONG seq;                  /* when it was set */
 };
 
+struct V31Pal;
+struct V31Tex;
+
 struct V31Ctx
 {
     struct V31Ctx *next;
@@ -354,6 +366,11 @@ struct V31Ctx
     ULONG seq;
     struct V31Arr arr[V31_ARRAYS];
     MGLDispatchTable *table;    /* the task table whose pointer slots point here */
+    /* M1b: palettes that live (below) */
+    struct V31Pal *shared;      /* GL_SHARED_TEXTURE_PALETTE_EXT's (and GL_COLOR_TABLE's) */
+    struct V31Tex *texs;        /* the paletted textures: their indices */
+    MGLDispatchTable *ptable;   /* the task table whose upload slots point here */
+    ULONG shared_last;          /* c->shared_pal as the textures were last expanded */
 };
 
 static struct V31Ctx *v31_list = NULL;
@@ -877,12 +894,25 @@ GLboolean Hook_GLUnmapBuffer(GLcontext context, GLenum target)
 
 /* --- rgltable.c's EBO group ----------------------------------------------------- */
 
-ULONG V31_EboBound(struct Rgl *r)
+/* rgltable.c's groups for r: TAB_EBO (16) while an element buffer is bound,
+ * TAB_X31 (32) while the logic op, the stipple or a clip plane is on */
+ULONG V31_Want(struct Rgl *r)
 {
     struct V31Ctx *v;
 
     v = V31Of(r, FALSE);
-    return (v != NULL && v->bind_element != 0) ? 1UL : 0UL;
+    return ((v != NULL && v->bind_element != 0) ? 16UL : 0UL)
+         | ((Core31_Active(&r->core) || (v != NULL && v->ptable != NULL)) ? 32UL : 0UL);
+}
+
+static void PalPrep(struct Rgl *r);     /* M1b, below */
+
+void V31_Prep(struct Rgl *r)
+{
+    if (r == NULL)
+        return;
+    PalPrep(r);                         /* the shared palette switched: the textures again */
+    (void) Core31_Prep(&r->core);
 }
 
 static ULONG IndexBytes(GLenum type)
@@ -973,6 +1003,8 @@ void V31_Ebo_GLDrawElements(GLcontext context, GLenum mode, GLsizei count, GLenu
     }
 }
 
+static void PalFree(struct V31Ctx *v);  /* M1b, below */
+
 /* --- the context's end ----------------------------------------------------------- */
 
 void Hook_MGLDeleteContext(GLcontext context)
@@ -983,6 +1015,8 @@ void Hook_MGLDeleteContext(GLcontext context)
     struct V31Buf *b;
     BOOL other;
 
+    if (context != NULL)
+        Core31_Free(&((struct Rgl *) context)->core);   /* M3's state (core31.c) */
     v = (context != NULL) ? V31Of((struct Rgl *) context, FALSE) : NULL;
     if (v != NULL)
     {
@@ -1008,6 +1042,7 @@ void Hook_MGLDeleteContext(GLcontext context)
             v->table->GLEdgeFlagPointer = MiniGLDispatchTable.GLEdgeFlagPointer;
             v->table->GLInterleavedArrays = MiniGLDispatchTable.GLInterleavedArrays;
         }
+        PalFree(v);
         while ((b = v->bufs) != NULL)
         {
             v->bufs = b->next;
@@ -1038,4 +1073,447 @@ static ULONG V31BufQuery(struct Rgl *r, GLenum pname, float *v)
             return 1;
     }
     return 0;
+}
+
+/* --- M3: the logic op, the polygon stipple, user clip planes (core31.c) ---------
+ * A visible effect of any of them needs one of these calls (the defaults --
+ * GL_COPY, every pixel, the plane 0 0 0 0 -- change nothing): each arms the
+ * context's table, so the caps' glEnable (core31.c, through glEnable's
+ * unknown-cap path) finds rgltable.c's Sync to tell. */
+static void Arm31(struct Rgl *r)
+{
+    Rgltab_Arm(&r->core);
+    Rgltab_TableReset(r);
+}
+
+void Hook_GLLogicOp(GLcontext context, GLenum opcode)
+{
+    struct Rgl *r;
+
+    if ((r = (struct Rgl *) context) == NULL)
+        return;
+    Core31_LogicOp(&r->core, opcode);
+    NOTE31(r, "glLogicOp", opcode);
+    Arm31(r);
+}
+
+void Hook_GLPolygonStipple(GLcontext context, const GLubyte *mask)
+{
+    struct Rgl *r;
+
+    if ((r = (struct Rgl *) context) == NULL)
+        return;
+    Core31_PolygonStipple(&r->core, (const UBYTE *) mask);
+    NOTE31(r, "glPolygonStipple", 0);
+    Arm31(r);
+}
+
+void Hook_GLGetPolygonStipple(GLcontext context, GLubyte *mask)
+{
+    struct Rgl *r;
+
+    if ((r = (struct Rgl *) context) == NULL)
+        return;
+    Core31_GetPolygonStipple(&r->core, (UBYTE *) mask);
+    NOTE31(r, "glGetPolygonStipple", 0);
+}
+
+void Hook_GLClipPlane(GLcontext context, GLenum plane, const GLdouble *equation)
+{
+    struct Rgl *r;
+
+    if ((r = (struct Rgl *) context) == NULL)
+        return;
+    Core31_ClipPlane(&r->core, plane, (const double *) equation);
+    NOTE31(r, "glClipPlane", plane);
+    Arm31(r);
+}
+
+void Hook_GLGetClipPlane(GLcontext context, GLenum plane, GLdouble *equation)
+{
+    struct Rgl *r;
+
+    if ((r = (struct Rgl *) context) == NULL)
+        return;
+    Core31_GetClipPlane(&r->core, plane, (double *) equation);
+    NOTE31(r, "glGetClipPlane", plane);
+}
+
+/* --- M1b: palettes that live ------------------------------------------------------
+ * 29.1 (and RadeonGL 0.61, and 31.0) keep one palette a context and expand
+ * an index image into colours at its upload, keeping no indices: a palette
+ * changed later reaches no texture, and a texture has no palette of its own
+ * (GLBench tex.palette.live, tex.format.paletted.own). EXT_paletted_texture
+ * wants each texture's own palette (glColorTable(GL_TEXTURE_2D) while it is
+ * bound), the shared one while GL_SHARED_TEXTURE_PALETTE_EXT is enabled, and
+ * the colours looked up when the texture is drawn.
+ *
+ * The R200 has no paletted format (Mesa r200_tex.h), so the indices are
+ * kept here, a byte a texel, and expanded again -- through the library's own
+ * upload, which waits until the card no longer reads the old texels -- when
+ * the palette a texture shows changes: its own one, the shared one while
+ * shared, or the shared switch (seen at the next draw: glEnable keeps that
+ * cap without a word, so the draws come through V31_Prep while palettes
+ * are in use). A texture without a palette of its own keeps the colours of
+ * its upload when the context's palette changes later, as on 0.61 (29.1's
+ * programs set one palette and upload; nothing of theirs changes).
+ *
+ * The task's glTexImage2D, glTexSubImage2D and glDeleteTextures slots point
+ * here from its first glColorTable on: a program without palettes (GLQuake)
+ * runs exactly the code it ran. */
+
+struct V31Pal
+{
+    ULONG size, base;
+    UBYTE e[256 * 4];           /* R, G, B, A as compat.c keeps c->pal */
+};
+
+struct V31Lev
+{
+    ULONG w, h;
+    UBYTE *idx;                 /* w * h indices, tight rows; NULL: not an index level */
+};
+
+struct V31Tex
+{
+    struct V31Tex *next;
+    ULONG name;
+    struct V31Pal *own;         /* glColorTable(GL_TEXTURE_2D) while bound, or NULL */
+    struct V31Pal *upl;         /* without one: the context's palette at its upload (0.61's colours) */
+    struct V31Lev lev[CORE_MAX_LEVELS];
+};
+
+static struct V31Tex *PalTex(struct V31Ctx *v, ULONG name, BOOL make)
+{
+    struct V31Tex *t;
+
+    for (t = v->texs; t != NULL && t->name != name; t = t->next)
+        ;
+    if (t != NULL || !make || name == 0)
+        return t;
+    t = (struct V31Tex *) AllocVec(sizeof(*t), MEMF_ANY | MEMF_CLEAR);
+    if (t == NULL)
+        return NULL;
+    t->name = name;
+    t->next = v->texs;
+    v->texs = t;
+    return t;
+}
+
+static void PalTexFree(struct V31Tex *t)
+{
+    ULONG l;
+
+    for (l = 0; l < CORE_MAX_LEVELS; l++)
+        if (t->lev[l].idx != NULL)
+            FreeVec(t->lev[l].idx);
+    if (t->own != NULL)
+        FreeVec(t->own);
+    if (t->upl != NULL)
+        FreeVec(t->upl);
+    FreeVec(t);
+}
+
+static void PalFree(struct V31Ctx *v)
+{
+    struct V31Tex *t;
+
+    while ((t = v->texs) != NULL)
+    {
+        v->texs = t->next;
+        PalTexFree(t);
+    }
+    if (v->shared != NULL)
+        FreeVec(v->shared);
+    v->shared = NULL;
+    if (v->ptable != NULL && Shell_TaskTable() == v->ptable)
+    {
+        v->ptable->GLTexImage2D = MiniGLDispatchTable.GLTexImage2D;
+        v->ptable->GLTexSubImage2D = MiniGLDispatchTable.GLTexSubImage2D;
+        v->ptable->GLDeleteTextures = MiniGLDispatchTable.GLDeleteTextures;
+    }
+    v->ptable = NULL;
+}
+
+/* the context's palette (compat.c's) into p */
+static struct V31Pal *PalCopy(struct Core *c, struct V31Pal *p)
+{
+    if (p == NULL && (p = (struct V31Pal *) AllocVec(sizeof(*p), MEMF_ANY | MEMF_CLEAR)) == NULL)
+        return NULL;
+    p->size = c->pal_size;
+    p->base = c->pal_base;
+    if (c->pal != NULL)
+        CopyMem(c->pal, p->e, 256 * 4);
+    return p;
+}
+
+/* the palette texture t shows now: NULL for the context's as it stands */
+static struct V31Pal *PalOf(struct V31Ctx *v, struct V31Tex *t)
+{
+    if (v->r->core.shared_pal && v->shared != NULL)
+        return v->shared;
+    return (t->own != NULL) ? t->own : t->upl;
+}
+
+/* One level of t again, through the library's own glTexSubImage2D with the
+ * palette it shows in the context's place for the call */
+static void PalExpand(struct V31Ctx *v, struct V31Tex *t, ULONG l)
+{
+    struct Core *c;
+    GLcontext ctx;
+    struct V31Pal *p;
+    struct V31Pal save;
+    ULONG bound, align;
+
+    c = &v->r->core;
+    ctx = (GLcontext) v->r;
+    if (t->lev[l].idx == NULL || c->pal == NULL)
+        return;
+    p = PalOf(v, t);
+    if (p == NULL)
+        return;                         /* the colours of its upload stay (0.61's way) */
+    bound = c->x_route ? c->bound_2d[c->active_unit] : c->bound[c->active_unit];
+    align = c->unpack_align;
+    (void) PalCopy(c, &save);
+    c->pal_size = p->size;
+    c->pal_base = p->base;
+    CopyMem(p->e, c->pal, 256 * 4);
+    if (bound != t->name)
+        MiniGLDispatchTable.GLBindTexture(ctx, GL_TEXTURE_2D, t->name);
+    if (align != 1)
+        MiniGLDispatchTable.GLPixelStorei(ctx, GL_UNPACK_ALIGNMENT, 1);
+    MiniGLDispatchTable.GLTexSubImage2D(ctx, GL_TEXTURE_2D, (GLint) l, 0, 0, (GLsizei) t->lev[l].w,
+                                        (GLsizei) t->lev[l].h, GL_COLOR_INDEX, GL_UNSIGNED_BYTE,
+                                        t->lev[l].idx);
+    if (align != 1)
+        MiniGLDispatchTable.GLPixelStorei(ctx, GL_UNPACK_ALIGNMENT, (GLint) align);
+    if (bound != t->name)
+        MiniGLDispatchTable.GLBindTexture(ctx, GL_TEXTURE_2D, bound);
+    c->pal_size = save.size;
+    c->pal_base = save.base;
+    CopyMem(save.e, c->pal, 256 * 4);
+}
+
+static void PalExpandTex(struct V31Ctx *v, struct V31Tex *t)
+{
+    ULONG l;
+
+    for (l = 0; l < CORE_MAX_LEVELS; l++)
+        if (t->lev[l].idx != NULL)
+            PalExpand(v, t, l);
+}
+
+static void PalExpandAll(struct V31Ctx *v)
+{
+    struct V31Tex *t;
+
+    for (t = v->texs; t != NULL; t = t->next)
+        PalExpandTex(v, t);
+}
+
+/* An upload of the task (glTexImage2D): an index image keeps its indices */
+static void V31_GLTexImage2D(GLcontext context, GLenum target, GLint level, GLint internal, GLsizei w,
+                             GLsizei h, GLint border, GLenum format, GLenum type, const GLvoid *pixels)
+{
+    struct V31Ctx *v;
+    struct Core *c;
+    struct V31Tex *t;
+    struct V31Pal *p;
+    struct V31Pal save;
+    ULONG name, stride, y;
+    BOOL swap;
+
+    if (context == NULL)
+        return;
+    c = &((struct Rgl *) context)->core;
+    v = V31Of((struct Rgl *) context, FALSE);
+    name = c->x_route ? c->bound_2d[c->active_unit] : c->bound[c->active_unit];
+    t = (v != NULL && target == GL_TEXTURE_2D) ? PalTex(v, name, FALSE) : NULL;
+    if (v == NULL || target != GL_TEXTURE_2D || level < 0 || level >= CORE_MAX_LEVELS
+        || format != GL_COLOR_INDEX || type != GL_UNSIGNED_BYTE || pixels == NULL || w <= 0 || h <= 0
+        || c->unpack_row != 0 || c->unpack_skip_px != 0 || c->unpack_skip_rows != 0)
+    {
+        /* no index image to keep: what this level held goes */
+        if (t != NULL && level >= 0 && level < CORE_MAX_LEVELS && t->lev[level].idx != NULL)
+        {
+            FreeVec(t->lev[level].idx);
+            t->lev[level].idx = NULL;
+        }
+        MiniGLDispatchTable.GLTexImage2D(context, target, level, internal, w, h, border, format, type, pixels);
+        return;
+    }
+    if (t == NULL)
+        t = PalTex(v, name, TRUE);
+    if (t != NULL)
+    {
+        if (t->own == NULL)
+            t->upl = PalCopy(c, t->upl);    /* the palette it was made with */
+        if (t->lev[level].idx != NULL)
+            FreeVec(t->lev[level].idx);
+        t->lev[level].idx = (UBYTE *) AllocVec((ULONG) w * (ULONG) h, MEMF_ANY);
+        if (t->lev[level].idx != NULL)
+        {
+            t->lev[level].w = (ULONG) w;
+            t->lev[level].h = (ULONG) h;
+            stride = ((ULONG) w + c->unpack_align - 1) & ~(c->unpack_align - 1);
+            for (y = 0; y < (ULONG) h; y++)
+                CopyMem((APTR) ((const UBYTE *) pixels + y * stride), t->lev[level].idx + y * (ULONG) w,
+                        (ULONG) w);
+        }
+    }
+    /* expanded through the palette it shows (the context's if none) */
+    p = (t != NULL) ? PalOf(v, t) : NULL;
+    swap = (p != NULL && c->pal != NULL);
+    if (swap)
+    {
+        (void) PalCopy(c, &save);
+        c->pal_size = p->size;
+        c->pal_base = p->base;
+        CopyMem(p->e, c->pal, 256 * 4);
+    }
+    MiniGLDispatchTable.GLTexImage2D(context, target, level, internal, w, h, border, format, type, pixels);
+    if (swap)
+    {
+        c->pal_size = save.size;
+        c->pal_base = save.base;
+        CopyMem(save.e, c->pal, 256 * 4);
+    }
+}
+
+static void V31_GLTexSubImage2D(GLcontext context, GLenum target, GLint level, GLint x, GLint y, GLsizei w,
+                                GLsizei h, GLenum format, GLenum type, const GLvoid *pixels)
+{
+    struct V31Ctx *v;
+    struct Core *c;
+    struct V31Tex *t;
+    struct V31Lev *L;
+    ULONG name, stride, k;
+
+    if (context == NULL)
+        return;
+    c = &((struct Rgl *) context)->core;
+    v = V31Of((struct Rgl *) context, FALSE);
+    name = c->x_route ? c->bound_2d[c->active_unit] : c->bound[c->active_unit];
+    t = (v != NULL && target == GL_TEXTURE_2D) ? PalTex(v, name, FALSE) : NULL;
+    if (t == NULL || level < 0 || level >= CORE_MAX_LEVELS || (L = &t->lev[level])->idx == NULL)
+    {
+        MiniGLDispatchTable.GLTexSubImage2D(context, target, level, x, y, w, h, format, type, pixels);
+        return;
+    }
+    if (format != GL_COLOR_INDEX || type != GL_UNSIGNED_BYTE || pixels == NULL || x < 0 || y < 0 || w < 0
+        || h < 0 || (ULONG) (x + w) > L->w || (ULONG) (y + h) > L->h || c->unpack_row != 0
+        || c->unpack_skip_px != 0 || c->unpack_skip_rows != 0)
+    {
+        /* colours into an index level (or an error): it is not one any more */
+        if (format != GL_COLOR_INDEX)
+        {
+            FreeVec(L->idx);
+            L->idx = NULL;
+        }
+        MiniGLDispatchTable.GLTexSubImage2D(context, target, level, x, y, w, h, format, type, pixels);
+        return;
+    }
+    stride = ((ULONG) w + c->unpack_align - 1) & ~(c->unpack_align - 1);
+    for (k = 0; k < (ULONG) h; k++)
+        CopyMem((APTR) ((const UBYTE *) pixels + k * stride), L->idx + ((ULONG) y + k) * L->w + (ULONG) x,
+                (ULONG) w);
+    /* the whole level again through its palette (a sub-image would need the
+     * palette swap too: one path) */
+    PalExpand(v, t, (ULONG) level);
+    if (PalOf(v, t) == NULL)
+        MiniGLDispatchTable.GLTexSubImage2D(context, target, level, x, y, w, h, format, type, pixels);
+}
+
+static void V31_GLDeleteTextures(GLcontext context, GLsizei n, const GLuint *textures)
+{
+    struct V31Ctx *v;
+    struct V31Tex **pp;
+    struct V31Tex *t;
+    GLsizei i;
+
+    v = (context != NULL) ? V31Of((struct Rgl *) context, FALSE) : NULL;
+    if (v != NULL && textures != NULL)
+        for (i = 0; i < n; i++)
+        {
+            for (pp = &v->texs; *pp != NULL && (*pp)->name != textures[i]; pp = &(*pp)->next)
+                ;
+            if ((t = *pp) != NULL)
+            {
+                *pp = t->next;
+                PalTexFree(t);
+            }
+        }
+    MiniGLDispatchTable.GLDeleteTextures(context, n, textures);
+}
+
+/* glColorTable: the context's palette as 29.1 keeps it, and the texture's
+ * own (GL_TEXTURE_2D) or the shared one; the textures that show it, again */
+void Hook_GLColorTable(GLcontext context, GLenum target, GLenum internalformat, GLint width,
+                       GLenum format, GLenum type, GLvoid *data)
+{
+    struct Rgl *r;
+    struct V31Ctx *v;
+    MGLDispatchTable *tab;
+
+    RglHook_GLColorTable(context, target, internalformat, width, format, type, data);
+    if ((r = (struct Rgl *) context) == NULL || r->core.error != 0 || r->core.pal == NULL)
+        return;
+    if ((v = V31Of(r, TRUE)) == NULL)
+        return;
+    if (v->ptable == NULL && (tab = Shell_TaskTable()) != NULL)
+    {
+        tab->GLTexImage2D = V31_GLTexImage2D;
+        tab->GLTexSubImage2D = V31_GLTexSubImage2D;
+        tab->GLDeleteTextures = V31_GLDeleteTextures;
+        v->ptable = tab;
+        v->shared_last = r->core.shared_pal;
+        Arm31(r);                       /* the draws through V31_Prep: the shared switch */
+    }
+    PalChanged(r, target);
+}
+
+/* A palette changed (glColorTable, glColorSubTable): keep the copy and
+ * expand what shows it */
+static void PalChanged(struct Rgl *r, GLenum target)
+{
+    struct V31Ctx *v;
+    struct V31Tex *t;
+    struct Core *c;
+    ULONG name;
+
+    c = &r->core;
+    v = V31Of(r, FALSE);
+    if (v == NULL || v->ptable == NULL || c->error != 0 || c->pal == NULL)
+        return;
+    if (target == GL_TEXTURE_2D)
+    {
+        name = c->x_route ? c->bound_2d[c->active_unit] : c->bound[c->active_unit];
+        if ((t = PalTex(v, name, TRUE)) == NULL)
+            return;
+        t->own = PalCopy(c, t->own);
+        if (!(c->shared_pal && v->shared != NULL))
+            PalExpandTex(v, t);
+        return;
+    }
+    if (target == GL_SHARED_TEXTURE_PALETTE_EXT || target == GL_COLOR_TABLE)
+    {
+        v->shared = PalCopy(c, v->shared);
+        if (c->shared_pal)
+            PalExpandAll(v);
+        v->shared_last = c->shared_pal;
+    }
+}
+
+/* At a draw: GL_SHARED_TEXTURE_PALETTE_EXT switched since the textures were
+ * expanded */
+static void PalPrep(struct Rgl *r)
+{
+    struct V31Ctx *v;
+
+    v = V31Of(r, FALSE);
+    if (v == NULL || v->ptable == NULL || v->shared_last == r->core.shared_pal)
+        return;
+    v->shared_last = r->core.shared_pal;
+    if (v->shared != NULL)
+        PalExpandAll(v);
 }

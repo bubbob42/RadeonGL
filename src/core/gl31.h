@@ -42,4 +42,23 @@
 #define GL_COLOR_TABLE_INTENSITY_SIZE        0x80DFUL
 #endif
 
+#ifndef GL_LOGIC_OP_MODE
+#define GL_LOGIC_OP_MODE                     0x0BF0UL
+#endif
+#ifndef GL_CLEAR
+#define GL_CLEAR                             0x1500UL
+#endif
+#ifndef GL_COPY
+#define GL_COPY                              0x1503UL
+#endif
+#ifndef GL_XOR
+#define GL_XOR                               0x1506UL
+#endif
+#ifndef GL_SET
+#define GL_SET                               0x150FUL
+#endif
+#ifndef GL_MAX_CLIP_PLANES
+#define GL_MAX_CLIP_PLANES                   0x0D32UL
+#endif
+
 #endif /* CORE_GL31_H */

@@ -41,6 +41,7 @@
 #include "coreint.h"
 #include "r200reg.h"
 #include "arrayfetch.h"
+#include "core31.h"
 
 /* --- Routing -------------------------------------------------------------------- */
 
@@ -181,8 +182,13 @@ ULONG Tex13_Enable(struct Core *c, ULONG cap, ULONG on)
             c->dirty |= D_LIGHT;
             return 1;
     }
-    return 0;
+    return Core31_Enable(c, cap, on);   /* minigl 31's caps (core31.c), else 0 */
 }
+
+/* 2026-12-12, v31 M3: the calls to core31.c grew this object by 24 bytes;
+ * these 8 make it 32, so what follows keeps its alignment to the 68060's
+ * 16-byte cache lines */
+const unsigned char Tex13_Pad31[8] = { 0x52 };
 
 ULONG Tex13_IsEnabled(struct Core *c, ULONG cap, ULONG *on)
 {
@@ -199,7 +205,7 @@ ULONG Tex13_IsEnabled(struct Core *c, ULONG cap, ULONG *on)
             *on = c->rescale;
             return 1;
     }
-    return 0;
+    return Core31_IsEnabled(c, cap, on);
 }
 
 /* --- Texture objects ------------------------------------------------------------------ */

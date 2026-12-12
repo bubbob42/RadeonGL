@@ -167,9 +167,12 @@ void RglHook_GLGetBooleanv(GLcontext context, GLenum pname, GLboolean *params); 
 void SsHook_GLGetDoublev(GLcontext context, GLenum pname, GLdouble *params);                   /* rglss.c */
 const GLubyte *SsHook_GLGetString(GLcontext context, GLenum name);                             /* rglss.c */
 /* v31 M2 (rgl31.c, VBOs): the context's end, renamed alone */
+void RglHook_GLColorTable(GLcontext context, GLenum target, GLenum internalformat, GLint width,
+                          GLenum format, GLenum type, GLvoid *data);                       /* rglcompat.c */
 void RglHook_MGLDeleteContext(GLcontext context);                                                                /* rglread.c */
 /* rgl31.c's answers to rgltable.c (an element array buffer bound, the draw through it) */
-ULONG V31_EboBound(struct Rgl *r);
+ULONG V31_Want(struct Rgl *r);       /* rgltable.c's TAB_EBO (16) and TAB_X31 (32) for r */
+void V31_Prep(struct Rgl *r);        /* TAB_X31: validate, then core31.c's registers */
 void V31_Ebo_GLDrawElements(GLcontext context, GLenum mode, GLsizei count, GLenum type, const GLvoid *indices);
 void Rgltab_DrawElementsNoEbo(GLcontext context, GLenum mode, GLsizei count, GLenum type, const GLvoid *indices);
 void Rglc_GetIntegerv(struct Core *c, ULONG pname, LONG *out);
