@@ -463,6 +463,13 @@ struct Core31X
     ULONG stip_sent, stip_gen, stip_h;  /* the rows on the card: rebase_gen and height they went with */
     ULONG ucp_on;                   /* bit i: GL_CLIP_PLANEi */
     float ucp[6][4];                /* the planes in eye space, as glClipPlane leaves them */
+    /* M4: stencil (GL's state), the Z24S8 buffer in the heap */
+    ULONG st_used;                  /* a stencil call: the library makes the buffer */
+    ULONG st_func, st_ref, st_vmask, st_wmask, st_clear;
+    ULONG st_fail, st_zfail, st_zpass;  /* the R200's op codes */
+    ULONG z24, z24_off, z24_bytes;  /* the buffer: made, its heap offset, its size */
+    ULONG z24_w, z24_h, z24_pitch;  /* the target it was made for */
+    ULONG z24_sent;                 /* Core31_Prep sent its registers: Core31_Post takes them back */
 };
 
 static struct Core31X *x31_list = NULL;
@@ -496,6 +503,17 @@ static struct Core31X *X31(struct Core *c, ULONG make)
     x->ucp_on = 0;
     for (i = 0; i < 6 * 4; i++)
         x->ucp[i / 4][i % 4] = 0.0f;
+    x->st_used = 0;
+    x->st_func = GL_ALWAYS;         /* GL's defaults: ALWAYS, 0, all ones; KEEP thrice */
+    x->st_ref = 0;
+    x->st_vmask = 0xff;
+    x->st_wmask = 0xff;
+    x->st_clear = 0;
+    x->st_fail = x->st_zfail = x->st_zpass = 0;
+    x->z24 = 0;
+    x->z24_off = x->z24_bytes = 0;
+    x->z24_w = x->z24_h = x->z24_pitch = 0;
+    x->z24_sent = 0;
     x->next = x31_list;
     x31_list = x;
     return x;
@@ -511,6 +529,8 @@ void Core31_Free(struct Core *c)
     if ((x = *pp) == NULL)
         return;
     *pp = x->next;
+    if (x->z24)
+        Heap_Free(c, x->z24_off);   /* (before Core_Free: the library's order) */
     c->env.free(c->env.env, x, sizeof(*x));
 }
 
@@ -519,7 +539,7 @@ ULONG Core31_Active(struct Core *c)
     struct Core31X *x;
 
     x = X31(c, 0);
-    return (x != NULL && (x->logic_used || x->stip_used || x->ucp_on)) ? 1UL : 0UL;
+    return (x != NULL && (x->logic_used || x->stip_used || x->ucp_on || x->z24)) ? 1UL : 0UL;
 }
 
 /* the library's table follows (rgltable.c's Sync, when armed) */
@@ -809,6 +829,336 @@ static ULONG Ucp(struct Core *c)
     return v;
 }
 
+/* --- M4: stencil and the Z24S8 buffer (slots 252-255) ---------------------------
+ * The R200's stencil lives in the depth buffer: 8 bits beside 24 of depth
+ * (RB3D_ZSTENCILCNTL's DEPTH_FORMAT_24BIT_INT_Z, Mesa r200_reg.h), the test,
+ * its three ops (EXT_stencil_wrap's two among them) and the reference,
+ * compare and write masks (RB3D_STENCILREFMASK), RB3D_CNTL's
+ * STENCIL_ENABLE. The buffer: whole 64-pixel tiles across, bands of 16
+ * rows, 4 bytes a pixel (card.c's Z16 rules, Z32-class tiles 32 wide fit
+ * them), 4 KB aligned, from the core's VRAM heap: the card's own target
+ * keeps its Z16 size, card.c (in front of GLQuake's hot code) stays as it
+ * is. */
+
+static ULONG StencilOn(struct Core *c, const struct Core31X *x)
+{
+    return (x->z24 && (c->enables & EN_STENCIL)) ? 1UL : 0UL;
+}
+
+static ULONG StencilBit(struct Core *c, const struct Core31X *x)
+{
+    return StencilOn(c, x) ? R_STENCIL_ENABLE : 0UL;
+}
+
+/* RB3D_ZSTENCILCNTL: the validate's depth test and write, the format given,
+ * the stencil test and ops when on */
+static ULONG Zst(struct Core *c, const struct Core31X *x, ULONG fmt)
+{
+    ULONG v;
+
+    v = fmt | (Hw_DepthFunc(c->depth_func) << R_Z_TEST_SHIFT) | (c->depth_mask ? R_Z_WRITE_ENABLE : 0UL);
+    if (fmt == R_DEPTH_FORMAT_24BIT_INT_Z && StencilOn(c, x))
+        v |= (Hw_DepthFunc(x->st_func) << R_STENCIL_TEST_SHIFT) | (x->st_fail << R_STENCIL_FAIL_SHIFT)
+           | (x->st_zpass << R_STENCIL_ZPASS_SHIFT) | (x->st_zfail << R_STENCIL_ZFAIL_SHIFT);
+    else
+        v |= R_STENCIL_TEST_ALWAYS;
+    return v;
+}
+
+/* SE_ZBIAS as the validate sends it, glPolygonOffset's units steps of a
+ * buffer of the given depth (Mesa: units / DepthMax) */
+static void Zbias(struct Core *c, float depth_max)
+{
+    ULONG v[2];
+    float k;
+
+    k = 0.0f;
+    v[0] = 0;
+    if (c->enables & EN_POLY_OFFSET)
+    {
+        k = c->poly_units / depth_max;
+        v[0] = R2Cs_FloatBits(c->poly_factor);
+    }
+    if (c->enables & EN_ZOFFSET)
+        k += c->zoffset;
+    v[1] = R2Cs_FloatBits(k);
+    (void) R2E_Regs(c->cs, R_SE_ZBIAS_FACTOR, 2, v);
+}
+
+/* The target's depth at the buffer, made anew for a target of another size */
+static ULONG Repoint(struct Core *c, struct Core31X *x)
+{
+    ULONG want;
+    ULONG off;
+    ULONG bytes;
+
+    if (x->z24_w != c->target.width || x->z24_h != c->target.height || x->z24_pitch != c->target.depth_pitch)
+    {
+        bytes = c->target.depth_pitch * ((c->target.height + 15) & ~15UL) * 4;
+        Heap_Free(c, x->z24_off);
+        off = Heap_Alloc(c, bytes, 4096);
+        if (off == 0xffffffffUL)
+        {
+            /* no room for the new size: no stencil from here on, the card's
+             * Z16 buffer again (GL_OUT_OF_MEMORY said) */
+            x->z24 = 0;
+            Core_Error(c, GL_OUT_OF_MEMORY);
+            return 0;
+        }
+        x->z24_off = off;
+        x->z24_bytes = bytes;
+        x->z24_w = c->target.width;
+        x->z24_h = c->target.height;
+        x->z24_pitch = c->target.depth_pitch;
+    }
+    want = c->heap.gpu + x->z24_off;
+    if (c->target.depth_gpu != want)
+    {
+        c->target.depth_gpu = want;
+        c->dirty |= D_TARGET;
+    }
+    return 1;
+}
+
+/* Before a draw, after Core31_Prep's validate: the Z24S8 registers over the
+ * validate's Z16 ones. Under a vertex program (vp: no validate ahead of its
+ * draw, which validates inside) the dirty bits they answer are cleared
+ * instead, so that validate sends no Z16 over them -- unless the defaults
+ * are due (D_INIT: a new context or a rebase), which rewrite every block:
+ * that one draw goes without stencil. */
+static void Z24Prep(struct Core *c, struct Core31X *x, ULONG vp)
+{
+    struct R2Cs *cs;
+    ULONG v;
+
+    if (vp && (c->dirty & D_INIT))
+        return;
+    CORE_ROOM(c, 16);
+    cs = c->cs;
+    if (vp && (c->dirty & D_TARGET))
+    {
+        R2E_ColorTarget(cs, c->target.color_gpu, c->target.color_pitch, 0);
+        R2E_DepthTarget(cs, c->target.depth_gpu, c->target.depth_pitch);
+    }
+    (void) R2E_Reg(cs, R_RB3D_ZSTENCILCNTL, Zst(c, x, R_DEPTH_FORMAT_24BIT_INT_Z));
+    v = (x->st_ref > 255 ? 255UL : x->st_ref) | (x->st_vmask << R_STENCIL_MASK_SHIFT)
+      | (x->st_wmask << R_STENCIL_WRITEMASK_SHIFT);
+    (void) R2E_Reg(cs, R_RB3D_STENCILREFMASK, v);
+    if ((vp && (c->dirty & D_ZBIAS)) || (c->enables & (EN_POLY_OFFSET | EN_ZOFFSET)))
+        Zbias(c, 16777215.0f);      /* (switched off since: its zeros, as the validate) */
+    v = Rb3d(c) | StencilBit(c, x);
+    if (x->logic_used && (c->enables & EN_LOGIC_OP))
+        v = (v & ~(R_ALPHA_BLEND_ENABLE | R_SEPARATE_ALPHA_ENABLE)) | R31_ROP_ENABLE;
+    (void) R2E_Reg(cs, R_RB3D_CNTL, v);
+    if (vp)
+    {
+        if ((c->dirty & D_RB3D) && c->blend_x)
+            c->dirty |= D_BLEND;    /* as the validate: blending's registers follow RB3D_CNTL */
+        c->dirty &= ~(D_TARGET | D_ZSTENCIL | D_ZBIAS | D_RB3D);
+    }
+    x->z24_sent = 1;
+}
+
+/* After the draw: the validate's Z16 values back (the depth target stays) */
+void Core31_Post(struct Core *c)
+{
+    struct Core31X *x;
+    ULONG v;
+
+    x = X31(c, 0);
+    if (x == NULL || !x->z24_sent)
+        return;
+    CORE_ROOM(c, 8);
+    (void) R2E_Reg(c->cs, R_RB3D_ZSTENCILCNTL, Zst(c, x, R_DEPTH_FORMAT_16BIT_INT_Z));
+    v = Rb3d(c);
+    if (x->logic_used && (c->enables & EN_LOGIC_OP))
+        v = (v & ~(R_ALPHA_BLEND_ENABLE | R_SEPARATE_ALPHA_ENABLE)) | R31_ROP_ENABLE;
+    (void) R2E_Reg(c->cs, R_RB3D_CNTL, v);
+    if (c->enables & (EN_POLY_OFFSET | EN_ZOFFSET))
+        Zbias(c, 65535.0f);
+    x->z24_sent = 0;
+}
+
+static ULONG StencilOp(ULONG op)
+{
+    switch (op)
+    {
+        case GL_KEEP:       return 0;
+        case GL_ZERO:       return 1;
+        case GL_REPLACE:    return 2;
+        case GL_INCR:       return 3;
+        case GL_DECR:       return 4;
+        case GL_INVERT:     return 5;
+        case GL_INCR_WRAP:  return 6;
+        case GL_DECR_WRAP:  return 7;
+    }
+    return 0xffffffffUL;
+}
+
+static const ULONG gl_op_of[8] = { GL_KEEP, GL_ZERO, GL_REPLACE, GL_INCR, GL_DECR, GL_INVERT,
+                                   GL_INCR_WRAP, GL_DECR_WRAP };
+
+/* A stencil call's side list, NULL with the error said */
+static struct Core31X *StX(struct Core *c)
+{
+    struct Core31X *x;
+
+    if (IN_BEGIN(c))
+    {
+        Core_Error(c, GL_INVALID_OPERATION);
+        return NULL;
+    }
+    x = X31(c, 1);
+    if (x != NULL)
+        x->st_used = 1;
+    return x;
+}
+
+void Core31_StencilFunc(struct Core *c, ULONG func, LONG ref, ULONG mask)
+{
+    struct Core31X *x;
+
+    if (func < GL_NEVER || func > GL_ALWAYS)
+    {
+        Core_Error(c, GL_INVALID_ENUM);
+        return;
+    }
+    if ((x = StX(c)) == NULL)
+        return;
+    x->st_func = func;
+    x->st_ref = (ref < 0) ? 0UL : (ULONG) ref;      /* clamped to 0..255 where it is sent */
+    x->st_vmask = mask & 0xffUL;
+}
+
+void Core31_StencilOp(struct Core *c, ULONG fail, ULONG zfail, ULONG zpass)
+{
+    struct Core31X *x;
+    ULONG f, zf, zp;
+
+    f = StencilOp(fail);
+    zf = StencilOp(zfail);
+    zp = StencilOp(zpass);
+    if (f > 7 || zf > 7 || zp > 7)
+    {
+        Core_Error(c, GL_INVALID_ENUM);
+        return;
+    }
+    if ((x = StX(c)) == NULL)
+        return;
+    x->st_fail = f;
+    x->st_zfail = zf;
+    x->st_zpass = zp;
+}
+
+void Core31_StencilMask(struct Core *c, ULONG mask)
+{
+    struct Core31X *x;
+
+    if ((x = StX(c)) == NULL)
+        return;
+    x->st_wmask = mask & 0xffUL;
+}
+
+void Core31_ClearStencil(struct Core *c, LONG s)
+{
+    struct Core31X *x;
+
+    if ((x = StX(c)) == NULL)
+        return;
+    x->st_clear = (ULONG) s & 0xffUL;   /* GL: masked to the buffer's bits */
+}
+
+ULONG Core31_StencilWanted(struct Core *c)
+{
+    struct Core31X *x;
+
+    x = X31(c, 0);
+    return (x != NULL && x->st_used && !x->z24) ? 1UL : 0UL;
+}
+
+ULONG Core31_Z24(struct Core *c)
+{
+    struct Core31X *x;
+
+    x = X31(c, 1);
+    if (x == NULL)
+        return GL_OUT_OF_MEMORY;
+    if (x->z24)
+        return GL_NO_ERROR;
+    x->z24 = 1;
+    x->z24_off = 0xffffffffUL;          /* (Heap_Free of no block: nothing) */
+    x->z24_w = x->z24_h = x->z24_pitch = 0xffffffffUL;
+    if (!Repoint(c, x))
+        return GL_OUT_OF_MEMORY;
+    return GL_NO_ERROR;
+}
+
+ULONG Core31_Z24On(struct Core *c)
+{
+    struct Core31X *x;
+
+    x = X31(c, 0);
+    return (x != NULL && x->z24) ? Repoint(c, x) : 0UL;
+}
+
+ULONG Core31_Z24Bytes(struct Core *c)
+{
+    struct Core31X *x;
+
+    x = X31(c, 0);
+    return (x != NULL && x->z24) ? x->z24_bytes : 0UL;
+}
+
+ULONG Core31_ClearZst(struct Core *c, ULONG mask, ULONG *rb3d)
+{
+    struct Core31X *x;
+    ULONG v;
+
+    x = X31(c, 0);
+    v = R_DEPTH_FORMAT_24BIT_INT_Z | R_Z_TEST_ALWAYS
+      | ((mask & GL_DEPTH_BUFFER_BIT) ? R_Z_WRITE_ENABLE : 0UL);
+    if (x != NULL && (mask & GL_STENCIL_BUFFER_BIT))
+    {
+        /* every pixel the clear covers: REPLACE with the clear value, through
+         * the write mask (GL 1.1 4.2.3) */
+        v |= R_STENCIL_TEST_ALWAYS | (2UL << R_STENCIL_FAIL_SHIFT) | (2UL << R_STENCIL_ZPASS_SHIFT)
+           | (2UL << R_STENCIL_ZFAIL_SHIFT);
+        (void) R2E_Reg(c->cs, R_RB3D_STENCILREFMASK, x->st_clear | (0xffUL << R_STENCIL_MASK_SHIFT)
+                                                     | (x->st_wmask << R_STENCIL_WRITEMASK_SHIFT));
+        *rb3d |= R_STENCIL_ENABLE;
+    }
+    else
+        v |= R_STENCIL_TEST_ALWAYS;
+    if (x != NULL)
+        x->z24_sent = 0;            /* the clear marks its blocks dirty: the next Prep sends all */
+    return v;
+}
+
+ULONG Core31_StencilQuery(struct Core *c, ULONG pname, float *v)
+{
+    struct Core31X *x;
+
+    x = X31(c, 0);
+    switch (pname)
+    {
+        case GL_STENCIL_BITS:
+            v[0] = 8.0f;            /* the buffer comes with the first stencil call */
+            return 1;
+        case GL_DEPTH_BITS:
+            v[0] = (x != NULL && x->z24) ? 24.0f : 16.0f;
+            return 1;
+        case GL_STENCIL_FUNC:           v[0] = (float) (x ? x->st_func : GL_ALWAYS); return 1;
+        case GL_STENCIL_REF:            v[0] = (float) (x ? x->st_ref : 0); return 1;
+        case GL_STENCIL_VALUE_MASK:     v[0] = (float) (x ? x->st_vmask : 0xff); return 1;
+        case GL_STENCIL_WRITEMASK:      v[0] = (float) (x ? x->st_wmask : 0xff); return 1;
+        case GL_STENCIL_CLEAR_VALUE:    v[0] = (float) (x ? x->st_clear : 0); return 1;
+        case GL_STENCIL_FAIL:           v[0] = (float) gl_op_of[x ? x->st_fail : 0]; return 1;
+        case GL_STENCIL_PASS_DEPTH_FAIL: v[0] = (float) gl_op_of[x ? x->st_zfail : 0]; return 1;
+        case GL_STENCIL_PASS_DEPTH_PASS: v[0] = (float) gl_op_of[x ? x->st_zpass : 0]; return 1;
+    }
+    return 0;
+}
+
 LONG Core31_Prep(struct Core *c)
 {
     struct Core31X *x;
@@ -818,6 +1168,18 @@ LONG Core31_Prep(struct Core *c)
     float inv[16], p[4];
 
     x = X31(c, 0);
+    if (x != NULL && x->z24)
+    {
+        /* M4: the target at the Z24S8 buffer, then the validate (its Z16
+         * values, the defaults when due), then ours over them -- under a
+         * vertex program without the validate (below) */
+        if (!Repoint(c, x))
+            return R2_OK;
+        e = VProg_Enabled(c) ? R2_OK : Core_Validate(c);
+        if (e != R2_OK)
+            return e;
+        Z24Prep(c, x, VProg_Enabled(c));
+    }
     /* nothing of M3's in use (the X31 group can be on for M1b's palettes
      * alone): no early validate -- the draw validates as always. A vertex
      * program or fragment shader runs its own preparation inside the draw
@@ -833,14 +1195,14 @@ LONG Core31_Prep(struct Core *c)
     {
         /* GL 1.1 4.1.8: the logic op replaces blending */
         (void) R2E_Reg(c->cs, R_RB3D_CNTL, (Rb3d(c) & ~(R_ALPHA_BLEND_ENABLE | R_SEPARATE_ALPHA_ENABLE))
-                                           | R31_ROP_ENABLE);
+                                           | R31_ROP_ENABLE | StencilBit(c, x));
         (void) R2E_Reg(c->cs, R_RB3D_ROPCNTL, (ULONG) rop_of[(x->logic_op - GL_CLEAR) & 15] << 8);
         x->rop_sent = 1;
     }
     else if (x->rop_sent)
     {
         /* off since: the validate's own (state.c told nobody) */
-        (void) R2E_Reg(c->cs, R_RB3D_CNTL, Rb3d(c));
+        (void) R2E_Reg(c->cs, R_RB3D_CNTL, Rb3d(c) | StencilBit(c, x));
         x->rop_sent = 0;
     }
     if (x->stip_used && !(c->enables & EN_POLY_STIPPLE) && x->stip_en_sent)

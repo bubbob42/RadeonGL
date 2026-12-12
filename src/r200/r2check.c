@@ -544,8 +544,6 @@ static LONG OnReg(struct Ctx *c, ULONG reg, ULONG val)
         case R_RB3D_CNTL:
             if (val & R_DEPTHXY_OFFSET_ENABLE)
                 return Err(c, R2CE_VALUE, reg, val);    /* Linux refuses it too */
-            if (val & R_STENCIL_ENABLE)
-                return Err(c, R2CE_VALUE, reg, val);    /* no stencil buffer here */
             if (ColorCpp(val) == 0)
                 return Err(c, R2CE_FORMAT, reg, val);
             st->rb3d_cntl = val;
@@ -566,7 +564,7 @@ static LONG OnReg(struct Ctx *c, ULONG reg, ULONG val)
         case R_RB3D_DEPTHOFFSET:
             if (val & 0xf)
                 return Err(c, R2CE_ALIGN, reg, val);
-            if (!InRange(c->cfg, R2K_DEPTH, val, 1))
+            if (!InRange(c->cfg, R2K_DEPTH, val, 1) && !InRange(c->cfg, R2K_TEXTURE, val, 1))
                 return Err(c, R2CE_ADDR, reg, val);
             st->depth_offset = val;
             st->have |= R2CHK_HAVE_DEPTH;
@@ -822,18 +820,24 @@ static LONG CheckTargets(struct Ctx *c)
         return Err(c, R2CE_ALIGN, R_RB3D_COLOROFFSET, st->color_offset);  /* mirq: 2 KB, pitch 256 B */
     if (!InRange(c->cfg, R2K_COLOR, st->color_offset, pitch * cpp * rows))
         return Err(c, R2CE_TARGET, R_RB3D_COLOROFFSET, pitch * cpp * rows);
-    if (st->rb3d_cntl & R_Z_ENABLE)
+    /* the depth buffer, read and written for depth or stencil: the card's
+     * (R2K_DEPTH) or one in our own memory (2026-12-12: minigl 31's Z24S8
+     * buffer from the texture heap); stencil only with Z24S8's 8 bits */
+    if (st->rb3d_cntl & (R_Z_ENABLE | R_STENCIL_ENABLE))
     {
         if ((st->have & (R2CHK_HAVE_DEPTH | R2CHK_HAVE_DPITCH | R2CHK_HAVE_ZSTENCIL))
             != (R2CHK_HAVE_DEPTH | R2CHK_HAVE_DPITCH | R2CHK_HAVE_ZSTENCIL))
             return Err(c, R2CE_TARGET, R_RB3D_DEPTHOFFSET, st->have);
+        if ((st->rb3d_cntl & R_STENCIL_ENABLE) && (st->zstencil & 0xfUL) != 2)
+            return Err(c, R2CE_VALUE, R_RB3D_CNTL, st->rb3d_cntl);
         pitch = st->depth_pitch & R_DEPTHPITCH_MASK;
         cpp = DepthCpp(st->zstencil);
         if (pitch == 0)
             return Err(c, R2CE_ALIGN, R_RB3D_DEPTHPITCH, st->depth_pitch);
         if (right >= pitch)
             return Err(c, R2CE_TARGET, R_RE_WIDTH_HEIGHT, st->re_bottom_right);
-        if (!InRange(c->cfg, R2K_DEPTH, st->depth_offset, pitch * cpp * rows))
+        if (!InRange(c->cfg, R2K_DEPTH, st->depth_offset, pitch * cpp * rows)
+            && !InRange(c->cfg, R2K_TEXTURE, st->depth_offset, pitch * cpp * rows))
             return Err(c, R2CE_TARGET, R_RB3D_DEPTHOFFSET, pitch * cpp * rows);
     }
     return R2CE_OK;

@@ -98,4 +98,51 @@
 #define GL_UNPACK_IMAGE_HEIGHT               0x806EUL
 #endif
 
+/* M4: stencil (GL 1.1 4.1.5, EXT_stencil_wrap) */
+#ifndef GL_KEEP
+#define GL_KEEP                              0x1E00UL
+#endif
+#ifndef GL_INCR
+#define GL_INCR                              0x1E02UL
+#endif
+#ifndef GL_DECR
+#define GL_DECR                              0x1E03UL
+#endif
+#ifndef GL_INVERT
+#define GL_INVERT                            0x150AUL
+#endif
+#ifndef GL_INCR_WRAP
+#define GL_INCR_WRAP                         0x8507UL
+#endif
+#ifndef GL_DECR_WRAP
+#define GL_DECR_WRAP                         0x8508UL
+#endif
+#ifndef GL_STENCIL_CLEAR_VALUE
+#define GL_STENCIL_CLEAR_VALUE               0x0B91UL
+#endif
+#ifndef GL_STENCIL_FUNC
+#define GL_STENCIL_FUNC                      0x0B92UL
+#endif
+#ifndef GL_STENCIL_VALUE_MASK
+#define GL_STENCIL_VALUE_MASK                0x0B93UL
+#endif
+#ifndef GL_STENCIL_FAIL
+#define GL_STENCIL_FAIL                      0x0B94UL
+#endif
+#ifndef GL_STENCIL_PASS_DEPTH_FAIL
+#define GL_STENCIL_PASS_DEPTH_FAIL           0x0B95UL
+#endif
+#ifndef GL_STENCIL_PASS_DEPTH_PASS
+#define GL_STENCIL_PASS_DEPTH_PASS           0x0B96UL
+#endif
+#ifndef GL_STENCIL_REF
+#define GL_STENCIL_REF                       0x0B97UL
+#endif
+#ifndef GL_STENCIL_WRITEMASK
+#define GL_STENCIL_WRITEMASK                 0x0B98UL
+#endif
+#ifndef GL_STENCIL_BITS
+#define GL_STENCIL_BITS                      0x0D57UL
+#endif
+
 #endif /* CORE_GL31_H */

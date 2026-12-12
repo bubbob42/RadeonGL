@@ -187,6 +187,11 @@
 #define   R_Z_TEST_GEQUAL         (4UL << 4)
 #define   R_Z_TEST_ALWAYS         (7UL << 4)
 #define   R_STENCIL_TEST_ALWAYS   (7UL << 12)
+#define   R_DEPTH_FORMAT_24BIT_INT_Z 2UL  /* Z24 + 8 bits of stencil (Mesa r200_reg.h) */
+#define   R_STENCIL_TEST_SHIFT    12     /* the compare, as R_Z_TEST's codes */
+#define   R_STENCIL_FAIL_SHIFT    16     /* ops: 0 keep, 1 zero, 2 replace, 3 inc, 4 dec, */
+#define   R_STENCIL_ZPASS_SHIFT   20     /* 5 invert, 6 inc wrap, 7 dec wrap */
+#define   R_STENCIL_ZFAIL_SHIFT   24
 #define   R_Z_WRITE_ENABLE        (1UL << 30)
 #define R_PP_CNTL               0x1c38
 #define   R_TEX_0_ENABLE          0x00000010UL   /* unit n: << n */

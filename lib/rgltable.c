@@ -392,6 +392,18 @@ static void X31_GLBegin(GLcontext context, GLenum mode)
         LIB.GLBegin(context, mode);
 }
 
+/* glEnd: the draw, then the registers Core31_Prep changed back (M4's Z16) */
+static void X31_GLEnd(GLcontext context)
+{
+    if (context == NULL)
+        return;
+    if (Want((struct Core *) context) & TAB_PM)
+        Rgltab_GLEnd(context);
+    else
+        LIB.GLEnd(context);
+    V31_Post((struct Rgl *) context);
+}
+
 static void X31_GLDrawArrays(GLcontext context, GLenum mode, GLint first, GLsizei count)
 {
     ULONG want;
@@ -408,6 +420,7 @@ static void X31_GLDrawArrays(GLcontext context, GLenum mode, GLint first, GLsize
         Split_GLDrawArrays(context, mode, first, count);
     else
         LIB.GLDrawArrays(context, mode, first, count);
+    V31_Post((struct Rgl *) context);
 }
 
 static void X31_GLMultiDrawArrays(GLcontext context, GLenum mode, const GLint *first, const GLsizei *count,
@@ -423,6 +436,7 @@ static void X31_GLMultiDrawArrays(GLcontext context, GLenum mode, const GLint *f
         Vp_GLMultiDrawArrays(context, mode, first, count, primcount);
     else
         LIB.GLMultiDrawArrays(context, mode, first, count, primcount);
+    V31_Post((struct Rgl *) context);
 }
 
 static void X31_MGLDrawMultitexBuffer(GLcontext context, GLenum bsrc, GLenum bdst, GLenum env)
@@ -437,6 +451,7 @@ static void X31_MGLDrawMultitexBuffer(GLcontext context, GLenum bsrc, GLenum bds
         Vp_MGLDrawMultitexBuffer(context, bsrc, bdst, env);
     else
         LIB.MGLDrawMultitexBuffer(context, bsrc, bdst, env);
+    V31_Post((struct Rgl *) context);
 }
 
 /* --- the table ------------------------------------------------------------------ */
@@ -471,7 +486,7 @@ static void Aim(MGLDispatchTable *t, ULONG want)
     t->GLNormal3fv = lit ? Lit_GLNormal3fv : LIB.GLNormal3fv;
     t->GLBegin = (want & TAB_X31) ? X31_GLBegin
                : (want & TAB_VP) ? Vp_GLBegin : (want & TAB_PM) ? Rgltab_GLBegin : LIB.GLBegin;
-    t->GLEnd = (want & TAB_PM) ? Rgltab_GLEnd : LIB.GLEnd;
+    t->GLEnd = (want & TAB_X31) ? X31_GLEnd : (want & TAB_PM) ? Rgltab_GLEnd : LIB.GLEnd;
     t->GLClear = (want & TAB_VP) ? Rgltab_GLClear : LIB.GLClear;
     t->MGLSwitchDisplay = (want & TAB_VP) ? Vp_MGLSwitchDisplay : LIB.MGLSwitchDisplay;
     AimArrays(t, want);
@@ -492,7 +507,7 @@ static ULONG Want(struct Core *c)
  * among it) sit 0x400 bytes behind 0.61's places with tex13.o's 48 (M3, M5),
  * so it keeps its alignment to the 68060's cache lines. Resize it with
  * every change here: cardflip.o at 0.61's place + 0x400 (build/rgl/minigl.map) */
-const unsigned char Rgltab_Pad31[188] = { 0x52 };
+const unsigned char Rgltab_Pad31[40] = { 0x52 };   /* M4's GLEnd and posts: 188 -> 40 (tex13.c's pad) */
 
 /* rgl31.c's EBO draw, the offset made an address: on as AimArrays would
  * have sent it with no element buffer bound */
@@ -514,6 +529,8 @@ void Rgltab_DrawElementsNoEbo(GLcontext context, GLenum mode, GLsizei count, GLe
         Split_GLDrawElements(context, mode, count, type, indices);
     else
         LIB.GLDrawElements(context, mode, count, type, indices);
+    if (want & TAB_X31)
+        V31_Post((struct Rgl *) context);
 }
 
 /* The groups a task's table must hold: every armed context drawing through

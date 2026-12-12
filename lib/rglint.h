@@ -83,6 +83,9 @@ struct Rgl
     struct CoreSplit split;
     ULONG split_lock;           /* a lock past split_min is held: the SPLIT slots */
     ULONG split_min;            /* Core_SplitMin, 0 = not worked out yet */
+    /* minigl 31 M4 (rgl31.c): the Z24S8 buffer's KB from the first stencil
+     * call on (0: Z16 all along), for the log; at the end */
+    ULONG z24_kb;
 };
 
 /* rgl.c: every context, newest first (W3) */
@@ -173,6 +176,7 @@ void RglHook_MGLDeleteContext(GLcontext context);                               
 /* rgl31.c's answers to rgltable.c (an element array buffer bound, the draw through it) */
 ULONG V31_Want(struct Rgl *r);       /* rgltable.c's TAB_EBO (16) and TAB_X31 (32) for r */
 void V31_Prep(struct Rgl *r);        /* TAB_X31: validate, then core31.c's registers */
+void V31_Post(struct Rgl *r);        /* TAB_X31: after the draw, M4's Z16 registers back */
 void V31_Ebo_GLDrawElements(GLcontext context, GLenum mode, GLsizei count, GLenum type, const GLvoid *indices);
 void Rgltab_DrawElementsNoEbo(GLcontext context, GLenum mode, GLsizei count, GLenum type, const GLvoid *indices);
 void Rglc_GetIntegerv(struct Core *c, ULONG pname, LONG *out);

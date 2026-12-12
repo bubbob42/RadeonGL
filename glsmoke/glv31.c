@@ -30,7 +30,7 @@
 #include <proto/dos.h>
 #include <proto/minigl.h>
 
-static const char ver[] = "$VER: GLV31 0.5 (12.12.2026)";
+static const char ver[] = "$VER: GLV31 0.6 (12.12.2026)";
 
 #define W 640
 #define H 480
@@ -481,6 +481,106 @@ static void CaseM3(void)
 }
 
 
+/* M4: stencil -- 8 bits from the first stencil call (24 of depth then),
+ * a mask written without colour and drawn through, GL_INCR clamping at 255
+ * and GL_INCR_WRAP wrapping to 0, glClear of the stencil inside a scissor box */
+static void Rect4(float x, float y, float w, float h)
+{
+    glBegin(GL_QUADS);
+    glVertex2f(x, y);
+    glVertex2f(x + w, y);
+    glVertex2f(x + w, y + h);
+    glVertex2f(x, y + h);
+    glEnd();
+}
+
+static int Is(const GLubyte *px, int r, int g, int b)
+{
+    return (r ? px[0] > 200 : px[0] < 40) && (g ? px[1] > 200 : px[1] < 40) && (b ? px[2] > 200 : px[2] < 40);
+}
+
+static void CaseM4(void)
+{
+    GLubyte px[4];
+    GLint bits, n;
+    int seen;
+
+    PutStr("GLV31 M4: stencil\n");
+    glMatrixMode(GL_PROJECTION);
+    glLoadIdentity();
+    glOrtho(0.0, (GLdouble) W, 0.0, (GLdouble) H, -1.0, 1.0);
+    glMatrixMode(GL_MODELVIEW);
+    glLoadIdentity();
+    glDisable(GL_TEXTURE_2D);
+    glDisable(GL_DEPTH_TEST);
+    glGetError();
+    bits = 0;
+    glGetIntegerv(GL_STENCIL_BITS, &bits);
+    Check("GL_STENCIL_BITS at least 8", bits >= 8);
+    glClearStencil(0);
+    ErrCheck("glClearStencil (the Z24S8 buffer made)", GL_NO_ERROR);
+    n = 0;
+    glGetIntegerv(GL_DEPTH_BITS, &n);
+    Check("GL_DEPTH_BITS 24 with it", n == 24);
+    glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
+    glEnable(GL_STENCIL_TEST);
+    /* 1 into a square, no colour */
+    glStencilFunc(GL_ALWAYS, 1, 0xff);
+    glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
+    glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+    Rect4(100.0f, 100.0f, 32.0f, 32.0f);
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    /* green where it is 1, over more */
+    glStencilFunc(GL_EQUAL, 1, 0xff);
+    glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
+    glColor3f(0.0f, 1.0f, 0.0f);
+    Rect4(50.0f, 50.0f, 150.0f, 150.0f);
+    ErrCheck("the stencil mask", GL_NO_ERROR);
+    /* 254 inside a scissor box, then INCR twice: 255 (clamped); INCR_WRAP twice: 0 */
+    glEnable(GL_SCISSOR_TEST);
+    glScissor(300, 100, 64, 32);
+    glClearStencil(254);
+    glClear(GL_STENCIL_BUFFER_BIT);
+    glDisable(GL_SCISSOR_TEST);
+    glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+    glStencilFunc(GL_ALWAYS, 0, 0xff);
+    glStencilOp(GL_KEEP, GL_KEEP, GL_INCR);
+    Rect4(300.0f, 100.0f, 32.0f, 32.0f);
+    Rect4(300.0f, 100.0f, 32.0f, 32.0f);
+    glStencilOp(GL_KEEP, GL_KEEP, GL_INCR_WRAP);
+    Rect4(332.0f, 100.0f, 32.0f, 32.0f);
+    Rect4(332.0f, 100.0f, 32.0f, 32.0f);
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
+    glStencilFunc(GL_EQUAL, 255, 0xff);
+    glColor3f(1.0f, 0.0f, 0.0f);
+    Rect4(290.0f, 90.0f, 90.0f, 60.0f);                 /* red where 255 */
+    glStencilFunc(GL_EQUAL, 0, 0xff);
+    glColor3f(0.0f, 0.0f, 1.0f);
+    Rect4(290.0f, 90.0f, 90.0f, 60.0f);                 /* blue where 0: around, and the wrapped half */
+    ErrCheck("GL_INCR, GL_INCR_WRAP, the scissored clear", GL_NO_ERROR);
+    glDisable(GL_STENCIL_TEST);
+    glFinish();
+    Px(116, 116, px);
+    seen = px[0] | px[1] | px[2];
+    if (!seen)
+        PutStr("  (no pixels read back: the null card -- GL errors only)\n");
+    else
+    {
+        Check("drawn through the mask: green inside", Is(px, 0, 1, 0));
+        Px(60, 60, px);
+        Check("kept out by the mask: black outside", Is(px, 0, 0, 0));
+        Px(316, 116, px);
+        Check("GL_INCR from 254 twice: 255 (red)", Is(px, 1, 0, 0));
+        Px(348, 116, px);
+        Check("GL_INCR_WRAP from 254 twice: 0 (blue)", Is(px, 0, 0, 1));
+        Px(295, 95, px);
+        Check("outside the scissored clear: 0 (blue)", Is(px, 0, 0, 1));
+    }
+    mglSwitchDisplay();
+}
+
 /* M6: a 3D texture, 4 x 4 x 4, slices red, green, blue, white: each slice
  * at its r (nearest), linear filtering between slices 0 and 1, slice 2
  * replaced by glTexSubImage3D */
@@ -724,6 +824,7 @@ int main(void)
     glGetError();
     CaseVBO();
     CaseM3();
+    CaseM4();
     CaseM6();
     CaseM7();
 

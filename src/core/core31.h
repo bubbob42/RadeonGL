@@ -62,4 +62,28 @@ void  Core31_TexImage3D(struct Core *c, ULONG target, LONG level, LONG internal,
 void  Core31_TexSubImage3D(struct Core *c, ULONG target, LONG level, LONG x, LONG y, LONG z, LONG w, LONG h,
                            LONG d, ULONG format, ULONG type, const void *pixels);
 
+/* M4: stencil, 8 bits beside 24 of depth (Z24S8) in a buffer the core takes
+ * from its VRAM heap when the library asks (Core31_Z24, after a program's
+ * first stencil call): until then a context keeps the card's Z16 buffer and
+ * GLQuake's code. The Z24S8 format goes to the R200 only around the draws
+ * the library sends through Core31_Prep -- Core31_Post puts the validate's
+ * Z16 value back after each -- so a draw that passes by them (GLU, the core's
+ * own) is never 32-bit depth in the 16-bit buffer, whichever the target
+ * points at. Core31_Z24On points the target at the buffer (again after a
+ * rebase or a resize: then the buffer anew), 0 without one.
+ * Core31_ClearZst: the clear's ZSTENCILCNTL in a Z24S8 context (clrfinal.c),
+ * STENCILREFMASK sent, STENCIL_ENABLE added to *rb3d when stencil is
+ * cleared. */
+void  Core31_StencilFunc(struct Core *c, ULONG func, LONG ref, ULONG mask);
+void  Core31_StencilOp(struct Core *c, ULONG fail, ULONG zfail, ULONG zpass);
+void  Core31_StencilMask(struct Core *c, ULONG mask);
+void  Core31_ClearStencil(struct Core *c, LONG s);
+ULONG Core31_StencilWanted(struct Core *c);
+ULONG Core31_Z24(struct Core *c);
+ULONG Core31_Z24On(struct Core *c);
+ULONG Core31_Z24Bytes(struct Core *c);
+ULONG Core31_ClearZst(struct Core *c, ULONG mask, ULONG *rb3d);
+void  Core31_Post(struct Core *c);
+ULONG Core31_StencilQuery(struct Core *c, ULONG pname, float *v);
+
 #endif /* CORE_CORE31_H */

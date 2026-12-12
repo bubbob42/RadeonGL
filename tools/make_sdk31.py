@@ -184,6 +184,10 @@ TOKENS = [
     ('GL_STENCIL_BUFFER_BIT', 0x00000400), ('GL_STENCIL_INDEX', 0x1901),
     ('GL_KEEP', 0x1E00), ('GL_REPLACE', 0x1E01), ('GL_INCR', 0x1E02), ('GL_DECR', 0x1E03),
     ('GL_INVERT', 0x150A),
+    # EXT_stencil_wrap (GL 1.4's names too): the spec's values, not in 31.0's
+    # gl.h as far as checked here (2026-12-12, RadeonGL M4)
+    ('GL_INCR_WRAP_EXT', 0x8507), ('GL_DECR_WRAP_EXT', 0x8508),
+    ('GL_INCR_WRAP', 0x8507), ('GL_DECR_WRAP', 0x8508),
     # accumulation
     ('GL_ACCUM', 0x0100), ('GL_LOAD', 0x0101), ('GL_RETURN', 0x0102),
     ('GL_MULT', 0x0103), ('GL_ADD', 0x0104),

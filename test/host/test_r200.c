@@ -1263,10 +1263,24 @@ static void test_checker_hardening(void)
     HardTri(&cs);
     CHECK_INT(HardRun(&cs), R2CE_TARGET);
 
-    /* stencil (no depth check without Z_ENABLE before) */
+    /* stencil: only with Z24S8's 8 bits, checked at the draw (2026-12-12,
+     * minigl 31's stencil; its buffer may sit in our texture memory) */
     HardSetup(&cs);
     R2E_Reg(&cs, R_RB3D_CNTL, R_COLOR_FORMAT_ARGB8888 | R_STENCIL_ENABLE);
-    CHECK_INT(HardRun(&cs), R2CE_VALUE);
+    HardTri(&cs);
+    CHECK_INT(HardRun(&cs), R2CE_VALUE);                /* Z16: no stencil bits */
+    HardSetup(&cs);
+    R2E_Reg(&cs, R_RB3D_CNTL, R_COLOR_FORMAT_ARGB8888 | R_STENCIL_ENABLE);
+    R2E_Reg(&cs, R_RB3D_ZSTENCILCNTL, R_DEPTH_FORMAT_24BIT_INT_Z | R_STENCIL_TEST_ALWAYS);
+    R2E_DepthTarget(&cs, TEX_GPU, 640);
+    HardTri(&cs);
+    CHECK_INT(HardRun(&cs), R2CE_OK);                   /* Z24S8 in texture memory */
+    HardSetup(&cs);
+    R2E_Reg(&cs, R_RB3D_CNTL, R_COLOR_FORMAT_ARGB8888 | R_STENCIL_ENABLE);
+    R2E_Reg(&cs, R_RB3D_ZSTENCILCNTL, R_DEPTH_FORMAT_24BIT_INT_Z | R_STENCIL_TEST_ALWAYS);
+    R2E_DepthTarget(&cs, TEX_GPU + TEX_SIZE - 0x1000, 640);
+    HardTri(&cs);
+    CHECK_INT(HardRun(&cs), R2CE_TARGET);               /* past its end */
     /* a tiled depth buffer */
     HardSetup(&cs);
     R2E_Reg(&cs, R_RB3D_DEPTHPITCH, 640 | (1UL << 16));

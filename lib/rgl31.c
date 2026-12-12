@@ -57,9 +57,14 @@ static ULONG V31PxQuery(struct Rgl *r, GLenum pname, float *v);     /* M7, below
 
 static ULONG V31Query(struct Rgl *r, GLenum pname, float *v)
 {
+    ULONG n;
+
+    /* M4: stencil's state, 8 bits (the buffer comes with the first stencil
+     * call), the depth's 16 or 24 */
+    if ((n = Core31_StencilQuery(&r->core, pname, v)) != 0)
+        return n;
     switch (pname)
     {
-        case GL_STENCIL_BITS:
         case GL_ACCUM_RED_BITS:
         case GL_ACCUM_GREEN_BITS:
         case GL_ACCUM_BLUE_BITS:
@@ -185,6 +190,7 @@ const GLubyte *Hook_GLGetString(GLcontext context, GLenum name)
         Cat(ext31, sizeof(ext31), " GL_ARB_vertex_buffer_object");     /* M2 */
         Cat(ext31, sizeof(ext31), " GL_ARB_texture_compression GL_EXT_texture_compression_s3tc");    /* M5 */
         Cat(ext31, sizeof(ext31), " GL_EXT_texture3D");                                             /* M6 */
+        Cat(ext31, sizeof(ext31), " GL_EXT_stencil_wrap");                                          /* M4 */
     }
     return (const GLubyte *) ext31;
 }
@@ -944,6 +950,12 @@ void V31_Prep(struct Rgl *r)
     (void) Core31_Prep(&r->core);
 }
 
+void V31_Post(struct Rgl *r)
+{
+    if (r != NULL)
+        Core31_Post(&r->core);          /* M4: the Z16 registers back after a Z24S8 draw */
+}
+
 static ULONG IndexBytes(GLenum type)
 {
     return (type == GL_UNSIGNED_BYTE) ? 1UL : (type == GL_UNSIGNED_SHORT) ? 2UL
@@ -1632,6 +1644,71 @@ void Hook_GLCompressedTexSubImage2D(GLcontext context, GLenum target, GLint leve
     NOTE31(r, "glCompressedTexSubImage2D", format);
 }
 
+/* --- M4: stencil (252-255) -------------------------------------------------------
+ * core31.c keeps the state; the first stencil call makes the context's
+ * Z24S8 buffer (from the texture heap) and puts its draws on the X31 group,
+ * which sends the Z24S8 registers around each draw. A context without a
+ * stencil call keeps the card's Z16 buffer and GLQuake's code (the log says
+ * which). */
+
+static void V31Stencil(struct Rgl *r, const char *name, ULONG arg)
+{
+    ULONG e;
+
+    if (Core31_StencilWanted(&r->core))
+    {
+        e = Core31_Z24(&r->core);
+        if (e != GL_NO_ERROR)
+            Err(r, e, "the Z24S8 depth and stencil buffer (texture heap full)");
+        else
+        {
+            r->z24_kb = (Core31_Z24Bytes(&r->core) + 1023) / 1024;
+            Arm31(r);                   /* every draw through Core31_Prep / _Post */
+        }
+    }
+    NOTE31(r, name, arg);
+}
+
+void Hook_GLStencilFunc(GLcontext context, GLenum func, GLint ref, GLuint mask)
+{
+    struct Rgl *r;
+
+    if ((r = (struct Rgl *) context) == NULL)
+        return;
+    Core31_StencilFunc(&r->core, func, ref, mask);
+    V31Stencil(r, "glStencilFunc", func);
+}
+
+void Hook_GLStencilOp(GLcontext context, GLenum fail, GLenum zfail, GLenum zpass)
+{
+    struct Rgl *r;
+
+    if ((r = (struct Rgl *) context) == NULL)
+        return;
+    Core31_StencilOp(&r->core, fail, zfail, zpass);
+    V31Stencil(r, "glStencilOp", fail);
+}
+
+void Hook_GLStencilMask(GLcontext context, GLuint mask)
+{
+    struct Rgl *r;
+
+    if ((r = (struct Rgl *) context) == NULL)
+        return;
+    Core31_StencilMask(&r->core, mask);
+    V31Stencil(r, "glStencilMask", mask);
+}
+
+void Hook_GLClearStencil(GLcontext context, GLint s)
+{
+    struct Rgl *r;
+
+    if ((r = (struct Rgl *) context) == NULL)
+        return;
+    Core31_ClearStencil(&r->core, s);
+    V31Stencil(r, "glClearStencil", (ULONG) s);
+}
+
 /* --- M6: 3D textures (269-270): core31.c, its slices through tex13.c's uploads */
 
 void Hook_GLTexImage3D(GLcontext context, GLenum target, GLint level, GLint internalformat, GLsizei width,
@@ -1844,6 +1921,7 @@ static void PxEnd(struct V31Ctx *v, const struct PxState *s)
 /* the rectangle [x0, x1] x [y0, y1] at depth z (window), texture 0..s, 0..t */
 static void PxQuad(GLcontext ctx, float x0, float y0, float x1, float y1, float z, float s, float t)
 {
+    V31_Prep((struct Rgl *) ctx);       /* the library's own glBegin: core31.c's registers here */
     MiniGLDispatchTable.GLBegin(ctx, GL_QUADS);
     MiniGLDispatchTable.GLTexCoord2f(ctx, 0.0f, 0.0f);
     MiniGLDispatchTable.GLVertex4f(ctx, x0, y0, z, 1.0f);
@@ -1854,6 +1932,7 @@ static void PxQuad(GLcontext ctx, float x0, float y0, float x1, float y1, float 
     MiniGLDispatchTable.GLTexCoord2f(ctx, 0.0f, t);
     MiniGLDispatchTable.GLVertex4f(ctx, x0, y1, z, 1.0f);
     MiniGLDispatchTable.GLEnd(ctx);
+    V31_Post((struct Rgl *) ctx);
 }
 
 /* the raster position's window z as the eye z of glOrtho(.., -1, 1): back

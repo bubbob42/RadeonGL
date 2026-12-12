@@ -6894,6 +6894,124 @@ static void test_v31_m5(void)
     CHECK_HEX(core.tex[12]->hwfmt, 15UL | R_TXFORMAT_ALPHA_IN_MAP);
 }
 
+/* minigl 31 M4: stencil -- the state, the Z24S8 buffer from the heap when
+ * the library switches, the registers around a draw (Z24S8 with the
+ * stencil, then the validate's Z16 values back), a draw that passes by,
+ * the clear's stencil, a rebase, the block back at the end */
+static void test_v31_m4(void)
+{
+    struct R2ChkState st;
+    ULONG used, z, bytes;
+    float f[4];
+
+    Fresh(1);
+    Core31_Free(&core);
+    CHECK_INT(Core31_StencilWanted(&core), 0);
+    CHECK_INT(Core31_Z24On(&core), 0);
+    Core31_StencilQuery(&core, GL_STENCIL_BITS, f);
+    CHECK(f[0] == 8.0f);
+    Core31_StencilQuery(&core, GL_DEPTH_BITS, f);
+    CHECK(f[0] == 16.0f);
+    Core31_StencilFunc(&core, GL_EQUAL, 1, 0x10f);
+    Core31_StencilOp(&core, GL_KEEP, GL_INCR_WRAP, GL_REPLACE);
+    Core31_StencilMask(&core, 0xf0);
+    Core31_ClearStencil(&core, 0x1a5);
+    CHECK_INT(Core_GetError(&core), 0);
+    Core31_StencilOp(&core, GL_KEEP, 0x1234, GL_KEEP);
+    CHECK_INT(Core_GetError(&core), GL_INVALID_ENUM);
+    Core31_StencilFunc(&core, 0x1234, 0, 0);
+    CHECK_INT(Core_GetError(&core), GL_INVALID_ENUM);
+    CHECK_INT(Core31_StencilWanted(&core), 1);
+    CHECK_INT(Core31_StencilQuery(&core, GL_STENCIL_CLEAR_VALUE, f), 1);
+    CHECK(f[0] == 165.0f);                              /* 0x1a5 masked to 8 bits */
+    Core31_StencilQuery(&core, GL_STENCIL_VALUE_MASK, f);
+    CHECK(f[0] == 15.0f);
+    Core31_StencilQuery(&core, GL_STENCIL_PASS_DEPTH_FAIL, f);
+    CHECK(f[0] == (float) GL_INCR_WRAP);
+    used = core.heap.used;
+    CHECK_INT(Core31_Z24(&core), GL_NO_ERROR);
+    CHECK_INT(Core31_StencilWanted(&core), 0);
+    bytes = core.target.depth_pitch * ((core.target.height + 15) & ~15UL) * 4;
+    CHECK_INT(Core31_Z24Bytes(&core), bytes);
+    CHECK_INT(core.heap.used - used, bytes);
+    CHECK_HEX(core.target.depth_gpu & 4095UL, 0);
+    CHECK(core.target.depth_gpu >= core.heap.gpu && core.target.depth_gpu + bytes <= core.heap.gpu + core.heap.size);
+    Core31_StencilQuery(&core, GL_DEPTH_BITS, f);
+    CHECK(f[0] == 24.0f);
+    CHECK_INT(Core31_Active(&core), 1);
+
+    /* stencil off: Z24S8's format, the test ALWAYS, no STENCIL_ENABLE */
+    Core_Enable(&core, GL_DEPTH_TEST, 1);
+    CHECK_INT(Core31_Prep(&core), R2_OK);
+    Draw1();
+    z = LastReg(R_RB3D_ZSTENCILCNTL);
+    CHECK_HEX(z & 0xfUL, R_DEPTH_FORMAT_24BIT_INT_Z);
+    CHECK_HEX(z & (7UL << 12), R_STENCIL_TEST_ALWAYS);
+    CHECK(!(LastReg(R_RB3D_CNTL) & R_STENCIL_ENABLE));
+    CHECK_HEX(LastReg(R_RB3D_DEPTHOFFSET), core.target.depth_gpu);
+    memset(&st, 0, sizeof(st));
+    CHECK_INT(Checked(&st), R2CE_OK);
+    Core31_Post(&core);
+    CHECK_HEX(LastReg(R_RB3D_ZSTENCILCNTL) & 0xfUL, R_DEPTH_FORMAT_16BIT_INT_Z);
+
+    /* stencil on: the draw's own validate sends no Z16 over it */
+    Core_Enable(&core, GL_STENCIL_TEST, 1);
+    Core_DepthFunc(&core, GL_LEQUAL);                   /* D_ZSTENCIL dirty before the prep */
+    CHECK_INT(Core31_Prep(&core), R2_OK);
+    Draw1();
+    z = LastReg(R_RB3D_ZSTENCILCNTL);
+    CHECK_HEX(z & 0xfUL, R_DEPTH_FORMAT_24BIT_INT_Z);
+    CHECK_HEX((z >> 4) & 7UL, 2);                       /* depth LEQUAL */
+    CHECK_HEX((z >> 12) & 7UL, 3);                      /* GL_EQUAL: the R200's 3 */
+    CHECK_HEX((z >> 16) & 7UL, 0);                      /* fail KEEP */
+    CHECK_HEX((z >> 24) & 7UL, 6);                      /* zfail INCR_WRAP */
+    CHECK_HEX((z >> 20) & 7UL, 2);                      /* zpass REPLACE */
+    CHECK_HEX(LastReg(R_RB3D_STENCILREFMASK), 1UL | (0x0fUL << 16) | (0xf0UL << 24));
+    CHECK(LastReg(R_RB3D_CNTL) & R_STENCIL_ENABLE);
+    CHECK(LastReg(R_RB3D_CNTL) & R_Z_ENABLE);
+    memset(&st, 0, sizeof(st));
+    CHECK_INT(Checked(&st), R2CE_OK);
+    Core31_Post(&core);
+    CHECK_HEX(LastReg(R_RB3D_ZSTENCILCNTL) & 0xfUL, R_DEPTH_FORMAT_16BIT_INT_Z);
+    CHECK(!(LastReg(R_RB3D_CNTL) & R_STENCIL_ENABLE));
+
+    /* a draw past the prep (the core's own, GLU): the validate's Z16 */
+    Core_DepthFunc(&core, GL_LESS);
+    Draw1();
+    CHECK_HEX(LastReg(R_RB3D_ZSTENCILCNTL) & 0xfUL, R_DEPTH_FORMAT_16BIT_INT_Z);
+    memset(&st, 0, sizeof(st));
+    CHECK_INT(Checked(&st), R2CE_OK);                   /* Z16 in the bigger buffer: no overrun */
+
+    /* the clear: stencil REPLACEd through the write mask, Z24S8's format */
+    Core_Clear(&core, GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
+    z = LastReg(R_RB3D_ZSTENCILCNTL);
+    CHECK_HEX(z & 0xfUL, R_DEPTH_FORMAT_24BIT_INT_Z);
+    CHECK_HEX((z >> 20) & 7UL, 2);
+    CHECK(z & R_Z_WRITE_ENABLE);
+    CHECK_HEX(LastReg(R_RB3D_STENCILREFMASK), 0xa5UL | (0xffUL << 16) | (0xf0UL << 24));
+    CHECK(LastReg(R_RB3D_CNTL) & R_STENCIL_ENABLE);
+    memset(&st, 0, sizeof(st));
+    CHECK_INT(Checked(&st), R2CE_OK);
+    /* stencil alone: no depth writes */
+    Core_Clear(&core, GL_STENCIL_BUFFER_BIT);
+    CHECK(!(LastReg(R_RB3D_ZSTENCILCNTL) & R_Z_WRITE_ENABLE));
+    CHECK(!(LastReg(R_RB3D_CNTL) & R_Z_ENABLE));
+
+    /* a rebase points the target at the card's buffer: the next prep back */
+    core.target.depth_gpu = DEPTH_GPU;
+    core.dirty |= D_TARGET;
+    CHECK_INT(Core31_Prep(&core), R2_OK);
+    CHECK(core.target.depth_gpu != DEPTH_GPU);
+    Draw1();
+    CHECK_HEX(LastReg(R_RB3D_DEPTHOFFSET), core.target.depth_gpu);
+    Core31_Post(&core);
+    CHECK_INT(Core_GetError(&core), 0);
+
+    /* the end: the block back to the heap */
+    Core31_Free(&core);
+    CHECK_INT(core.heap.used, used);
+}
+
 int main(void)
 {
     struct CoreTarget t;
@@ -6965,6 +7083,7 @@ int main(void)
     test_v31_m1();
     test_v31_m3();
     test_v31_m5();
+    test_v31_m4();
     (void) t;
     (void) e;
     return tk_done("test_core");
