@@ -1086,7 +1086,10 @@ HOSTCC          ?= cc
 # -ffp-contract=off: the 68k FPU has no fused multiply-add, and the host
 # compiler fuses a * b + c by default (arm64), which rounds differently
 HOST_MOD_CFLAGS := -O2 -std=c89 -pedantic -Wall -Wextra -Werror -fno-strict-aliasing -ffp-contract=off
-HOST_TST_CFLAGS := -O2 -std=c99 -Wall -Wextra -Werror -ffp-contract=off
+# -fno-strict-aliasing as in the core's own flags: core.h's CORE_TEXCOORD_BITS
+# stores floats as ULONGs, and Debian's GCC 14 (the VM, 2026-12-12) stops
+# test_core.c on -Werror=strict-aliasing where the Mac's clang said nothing.
+HOST_TST_CFLAGS := -O2 -std=c99 -Wall -Wextra -Werror -fno-strict-aliasing -ffp-contract=off
 HOST_INC        := -Itest/host/shim -Isrc/r200 -Itest/host
 HOST_R200_OBJS  := $(addprefix build/host/,$(addsuffix .o,$(R200_MODULES)))
 
