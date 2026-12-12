@@ -187,6 +187,11 @@
 #define   R_Z_TEST_GEQUAL         (4UL << 4)
 #define   R_Z_TEST_ALWAYS         (7UL << 4)
 #define   R_STENCIL_TEST_ALWAYS   (7UL << 12)
+#define   R_DEPTH_FORMAT_24BIT_INT_Z 2UL  /* Z24 + 8 bits of stencil (Mesa r200_reg.h) */
+#define   R_STENCIL_TEST_SHIFT    12     /* the compare, as R_Z_TEST's codes */
+#define   R_STENCIL_FAIL_SHIFT    16     /* ops: 0 keep, 1 zero, 2 replace, 3 inc, 4 dec, */
+#define   R_STENCIL_ZPASS_SHIFT   20     /* 5 invert, 6 inc wrap, 7 dec wrap */
+#define   R_STENCIL_ZFAIL_SHIFT   24
 #define   R_Z_WRITE_ENABLE        (1UL << 30)
 #define R_PP_CNTL               0x1c38
 #define   R_TEX_0_ENABLE          0x00000010UL   /* unit n: << n */
@@ -494,6 +499,14 @@
 #define   R_MIN_MIP_LEVEL_SHIFT   12     /* in TXFORMAT_X */
 #define   R_MIN_MIP_LEVEL_MASK    (15UL << 12)
 #define   R_TEXCOORD_CUBIC_ENV    (1UL << 16)
+#define   R_TEXCOORD_VOLUME       (2UL << 16)    /* 3D textures (Mesa r200_reg.h) */
+#define   R_TEXCOORD_MASK         (7UL << 16)
+#define   R_DEPTH_LOG2_SHIFT      0              /* in TXFORMAT_X: log2 of a 3D texture's depth */
+#define   R_DEPTH_LOG2_MASK       (15UL << 0)
+#define   R_VOLUME_FILTER_LINEAR  (1UL << 4)     /* between slices */
+#define   R_VOLUME_FILTER_MASK    (1UL << 4)
+#define   R_CLAMP_Q_SHIFT         9              /* r's wrap: as CLAMP_S's values */
+#define   R_CLAMP_Q_MASK          (7UL << 9)
 #define   R_LOD_BIAS_MASK         0xfff80000UL
 #define   R_LOD_BIAS_FIXED_ONE    0x08000000L
 #define R_PP_CUBIC_FACES_0      0x2c18   /* faces 1..4: log2 w | log2 h << 4, at 8 n - 8 */

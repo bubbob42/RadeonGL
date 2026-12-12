@@ -39,8 +39,8 @@
 #include "backend.h"
 
 #define LIBNAME  "minigl.library"
-#define VERSION  29
-#define REVISION 1
+#define VERSION  31
+#define REVISION 0
 
 struct MiniGLBase
 {

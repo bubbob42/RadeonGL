@@ -21,6 +21,7 @@
 #include "core.h"
 #include "coreint.h"
 #include "r200reg.h"
+#include "core31.h"
 
 #define CLEAR_BITS (GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT \
                     | GL_ACCUM_BUFFER_BIT)
@@ -38,6 +39,8 @@ void Core_Clear(struct Core *c, ULONG mask)
     ULONG before;
     ULONG waits;
     ULONG gen;
+    ULONG z24;
+    ULONG zst;
 
     if (IN_BEGIN(c))
     {
@@ -49,8 +52,15 @@ void Core_Clear(struct Core *c, ULONG mask)
         Core_Error(c, GL_INVALID_VALUE);
         return;
     }
-    if (!(mask & (GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT)))
-        return;                     /* no stencil or accumulation buffer */
+    /* minigl 31 M4: a Z24S8 context clears its stencil too (core31.c, the
+     * target pointed at its buffer before the validate below sends it) */
+    z24 = Core31_Z24On(c);
+    if (!z24)
+        mask &= ~GL_STENCIL_BUFFER_BIT;
+    if (mask & GL_ACCUM_BUFFER_BIT)
+        Core31_AccumClear(c);       /* M10: in fast RAM (core31.c) */
+    if (!(mask & (GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT)))
+        return;                     /* no stencil (Z16) or accumulation buffer */
     if ((mask & GL_DEPTH_BUFFER_BIT) && !c->depth_mask)
         mask &= ~GL_DEPTH_BUFFER_BIT;   /* glDepthMask(FALSE) masks clears too */
     if ((mask & GL_COLOR_BUFFER_BIT) && c->color_mask == 0)
@@ -74,6 +84,7 @@ void Core_Clear(struct Core *c, ULONG mask)
     else
         c->blend_since = before;
     cs = c->cs;
+    Core31_ClearFbo(c);             /* minigl 31 M8: an FBO's box upright */
 
     rb3d = c->target.color_format;
     plane = 0;
@@ -87,6 +98,9 @@ void Core_Clear(struct Core *c, ULONG mask)
         rb3d |= R_PLANE_MASK_ENABLE;    /* depth only: no colour writes at all */
     if (mask & GL_DEPTH_BUFFER_BIT)
         rb3d |= R_Z_ENABLE;
+    zst = R_DEPTH_FORMAT_16BIT_INT_Z | R_Z_TEST_ALWAYS | R_STENCIL_TEST_ALWAYS | R_Z_WRITE_ENABLE;
+    if (z24)
+        zst = Core31_ClearZst(c, mask, &rb3d);  /* STENCILREFMASK sent, STENCIL_ENABLE */
 
     /* TCL off, window coordinates in (Mesa r200_blit emit_vtx_state) */
     R2E_VapCntl(cs, R_VAP_FORCE_W_TO_ONE | (9UL << R_VAP_VF_MAX_VTX_NUM_SHIFT));
@@ -101,8 +115,7 @@ void Core_Clear(struct Core *c, ULONG mask)
                  R_TXC_CLAMP_0_1 | R_TXC_OUTPUT_REG_R0);
     R2E_Reg(cs, R_RB3D_CNTL, rb3d);
     R2E_Reg(cs, R_RB3D_PLANEMASK, plane);
-    R2E_Reg(cs, R_RB3D_ZSTENCILCNTL, R_DEPTH_FORMAT_16BIT_INT_Z | R_Z_TEST_ALWAYS
-                                   | R_STENCIL_TEST_ALWAYS | R_Z_WRITE_ENABLE);
+    R2E_Reg(cs, R_RB3D_ZSTENCILCNTL, zst);
     R2E_Reg(cs, R_SE_CNTL, R_BFACE_SOLID | R_FFACE_SOLID | R_FLAT_SHADE_VTX_LAST
                          | R_DIFFUSE_SHADE_GOURAUD | R_ALPHA_SHADE_GOURAUD
                          | R_VTX_PIX_CENTER_OGL | R_ROUND_MODE_TRUNC | R_ROUND_PREC_8TH_PIX);

@@ -544,8 +544,6 @@ static LONG OnReg(struct Ctx *c, ULONG reg, ULONG val)
         case R_RB3D_CNTL:
             if (val & R_DEPTHXY_OFFSET_ENABLE)
                 return Err(c, R2CE_VALUE, reg, val);    /* Linux refuses it too */
-            if (val & R_STENCIL_ENABLE)
-                return Err(c, R2CE_VALUE, reg, val);    /* no stencil buffer here */
             if (ColorCpp(val) == 0)
                 return Err(c, R2CE_FORMAT, reg, val);
             st->rb3d_cntl = val;
@@ -554,7 +552,8 @@ static LONG OnReg(struct Ctx *c, ULONG reg, ULONG val)
         case R_RB3D_COLOROFFSET:
             if (val & 0xf)
                 return Err(c, R2CE_ALIGN, reg, val);
-            if (!InRange(c->cfg, R2K_COLOR, val, 1))
+            /* (2026-12-12, minigl 31's FBOs: a texture in our memory) */
+            if (!InRange(c->cfg, R2K_COLOR | R2K_TEXTURE, val, 1))
                 return Err(c, R2CE_ADDR, reg, val);
             st->color_offset = val;
             st->have |= R2CHK_HAVE_COLOR;
@@ -566,7 +565,7 @@ static LONG OnReg(struct Ctx *c, ULONG reg, ULONG val)
         case R_RB3D_DEPTHOFFSET:
             if (val & 0xf)
                 return Err(c, R2CE_ALIGN, reg, val);
-            if (!InRange(c->cfg, R2K_DEPTH, val, 1))
+            if (!InRange(c->cfg, R2K_DEPTH | R2K_TEXTURE, val, 1))
                 return Err(c, R2CE_ADDR, reg, val);
             st->depth_offset = val;
             st->have |= R2CHK_HAVE_DEPTH;
@@ -699,12 +698,16 @@ static LONG OnReg(struct Ctx *c, ULONG reg, ULONG val)
             st->tex[unit].format = val;
         else if (off == 0x08)
         {
-            /* depth 1 and Mesa's coordinate kinds: plain, cube map, volume
-             * or projective (a cube map's faces are checked at the draw).
-             * A volume of depth 1 is one slice, a 2D texture's bytes (Linux
-             * counts it so); a fragment shader's passed coordinates are
-             * VOLUME (r200UpdateFSRouting: "otherwise loose a coord") */
-            if ((val & 0xfUL) != 0 || ((val >> 16) & 7) > 3)
+            /* Mesa's coordinate kinds: plain, cube map, volume or projective
+             * (a cube map's faces are checked at the draw). A volume of depth
+             * 1 is one slice, a 2D texture's bytes (Linux counts it so); a
+             * fragment shader's passed coordinates are VOLUME
+             * (r200UpdateFSRouting: "otherwise loose a coord"). A depth
+             * (2026-12-12, minigl 31's 3D textures) only with VOLUME, up to
+             * 256 slices: the draw counts each level's (Linux r100.c's
+             * texture check: a level's slices, the depth >> level, at least 1) */
+            if (((val >> 16) & 7) > 3 || (val & 0xfUL) > 8
+                || ((val & 0xfUL) != 0 && ((val >> 16) & 7) != 2))
                 return Err(c, R2CE_VALUE, reg, val);
             st->tex[unit].format_x = val;
         }
@@ -816,20 +819,25 @@ static LONG CheckTargets(struct Ctx *c)
     if ((st->color_pitch & R_COLOR_TILE_ENABLE)
         && ((st->color_offset & 0x7ffUL) != 0 || ((pitch * cpp) & 0xffUL) != 0))
         return Err(c, R2CE_ALIGN, R_RB3D_COLOROFFSET, st->color_offset);  /* mirq: 2 KB, pitch 256 B */
-    if (!InRange(c->cfg, R2K_COLOR, st->color_offset, pitch * cpp * rows))
+    if (!InRange(c->cfg, R2K_COLOR | R2K_TEXTURE, st->color_offset, pitch * cpp * rows))
         return Err(c, R2CE_TARGET, R_RB3D_COLOROFFSET, pitch * cpp * rows);
-    if (st->rb3d_cntl & R_Z_ENABLE)
+    /* the depth buffer, read and written for depth or stencil: the card's
+     * (R2K_DEPTH) or one in our own memory (2026-12-12: minigl 31's Z24S8
+     * buffer from the texture heap); stencil only with Z24S8's 8 bits */
+    if (st->rb3d_cntl & (R_Z_ENABLE | R_STENCIL_ENABLE))
     {
         if ((st->have & (R2CHK_HAVE_DEPTH | R2CHK_HAVE_DPITCH | R2CHK_HAVE_ZSTENCIL))
             != (R2CHK_HAVE_DEPTH | R2CHK_HAVE_DPITCH | R2CHK_HAVE_ZSTENCIL))
             return Err(c, R2CE_TARGET, R_RB3D_DEPTHOFFSET, st->have);
+        if ((st->rb3d_cntl & R_STENCIL_ENABLE) && (st->zstencil & 0xfUL) != 2)
+            return Err(c, R2CE_VALUE, R_RB3D_CNTL, st->rb3d_cntl);
         pitch = st->depth_pitch & R_DEPTHPITCH_MASK;
         cpp = DepthCpp(st->zstencil);
         if (pitch == 0)
             return Err(c, R2CE_ALIGN, R_RB3D_DEPTHPITCH, st->depth_pitch);
         if (right >= pitch)
             return Err(c, R2CE_TARGET, R_RE_WIDTH_HEIGHT, st->re_bottom_right);
-        if (!InRange(c->cfg, R2K_DEPTH, st->depth_offset, pitch * cpp * rows))
+        if (!InRange(c->cfg, R2K_DEPTH | R2K_TEXTURE, st->depth_offset, pitch * cpp * rows))
             return Err(c, R2CE_TARGET, R_RB3D_DEPTHOFFSET, pitch * cpp * rows);
     }
     return R2CE_OK;
@@ -849,6 +857,7 @@ static CHK_INLINE LONG CheckTextures(struct Ctx *c, ULONG pass1)
     ULONG u;
     ULONG cpp;
     ULONG bytes;
+    ULONG d;
     ULONG lw;
     ULONG lh;
     ULONG levels;
@@ -899,7 +908,10 @@ static CHK_INLINE LONG CheckTextures(struct Ctx *c, ULONG pass1)
                     w = 1;
                 if (h == 0)
                     h = 1;
-                bytes += ((w * cpp + 31) & ~31UL) * h;
+                d = (1UL << (t->format_x & 0xfUL)) >> l;    /* slices (3D: TXFORMAT_X's depth) */
+                if (d == 0)
+                    d = 1;
+                bytes += ((w * cpp + 31) & ~31UL) * h * d;
             }
         }
         if (!InRange(c->cfg, R2K_TEXTURE, t->offset, bytes))

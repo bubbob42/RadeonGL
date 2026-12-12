@@ -345,7 +345,7 @@ void Rglc_GetFloatv(struct Core *c, ULONG pname, float *out)
     }
 }
 
-void Hook_GLGetDoublev(GLcontext context, GLenum pname, GLdouble *params)
+void SsHook_GLGetDoublev(GLcontext context, GLenum pname, GLdouble *params)
 {
     ULONG i;
     ULONG n;
@@ -434,8 +434,8 @@ static ULONG PixelBytes(GLenum format, GLenum type, ULONG *comp)
     return n * *comp;
 }
 
-void Hook_GLReadPixels(GLcontext context, GLint x, GLint y, GLsizei width, GLsizei height,
-                       GLenum format, GLenum type, GLvoid *pixels)
+void SsHook_GLReadPixels(GLcontext context, GLint x, GLint y, GLsizei width, GLsizei height,
+                         GLenum format, GLenum type, GLvoid *pixels)
 {
     struct Rgl *r;
     struct Core *c;
@@ -576,7 +576,7 @@ static const char *Answer(struct Rgl *r)
     return ss_why;
 }
 
-const GLubyte *Hook_GLGetString(GLcontext context, GLenum name)
+const GLubyte *SsHook_GLGetString(GLcontext context, GLenum name)
 {
     const GLubyte *s;
 

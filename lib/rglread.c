@@ -510,8 +510,8 @@ static BOOL CopyArgs(struct Rgl *r, ULONG target, LONG w, LONG h)
     return FALSE;
 }
 
-void Hook_GLCopyTexImage2D(GLcontext context, GLenum target, GLint level, GLenum internalformat,
-                           GLint x, GLint y, GLsizei width, GLsizei height, GLint border)
+void RglHook_GLCopyTexImage2D(GLcontext context, GLenum target, GLint level, GLenum internalformat,
+                              GLint x, GLint y, GLsizei width, GLsizei height, GLint border)
 {
     struct Rgl *r;
     UBYTE *buf;
@@ -531,8 +531,8 @@ void Hook_GLCopyTexImage2D(GLcontext context, GLenum target, GLint level, GLenum
     FreeVec(buf);
 }
 
-void Hook_GLCopyTexSubImage2D(GLcontext context, GLenum target, GLint level, GLint xoffset,
-                              GLint yoffset, GLint x, GLint y, GLsizei width, GLsizei height)
+void RglHook_GLCopyTexSubImage2D(GLcontext context, GLenum target, GLint level, GLint xoffset,
+                                 GLint yoffset, GLint x, GLint y, GLsizei width, GLsizei height)
 {
     struct Rgl *r;
     UBYTE *buf;
@@ -777,7 +777,7 @@ GLboolean Hook_MGLResizeContext(GLcontext context, GLsizei width, GLsizei height
     return Rgl_ResizeContext(context, width, height);
 }
 
-void Hook_MGLDeleteContext(GLcontext context)
+void RglHook_MGLDeleteContext(GLcontext context)
 {
     struct Rgl *p;
     BOOL tell;

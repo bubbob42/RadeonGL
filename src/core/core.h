@@ -173,6 +173,12 @@ struct CoreTex
      * of the min field and its MAX_ANISO ratio, ORed in by both validate
      * copies (hwvalid.h); 0: none. Set by tex13.c with the parameter. */
     ULONG aniso_hw;
+    /* minigl 31 M6 (core31.c, 2026-12-12): a 3D texture, its slices stored
+     * one above the other as a 2D texture of w x (h * depth) -- the R200's
+     * own layout of level 0 -- and GL_TEXTURE_WRAP_R (0: GL_REPEAT) */
+    ULONG vol;              /* bound to GL_TEXTURE_3D: a 3D texture from then on */
+    ULONG vol_ld;           /* log2 of its depth */
+    ULONG wrap_r;
 };
 
 /* R4 (texview.c): the formats a back end's bitmap view may have */
@@ -658,6 +664,12 @@ struct Core
      * until the context's first program call. LAST, so no field before it
      * moves (GLQuake's hot fields keep their offsets). */
     struct CoreVPState *vp;
+    /* 2026-12-12, minigl 31 M6 (tex13.c, core31.c): GL_TEXTURE_3D. After vp,
+     * so no field before it moves; 32 bytes, so struct Rgl's fields after
+     * the core keep their place in the 68060's 16-byte lines. */
+    ULONG vol_on;                           /* bit u: GL_TEXTURE_3D enabled on unit u */
+    ULONG bound_3d[CORE_UNITS];             /* the 3D bindings (tex13.c, as bound_cube) */
+    ULONG vol_pad;
 };
 
 struct PmWork;

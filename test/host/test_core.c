@@ -16,6 +16,7 @@
 #include "vtxfast.h"
 #include "vtxlit.h"
 #include "gtframe.h"
+#include "core31.h"
 
 #define W_          640
 #define H_          480
@@ -6639,6 +6640,898 @@ static void test_le_arrays(void)
     CHECK_INT(Core_GetError(&core), GL_NO_ERROR);
 }
 
+
+/* minigl.library 31, M1 (core31.c, 2026-12-12): the border colour through
+ * glTexParameterfv/iv into PP_BORDER_COLOR at the next draw, the parameters
+ * through the float path, their queries; the palette's sub-table and its
+ * queries, round trip and errors. */
+static int Near31(float got, float want)
+{
+    float d;
+
+    d = got - want;
+    return d < 0.002f && d > -0.002f;
+}
+
+static void test_v31_m1(void)
+{
+    UBYTE rgba[8 * 8 * 4];
+    static const float border[4] = { 1.0f, 0.5f, 0.0f, 1.0f };
+    LONG iborder[4];
+    float v[4];
+    ULONG n;
+    ULONG i;
+    /* glColorTable's GL_RGBA source is A, R, G, B (MiniGL's order) */
+    static const UBYTE pal[4 * 4] = { 255, 10, 20, 30,  255, 40, 50, 60,  128, 70, 80, 90,  0, 1, 2, 3 };
+    static const UBYTE sub[2 * 3] = { 100, 110, 120,  130, 140, 150 };
+    UBYTE got[4 * 3];
+    struct CoreTex *t;
+
+    Fresh(1);
+    for (i = 0; i < sizeof(rgba); i++)
+        rgba[i] = (UBYTE) i;
+    Core_BindTexture(&core, GL_TEXTURE_2D, 9);
+    Core_TexImage2D(&core, GL_TEXTURE_2D, 0, 4, 8, 8, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+    Core_Enable(&core, GL_TEXTURE_2D, 1);
+    t = core.tex[9];
+    CHECK(t != NULL);
+
+    /* the border colour: A R G B bytes, read back as floats */
+    Core31_TexParameterfv(&core, GL_TEXTURE_2D, GL_TEXTURE_BORDER_COLOR, border);
+    CHECK_INT(Core_GetError(&core), 0);
+    CHECK_HEX(t->border, 0xffff8000UL);
+    n = Core31_GetTexParameter(&core, GL_TEXTURE_2D, GL_TEXTURE_BORDER_COLOR, v);
+    CHECK_INT(n, 4);
+    CHECK(Near31(v[0], 1.0f) && Near31(v[1], 128.0f / 255.0f) && Near31(v[2], 0.0f) && Near31(v[3], 1.0f));
+    /* and at the next draw, once the wrap clamps to it */
+    Core_TexParameteri(&core, GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_BORDER);
+    Draw1();
+    CHECK_HEX(LastReg(R_PP_BORDER_COLOR_0), 0xffff8000UL);
+    /* a new colour reaches the register without another parameter */
+    iborder[0] = 0; iborder[1] = 0x7fffffffL; iborder[2] = 0; iborder[3] = 0x7fffffffL;
+    Core31_TexParameteriv(&core, GL_TEXTURE_2D, GL_TEXTURE_BORDER_COLOR, iborder);
+    CHECK_HEX(t->border, 0xff00ff00UL);
+    Draw1();
+    CHECK_HEX(LastReg(R_PP_BORDER_COLOR_0), 0xff00ff00UL);
+    /* a scalar through the float path, and back */
+    Core31_TexParameterf(&core, GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, (float) GL_LINEAR);
+    n = Core31_GetTexParameter(&core, GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, v);
+    CHECK_INT(n, 1);
+    CHECK_INT((ULONG) v[0], GL_LINEAR);
+    Core31_TexParameterf(&core, GL_TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY_EXT, 3.6f);
+    n = Core31_GetTexParameter(&core, GL_TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY_EXT, v);
+    CHECK(n == 1 && Near31(v[0], 4.0f));
+    CHECK_INT(Core_GetError(&core), 0);
+    /* the errors: a colour through the scalar call, a target the core has not */
+    Core31_TexParameterf(&core, GL_TEXTURE_2D, GL_TEXTURE_BORDER_COLOR, 1.0f);
+    CHECK_INT(Core_GetError(&core), GL_INVALID_ENUM);
+    CHECK_INT(Core31_GetTexParameter(&core, 0x806f /* GL_TEXTURE_3D */, GL_TEXTURE_MIN_FILTER, v), 0);
+    CHECK_INT(Core_GetError(&core), GL_INVALID_ENUM);
+    CHECK_INT(Core31_GetTexParameter(&core, GL_TEXTURE_2D, 0x1234, v), 0);
+    CHECK_INT(Core_GetError(&core), GL_INVALID_ENUM);
+
+    /* the palette: a sub-table without a table is refused */
+    Core31_ColorSubTable(&core, GL_TEXTURE_2D, 0, 1, GL_RGB, GL_UNSIGNED_BYTE, sub);
+    CHECK_INT(Core_GetError(&core), GL_INVALID_OPERATION);
+    Core_ColorTable(&core, GL_TEXTURE_2D, GL_RGBA, 4, GL_RGBA, GL_UNSIGNED_BYTE, pal);
+    CHECK_INT(Core_GetError(&core), 0);
+    Core31_ColorSubTable(&core, GL_TEXTURE_2D, 1, 2, GL_RGB, GL_UNSIGNED_BYTE, sub);
+    CHECK_INT(Core_GetError(&core), 0);
+    Core31_GetColorTable(&core, GL_TEXTURE_2D, GL_RGB, GL_UNSIGNED_BYTE, got);
+    CHECK_INT(got[0], 10);  CHECK_INT(got[1], 20);  CHECK_INT(got[2], 30);
+    CHECK_INT(got[3], 100); CHECK_INT(got[4], 110); CHECK_INT(got[5], 120);
+    CHECK_INT(got[6], 130); CHECK_INT(got[7], 140); CHECK_INT(got[8], 150);
+    CHECK_INT(got[9], 1);   CHECK_INT(got[10], 2);  CHECK_INT(got[11], 3);
+    /* an RGB sub-table into an RGBA table: alpha GL's default, 1 */
+    CHECK_INT(core.pal[1 * 4 + 3], 255);
+    CHECK_INT(Core31_GetColorTableParameter(&core, GL_TEXTURE_2D, GL_COLOR_TABLE_WIDTH, v), 1);
+    CHECK(Near31(v[0], 4.0f));
+    CHECK_INT(Core31_GetColorTableParameter(&core, GL_TEXTURE_2D, GL_COLOR_TABLE_FORMAT, v), 1);
+    CHECK_INT((ULONG) v[0], GL_RGBA);
+    CHECK_INT(Core31_GetColorTableParameter(&core, GL_TEXTURE_2D, GL_COLOR_TABLE_ALPHA_SIZE, v), 1);
+    CHECK(Near31(v[0], 8.0f));
+    /* past the table's end: GL_INVALID_VALUE, nothing written */
+    Core31_ColorSubTable(&core, GL_TEXTURE_2D, 3, 2, GL_RGB, GL_UNSIGNED_BYTE, sub);
+    CHECK_INT(Core_GetError(&core), GL_INVALID_VALUE);
+    CHECK_INT(core.pal[3 * 4 + 0], 1);
+    Core_Enable(&core, GL_TEXTURE_2D, 0);
+}
+
+
+/* minigl.library 31, M3 (core31.c): the caps through glEnable's unknown-cap
+ * path, the logic op into RB3D_CNTL/ROPCNTL, the stipple rows flipped to the
+ * card's lines, a clip plane into eye space and on to the TCL in clip space;
+ * off again, the validate's own registers come back. */
+static void test_v31_m3(void)
+{
+    UBYTE pat[128], back[128];
+    static const double eq[4] = { 1.0, 0.0, 0.0, 0.5 };
+    double got[4];
+    ULONG i, k, row, hs[4];
+
+    Fresh(1);
+    Core31_Free(&core);
+    /* the logic op: the cap, the mode, the registers */
+    Core_Enable(&core, GL_BLEND, 1);
+    Core_Enable(&core, GL_COLOR_LOGIC_OP, 1);
+    CHECK_INT(Core_GetError(&core), 0);
+    CHECK_INT(Core_IsEnabled(&core, GL_COLOR_LOGIC_OP), 1);
+    CHECK_INT(Core31_Active(&core), 0);         /* the cap alone (GL_COPY): nothing to do */
+    Core31_LogicOp(&core, GL_XOR);
+    CHECK_INT(Core31_Active(&core), 1);
+    CHECK_INT(Core31_LogicOpMode(&core), GL_XOR);
+    Core31_LogicOp(&core, 0x1234);
+    CHECK_INT(Core_GetError(&core), GL_INVALID_ENUM);
+    CHECK_INT(Core31_Prep(&core), R2_OK);
+    CHECK_HEX(LastReg(R_RB3D_ROPCNTL), 6UL << 8);           /* XOR: the R200's 6 */
+    CHECK(LastReg(R_RB3D_CNTL) & (1UL << 6));                /* ROP_ENABLE */
+    CHECK(!(LastReg(R_RB3D_CNTL) & R_ALPHA_BLEND_ENABLE));   /* the op replaces blending */
+    /* off: state.c tells nobody, the next prep puts the validate's back */
+    Core_Enable(&core, GL_COLOR_LOGIC_OP, 0);
+    CHECK_INT(Core31_Prep(&core), R2_OK);
+    CHECK(!(LastReg(R_RB3D_CNTL) & (1UL << 6)));
+    CHECK(LastReg(R_RB3D_CNTL) & R_ALPHA_BLEND_ENABLE);
+    Core_Enable(&core, GL_BLEND, 0);
+
+    /* the stipple: stored, read back, and the card's line k takes GL's row
+     * (height - 1 - k) mod 32 */
+    for (i = 0; i < 128; i++)
+        pat[i] = (UBYTE) (i * 7 + 3);
+    Core31_PolygonStipple(&core, pat);
+    Core31_GetPolygonStipple(&core, back);
+    CHECK(memcmp(pat, back, 128) == 0);
+    Core_Enable(&core, GL_POLYGON_STIPPLE, 1);
+    CHECK_INT(Core_IsEnabled(&core, GL_POLYGON_STIPPLE), 1);
+    CHECK_INT(Core31_Prep(&core), R2_OK);
+    CHECK(LastReg(R_RE_CNTL) & 1UL);                         /* STIPPLE_ENABLE */
+    k = 31;
+    row = (core.target.height - 1 - k) & 31UL;
+    CHECK_HEX(LastReg(0x1ccc), ((ULONG) pat[4 * row] << 24) | ((ULONG) pat[4 * row + 1] << 16)
+                               | ((ULONG) pat[4 * row + 2] << 8) | pat[4 * row + 3]);
+    Core_Enable(&core, GL_POLYGON_STIPPLE, 0);
+    CHECK_INT(Core31_Prep(&core), R2_OK);
+    CHECK(!(LastReg(R_RE_CNTL) & 1UL));
+
+    /* a clip plane: eye space with the identity modelview, clip space with
+     * the identity projection -- the equation itself */
+    Core_MatrixMode(&core, GL_MODELVIEW);
+    Core_LoadIdentity(&core);
+    Core_MatrixMode(&core, GL_PROJECTION);
+    Core_LoadIdentity(&core);
+    Core31_ClipPlane(&core, GL_CLIP_PLANE0, eq);
+    Core31_GetClipPlane(&core, GL_CLIP_PLANE0, got);
+    CHECK(got[0] == 1.0 && got[1] == 0.0 && got[2] == 0.0 && got[3] == 0.5);
+    Core_Enable(&core, GL_CLIP_PLANE0, 1);
+    CHECK_INT(Core_IsEnabled(&core, GL_CLIP_PLANE0), 1);
+    CHECK_INT(Core_IsEnabled(&core, GL_CLIP_PLANE1), 0);
+    CHECK_INT(Core31_Prep(&core), R2_OK);
+    CHECK(LastReg(R_SE_TCL_UCP_VERT_BLEND_CTL) & (1UL << 2));    /* UCP_ENABLE_0 */
+    (void) DrawStates(hs, 0);
+    CHECK(NearF(vecmem[0x60 * 4 + 0], 1.0f) && NearF(vecmem[0x60 * 4 + 3], 0.5f));
+    /* a scaling projection: the plane follows into clip space (p * P^-1) */
+    Core_MatrixMode(&core, GL_PROJECTION);
+    Core_Scalef(&core, 2.0f, 1.0f, 1.0f);
+    CHECK_INT(Core31_Prep(&core), R2_OK);
+    (void) DrawStates(hs, 0);
+    CHECK(NearF(vecmem[0x60 * 4 + 0], 0.5f) && NearF(vecmem[0x60 * 4 + 3], 0.5f));
+    Core_Enable(&core, GL_CLIP_PLANE0, 0);
+    Draw1();
+    CHECK(!(LastReg(R_SE_TCL_UCP_VERT_BLEND_CTL) & (1UL << 2)));
+
+    /* an unknown cap is still GL_INVALID_ENUM */
+    Core_Enable(&core, 0x1234, 1);
+    CHECK_INT(Core_GetError(&core), GL_INVALID_ENUM);
+    Core31_Free(&core);
+}
+
+
+/* minigl.library 31, M5 (core31.c): S3TC blocks into the heap in Mesa's
+ * layout -- levels one after the other, a block row at least 32 bytes --
+ * the texture tex13.c's (x13), texel uploads refused, sub-blocks in place */
+static void test_v31_m5(void)
+{
+    UBYTE d[32], s[8], rgba[4 * 4 * 4];
+    struct CoreTex *t;
+    const ULONG *w;
+    ULONG i, want;
+
+    Fresh(1);
+    for (i = 0; i < sizeof(d); i++)
+        d[i] = (UBYTE) (i * 5 + 1);
+    Core_BindTexture(&core, GL_TEXTURE_2D, 11);
+    /* 8 x 8 DXT1: 2 x 2 blocks of 8 bytes */
+    Core31_CompressedTexImage2D(&core, GL_TEXTURE_2D, 0, GL_COMPRESSED_RGB_S3TC_DXT1_EXT, 8, 8, 0, 32, d);
+    CHECK_INT(Core_GetError(&core), 0);
+    t = core.tex[11];
+    CHECK(t != NULL && Core31_IsCompressed(t));
+    CHECK_HEX(t->hwfmt, 12UL);                  /* TXFORMAT_DXT1, no alpha */
+    CHECK_INT(t->x13, 1);
+    CHECK_INT(t->pitch[0], 32);                 /* 16 bytes of blocks, rows of 32 */
+    CHECK_INT(t->lofs[1], 64);                  /* two block rows */
+    CHECK_INT(t->lofs[2], 96);
+    CHECK_INT(t->lofs[3], 128);
+    CHECK_INT(t->bytes, 160);
+    CHECK_INT(t->levels, 1);
+    /* the bytes in their order (with tex_swap the word as loaded) */
+    w = core.heap.cpu + (t->gpu - core.heap.gpu) / 4;
+    want = ((ULONG) d[0] << 24) | ((ULONG) d[1] << 16) | ((ULONG) d[2] << 8) | d[3];
+    CHECK_HEX(w[0], core.tex_swap ? want : ((want >> 24) | ((want >> 8) & 0xff00UL)
+                                           | ((want << 8) & 0xff0000UL) | (want << 24)));
+    /* the second block row starts at the pitch, not at 16 */
+    want = ((ULONG) d[16] << 24) | ((ULONG) d[17] << 16) | ((ULONG) d[18] << 8) | d[19];
+    CHECK_HEX(w[8], core.tex_swap ? want : ((want >> 24) | ((want >> 8) & 0xff00UL)
+                                           | ((want << 8) & 0xff0000UL) | (want << 24)));
+    /* a sub-block: the block at (4, 4) */
+    for (i = 0; i < sizeof(s); i++)
+        s[i] = (UBYTE) (0xa0 + i);
+    Core31_CompressedTexSubImage2D(&core, GL_TEXTURE_2D, 0, 4, 4, 4, 4, GL_COMPRESSED_RGB_S3TC_DXT1_EXT, 8, s);
+    CHECK_INT(Core_GetError(&core), 0);
+    want = 0xa0a1a2a3UL;
+    CHECK_HEX(w[10], core.tex_swap ? want : 0xa3a2a1a0UL);
+    /* level 1 (4 x 4): one block */
+    Core31_CompressedTexImage2D(&core, GL_TEXTURE_2D, 1, GL_COMPRESSED_RGB_S3TC_DXT1_EXT, 4, 4, 0, 8, s);
+    CHECK_INT(Core_GetError(&core), 0);
+    CHECK_INT(t->levels, 3);
+    /* the refusals */
+    Core31_CompressedTexImage2D(&core, GL_TEXTURE_2D, 0, GL_COMPRESSED_RGB_S3TC_DXT1_EXT, 8, 8, 0, 31, d);
+    CHECK_INT(Core_GetError(&core), GL_INVALID_VALUE);
+    Core31_CompressedTexImage2D(&core, GL_TEXTURE_2D, 0, GL_COMPRESSED_RGB_S3TC_DXT1_EXT, 12, 8, 0, 48, d);
+    CHECK_INT(Core_GetError(&core), GL_INVALID_VALUE);       /* not a power of two */
+    Core31_CompressedTexSubImage2D(&core, GL_TEXTURE_2D, 0, 2, 0, 4, 4, GL_COMPRESSED_RGB_S3TC_DXT1_EXT, 8, s);
+    CHECK_INT(Core_GetError(&core), GL_INVALID_OPERATION);   /* not on a block */
+    for (i = 0; i < sizeof(rgba); i++)
+        rgba[i] = (UBYTE) i;
+    Core_TexSubImage2D(&core, GL_TEXTURE_2D, 0, 0, 0, 4, 4, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+    CHECK_INT(Core_GetError(&core), GL_INVALID_OPERATION);   /* texels into blocks */
+    /* colours again: a plain texture, no longer compressed */
+    Core_TexImage2D(&core, GL_TEXTURE_2D, 0, 4, 4, 4, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+    CHECK_INT(Core_GetError(&core), 0);
+    CHECK(!Core31_IsCompressed(core.tex[11]));
+    /* DXT5: alpha in the map, 16-byte blocks */
+    Core_BindTexture(&core, GL_TEXTURE_2D, 12);
+    Core31_CompressedTexImage2D(&core, GL_TEXTURE_2D, 0, GL_COMPRESSED_RGBA_S3TC_DXT5_EXT, 4, 4, 0, 16, d);
+    CHECK_INT(Core_GetError(&core), 0);
+    CHECK_HEX(core.tex[12]->hwfmt, 15UL | R_TXFORMAT_ALPHA_IN_MAP);
+}
+
+/* minigl 31 M4: stencil -- the state, the Z24S8 buffer from the heap when
+ * the library switches, the registers around a draw (Z24S8 with the
+ * stencil, then the validate's Z16 values back), a draw that passes by,
+ * the clear's stencil, a rebase, the block back at the end */
+static void test_v31_m4(void)
+{
+    struct R2ChkState st;
+    ULONG used, z, bytes;
+    float f[4];
+
+    Fresh(1);
+    Core31_Free(&core);
+    CHECK_INT(Core31_StencilWanted(&core), 0);
+    CHECK_INT(Core31_Z24On(&core), 0);
+    Core31_StencilQuery(&core, GL_STENCIL_BITS, f);
+    CHECK(f[0] == 8.0f);
+    Core31_StencilQuery(&core, GL_DEPTH_BITS, f);
+    CHECK(f[0] == 16.0f);
+    Core31_StencilFunc(&core, GL_EQUAL, 1, 0x10f);
+    Core31_StencilOp(&core, GL_KEEP, GL_INCR_WRAP, GL_REPLACE);
+    Core31_StencilMask(&core, 0xf0);
+    Core31_ClearStencil(&core, 0x1a5);
+    CHECK_INT(Core_GetError(&core), 0);
+    Core31_StencilOp(&core, GL_KEEP, 0x1234, GL_KEEP);
+    CHECK_INT(Core_GetError(&core), GL_INVALID_ENUM);
+    Core31_StencilFunc(&core, 0x1234, 0, 0);
+    CHECK_INT(Core_GetError(&core), GL_INVALID_ENUM);
+    CHECK_INT(Core31_StencilWanted(&core), 1);
+    CHECK_INT(Core31_StencilQuery(&core, GL_STENCIL_CLEAR_VALUE, f), 1);
+    CHECK(f[0] == 165.0f);                              /* 0x1a5 masked to 8 bits */
+    Core31_StencilQuery(&core, GL_STENCIL_VALUE_MASK, f);
+    CHECK(f[0] == 15.0f);
+    Core31_StencilQuery(&core, GL_STENCIL_PASS_DEPTH_FAIL, f);
+    CHECK(f[0] == (float) GL_INCR_WRAP);
+    used = core.heap.used;
+    CHECK_INT(Core31_Z24(&core), GL_NO_ERROR);
+    CHECK_INT(Core31_StencilWanted(&core), 0);
+    bytes = core.target.depth_pitch * ((core.target.height + 15) & ~15UL) * 4;
+    CHECK_INT(Core31_Z24Bytes(&core), bytes);
+    CHECK_INT(core.heap.used - used, bytes);
+    CHECK_HEX(core.target.depth_gpu & 4095UL, 0);
+    CHECK(core.target.depth_gpu >= core.heap.gpu && core.target.depth_gpu + bytes <= core.heap.gpu + core.heap.size);
+    Core31_StencilQuery(&core, GL_DEPTH_BITS, f);
+    CHECK(f[0] == 24.0f);
+    CHECK_INT(Core31_Active(&core), 1);
+
+    /* stencil off: Z24S8's format, the test ALWAYS, no STENCIL_ENABLE */
+    Core_Enable(&core, GL_DEPTH_TEST, 1);
+    CHECK_INT(Core31_Prep(&core), R2_OK);
+    Draw1();
+    z = LastReg(R_RB3D_ZSTENCILCNTL);
+    CHECK_HEX(z & 0xfUL, R_DEPTH_FORMAT_24BIT_INT_Z);
+    CHECK_HEX(z & (7UL << 12), R_STENCIL_TEST_ALWAYS);
+    CHECK(!(LastReg(R_RB3D_CNTL) & R_STENCIL_ENABLE));
+    CHECK_HEX(LastReg(R_RB3D_DEPTHOFFSET), core.target.depth_gpu);
+    memset(&st, 0, sizeof(st));
+    CHECK_INT(Checked(&st), R2CE_OK);
+    Core31_Post(&core);
+    CHECK_HEX(LastReg(R_RB3D_ZSTENCILCNTL) & 0xfUL, R_DEPTH_FORMAT_16BIT_INT_Z);
+
+    /* stencil on: the draw's own validate sends no Z16 over it */
+    Core_Enable(&core, GL_STENCIL_TEST, 1);
+    Core_DepthFunc(&core, GL_LEQUAL);                   /* D_ZSTENCIL dirty before the prep */
+    CHECK_INT(Core31_Prep(&core), R2_OK);
+    Draw1();
+    z = LastReg(R_RB3D_ZSTENCILCNTL);
+    CHECK_HEX(z & 0xfUL, R_DEPTH_FORMAT_24BIT_INT_Z);
+    CHECK_HEX((z >> 4) & 7UL, 2);                       /* depth LEQUAL */
+    CHECK_HEX((z >> 12) & 7UL, 3);                      /* GL_EQUAL: the R200's 3 */
+    CHECK_HEX((z >> 16) & 7UL, 0);                      /* fail KEEP */
+    CHECK_HEX((z >> 24) & 7UL, 6);                      /* zfail INCR_WRAP */
+    CHECK_HEX((z >> 20) & 7UL, 2);                      /* zpass REPLACE */
+    CHECK_HEX(LastReg(R_RB3D_STENCILREFMASK), 1UL | (0x0fUL << 16) | (0xf0UL << 24));
+    CHECK(LastReg(R_RB3D_CNTL) & R_STENCIL_ENABLE);
+    CHECK(LastReg(R_RB3D_CNTL) & R_Z_ENABLE);
+    memset(&st, 0, sizeof(st));
+    CHECK_INT(Checked(&st), R2CE_OK);
+    Core31_Post(&core);
+    CHECK_HEX(LastReg(R_RB3D_ZSTENCILCNTL) & 0xfUL, R_DEPTH_FORMAT_16BIT_INT_Z);
+    CHECK(!(LastReg(R_RB3D_CNTL) & R_STENCIL_ENABLE));
+
+    /* a draw past the prep (the core's own, GLU): the validate's Z16 */
+    Core_DepthFunc(&core, GL_LESS);
+    Draw1();
+    CHECK_HEX(LastReg(R_RB3D_ZSTENCILCNTL) & 0xfUL, R_DEPTH_FORMAT_16BIT_INT_Z);
+    memset(&st, 0, sizeof(st));
+    CHECK_INT(Checked(&st), R2CE_OK);                   /* Z16 in the bigger buffer: no overrun */
+
+    /* the clear: stencil REPLACEd through the write mask, Z24S8's format */
+    Core_Clear(&core, GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
+    z = LastReg(R_RB3D_ZSTENCILCNTL);
+    CHECK_HEX(z & 0xfUL, R_DEPTH_FORMAT_24BIT_INT_Z);
+    CHECK_HEX((z >> 20) & 7UL, 2);
+    CHECK(z & R_Z_WRITE_ENABLE);
+    CHECK_HEX(LastReg(R_RB3D_STENCILREFMASK), 0xa5UL | (0xffUL << 16) | (0xf0UL << 24));
+    CHECK(LastReg(R_RB3D_CNTL) & R_STENCIL_ENABLE);
+    memset(&st, 0, sizeof(st));
+    CHECK_INT(Checked(&st), R2CE_OK);
+    /* stencil alone: no depth writes */
+    Core_Clear(&core, GL_STENCIL_BUFFER_BIT);
+    CHECK(!(LastReg(R_RB3D_ZSTENCILCNTL) & R_Z_WRITE_ENABLE));
+    CHECK(!(LastReg(R_RB3D_CNTL) & R_Z_ENABLE));
+
+    /* a rebase points the target at the card's buffer: the next prep back */
+    core.target.depth_gpu = DEPTH_GPU;
+    core.dirty |= D_TARGET;
+    CHECK_INT(Core31_Prep(&core), R2_OK);
+    CHECK(core.target.depth_gpu != DEPTH_GPU);
+    Draw1();
+    CHECK_HEX(LastReg(R_RB3D_DEPTHOFFSET), core.target.depth_gpu);
+    Core31_Post(&core);
+    CHECK_INT(Core_GetError(&core), 0);
+
+    /* the end: the block back to the heap */
+    Core31_Free(&core);
+    CHECK_INT(core.heap.used, used);
+}
+
+/* minigl 31 M8: a framebuffer object's target -- the texture level as the
+ * colour buffer, a Z16 buffer from the heap, drawn upright (viewport,
+ * scissor, front face), the checker's view, the card's rebase taken as the
+ * window's, no depth attached (ours, its test off), the way back */
+static void test_v31_m8(void)
+{
+    static UBYTE px[64 * 64 * 4];
+    struct R2ChkState st;
+    struct CoreTex *t;
+    ULONG w, h, f, zoff, zpitch, used, v;
+    float fy;
+
+    Fresh(1);
+    Core31_Free(&core);
+    Core_BindTexture(&core, GL_TEXTURE_2D, 40);
+    Core_TexImage2D(&core, GL_TEXTURE_2D, 0, GL_RGBA8, 64, 64, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
+    Core_BindTexture(&core, GL_TEXTURE_2D, 41);
+    Core_TexImage2D(&core, GL_TEXTURE_2D, 0, GL_LUMINANCE, 64, 64, 0, GL_LUMINANCE, GL_UNSIGNED_BYTE, px);
+    Core_BindTexture(&core, GL_TEXTURE_2D, 0);
+    CHECK_INT(Core_GetError(&core), 0);
+    t = core.tex[40];
+    f = Core31_FboFormat(&core, 40, 0, &w, &h);
+    CHECK_HEX(f, R_COLOR_FORMAT_ARGB8888);
+    CHECK(w == 64 && h == 64);
+    CHECK_INT(Core31_FboFormat(&core, 41, 0, &w, &h), 0);          /* luminance: not drawn into */
+    CHECK_INT(Core31_FboFormat(&core, 40, 1, &w, &h), 0);          /* no level 1 */
+    zpitch = 64;
+    used = core.heap.used;
+    zoff = Heap_Alloc(&core, zpitch * 64 * 2, 4096);
+    CHECK(zoff != 0xffffffffUL);
+    CHECK_INT(Core31_FboOn(&core, 40, 0, zoff, zpitch), GL_NO_ERROR);
+    CHECK_INT(Core31_FboBound(&core), 40);
+    CHECK_INT(Core31_Active(&core), 1);
+    CHECK_HEX(core.target.color_gpu, t->gpu);
+    CHECK_INT(core.target.color_pitch, 64);
+    CHECK(core.target.width == 64 && core.target.height == 64);
+    CHECK_HEX(core.target.depth_gpu, core.heap.gpu + zoff);
+
+    /* a draw: into the texture, upright */
+    Core_Viewport(&core, 0, 0, 64, 64);
+    Core_Enable(&core, GL_DEPTH_TEST, 1);
+    Core_Enable(&core, GL_SCISSOR_TEST, 1);
+    Core_Scissor(&core, 4, 8, 16, 32);
+    Core_FrontFace(&core, GL_CCW);
+    CHECK_INT(Core31_Prep(&core), R2_OK);
+    Draw1();
+    CHECK_HEX(LastReg(R_RB3D_COLOROFFSET), t->gpu);
+    CHECK_HEX(LastReg(R_RB3D_DEPTHOFFSET), core.heap.gpu + zoff);
+    v = LastReg(R_SE_VPORT_XSCALE + 8);                 /* YSCALE: +h/2, not flipped */
+    memcpy(&fy, &v, 4);
+    CHECK(fy == 32.0f);
+    CHECK_HEX(LastReg(R_RE_TOP_LEFT), 4UL | (8UL << 16));
+    CHECK_HEX(LastReg(R_RE_WIDTH_HEIGHT), 19UL | (39UL << 16));
+    CHECK(!(LastReg(R_SE_CNTL) & R_FFACE_CULL_CCW));    /* CCW the other way round */
+    CHECK(LastReg(R_RB3D_CNTL) & R_Z_ENABLE);
+    memset(&st, 0, sizeof(st));
+    CHECK_INT(Checked(&st), R2CE_OK);
+    /* the clear: its box upright too */
+    Core_Clear(&core, GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    CHECK_HEX(LastReg(R_RE_TOP_LEFT), 4UL | (8UL << 16));
+    memset(&st, 0, sizeof(st));
+    CHECK_INT(Checked(&st), R2CE_OK);
+
+    /* the card's rebase writes its addresses: the window's, the FBO's back */
+    core.target.color_gpu = COLOR_GPU + 0x2000;
+    core.target.depth_gpu = DEPTH_GPU + 0x2000;
+    core.dirty |= D_TARGET;
+    CHECK_INT(Core31_Prep(&core), R2_OK);
+    CHECK_HEX(core.target.color_gpu, t->gpu);
+    Draw1();
+    CHECK_HEX(LastReg(R_RB3D_COLOROFFSET), t->gpu);
+
+    /* off: flushed, the window's target as the rebase left it */
+    Core31_FboOff(&core);
+    CHECK_HEX(LastReg(R_RB3D_DSTCACHE_CTLSTAT), R_RB3D_DC_FLUSH_ALL);
+    CHECK_HEX(core.target.color_gpu, COLOR_GPU + 0x2000);
+    CHECK_HEX(core.target.depth_gpu, DEPTH_GPU + 0x2000);
+    CHECK(core.target.width == W_ && core.target.height == H_);
+    CHECK_INT(Core31_FboBound(&core), 0);
+    core.target.color_gpu = COLOR_GPU;
+    core.target.depth_gpu = DEPTH_GPU;
+    core.dirty |= D_TARGET;
+    Draw1();
+    v = LastReg(R_SE_VPORT_XSCALE + 8);
+    memcpy(&fy, &v, 4);
+    CHECK(fy < 0.0f);                                   /* the window: flipped again */
+
+    /* no depth attached: ours, its test off even with GL_DEPTH_TEST on */
+    CHECK_INT(Core31_FboOn(&core, 40, 0, 0xffffffffUL, 0), GL_NO_ERROR);
+    CHECK(core.heap.used > used + zpitch * 64 * 2);
+    CHECK_INT(Core31_Prep(&core), R2_OK);
+    Draw1();
+    CHECK(!(LastReg(R_RB3D_CNTL) & R_Z_ENABLE));
+    memset(&st, 0, sizeof(st));
+    CHECK_INT(Checked(&st), R2CE_OK);
+    Core31_FboOff(&core);
+    Heap_Free(&core, zoff);
+    CHECK_INT(core.heap.used, used);
+
+    /* the texture deleted while bound: the window again at the next draw */
+    CHECK_INT(Core31_FboOn(&core, 40, 0, 0xffffffffUL, 0), GL_NO_ERROR);
+    {
+        ULONG name = 40;
+
+        Core_DeleteTextures(&core, 1, &name);
+    }
+    CHECK_INT(Core31_Prep(&core), R2_OK);
+    CHECK_INT(Core31_FboBound(&core), 0);
+    CHECK_HEX(core.target.color_gpu, COLOR_GPU);
+    CHECK_INT(Core_GetError(&core), 0);
+    Core_Enable(&core, GL_SCISSOR_TEST, 0);
+    Core_Enable(&core, GL_DEPTH_TEST, 0);
+}
+
+/* minigl 31 M10: the accumulation buffer's core half -- its size, the
+ * clear value clamped, glClear's bit inside the scissor box only */
+static void test_v31_m10(void)
+{
+    WORD *a;
+    ULONG w, h;
+    LONG x, y, aw, ah;
+
+    Fresh(1);
+    Core31_Free(&core);
+    a = Core31_AccumBuf(&core, &w, &h);
+    CHECK(a != NULL && w == W_ && h == H_);
+    if (a == NULL)
+        return;
+    CHECK_INT(a[0], 0);
+    Core31_ClearAccum(&core, 0.25f, -2.0f, 1.5f, 0.0f);
+    Core_Enable(&core, GL_SCISSOR_TEST, 1);
+    Core_Scissor(&core, 10, 20, 4, 2);
+    CHECK_INT(Core31_AccumArea(&core, &x, &y, &aw, &ah), 1);
+    CHECK(x == 10 && y == 20 && aw == 4 && ah == 2);
+    Core_Clear(&core, GL_ACCUM_BUFFER_BIT);
+    CHECK_INT(Core_GetError(&core), 0);
+    CHECK_INT(a[(20 * W_ + 10) * 4], CORE31_ACC_ONE / 4);
+    CHECK_INT(a[(20 * W_ + 10) * 4 + 1], -CORE31_ACC_ONE);      /* -2 clamped to -1 */
+    CHECK_INT(a[(20 * W_ + 10) * 4 + 2], CORE31_ACC_ONE);       /* 1.5 clamped to 1 */
+    CHECK_INT(a[(21 * W_ + 13) * 4], CORE31_ACC_ONE / 4);
+    CHECK_INT(a[(20 * W_ + 14) * 4], 0);                        /* outside the box */
+    CHECK_INT(a[(22 * W_ + 10) * 4], 0);
+    Core_Scissor(&core, 10, 20, 0, 2);
+    CHECK_INT(Core31_AccumArea(&core, &x, &y, &aw, &ah), 0);    /* an empty box */
+    Core_Enable(&core, GL_SCISSOR_TEST, 0);
+    CHECK_INT(Core31_AccumArea(&core, &x, &y, &aw, &ah), 1);
+    CHECK(x == 0 && y == 0 && aw == W_ && ah == H_);
+    Core31_Free(&core);
+}
+
+/* The texel cache after texture.c's sub-image (v31-texel): texture.c leaves
+ * the units alone (its bytes are GLQuake's), Core31_SubImaged then marks
+ * every unit drawing the active unit's texture -- its own registers and
+ * TXOFFSET's shadow, nothing else */
+static void test_v31_texel(void)
+{
+    static const UBYTE px[4 * 4 * 4] = { 0 };
+    ULONG u;
+
+    Fresh(1);
+    Core_BindTexture(&core, GL_TEXTURE_2D, 7);
+    Core_TexImage2D(&core, GL_TEXTURE_2D, 0, GL_RGBA, 4, 4, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
+    Core_ActiveTexture(&core, GL_TEXTURE1_ARB);
+    Core_BindTexture(&core, GL_TEXTURE_2D, 7);          /* the same texture on unit 1 */
+    Core_ActiveTexture(&core, GL_TEXTURE2_ARB);
+    Core_BindTexture(&core, GL_TEXTURE_2D, 8);          /* another one on unit 2 */
+    Core_ActiveTexture(&core, GL_TEXTURE0_ARB);
+    CHECK_INT(Core_GetError(&core), GL_NO_ERROR);
+    core.dirty = 0;
+    for (u = 0; u < CORE_UNITS; u++)
+        core.hw_tex[u][6] = 0x1000UL + u;               /* as if sent */
+    Core_TexSubImage2D(&core, GL_TEXTURE_2D, 0, 1, 1, 2, 2, GL_RGBA, GL_UNSIGNED_BYTE, px);
+    CHECK_INT(Core_GetError(&core), GL_NO_ERROR);
+    CHECK_INT(core.dirty & (0x3fUL * D_TEX0), 0);       /* texture.c: nothing (the gap) */
+    CHECK_INT(core.hw_tex[0][6], 0x1000);
+    Core31_SubImaged(&core);
+    CHECK_INT(core.dirty, D_TEX0 | (D_TEX0 << 1));      /* units 0 and 1, nothing else */
+    CHECK_INT(core.hw_tex[0][6], 0xffffffffUL);
+    CHECK_INT(core.hw_tex[1][6], 0xffffffffUL);
+    CHECK_INT(core.hw_tex[2][6], 0x1002);               /* unit 2 draws texture 8 */
+}
+
+/* minigl 31 M8: glReadPixels and the copies read a bound framebuffer object,
+ * its texture level in the heap (2026-12-12: GLBench's tex.fbo.pingpong
+ * read the window's corner on Hamiller). Both byte orders of the heap. */
+static ULONG fr_rows[4][8];
+static LONG fr_first;
+static ULONG fr_count;
+
+static void FrRow(APTR ud, LONG row, const ULONG *argb)
+{
+    ULONG i;
+
+    (void) ud;
+    if (fr_count == 0)
+        fr_first = row;
+    if (fr_count < 4)
+        for (i = 0; i < 8; i++)
+            fr_rows[fr_count][i] = argb[i];
+    fr_count++;
+}
+
+static ULONG Exp5(ULONG v)
+{
+    v >>= 3;
+    return (v << 3) | (v >> 2);
+}
+
+static ULONG Exp6(ULONG v)
+{
+    v >>= 2;
+    return (v << 2) | (v >> 4);
+}
+
+static void test_v31_fboread(void)
+{
+    static UBYTE px[64 * 64 * 4];
+    ULONG buf[8];
+    ULONG x, y, i, sw, r, g, b, want;
+    UBYTE *p;
+
+    for (y = 0; y < 64; y++)
+        for (x = 0; x < 64; x++)
+        {
+            p = px + (y * 64 + x) * 4;
+            p[0] = (UBYTE) (x * 4);
+            p[1] = (UBYTE) (y * 4);
+            p[2] = 0x5a;
+            p[3] = (UBYTE) (0xc0 + x);
+        }
+    for (sw = 0; sw < 2; sw++)
+    {
+        Fresh(1);
+        Core31_Free(&core);
+        core.tex_swap = sw;
+        Core_BindTexture(&core, GL_TEXTURE_2D, 40);
+        Core_TexImage2D(&core, GL_TEXTURE_2D, 0, GL_RGBA8, 64, 64, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
+        Core_BindTexture(&core, GL_TEXTURE_2D, 41);
+        Core_TexImage2D(&core, GL_TEXTURE_2D, 0, GL_RGB5, 64, 64, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
+        Core_BindTexture(&core, GL_TEXTURE_2D, 42);
+        Core_TexImage2D(&core, GL_TEXTURE_2D, 0, GL_RGB8, 64, 64, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
+        Core_BindTexture(&core, GL_TEXTURE_2D, 0);
+        CHECK_INT(Core_GetError(&core), 0);
+
+        /* none bound: nothing read */
+        fr_count = 0;
+        CHECK_INT(Core31_FboRead(&core, 0, 4, 0, 1, buf, FrRow, NULL), 0);
+        CHECK_INT(fr_count, 0);
+
+        /* RGBA8: the texels as uploaded, rows from GL's y 0, after the
+         * destination cache's flush */
+        CHECK_INT(Core31_FboOn(&core, 40, 0, 0xffffffffUL, 0), GL_NO_ERROR);
+        fr_count = 0;
+        CHECK_INT(Core31_FboRead(&core, 3, 7, 5, 7, buf, FrRow, NULL), 1);
+        CHECK_HEX(LastReg(R_RB3D_DSTCACHE_CTLSTAT), R_RB3D_DC_FLUSH_ALL);
+        CHECK_INT(fr_count, 2);
+        CHECK_INT(fr_first, 5);
+        for (y = 0; y < 2; y++)
+            for (i = 0; i < 4; i++)
+                CHECK_HEX(fr_rows[y][i], ((0xc0UL + 3 + i) << 24) | (((3 + i) * 4UL) << 16)
+                                         | (((5 + y) * 4UL) << 8) | 0x5aUL);
+        /* outside the level, or an empty box: nothing */
+        fr_count = 0;
+        CHECK_INT(Core31_FboRead(&core, 60, 65, 0, 1, buf, FrRow, NULL), 0);
+        CHECK_INT(Core31_FboRead(&core, 4, 4, 0, 1, buf, FrRow, NULL), 0);
+        CHECK_INT(fr_count, 0);
+        Core31_FboOff(&core);
+
+        /* RGB565: even and odd texels from their halves, alpha 1 */
+        CHECK_INT(Core31_FboOn(&core, 41, 0, 0xffffffffUL, 0), GL_NO_ERROR);
+        fr_count = 0;
+        CHECK_INT(Core31_FboRead(&core, 9, 14, 30, 31, buf, FrRow, NULL), 1);
+        CHECK_INT(fr_count, 1);
+        for (i = 0; i < 5; i++)
+        {
+            r = Exp5((9 + i) * 4);
+            g = Exp6(30 * 4);
+            b = Exp5(0x5a);
+            want = 0xff000000UL | (r << 16) | (g << 8) | b;
+            CHECK_HEX(fr_rows[0][i], want);
+        }
+        Core31_FboOff(&core);
+
+        /* RGB8 (no alpha in the map): alpha reads 1 */
+        CHECK_INT(Core31_FboOn(&core, 42, 0, 0xffffffffUL, 0), GL_NO_ERROR);
+        fr_count = 0;
+        CHECK_INT(Core31_FboRead(&core, 0, 2, 63, 64, buf, FrRow, NULL), 1);
+        CHECK_HEX(fr_rows[0][1], 0xff000000UL | (4UL << 16) | ((63UL * 4) << 8) | 0x5aUL);
+        Core31_FboOff(&core);
+        CHECK_INT(Core_GetError(&core), 0);
+    }
+}
+
+/* minigl 31 M9: vertex blending (the TCL's) and the matrix palette (the
+ * CPU's) -- the state and its errors, MODELVIEW1 swapped through the
+ * core's stack, a blended draw's packet (the weights after x, y, z, the
+ * blend's registers in effect and back after), a palette draw's vertices
+ * moved into eye space with the identity as modelview. */
+static ULONG ImmdAt(ULONG start, ULONG *nv, ULONG *vd, ULONG *fmt0, ULONG *ctl, ULONG *sel0)
+{
+    ULONG i, n, h, k, reg;
+
+    n = (ULONG) (cs.ptr - stream);
+    *fmt0 = *ctl = *sel0 = 0xdeadbeefUL;
+    for (i = 0; i < n; i += (R2_PKT_TYPE(h) == 2) ? 1 : 2 + R2_PKT_COUNT(h))
+    {
+        h = V(i);
+        if (R2_PKT_TYPE(h) == 0)
+        {
+            for (k = 0; k <= R2_PKT_COUNT(h); k++)
+            {
+                reg = R2_PKT0_ONE_REG_WR(h) ? R2_PKT0_REG(h) : R2_PKT0_REG(h) + 4 * k;
+                if (reg == R_SE_VTX_FMT_0)
+                    *fmt0 = V(i + 1 + k);
+                else if (reg == R_SE_TCL_UCP_VERT_BLEND_CTL)
+                    *ctl = V(i + 1 + k);
+                else if (reg == R_SE_TCL_MATRIX_SEL_0)
+                    *sel0 = V(i + 1 + k);
+            }
+        }
+        else if (R2_PKT_TYPE(h) == 3 && i >= start && R2_PKT3_OPCODE(h) == R2_OP_3D_DRAW_IMMD_2)
+        {
+            *nv = V(i + 1) >> 16;
+            *vd = (*nv != 0) ? R2_PKT_COUNT(h) / *nv : 0;
+            return i + 2;
+        }
+    }
+    *nv = *vd = 0;
+    return 0;
+}
+
+static void test_v31_m9(void)
+{
+    struct R2ChkState st;
+    float w[4], v[16];
+    ULONG ix[4], on, start, at, nv, vd, fmt0, ctl, sel0, i;
+
+    Fresh(1);
+    Core31_Free(&core);
+    /* the caps, the count, the weights and their errors */
+    CHECK_INT(Core31_VbOn(&core), 0);
+    CHECK_INT(Core31_Enable(&core, GL_VERTEX_BLEND_ARB, 1), 1);
+    CHECK_INT(Core31_IsEnabled(&core, GL_VERTEX_BLEND_ARB, &on), 1);
+    CHECK_INT(on, 1);
+    CHECK_INT(Core31_VbOn(&core), 1);
+    Core31_VertexBlend(&core, 0);
+    CHECK_INT(Core_GetError(&core), GL_INVALID_VALUE);
+    Core31_VertexBlend(&core, 5);
+    CHECK_INT(Core_GetError(&core), GL_INVALID_VALUE);
+    Core31_VertexBlend(&core, 2);
+    CHECK_INT(Core_GetError(&core), 0);
+    CHECK_INT(Core31_VbQuery(&core, GL_ACTIVE_VERTEX_UNITS_ARB, v), 1);
+    CHECK(v[0] == 2.0f);
+    CHECK_INT(Core31_VbQuery(&core, GL_MAX_VERTEX_UNITS_ARB, v), 1);
+    CHECK(v[0] == 4.0f);
+    w[0] = 0.25f;
+    w[1] = 0.75f;
+    w[2] = w[3] = 0.5f;
+    Core31_Weights(&core, 2, w);
+    CHECK_INT(Core31_VbQuery(&core, GL_CURRENT_WEIGHT_ARB, v), 4);
+    CHECK(v[0] == 0.25f && v[1] == 0.75f && v[2] == 0.0f && v[3] == 0.0f);
+    CHECK_INT(Core31_Enable(&core, GL_WEIGHT_SUM_UNITY_ARB, 1), 1);
+    w[0] = 0.125f;
+    Core31_Weights(&core, 1, w);                        /* the second: 1 - 0.125 */
+    CHECK_INT(Core31_VbQuery(&core, GL_CURRENT_WEIGHT_ARB, v), 4);
+    CHECK(v[0] == 0.125f && v[1] == 0.875f && v[2] == 0.0f);
+    Core31_Weights(&core, 4, w);
+    CHECK_INT(Core_GetError(&core), GL_INVALID_VALUE);  /* all four with SUM_UNITY */
+    CHECK_INT(Core31_Enable(&core, GL_WEIGHT_SUM_UNITY_ARB, 0), 1);
+
+    /* MODELVIEW1: its own stack, swapped through the core's */
+    CHECK_INT(Core31_VbMatrixMode(&core, GL_MODELVIEW1_ARB), 1);
+    CHECK_INT(Core31_VbMatrixModeOf(&core), GL_MODELVIEW1_ARB);
+    CHECK_INT(Core31_VbSelected(&core), 1);
+    Core_LoadIdentity(&core);
+    Core_Translatef(&core, 12.0f, 0.0f, 0.0f);
+    CHECK_INT(Core31_VbQuery(&core, GL_MODELVIEW1_ARB, v), 16);
+    CHECK(v[12] == 12.0f);
+    CHECK_INT(Core31_VbMatrixMode(&core, GL_MODELVIEW), 0);
+    Core_MatrixMode(&core, GL_MODELVIEW);
+    CHECK_INT(Core31_VbSelected(&core), 0);
+    CHECK(core.mv[core.mv_top].m[12] == 0.0f);          /* MODELVIEW0 untouched */
+    CHECK_INT(Core31_VbQuery(&core, GL_MODELVIEW1_ARB, v), 16);
+    CHECK(v[12] == 12.0f && v[0] == 1.0f);
+    CHECK_INT(Core31_VbMatrixMode(&core, GL_MODELVIEW2_ARB + 2), 1);    /* MODELVIEW4: past the four */
+    CHECK_INT(Core_GetError(&core), GL_INVALID_ENUM);
+
+    /* a blended triangle: x y z w0 w1 colour, the registers in effect */
+    start = (ULONG) (cs.ptr - stream);
+    Core31_VbBegin(&core, GL_TRIANGLES);
+    for (i = 0; i < 3; i++)
+    {
+        w[0] = 1.0f - 0.25f * (float) i;
+        w[1] = 0.25f * (float) i;
+        Core31_Weights(&core, 2, w);
+        Core31_VbRoom(&core, NULL, NULL);
+        Core_Vertex3f(&core, (float) i, 2.0f * (float) i, 3.0f * (float) i);
+    }
+    Core31_VbEnd(&core);
+    CHECK_INT(Core_GetError(&core), 0);
+    at = ImmdAt(start, &nv, &vd, &fmt0, &ctl, &sel0);
+    CHECK(at != 0);
+    CHECK_INT(nv, 3);
+    CHECK_INT(vd, 6);
+    CHECK_INT((fmt0 >> R_VTX_WEIGHT_COUNT_SHIFT) & 7, 2);
+    CHECK_HEX(ctl & 0x01ff0000UL, (1UL << 16) | (1UL << 17) | (1UL << 23) | (1UL << 24));
+    CHECK_HEX(sel0, 0x110e0b00UL);
+    for (i = 0; i < 3; i++)
+    {
+        CHECK(F(V(at + i * 6 + 0)) == (float) i);
+        CHECK(F(V(at + i * 6 + 2)) == 3.0f * (float) i);
+        CHECK(F(V(at + i * 6 + 3)) == 1.0f - 0.25f * (float) i);
+        CHECK(F(V(at + i * 6 + 4)) == 0.25f * (float) i);
+        CHECK_HEX(V(at + i * 6 + 5), core.cur_color);
+    }
+    CHECK_INT((LastReg(R_SE_VTX_FMT_0) >> R_VTX_WEIGHT_COUNT_SHIFT) & 7, 0);    /* back after */
+    CHECK_INT(LastReg(R_SE_TCL_UCP_VERT_BLEND_CTL) & (1UL << 16), 0);
+    CHECK_HEX(LastReg(R_SE_TCL_MATRIX_SEL_0), 0);
+    memset(&st, 0, sizeof(st));
+    CHECK_INT(Checked(&st), R2CE_OK);
+
+    /* a line loop: closed by the first vertex and its weights */
+    start = (ULONG) (cs.ptr - stream);
+    Core31_VbBegin(&core, GL_LINE_LOOP);
+    for (i = 0; i < 3; i++)
+    {
+        w[0] = 0.5f;
+        w[1] = 0.125f * (float) i;
+        Core31_Weights(&core, 2, w);
+        Core31_VbRoom(&core, NULL, NULL);
+        Core_Vertex3f(&core, (float) i, 0.0f, 0.0f);
+    }
+    Core31_VbEnd(&core);
+    at = ImmdAt(start, &nv, &vd, &fmt0, &ctl, &sel0);
+    CHECK_INT(nv, 4);
+    CHECK(F(V(at + 3 * 6 + 0)) == 0.0f && F(V(at + 3 * 6 + 4)) == 0.0f);
+
+    /* the palette: unit 0 at palette matrix 1 = T(10, 0, 0), on the CPU */
+    CHECK_INT(Core31_Enable(&core, GL_MATRIX_PALETTE_ARB, 1), 1);
+    CHECK_INT(Core31_VbOn(&core), 2);
+    Core31_CurrentPalette(&core, 1);
+    CHECK_INT(Core31_VbMatrixMode(&core, GL_MATRIX_PALETTE_ARB), 1);
+    Core_LoadIdentity(&core);
+    Core_Translatef(&core, 10.0f, 0.0f, 0.0f);
+    CHECK_INT(Core31_VbMatrixMode(&core, GL_MODELVIEW), 0);
+    Core_MatrixMode(&core, GL_MODELVIEW);
+    Core31_CurrentPalette(&core, 64);
+    CHECK_INT(Core_GetError(&core), GL_INVALID_VALUE);
+    Core31_VertexBlend(&core, 1);
+    w[0] = 1.0f;
+    Core31_Weights(&core, 1, w);
+    ix[0] = 1;
+    Core31_MatrixIndices(&core, 1, ix);
+    start = (ULONG) (cs.ptr - stream);
+    Core31_VbBegin(&core, GL_TRIANGLES);
+    for (i = 0; i < 3; i++)
+    {
+        Core31_VbRoom(&core, NULL, NULL);
+        Core_Vertex3f(&core, (i == 1) ? 1.0f : 0.0f, (i == 2) ? 1.0f : 0.0f, 0.0f);
+    }
+    Core31_VbEnd(&core);
+    CHECK_INT(Core_GetError(&core), 0);
+    at = ImmdAt(start, &nv, &vd, &fmt0, &ctl, &sel0);
+    CHECK_INT(nv, 3);
+    CHECK_INT(vd, 4);
+    CHECK_INT((fmt0 >> R_VTX_WEIGHT_COUNT_SHIFT) & 7, 0);
+    CHECK(F(V(at + 0)) == 10.0f && F(V(at + 4)) == 11.0f && F(V(at + 9)) == 1.0f);
+    CHECK(core.mv[core.mv_top].m[12] == 0.0f && core.mv[core.mv_top].m[0] == 1.0f);   /* the modelview back */
+    memset(&st, 0, sizeof(st));
+    CHECK_INT(Checked(&st), R2CE_OK);
+    CHECK_INT(Core31_Enable(&core, GL_MATRIX_PALETTE_ARB, 0), 1);
+
+    /* long primitives in pieces: a fan's every packet starts at vertex 0
+     * and carries the last one; a strip's at an even vertex, two carried */
+    {
+        ULONG mode, k, total, packets, first, ok, last;
+
+        for (mode = 0; mode < 2; mode++)
+        {
+            Core31_VertexBlend(&core, 2);
+            start = (ULONG) (cs.ptr - stream);
+            Core31_VbBegin(&core, mode ? GL_TRIANGLE_STRIP : GL_TRIANGLE_FAN);
+            for (i = 0; i < 600; i++)
+            {
+                Core31_VbRoom(&core, NULL, NULL);
+                Core_Vertex3f(&core, (float) i, 0.0f, 0.0f);
+            }
+            Core31_VbEnd(&core);
+            CHECK_INT(Core_GetError(&core), 0);
+            total = packets = last = 0;
+            ok = 1;
+            for (k = start; (at = ImmdAt(k, &nv, &vd, &fmt0, &ctl, &sel0)) != 0; k = at + nv * vd)
+            {
+                first = (ULONG) F(V(at));
+                if (mode == 0 && first != 0)
+                    ok = 0;
+                if (mode == 1 && (first & 1) != 0)
+                    ok = 0;
+                /* carried on: the fan's second vertex is the last one before,
+                 * the strip's first two the last two before */
+                if (packets > 0 && mode == 0 && (ULONG) F(V(at + vd)) != last)
+                    ok = 0;
+                if (packets > 0 && mode == 1 && first != last - 1)
+                    ok = 0;
+                last = (ULONG) F(V(at + (nv - 1) * vd));
+                total += nv;
+                packets++;
+            }
+            CHECK_INT(last, 599);
+            CHECK(packets > 1);
+            CHECK(ok);
+            CHECK_INT(total, 600 + (packets - 1) * 2);
+        }
+    }
+    memset(&st, 0, sizeof(st));
+    CHECK_INT(Checked(&st), R2CE_OK);
+    CHECK_INT(Core31_Enable(&core, GL_VERTEX_BLEND_ARB, 0), 1);
+    CHECK_INT(Core31_VbOn(&core), 0);
+}
+
 int main(void)
 {
     struct CoreTarget t;
@@ -6707,6 +7600,15 @@ int main(void)
     test_hang_alpha();
     test_hang_clear();
     test_hang_stale();
+    test_v31_m1();
+    test_v31_m3();
+    test_v31_m5();
+    test_v31_m4();
+    test_v31_m8();
+    test_v31_m10();
+    test_v31_texel();
+    test_v31_fboread();
+    test_v31_m9();
     (void) t;
     (void) e;
     return tk_done("test_core");

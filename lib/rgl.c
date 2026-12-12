@@ -75,7 +75,7 @@
 #define RGL_CPU "68020/68030 + 68881/68882"
 #endif
 const char Back_IdString[] =
-    "$VER: minigl.library 29.1 (" DATE ") " VERS " (R200 through P96; null card without one), "
+    "$VER: minigl.library 31.0 (" DATE ") " VERS " (R200 through P96; null card without one), "
     "dispatch ABI 5, for the " RGL_CPU "\r\n";
 
 /* The fake GPU address map of the null card. */
@@ -1207,7 +1207,7 @@ void Hook_GLTranslatef(GLcontext context, GLfloat x, GLfloat y, GLfloat z) { (vo
 void Hook_GLScalef(GLcontext context, GLfloat x, GLfloat y, GLfloat z) { (void) context; GUARD; Core_Scalef(C, x, y, z); }
 void Hook_GLPushMatrix(GLcontext context) { (void) context; GUARD; Core_PushMatrix(C); NOTE("glPushMatrix", 0); }
 void Hook_GLPopMatrix(GLcontext context) { (void) context; GUARD; Core_PopMatrix(C); NOTE("glPopMatrix", 0); }
-void Hook_GLMatrixMode(GLcontext context, GLenum mode) { (void) context; GUARD; Core_MatrixMode(C, mode); NOTE("glMatrixMode", mode); }
+void RglHook_GLMatrixMode(GLcontext context, GLenum mode) { (void) context; GUARD; Core_MatrixMode(C, mode); NOTE("glMatrixMode", mode); }
 void Hook_GLLoadIdentity(GLcontext context) { (void) context; GUARD; Core_LoadIdentity(C); }
 void Hook_GLLoadMatrixf(GLcontext context, const GLfloat *m) { (void) context; GUARD; Core_LoadMatrixf(C, m); }
 void Hook_GLMultMatrixf(GLcontext context, const GLfloat *m) { (void) context; GUARD; Core_MultMatrixf(C, m); }
@@ -1282,8 +1282,8 @@ void Hook_GLTexImage2D(GLcontext context, GLenum target, GLint level, GLint inte
     NOTE("glTexImage2D", internalformat);
 }
 
-void Hook_GLTexSubImage2D(GLcontext context, GLenum target, GLint level, GLint xoffset, GLint yoffset,
-                          GLsizei width, GLsizei height, GLenum format, GLenum type, const GLvoid *pixels)
+void RglHook_GLTexSubImage2D(GLcontext context, GLenum target, GLint level, GLint xoffset, GLint yoffset,
+                             GLsizei width, GLsizei height, GLenum format, GLenum type, const GLvoid *pixels)
 {
     (void) context; GUARD;
     Core_TexSubImage2DX(C, target, level, xoffset, yoffset, width, height, format, type, pixels);
@@ -1314,16 +1314,16 @@ void Hook_GLDeleteTextures(GLcontext context, GLsizei n, const GLuint *textures)
 }
 
 GLboolean Hook_GLIsTexture(GLcontext context, GLuint texture) { (void) context; return rgl ? (GLboolean) Core_IsTexture(C, texture) : GL_FALSE; }
-void Hook_GLGetFloatv(GLcontext context, GLenum pname, GLfloat *params) { (void) context; GUARD; Rglc_GetFloatv(C, pname, params); NOTE("glGetFloatv", pname); }
+void RglHook_GLGetFloatv(GLcontext context, GLenum pname, GLfloat *params) { (void) context; GUARD; Rglc_GetFloatv(C, pname, params); NOTE("glGetFloatv", pname); }
 
-void Hook_GLGetIntegerv(GLcontext context, GLenum pname, GLint *params)
+void RglHook_GLGetIntegerv(GLcontext context, GLenum pname, GLint *params)
 {
     (void) context; GUARD;
     Rglc_GetIntegerv(C, pname, (LONG *) params);
     NOTE("glGetIntegerv", pname);
 }
 
-void Hook_GLGetBooleanv(GLcontext context, GLenum pname, GLboolean *params)
+void RglHook_GLGetBooleanv(GLcontext context, GLenum pname, GLboolean *params)
 {
     float v[16];
     ULONG i;

@@ -207,6 +207,15 @@ static void PutSlots(struct Rgl *r, struct LogOut *f)
 {
     ULONG i;
 
+    /* minigl 31 M4: a program that never set stencil state kept Z16 */
+    if (r->z24_kb != 0)
+    {
+        Put(f, "depth and stencil: Z24S8 from the first stencil call, ");
+        PutU(f, r->z24_kb);
+        Put(f, " KB of the texture heap\n");
+    }
+    else
+        Put(f, "depth: Z16 (no stencil call)\n");
     Put(f, "slots called but not implemented:");
     for (i = 0; i < DISPATCH_SLOTS; i++)
         if ((r->unimpl[i / 32] | Rgl_UnimplEarly[i / 32]) & (1UL << (i % 32)))

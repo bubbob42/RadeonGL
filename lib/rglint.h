@@ -83,6 +83,9 @@ struct Rgl
     struct CoreSplit split;
     ULONG split_lock;           /* a lock past split_min is held: the SPLIT slots */
     ULONG split_min;            /* Core_SplitMin, 0 = not worked out yet */
+    /* minigl 31 M4 (rgl31.c): the Z24S8 buffer's KB from the first stencil
+     * call on (0: Z16 all along), for the log; at the end */
+    ULONG z24_kb;
 };
 
 /* rgl.c: every context, newest first (W3) */
@@ -159,6 +162,37 @@ void RglHook_GLReadPixels(GLcontext context, GLint x, GLint y, GLsizei width, GL
 void Rglc_GetFloatvBase(struct Core *c, ULONG pname, float *out);                              /* rglcompat.c */
 void Rgl_ViewsAttachBase(struct Rgl *r);                                                       /* cardview.c */
 const GLubyte *RglHook_GLGetString(GLcontext context, GLenum name);                           /* rgl.c */
+/* 2026-12-12, v31: rgl31.c holds the glGet slots now (the 31 names first);
+ * these are what they were, renamed alone, so their objects keep their bytes */
+void RglHook_GLGetFloatv(GLcontext context, GLenum pname, GLfloat *params);                    /* rgl.c */
+void RglHook_GLGetIntegerv(GLcontext context, GLenum pname, GLint *params);                    /* rgl.c */
+void RglHook_GLGetBooleanv(GLcontext context, GLenum pname, GLboolean *params);                /* rgl.c */
+void SsHook_GLGetDoublev(GLcontext context, GLenum pname, GLdouble *params);                   /* rglss.c */
+const GLubyte *SsHook_GLGetString(GLcontext context, GLenum name);                             /* rglss.c */
+/* v31 M2 (rgl31.c, VBOs): the context's end, renamed alone */
+void RglHook_GLColorTable(GLcontext context, GLenum target, GLenum internalformat, GLint width,
+                          GLenum format, GLenum type, GLvoid *data);                       /* rglcompat.c */
+void RglHook_MGLDeleteContext(GLcontext context);                                                                /* rglread.c */
+/* v31: the sub-images, renamed alone; rgl31.c's hooks call them, then drop the texel cache */
+void RglHook_GLTexSubImage2D(GLcontext context, GLenum target, GLint level, GLint xoffset, GLint yoffset,
+                             GLsizei width, GLsizei height, GLenum format, GLenum type,
+                             const GLvoid *pixels);                                        /* rgl.c */
+void RglHook_GLCopyTexSubImage2D(GLcontext context, GLenum target, GLint level, GLint xoffset,
+                                 GLint yoffset, GLint x, GLint y, GLsizei width, GLsizei height); /* rglread.c */
+/* v31: the reads, renamed alone; rgl31.c's hooks read a bound framebuffer object themselves */
+void SsHook_GLReadPixels(GLcontext context, GLint x, GLint y, GLsizei width, GLsizei height,
+                         GLenum format, GLenum type, GLvoid *pixels);                     /* rglss.c */
+/* v31 M9: glMatrixMode, renamed alone; rgl31.c's takes M9's modes first */
+void RglHook_GLMatrixMode(GLcontext context, GLenum mode);                                       /* rgl.c */
+void V31_Aim(MGLDispatchTable *t, ULONG want);  /* rgltable.c's Aim, at its end: M9's blend slots */
+void RglHook_GLCopyTexImage2D(GLcontext context, GLenum target, GLint level, GLenum internalformat,
+                              GLint x, GLint y, GLsizei width, GLsizei height, GLint border); /* rglread.c */
+/* rgl31.c's answers to rgltable.c (an element array buffer bound, the draw through it) */
+ULONG V31_Want(struct Rgl *r);       /* rgltable.c's TAB_EBO (16) and TAB_X31 (32) for r */
+void V31_Prep(struct Rgl *r);        /* TAB_X31: validate, then core31.c's registers */
+void V31_Post(struct Rgl *r);        /* TAB_X31: after the draw, M4's Z16 registers back */
+void V31_Ebo_GLDrawElements(GLcontext context, GLenum mode, GLsizei count, GLenum type, const GLvoid *indices);
+void Rgltab_DrawElementsNoEbo(GLcontext context, GLenum mode, GLsizei count, GLenum type, const GLvoid *indices);
 void Rglc_GetIntegerv(struct Core *c, ULONG pname, LONG *out);
 
 #endif /* RADEONGL_RGLINT_H */
