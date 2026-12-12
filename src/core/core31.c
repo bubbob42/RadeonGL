@@ -504,9 +504,17 @@ struct Core31X
     WORD *acc;
     ULONG acc_w, acc_h;
     WORD acc_clear[4];
+    /* M9: vertex blending and the matrix palette (made at its first call) */
+    struct Core31Vb *vb;
 };
 
 static struct Core31X *x31_list = NULL;
+
+/* M9 (at the end) */
+struct Core31Vb;
+static void VbFree(struct Core *c, struct Core31X *x);
+static void VbHome(struct Core *c, struct Core31X *x, ULONG in);
+static ULONG VbEnable(struct Core *c, ULONG cap, ULONG on, ULONG query, ULONG *was);
 
 static struct Core31X *X31(struct Core *c, ULONG make)
 {
@@ -556,6 +564,7 @@ static struct Core31X *X31(struct Core *c, ULONG make)
     x->acc = NULL;
     x->acc_w = x->acc_h = 0;
     x->acc_clear[0] = x->acc_clear[1] = x->acc_clear[2] = x->acc_clear[3] = 0;
+    x->vb = NULL;
     x->next = x31_list;
     x31_list = x;
     return x;
@@ -577,6 +586,7 @@ void Core31_Free(struct Core *c)
         Heap_Free(c, x->fbo_zoff);
     if (x->acc != NULL)
         c->env.free(c->env.env, x->acc, x->acc_w * x->acc_h * 4 * sizeof(WORD));
+    VbFree(c, x);
     c->env.free(c->env.env, x, sizeof(*x));
 }
 
@@ -585,7 +595,8 @@ ULONG Core31_Active(struct Core *c)
     struct Core31X *x;
 
     x = X31(c, 0);
-    return (x != NULL && (x->logic_used || x->stip_used || x->ucp_on || x->z24 || x->fbo_on)) ? 1UL : 0UL;
+    return (x != NULL && (x->logic_used || x->stip_used || x->ucp_on || x->z24 || x->fbo_on
+                          || (x->vb != NULL && Core31_VbSelected(c)))) ? 1UL : 0UL;
 }
 
 /* the library's table follows (rgltable.c's Sync, when armed) */
@@ -599,7 +610,10 @@ ULONG Core31_Enable(struct Core *c, ULONG cap, ULONG on)
 {
     struct Core31X *x;
     ULONG bit;
+    ULONG was;
 
+    if (VbEnable(c, cap, on, 0, &was))
+        return 1;                           /* M9's (below) */
     if (!(cap >= GL_CLIP_PLANE0 && cap <= GL_CLIP_PLANE5))
         return 0;
     if ((x = X31(c, 1)) == NULL)
@@ -617,6 +631,8 @@ ULONG Core31_IsEnabled(struct Core *c, ULONG cap, ULONG *on)
 {
     struct Core31X *x;
 
+    if (VbEnable(c, cap, 0, 1, on))
+        return 1;                           /* M9's (below) */
     if (!(cap >= GL_CLIP_PLANE0 && cap <= GL_CLIP_PLANE5))
         return 0;
     x = X31(c, 0);
@@ -1389,6 +1405,8 @@ void Core31_Post(struct Core *c)
     ULONG v;
 
     x = X31(c, 0);
+    if (x != NULL)
+        VbHome(c, x, 0);                    /* M9: the selected matrix's stack back */
     if (x == NULL || !x->z24_sent)
         return;
     CORE_ROOM(c, 8);
@@ -1596,6 +1614,8 @@ LONG Core31_Prep(struct Core *c)
     float inv[16], p[4];
 
     x = X31(c, 0);
+    if (x != NULL)
+        VbHome(c, x, 1);                    /* M9: the modelview's own stack for the draw */
     if (x != NULL && x->fbo_on)
     {
         /* M8: the target at the FBO's texture (again after a rebase), the
@@ -2262,4 +2282,1045 @@ void Core31_AccumClear(struct Core *c)
             row[4 * i + 3] = x->acc_clear[3];
         }
     }
+}
+
+/* --- M9: vertex blending and the matrix palette (slots 237-251) -------------------
+ * GL_ARB_vertex_blend through the R200's own TCL, as ATI's R200 driver
+ * programs it (fglrx 8.28.8; radeon-ref/ATI-VERTEX-BLEND-2026-12-12.md):
+ * SE_TCL_UCP_VERT_BLEND_CTL's position and normal blend (bits 16, 17),
+ * blending in eye space (23: each unit's MV and IT, then the projection at
+ * vector 0xb8), bit 24 with two units; the weights in each vertex after
+ * x, y, z (SE_VTX_FMT_0's WEIGHT_COUNT); each unit's MV, IT and MVP at the
+ * matrix indices MATRIX_SEL_0..2 name. RadeonGL's own indices stay (MV 0,
+ * IMV 1, MVP 2, the texture matrices 3-8): unit 1 at 9-11 (vectors
+ * 0xa4-0xaf), units 2 and 3 at 12-17 (an index from 12 on is vector
+ * 4 (i - 12), 0x00-0x17: ATI's own layout depends on the same wrap). All n
+ * weights go into the vertex: GL_WEIGHT_SUM_UNITY_ARB's last one is
+ * computed at glWeight*, not by the card's bit 22.
+ * GL_ARB_matrix_palette: no R200 driver ever drove the card's per-vertex
+ * matrix select, so the palette blends on the CPU: each vertex's position
+ * and normal into eye space, drawn with the identity as modelview.
+ * Both draw through a collector: the core packs each vertex (vertex.c's
+ * Emit, every layout it has) into fast RAM instead of a packet, and
+ * Core31_VbEnd writes the packets, the weights put in (or the vertices
+ * blended). MODELVIEW1..3 and the palette's matrices: glMatrixMode swaps
+ * the one selected into the core's modelview stack, so every matrix call
+ * works on it; a draw meanwhile gets the modelview's own back
+ * (Core31_Prep, Core31_Post).
+ * RadeonGLBlendProbe (Core31_VbProbe, the library reads it): bit 0 blends
+ * in clip space (bit 23 clear: each unit's MVP only), 1 sets bit 24 never,
+ * 2 sets it always, 3 blends on the CPU. */
+
+#define VB_UNITS        CORE31_VB_UNITS
+#define VB_PAL          CORE31_PALETTE
+#define VB_SEL_PAL      (VB_UNITS)              /* sel: a palette matrix */
+#define VB_BAD          0xffffffffUL
+#define VB_PROBE_CLIP   1UL
+#define VB_PROBE_NO24   2UL
+#define VB_PROBE_ALL24  4UL
+#define VB_PROBE_CPU    8UL
+#define R31_POSITION_BLEND  (1UL << 16)         /* UCP_VERT_BLEND_CTL (R100 VERTEX_BLEND_*) */
+#define R31_NORMAL_BLEND    (1UL << 17)
+#define R31_BLEND_EYE       (1UL << 23)
+#define R31_BLEND_TWO       (1UL << 24)
+#define R31_VS_EYE2CLIP     0xb8UL
+#define VB_CNTL             (R_VF_COLOR_ORDER_RGBA | R_VF_TCL_OUTPUT_VTX_ENABLE)    /* vertex.c's */
+
+/* layout (a): unit k's matrix indices (MV, IT, MVP) */
+static const UBYTE vb_mv_idx[VB_UNITS] = { 0, 11, 14, 17 };
+static const UBYTE vb_it_idx[VB_UNITS] = { 1, 10, 13, 16 };
+static const UBYTE vb_mvp_idx[VB_UNITS] = { 2, 9, 12, 15 };
+
+struct Core31Vb
+{
+    ULONG on, unity, pal_on;        /* GL_VERTEX_BLEND_ARB, GL_WEIGHT_SUM_UNITY_ARB, GL_MATRIX_PALETTE_ARB */
+    ULONG units;                    /* glVertexBlendARB's count (GL_ACTIVE_VERTEX_UNITS_ARB) */
+    float w[VB_UNITS];              /* the current weights (GL: 1, 0, 0, 0) */
+    ULONG mi[VB_UNITS];             /* the current matrix indices (0) */
+    ULONG pal_cur;                  /* glCurrentPaletteMatrixARB's */
+    ULONG sel, sel_pal;             /* in the core's modelview stack: 0 its own, k MODELVIEWk_ARB, VB_SEL_PAL palette matrix sel_pal */
+    ULONG home_in;                  /* a draw has the modelview's own back in (Core31_Prep) */
+    ULONG probe;                    /* RadeonGLBlendProbe */
+    ULONG wa_on, ma_on;             /* GL_WEIGHT_ARRAY_ARB, GL_MATRIX_INDEX_ARRAY_ARB (the library's arrays) */
+    struct CoreMat mv[VB_UNITS - 1][CORE_MV_DEPTH];
+    ULONG top[VB_UNITS - 1];
+    struct CoreMat home[CORE_MV_DEPTH];
+    ULONG home_top;
+    float pal[VB_PAL][16];
+    /* the collector */
+    ULONG capturing;
+    ULONG vdw;                      /* the core's packed vertex, dwords */
+    ULONG cap;                      /* vertices there is room for (2 spare behind) */
+    ULONG *buf;
+    ULONG buf_dw;
+    float *wt;                      /* VB_UNITS a vertex */
+    ULONG *ix;
+    ULONG wcap;                     /* vertices wt and ix hold */
+};
+
+/* light.c's NormalMatrix (static there): the inverse of m's upper 3 x 3,
+ * transposed, column-major 4 x 4 for R2E_Matrix; a singular m gives the
+ * identity */
+static void NormalMatrix31(float *out, const float *m)
+{
+    float a, b, cc, d, e, f, g, h, i;
+    float det;
+    float inv[9];
+    ULONG k;
+
+    a = m[0]; b = m[4]; cc = m[8];
+    d = m[1]; e = m[5]; f = m[9];
+    g = m[2]; h = m[6]; i = m[10];
+    inv[0] = e * i - f * h;
+    inv[1] = cc * h - b * i;
+    inv[2] = b * f - cc * e;
+    inv[3] = f * g - d * i;
+    inv[4] = a * i - cc * g;
+    inv[5] = cc * d - a * f;
+    inv[6] = d * h - e * g;
+    inv[7] = b * g - a * h;
+    inv[8] = a * e - b * d;
+    det = a * inv[0] + b * inv[3] + cc * inv[6];
+    for (k = 0; k < 16; k++)
+        out[k] = (k % 5 == 0) ? 1.0f : 0.0f;
+    if (det == 0.0f)
+        return;
+    det = 1.0f / det;
+    for (k = 0; k < 3; k++)
+    {
+        out[k * 4 + 0] = inv[k * 3 + 0] * det;
+        out[k * 4 + 1] = inv[k * 3 + 1] * det;
+        out[k * 4 + 2] = inv[k * 3 + 2] * det;
+    }
+}
+
+static void Ident16(float *m)
+{
+    ULONG k;
+
+    for (k = 0; k < 16; k++)
+        m[k] = (k % 5 == 0) ? 1.0f : 0.0f;
+}
+
+/* M9's state, made at its first call (NULL with GL_OUT_OF_MEMORY raised) */
+static struct Core31Vb *Vb(struct Core *c, ULONG make)
+{
+    struct Core31X *x;
+    struct Core31Vb *vb;
+    ULONG i, k;
+
+    if ((x = X31(c, make)) == NULL)
+        return NULL;
+    if (x->vb != NULL || !make)
+        return x->vb;
+    vb = (struct Core31Vb *) c->env.alloc(c->env.env, sizeof(*vb));
+    if (vb == NULL)
+    {
+        Core_Error(c, GL_OUT_OF_MEMORY);
+        return NULL;
+    }
+    vb->units = 1;
+    vb->w[0] = 1.0f;
+    for (k = 0; k < VB_UNITS - 1; k++)
+    {
+        Ident16(vb->mv[k][0].m);
+        vb->mv[k][0].ver = ++c->mat_ver;
+    }
+    for (i = 0; i < VB_PAL; i++)
+        Ident16(vb->pal[i]);
+    x->vb = vb;
+    return vb;
+}
+
+static void VbFree(struct Core *c, struct Core31X *x)
+{
+    struct Core31Vb *vb;
+
+    if ((vb = x->vb) == NULL)
+        return;
+    if (vb->buf != NULL)
+        c->env.free(c->env.env, vb->buf, vb->buf_dw * 4);
+    if (vb->wt != NULL)
+        c->env.free(c->env.env, vb->wt, vb->wcap * VB_UNITS * sizeof(float));
+    if (vb->ix != NULL)
+        c->env.free(c->env.env, vb->ix, vb->wcap * VB_UNITS * 4);
+    c->env.free(c->env.env, vb, sizeof(*vb));
+    x->vb = NULL;
+}
+
+void Core31_VbProbe(struct Core *c, ULONG bits)
+{
+    struct Core31Vb *vb;
+
+    if ((vb = Vb(c, 1)) != NULL)
+        vb->probe = bits;
+}
+
+/* --- the matrices -------------------------------------------------------------- */
+
+/* The core's modelview stack out to m (its top to *top) and in from it */
+static void StackOut(struct Core *c, struct CoreMat *m, ULONG *top)
+{
+    ULONG i;
+
+    for (i = 0; i <= c->mv_top; i++)
+        m[i] = c->mv[i];
+    *top = c->mv_top;
+}
+
+static void StackIn(struct Core *c, const struct CoreMat *m, ULONG top)
+{
+    ULONG i;
+
+    for (i = 0; i <= top; i++)
+        c->mv[i] = m[i];
+    c->mv_top = top;
+    c->mv[top].ver = ++c->mat_ver;      /* the MVP and the lighting's matrices again */
+    c->dirty |= D_MATRIX;
+}
+
+/* The selected matrix (vb->sel) back to its own place, the core's stack in
+ * from it */
+static void SelOut(struct Core *c, struct Core31Vb *vb)
+{
+    ULONG k;
+
+    if (vb->sel == VB_SEL_PAL)
+    {
+        for (k = 0; k < 16; k++)
+            vb->pal[vb->sel_pal][k] = c->mv[c->mv_top].m[k];
+    }
+    else if (vb->sel != 0)
+        StackOut(c, vb->mv[vb->sel - 1], &vb->top[vb->sel - 1]);
+}
+
+static void SelIn(struct Core *c, struct Core31Vb *vb)
+{
+    struct CoreMat one;
+    ULONG k;
+
+    if (vb->sel == VB_SEL_PAL)
+    {
+        for (k = 0; k < 16; k++)
+            one.m[k] = vb->pal[vb->sel_pal][k];
+        one.ver = 0;
+        StackIn(c, &one, 0);            /* a palette matrix's stack is 1 deep */
+    }
+    else if (vb->sel != 0)
+        StackIn(c, vb->mv[vb->sel - 1], vb->top[vb->sel - 1]);
+}
+
+/* The matrix mode's vertex unit: 1..3 MODELVIEWn_ARB, VB_SEL_PAL the
+ * palette, VB_BAD a MODELVIEWn_ARB past GL_MAX_VERTEX_UNITS_ARB, 0 others */
+static ULONG ModeUnit(ULONG mode)
+{
+    if (mode == GL_MODELVIEW1_ARB)
+        return 1;
+    if (mode >= GL_MODELVIEW2_ARB && mode <= GL_MODELVIEW2_ARB + 29)
+        return (mode - GL_MODELVIEW2_ARB + 2 < VB_UNITS) ? mode - GL_MODELVIEW2_ARB + 2 : VB_BAD;
+    if (mode == GL_MATRIX_PALETTE_ARB)
+        return VB_SEL_PAL;
+    return 0;
+}
+
+ULONG Core31_VbMatrixMode(struct Core *c, ULONG mode)
+{
+    struct Core31Vb *vb;
+    ULONG k;
+
+    k = ModeUnit(mode);
+    vb = Vb(c, 0);
+    if (k == 0)
+    {
+        /* the core's own modes: the modelview's own stack back first */
+        if (vb != NULL && vb->sel != 0 && !IN_BEGIN(c)
+            && (mode == GL_MODELVIEW || mode == GL_PROJECTION || mode == GL_TEXTURE))
+        {
+            SelOut(c, vb);
+            StackIn(c, vb->home, vb->home_top);
+            vb->sel = 0;
+            Tell(c);
+        }
+        return 0;
+    }
+    if (IN_BEGIN(c))
+    {
+        Core_Error(c, GL_INVALID_OPERATION);
+        return 1;
+    }
+    if (k == VB_BAD)
+    {
+        Core_Error(c, GL_INVALID_ENUM);
+        return 1;
+    }
+    if ((vb = Vb(c, 1)) == NULL)
+        return 1;
+    c->matrix_mode = GL_MODELVIEW;
+    if (vb->sel == k && (k != VB_SEL_PAL || vb->sel_pal == vb->pal_cur))
+        return 1;
+    if (vb->sel != 0)
+        SelOut(c, vb);
+    else
+        StackOut(c, vb->home, &vb->home_top);
+    vb->sel = k;
+    vb->sel_pal = vb->pal_cur;
+    SelIn(c, vb);
+    Tell(c);                            /* the draws through Core31_Prep (Core31_Active) */
+    return 1;
+}
+
+/* The matrix mode GL reports (GL_MATRIX_MODE), the core's otherwise */
+ULONG Core31_VbMatrixModeOf(struct Core *c)
+{
+    struct Core31Vb *vb;
+
+    vb = Vb(c, 0);
+    if (vb == NULL || vb->sel == 0 || c->matrix_mode != GL_MODELVIEW)
+        return c->matrix_mode;
+    if (vb->sel == VB_SEL_PAL)
+        return GL_MATRIX_PALETTE_ARB;
+    return (vb->sel == 1) ? GL_MODELVIEW1_ARB : GL_MODELVIEW2_ARB + vb->sel - 2;
+}
+
+/* Around a draw (Core31_Prep / Core31_Post): the modelview's own stack in
+ * while one of ours is selected, and back */
+static void VbHome(struct Core *c, struct Core31X *x, ULONG in)
+{
+    struct Core31Vb *vb;
+
+    vb = x->vb;
+    if (vb == NULL || vb->sel == 0)
+        return;
+    if (in && !vb->home_in)
+    {
+        SelOut(c, vb);
+        StackIn(c, vb->home, vb->home_top);
+        vb->home_in = 1;
+    }
+    else if (!in && vb->home_in)
+    {
+        StackOut(c, vb->home, &vb->home_top);
+        SelIn(c, vb);
+        vb->home_in = 0;
+    }
+}
+
+/* MODELVIEWn's top (n 0: the modelview's own, as a draw sees it) */
+static const float *VbTop(struct Core *c, struct Core31Vb *vb, ULONG n)
+{
+    if (n == 0)
+        return (vb->sel != 0 && !vb->home_in) ? vb->home[vb->home_top].m : c->mv[c->mv_top].m;
+    if (vb->sel == n && !vb->home_in)
+        return c->mv[c->mv_top].m;
+    return vb->mv[n - 1][vb->top[n - 1]].m;
+}
+
+static const float *VbPal(struct Core *c, struct Core31Vb *vb, ULONG i)
+{
+    if (i >= VB_PAL)
+        i = 0;
+    if (vb->sel == VB_SEL_PAL && vb->sel_pal == i && !vb->home_in)
+        return c->mv[c->mv_top].m;
+    return vb->pal[i];
+}
+
+void Core31_CurrentPalette(struct Core *c, LONG index)
+{
+    struct Core31Vb *vb;
+
+    if (IN_BEGIN(c))
+    {
+        Core_Error(c, GL_INVALID_OPERATION);
+        return;
+    }
+    if (index < 0 || index >= VB_PAL)
+    {
+        Core_Error(c, GL_INVALID_VALUE);
+        return;
+    }
+    if ((vb = Vb(c, 1)) == NULL)
+        return;
+    if (vb->sel == VB_SEL_PAL && vb->sel_pal != (ULONG) index)
+    {
+        SelOut(c, vb);
+        vb->sel_pal = (ULONG) index;
+        SelIn(c, vb);
+    }
+    vb->pal_cur = (ULONG) index;
+}
+
+void Core31_VertexBlend(struct Core *c, LONG count)
+{
+    struct Core31Vb *vb;
+
+    if (IN_BEGIN(c))
+    {
+        Core_Error(c, GL_INVALID_OPERATION);
+        return;
+    }
+    if (count < 1 || count > VB_UNITS)
+    {
+        Core_Error(c, GL_INVALID_VALUE);
+        return;
+    }
+    if ((vb = Vb(c, 1)) != NULL)
+        vb->units = (ULONG) count;
+}
+
+/* glWeight*vARB (as floats; GL 1.2 table 2.6 applied by the library):
+ * the first size weights, with GL_WEIGHT_SUM_UNITY_ARB the next one 1 -
+ * their sum, the rest 0 */
+void Core31_Weights(struct Core *c, LONG size, const float *w)
+{
+    struct Core31Vb *vb;
+    float sum;
+    ULONG i;
+
+    if ((vb = Vb(c, 1)) == NULL)
+        return;
+    if (size < 0 || size > VB_UNITS || (vb->unity && size == VB_UNITS))
+    {
+        Core_Error(c, GL_INVALID_VALUE);
+        return;
+    }
+    sum = 0.0f;
+    for (i = 0; i < (ULONG) size; i++)
+    {
+        vb->w[i] = w[i];
+        sum += w[i];
+    }
+    if (vb->unity)
+        vb->w[i++] = 1.0f - sum;
+    for (; i < VB_UNITS; i++)
+        vb->w[i] = 0.0f;
+}
+
+/* glMatrixIndex*vARB: the first size indices (the rest as they were) */
+void Core31_MatrixIndices(struct Core *c, LONG size, const ULONG *ix)
+{
+    struct Core31Vb *vb;
+    ULONG i;
+
+    if ((vb = Vb(c, 1)) == NULL)
+        return;
+    if (size < 0 || size > VB_UNITS || (vb->unity && size == VB_UNITS))
+    {
+        Core_Error(c, GL_INVALID_VALUE);
+        return;
+    }
+    for (i = 0; i < (ULONG) size; i++)
+        vb->mi[i] = ix[i];
+}
+
+/* Draws blend: 0 no, 1 through the TCL (vertex blending), 2 on the CPU
+ * (the palette, or RadeonGLBlendProbe's bit 3) */
+ULONG Core31_VbOn(struct Core *c)
+{
+    struct Core31Vb *vb;
+
+    vb = Vb(c, 0);
+    if (vb == NULL || !vb->on)
+        return 0;
+    return (vb->pal_on || (vb->probe & VB_PROBE_CPU)) ? 2UL : 1UL;
+}
+
+/* glGet's M9 values into v: how many, 0 when pname is not M9's. The
+ * weight and matrix index arrays are the library's (rgl31.c). */
+ULONG Core31_VbQuery(struct Core *c, ULONG pname, float *v)
+{
+    struct Core31Vb *vb;
+    const float *m;
+    ULONG k, n;
+
+    vb = Vb(c, 0);
+    switch (pname)
+    {
+        case GL_MAX_VERTEX_UNITS_ARB:               v[0] = (float) VB_UNITS; return 1;
+        case GL_MAX_PALETTE_MATRICES_ARB:           v[0] = (float) VB_PAL; return 1;
+        case GL_MAX_MATRIX_PALETTE_STACK_DEPTH_ARB: v[0] = 1.0f; return 1;
+        case GL_ACTIVE_VERTEX_UNITS_ARB:            v[0] = (float) (vb ? vb->units : 1); return 1;
+        case GL_VERTEX_BLEND_ARB:                   v[0] = (vb && vb->on) ? 1.0f : 0.0f; return 1;
+        case GL_WEIGHT_SUM_UNITY_ARB:               v[0] = (vb && vb->unity) ? 1.0f : 0.0f; return 1;
+        case GL_MATRIX_PALETTE_ARB:                 v[0] = (vb && vb->pal_on) ? 1.0f : 0.0f; return 1;
+        case GL_CURRENT_PALETTE_MATRIX_ARB:         v[0] = (float) (vb ? vb->pal_cur : 0); return 1;
+        case GL_CURRENT_WEIGHT_ARB:
+            for (k = 0; k < VB_UNITS; k++)
+                v[k] = vb ? vb->w[k] : (k == 0 ? 1.0f : 0.0f);
+            return VB_UNITS;
+        case GL_CURRENT_MATRIX_INDEX_ARB:
+            for (k = 0; k < VB_UNITS; k++)
+                v[k] = vb ? (float) vb->mi[k] : 0.0f;
+            return VB_UNITS;
+        case GL_MATRIX_MODE:
+            v[0] = (float) Core31_VbMatrixModeOf(c);
+            return 1;
+        case GL_MODELVIEW_MATRIX:
+            if (vb == NULL || vb->sel == 0)
+                return 0;                   /* the core's */
+            m = VbTop(c, vb, 0);
+            break;
+        default:
+            k = ModeUnit(pname);
+            if (k == 0 || k == VB_BAD)
+                return 0;
+            if (k == VB_SEL_PAL)
+            {
+                if (vb == NULL)
+                    return 0;
+                m = VbPal(c, vb, vb->pal_cur);
+            }
+            else if (vb == NULL)
+            {
+                for (n = 0; n < 16; n++)
+                    v[n] = (n % 5 == 0) ? 1.0f : 0.0f;
+                return 16;
+            }
+            else
+                m = VbTop(c, vb, k);
+            break;
+    }
+    for (n = 0; n < 16; n++)
+        v[n] = m[n];
+    return 16;
+}
+
+/* --- the collector ----------------------------------------------------------- */
+
+/* Room for verts vertices (2 spare) of vb->vdw dwords, their weights and
+ * indices; the first keep vertices kept */
+static ULONG VbGrow(struct Core *c, struct Core31Vb *vb, ULONG verts, ULONG keep)
+{
+    ULONG dw, k;
+    ULONG *nb;
+    float *nw;
+    ULONG *ni;
+
+    dw = (verts + 2) * vb->vdw;
+    if (dw > vb->buf_dw)
+    {
+        nb = (ULONG *) c->env.alloc(c->env.env, dw * 4);
+        if (nb == NULL)
+            return 0;
+        for (k = 0; k < keep * vb->vdw; k++)
+            nb[k] = vb->buf[k];
+        if (vb->buf != NULL)
+            c->env.free(c->env.env, vb->buf, vb->buf_dw * 4);
+        vb->buf = nb;
+        vb->buf_dw = dw;
+    }
+    if (verts + 2 > vb->wcap)
+    {
+        nw = (float *) c->env.alloc(c->env.env, (verts + 2) * VB_UNITS * sizeof(float));
+        ni = (ULONG *) c->env.alloc(c->env.env, (verts + 2) * VB_UNITS * 4);
+        if (nw == NULL || ni == NULL)
+        {
+            if (nw != NULL)
+                c->env.free(c->env.env, nw, (verts + 2) * VB_UNITS * sizeof(float));
+            if (ni != NULL)
+                c->env.free(c->env.env, ni, (verts + 2) * VB_UNITS * 4);
+            return 0;
+        }
+        for (k = 0; k < keep * VB_UNITS; k++)
+        {
+            nw[k] = vb->wt[k];
+            ni[k] = vb->ix[k];
+        }
+        if (vb->wt != NULL)
+        {
+            c->env.free(c->env.env, vb->wt, vb->wcap * VB_UNITS * sizeof(float));
+            c->env.free(c->env.env, vb->ix, vb->wcap * VB_UNITS * 4);
+        }
+        vb->wt = nw;
+        vb->ix = ni;
+        vb->wcap = verts + 2;
+    }
+    vb->cap = verts;
+    return 1;
+}
+
+/* The core's vertex pointers at vertex n of the buffer, as vertex.c's Open
+ * sets them for a packet */
+static void VbPoint(struct Core *c, struct Core31Vb *vb, ULONG n)
+{
+    ULONG *end;
+
+    c->vbase = vb->buf;
+    c->vptr = vb->buf + n * vb->vdw;
+    end = vb->buf + vb->cap * vb->vdw;
+    if (c->vslow)
+    {
+        c->vlimit_lit = end;            /* lit or wide: Emit's slow branch, which knows the limit */
+        c->vlimit = vb->buf;
+    }
+    else
+        c->vlimit = end;
+}
+
+void Core31_VbBegin(struct Core *c, ULONG mode)
+{
+    struct Core31Vb *vb;
+    ULONG units;
+
+    if (IN_BEGIN(c))
+    {
+        Core_Error(c, GL_INVALID_OPERATION);
+        return;
+    }
+    if (mode > GL_POLYGON)
+    {
+        Core_Error(c, GL_INVALID_ENUM);
+        return;
+    }
+    if ((vb = Vb(c, 1)) == NULL)
+        return;
+    /* vertex.c's Core_Begin, the packet a buffer of ours */
+    units = Core_UnitsOn(c);
+    c->units_on = units;
+    c->vtx_dw = 4 + c->x_vdw + ((units & 1) ? 2 : 0) + ((units & 2) ? 2 : 0);
+    if (c->wide_on)
+        c->vtx_dw = Tex13_Dw(c, units);
+    c->prim = mode;
+    c->hwprim = Vtx_HwPrim(mode);
+    c->nverts = 0;
+    vb->vdw = c->vtx_dw;
+    vb->capturing = 1;
+    if (CORE_SCISSOR_EMPTY(c) || !VbGrow(c, vb, (vb->cap > 64) ? vb->cap : 64, 0))
+    {
+        /* nothing to draw (or no room): the vertices go nowhere */
+        c->vbase = NULL;
+        c->vptr = NULL;
+        c->vlimit = NULL;
+        c->vfast = 0;
+        return;
+    }
+    VbPoint(c, vb, 0);
+    c->vfast = c->cs->swap ? 1UL : 0UL;
+}
+
+void Core31_VbRoom(struct Core *c, const float *w, const ULONG *ix)
+{
+    struct Core31Vb *vb;
+    ULONG n, k;
+
+    vb = Vb(c, 0);
+    if (vb == NULL || !vb->capturing || c->vbase == NULL || !IN_BEGIN(c))
+        return;
+    n = c->nverts;
+    if (n + 1 >= vb->cap)
+    {
+        if (!VbGrow(c, vb, vb->cap * 2, n))
+        {
+            Core_Error(c, GL_OUT_OF_MEMORY);
+            c->vbase = NULL;            /* the rest goes nowhere */
+            c->vptr = NULL;
+            c->vlimit = NULL;
+            c->vfast = 0;
+            return;
+        }
+        VbPoint(c, vb, n);
+    }
+    for (k = 0; k < VB_UNITS; k++)
+    {
+        vb->wt[n * VB_UNITS + k] = (w != NULL) ? w[k] : vb->w[k];
+        vb->ix[n * VB_UNITS + k] = (ix != NULL) ? ix[k] : vb->mi[k];
+    }
+}
+
+/* A float of the packed vertex (as the stream keeps it), from its IEEE
+ * bits by arithmetic -- exact (a power of two at a time), no type punning,
+ * which SAS/C gets wrong (memory: sasc-union-punning); zero and the
+ * denormals as 0 -- and back */
+static float VbF(struct Core *c, ULONG v)
+{
+    LONG e;
+    float f;
+
+    if (c->cs->swap)
+        R2_SWAPI(v);
+    e = (LONG) ((v >> 23) & 0xffUL);
+    if (e == 0)
+        return 0.0f;
+    f = 1.0f + (float) (v & 0x7fffffUL) / 8388608.0f;
+    for (e -= 127; e > 0; e--)
+        f *= 2.0f;
+    for (; e < 0; e++)
+        f *= 0.5f;
+    if (v & 0x80000000UL)
+        f = -f;
+    return f;
+}
+
+static ULONG VbB(struct Core *c, float f)
+{
+    ULONG v;
+
+    v = R2_FBITS(f);
+    if (c->cs->swap)
+        R2_SWAPI(v);
+    return v;
+}
+
+/* On the CPU: each vertex's position and normal into eye space by its
+ * weighted matrices (the palette's, or MODELVIEW0..n-1); drawn with the
+ * identity as modelview. ARB_vertex_blend 2.10: the position's w blends
+ * too (divided here, as glVertex4f divides); the normal by each matrix's
+ * inverse transpose, the alternative form the spec allows. */
+static void VbCpu(struct Core *c, struct Core31Vb *vb, ULONG nv)
+{
+    const float *m[VB_UNITS];
+    float it[VB_UNITS][16];
+    float p[4], o[3], nn[3], q[3];
+    ULONG i, j, k, u, lit;
+    ULONG *d;
+    float w;
+
+    u = vb->units;
+    lit = (c->x_vdw == 3) ? 1UL : 0UL;
+    o[0] = o[1] = o[2] = 0.0f;
+    q[0] = q[1] = q[2] = 0.0f;
+    if (!vb->pal_on)
+        for (j = 0; j < u; j++)
+        {
+            m[j] = VbTop(c, vb, j);
+            NormalMatrix31(it[j], m[j]);
+        }
+    for (i = 0; i < nv; i++)
+    {
+        d = vb->buf + i * vb->vdw;
+        for (k = 0; k < 3; k++)
+            o[k] = VbF(c, d[k]);
+        if (lit)
+            for (k = 0; k < 3; k++)
+                q[k] = VbF(c, d[3 + k]);
+        p[0] = p[1] = p[2] = p[3] = 0.0f;
+        nn[0] = nn[1] = nn[2] = 0.0f;
+        for (j = 0; j < u; j++)
+        {
+            const float *mm;
+            float wj;
+
+            wj = vb->wt[i * VB_UNITS + j];
+            if (vb->pal_on)
+            {
+                mm = VbPal(c, vb, vb->ix[i * VB_UNITS + j]);
+                if (lit)
+                    NormalMatrix31(it[0], mm);
+            }
+            else
+                mm = m[j];
+            p[0] += wj * (mm[0] * o[0] + mm[4] * o[1] + mm[8] * o[2] + mm[12]);
+            p[1] += wj * (mm[1] * o[0] + mm[5] * o[1] + mm[9] * o[2] + mm[13]);
+            p[2] += wj * (mm[2] * o[0] + mm[6] * o[1] + mm[10] * o[2] + mm[14]);
+            p[3] += wj * (mm[3] * o[0] + mm[7] * o[1] + mm[11] * o[2] + mm[15]);
+            if (lit)
+            {
+                const float *t;
+
+                t = vb->pal_on ? it[0] : it[j];
+                nn[0] += wj * (t[0] * q[0] + t[4] * q[1] + t[8] * q[2]);
+                nn[1] += wj * (t[1] * q[0] + t[5] * q[1] + t[9] * q[2]);
+                nn[2] += wj * (t[2] * q[0] + t[6] * q[1] + t[10] * q[2]);
+            }
+        }
+        w = p[3];
+        if (w != 1.0f && w != 0.0f)
+        {
+            p[0] /= w;
+            p[1] /= w;
+            p[2] /= w;
+        }
+        for (k = 0; k < 3; k++)
+            d[k] = VbB(c, p[k]);
+        if (lit)
+            for (k = 0; k < 3; k++)
+                d[3 + k] = VbB(c, nn[k]);
+    }
+}
+
+/* The blend's registers (hw 1) or back as the core keeps them (hw 0) */
+static void VbRegs(struct Core *c, struct Core31X *x, struct Core31Vb *vb, ULONG hw)
+{
+    struct R2Cs *cs;
+    const float *mk;
+    float it[16], mvp[16];
+    ULONG v[3], ctl, base, k, u;
+
+    cs = c->cs;
+    base = (Ucp(c) | (x->ucp_on << 2)) ^ (x->fbo_on ? R_CULL_FRONT_IS_CCW : 0UL);
+    if (!hw)
+    {
+        v[0] = R_MTX_MV;
+        v[1] = R_MTX_IMV;
+        v[2] = R_MTX_MVP;
+        (void) R2E_Regs(cs, R_SE_TCL_MATRIX_SEL_0, 3, v);
+        (void) R2E_Reg(cs, R_SE_TCL_UCP_VERT_BLEND_CTL, base);
+        (void) R2E_Reg(cs, R_SE_VTX_FMT_0, R_VTX_Z0 | c->x_fmt0 | (R_VTX_PK_RGBA << R_VTX_COLOR_0_SHIFT));
+        c->hw_mvl_ver = 0xffffffffUL;   /* the lighting's MV and IT again */
+        return;
+    }
+    u = vb->units;
+    for (k = 0; k < u; k++)
+    {
+        mk = VbTop(c, vb, k);
+        NormalMatrix31(it, mk);
+        Mat_Mul(mvp, c->proj[c->proj_top].m, mk);
+        (void) R2E_Matrix(cs, 0x80UL + 4UL * vb_mv_idx[k] - ((vb_mv_idx[k] >= 12) ? 0xb0UL : 0UL), mk);
+        (void) R2E_Matrix(cs, 0x80UL + 4UL * vb_it_idx[k] - ((vb_it_idx[k] >= 12) ? 0xb0UL : 0UL), it);
+        (void) R2E_Matrix(cs, 0x80UL + 4UL * vb_mvp_idx[k] - ((vb_mvp_idx[k] >= 12) ? 0xb0UL : 0UL), mvp);
+    }
+    (void) R2E_Matrix(cs, R31_VS_EYE2CLIP, c->proj[c->proj_top].m);
+    v[0] = v[1] = v[2] = 0;
+    for (k = 0; k < VB_UNITS; k++)
+    {
+        v[0] |= (ULONG) vb_mv_idx[k] << (8 * k);
+        v[1] |= (ULONG) vb_it_idx[k] << (8 * k);
+        v[2] |= (ULONG) vb_mvp_idx[k] << (8 * k);
+    }
+    (void) R2E_Regs(cs, R_SE_TCL_MATRIX_SEL_0, 3, v);
+    ctl = base | R31_POSITION_BLEND | R31_NORMAL_BLEND;
+    if (!(vb->probe & VB_PROBE_CLIP))
+        ctl |= R31_BLEND_EYE;
+    if (((u == 2) && !(vb->probe & VB_PROBE_NO24)) || (vb->probe & VB_PROBE_ALL24))
+        ctl |= R31_BLEND_TWO;
+    (void) R2E_Reg(cs, R_SE_TCL_UCP_VERT_BLEND_CTL, ctl);
+    (void) R2E_Reg(cs, R_SE_VTX_FMT_0, R_VTX_Z0 | (u << R_VTX_WEIGHT_COUNT_SHIFT) | c->x_fmt0
+                                       | (R_VTX_PK_RGBA << R_VTX_COLOR_0_SHIFT));
+}
+
+/* The packets of vertices [s, e) (fan or polygon: vertex 0 first, then
+ * [s, e)); hw: the unit weights after x, y, z */
+static void VbPacket(struct Core *c, struct Core31Vb *vb, ULONG hw, ULONG hwprim, ULONG first0,
+                     ULONG s, ULONG e)
+{
+    ULONG *p;
+    const ULONG *d;
+    ULONG n, vd, i, j, k, u, idx;
+
+    u = hw ? vb->units : 0;
+    vd = vb->vdw + u;
+    n = e - s + (first0 ? 1 : 0);
+    p = R2E_ImmdOpen(c->cs, vd, n);
+    if (p == NULL)
+        return;
+    for (i = 0; i < n; i++)
+    {
+        idx = first0 ? (i == 0 ? 0 : s + i - 1) : s + i;
+        d = vb->buf + idx * vb->vdw;
+        p[0] = d[0];
+        p[1] = d[1];
+        p[2] = d[2];
+        for (j = 0; j < u; j++)
+            p[3 + j] = VbB(c, vb->wt[idx * VB_UNITS + j]);
+        for (k = 3; k < vb->vdw; k++)
+            p[u + k] = d[k];
+        p += vd;
+    }
+    (void) R2E_ImmdCloseN(c->cs, n, hwprim | VB_CNTL);
+    c->stat_prims++;
+    c->stat_verts += n;
+}
+
+/* The draw of nv collected vertices, in pieces a packet holds: whole
+ * primitives for the lists, strips carried on by their last two (an even
+ * start keeps the winding), fans and polygons by the first vertex again */
+static void VbDraw(struct Core *c, struct Core31X *x, struct Core31Vb *vb, ULONG prim, ULONG hwprim,
+                   ULONG nv)
+{
+    ULONG how, hw, max, s, e, step, keep, first0, units, saved_ver;
+    struct CoreMat saved;
+
+    VbHome(c, x, 1);                        /* (rgl31.c's V31_Post takes it back) */
+    how = VProg_Enabled(c) ? 0UL : Core31_VbOn(c);  /* a vertex program replaces the TCL's blend */
+    hw = (how == 1) ? 1UL : 0UL;
+    max = 0x3fffUL / (vb->vdw + VB_UNITS);
+    if (max > CORE_IMMD_VERTS)
+        max = CORE_IMMD_VERTS;
+    first0 = (prim == GL_TRIANGLE_FAN || prim == GL_POLYGON) ? 1UL : 0UL;
+    switch (prim)
+    {
+        case GL_POINTS:         step = max; keep = 0; break;
+        case GL_LINES:          step = max & ~1UL; keep = 0; break;
+        case GL_TRIANGLES:      step = max - max % 3; keep = 0; break;
+        case GL_QUADS:          step = max & ~3UL; keep = 0; break;
+        case GL_LINE_STRIP:
+        case GL_LINE_LOOP:      step = max - 1; keep = 1; break;
+        case GL_TRIANGLE_STRIP:
+        case GL_QUAD_STRIP:     step = (max - 2) & ~1UL; keep = 2; break;
+        default:                step = max - 2; keep = 1; break;   /* fan, polygon: vertex 0 + carried one */
+    }
+    saved_ver = 0;
+    saved = c->mv[c->mv_top];
+    if (how == 2)
+    {
+        /* on the CPU: into eye space, drawn with the identity as modelview */
+        VbCpu(c, vb, nv);
+        saved_ver = 1;
+        Ident16(c->mv[c->mv_top].m);
+        c->mv[c->mv_top].ver = ++c->mat_ver;
+        c->dirty |= D_MATRIX;
+    }
+    units = c->units_on;
+    s = first0 ? 1 : 0;
+    while (s < nv)
+    {
+        e = s + step + keep;
+        if (e > nv)
+            e = nv;
+        CORE_ROOM(c, 600 + (vb->vdw + VB_UNITS) * (max + 1));
+        (void) Core31_Prep(c);
+        if (!VProg_Enabled(c))
+            (void) Core_Validate(c);
+        Hw_VertexFormat(c, units);
+        Core_MarkTextures(c, units);
+        if (hw)
+            VbRegs(c, x, vb, 1);
+        VbPacket(c, vb, hw, hwprim, first0, s, e);
+        if (hw)
+            VbRegs(c, x, vb, 0);
+        if (e >= nv)
+            break;
+        s = e - keep;
+    }
+    if (saved_ver)
+    {
+        c->mv[c->mv_top] = saved;
+        c->mv[c->mv_top].ver = ++c->mat_ver;
+        c->dirty |= D_MATRIX;
+    }
+}
+
+void Core31_VbEnd(struct Core *c)
+{
+    struct Core31X *x;
+    struct Core31Vb *vb;
+    ULONG n, nw, k, prim, hwprim;
+    ULONG *base;
+
+    if (!IN_BEGIN(c))
+    {
+        Core_Error(c, GL_INVALID_OPERATION);
+        return;
+    }
+    x = X31(c, 0);
+    vb = Vb(c, 0);
+    prim = c->prim;
+    hwprim = c->hwprim;
+    n = c->nverts;
+    base = c->vbase;
+    c->prim = CORE_NO_PRIM;
+    c->vbase = NULL;
+    c->vptr = NULL;
+    c->vfast = 0;
+    if (vb == NULL || x == NULL)
+        return;
+    vb->capturing = 0;
+    if (base == NULL)
+        return;
+    nw = Vtx_Whole(prim, n);
+    if (prim == GL_LINE_LOOP && nw >= 2)
+    {
+        /* closed: the first vertex once more (the spare room) */
+        for (k = 0; k < vb->vdw; k++)
+            vb->buf[nw * vb->vdw + k] = vb->buf[k];
+        for (k = 0; k < VB_UNITS; k++)
+        {
+            vb->wt[nw * VB_UNITS + k] = vb->wt[k];
+            vb->ix[nw * VB_UNITS + k] = vb->ix[k];
+        }
+        nw++;
+    }
+    if (nw != 0)
+        VbDraw(c, x, vb, prim, hwprim, nw);
+}
+
+/* glEnable's M9 caps (query: glIsEnabled's answer into *was): 1 when cap
+ * is one */
+static ULONG VbEnable(struct Core *c, ULONG cap, ULONG on, ULONG query, ULONG *was)
+{
+    struct Core31Vb *vb;
+    ULONG *p;
+
+    if (cap == GL_WEIGHT_ARRAY_ARB || cap == GL_MATRIX_INDEX_ARRAY_ARB)
+    {
+        /* client state: glIsEnabled answers, glEnable is not for them */
+        if (!query)
+            return 0;
+        vb = Vb(c, 0);
+        *was = (vb == NULL) ? 0UL : (cap == GL_WEIGHT_ARRAY_ARB) ? vb->wa_on : vb->ma_on;
+        return 1;
+    }
+    if (cap != GL_VERTEX_BLEND_ARB && cap != GL_WEIGHT_SUM_UNITY_ARB && cap != GL_MATRIX_PALETTE_ARB)
+        return 0;
+    if (query)
+    {
+        vb = Vb(c, 0);
+        *was = (vb == NULL) ? 0UL : (cap == GL_VERTEX_BLEND_ARB) ? vb->on
+             : (cap == GL_WEIGHT_SUM_UNITY_ARB) ? vb->unity : vb->pal_on;
+        return 1;
+    }
+    if ((vb = Vb(c, 1)) == NULL)
+        return 1;
+    p = (cap == GL_VERTEX_BLEND_ARB) ? &vb->on : (cap == GL_WEIGHT_SUM_UNITY_ARB) ? &vb->unity : &vb->pal_on;
+    if ((*p != 0) != (on != 0))
+    {
+        *p = on ? 1UL : 0UL;
+        Tell(c);                            /* the table's blend slots (rgl31.c V31_Aim) */
+    }
+    return 1;
+}
+
+/* One of M9's matrices is in the core's modelview stack */
+ULONG Core31_VbSelected(struct Core *c)
+{
+    struct Core31Vb *vb;
+
+    vb = Vb(c, 0);
+    return (vb != NULL && vb->sel != 0) ? 1UL : 0UL;
+}
+
+/* glEnableClientState's M9 arrays (the library keeps them): 1 when cap is one */
+ULONG Core31_VbArray(struct Core *c, ULONG cap, ULONG on)
+{
+    struct Core31Vb *vb;
+
+    if (cap != GL_WEIGHT_ARRAY_ARB && cap != GL_MATRIX_INDEX_ARRAY_ARB)
+        return 0;
+    if ((vb = Vb(c, 1)) == NULL)
+        return 1;
+    if (cap == GL_WEIGHT_ARRAY_ARB)
+        vb->wa_on = on ? 1UL : 0UL;
+    else
+        vb->ma_on = on ? 1UL : 0UL;
+    return 1;
+}
+
+/* The weight rule of glWeight*vARB for an array's size weights, into out */
+void Core31_VbWeightsOf(struct Core *c, ULONG size, const float *in, float *out)
+{
+    struct Core31Vb *vb;
+    float sum;
+    ULONG i;
+
+    vb = Vb(c, 0);
+    sum = 0.0f;
+    for (i = 0; i < size && i < VB_UNITS; i++)
+    {
+        out[i] = in[i];
+        sum += in[i];
+    }
+    if (vb != NULL && vb->unity && i < VB_UNITS)
+        out[i++] = 1.0f - sum;
+    for (; i < VB_UNITS; i++)
+        out[i] = 0.0f;
+}
+
+/* The arrays' flags as glIsEnabled keeps them */
+ULONG Core31_VbArrayOn(struct Core *c, ULONG cap)
+{
+    struct Core31Vb *vb;
+
+    vb = Vb(c, 0);
+    if (vb == NULL)
+        return 0;
+    return (cap == GL_WEIGHT_ARRAY_ARB) ? vb->wa_on : vb->ma_on;
 }

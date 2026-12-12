@@ -7305,6 +7305,233 @@ static void test_v31_fboread(void)
     }
 }
 
+/* minigl 31 M9: vertex blending (the TCL's) and the matrix palette (the
+ * CPU's) -- the state and its errors, MODELVIEW1 swapped through the
+ * core's stack, a blended draw's packet (the weights after x, y, z, the
+ * blend's registers in effect and back after), a palette draw's vertices
+ * moved into eye space with the identity as modelview. */
+static ULONG ImmdAt(ULONG start, ULONG *nv, ULONG *vd, ULONG *fmt0, ULONG *ctl, ULONG *sel0)
+{
+    ULONG i, n, h, k, reg;
+
+    n = (ULONG) (cs.ptr - stream);
+    *fmt0 = *ctl = *sel0 = 0xdeadbeefUL;
+    for (i = 0; i < n; i += (R2_PKT_TYPE(h) == 2) ? 1 : 2 + R2_PKT_COUNT(h))
+    {
+        h = V(i);
+        if (R2_PKT_TYPE(h) == 0)
+        {
+            for (k = 0; k <= R2_PKT_COUNT(h); k++)
+            {
+                reg = R2_PKT0_ONE_REG_WR(h) ? R2_PKT0_REG(h) : R2_PKT0_REG(h) + 4 * k;
+                if (reg == R_SE_VTX_FMT_0)
+                    *fmt0 = V(i + 1 + k);
+                else if (reg == R_SE_TCL_UCP_VERT_BLEND_CTL)
+                    *ctl = V(i + 1 + k);
+                else if (reg == R_SE_TCL_MATRIX_SEL_0)
+                    *sel0 = V(i + 1 + k);
+            }
+        }
+        else if (R2_PKT_TYPE(h) == 3 && i >= start && R2_PKT3_OPCODE(h) == R2_OP_3D_DRAW_IMMD_2)
+        {
+            *nv = V(i + 1) >> 16;
+            *vd = (*nv != 0) ? R2_PKT_COUNT(h) / *nv : 0;
+            return i + 2;
+        }
+    }
+    *nv = *vd = 0;
+    return 0;
+}
+
+static void test_v31_m9(void)
+{
+    struct R2ChkState st;
+    float w[4], v[16];
+    ULONG ix[4], on, start, at, nv, vd, fmt0, ctl, sel0, i;
+
+    Fresh(1);
+    Core31_Free(&core);
+    /* the caps, the count, the weights and their errors */
+    CHECK_INT(Core31_VbOn(&core), 0);
+    CHECK_INT(Core31_Enable(&core, GL_VERTEX_BLEND_ARB, 1), 1);
+    CHECK_INT(Core31_IsEnabled(&core, GL_VERTEX_BLEND_ARB, &on), 1);
+    CHECK_INT(on, 1);
+    CHECK_INT(Core31_VbOn(&core), 1);
+    Core31_VertexBlend(&core, 0);
+    CHECK_INT(Core_GetError(&core), GL_INVALID_VALUE);
+    Core31_VertexBlend(&core, 5);
+    CHECK_INT(Core_GetError(&core), GL_INVALID_VALUE);
+    Core31_VertexBlend(&core, 2);
+    CHECK_INT(Core_GetError(&core), 0);
+    CHECK_INT(Core31_VbQuery(&core, GL_ACTIVE_VERTEX_UNITS_ARB, v), 1);
+    CHECK(v[0] == 2.0f);
+    CHECK_INT(Core31_VbQuery(&core, GL_MAX_VERTEX_UNITS_ARB, v), 1);
+    CHECK(v[0] == 4.0f);
+    w[0] = 0.25f;
+    w[1] = 0.75f;
+    w[2] = w[3] = 0.5f;
+    Core31_Weights(&core, 2, w);
+    CHECK_INT(Core31_VbQuery(&core, GL_CURRENT_WEIGHT_ARB, v), 4);
+    CHECK(v[0] == 0.25f && v[1] == 0.75f && v[2] == 0.0f && v[3] == 0.0f);
+    CHECK_INT(Core31_Enable(&core, GL_WEIGHT_SUM_UNITY_ARB, 1), 1);
+    w[0] = 0.125f;
+    Core31_Weights(&core, 1, w);                        /* the second: 1 - 0.125 */
+    CHECK_INT(Core31_VbQuery(&core, GL_CURRENT_WEIGHT_ARB, v), 4);
+    CHECK(v[0] == 0.125f && v[1] == 0.875f && v[2] == 0.0f);
+    Core31_Weights(&core, 4, w);
+    CHECK_INT(Core_GetError(&core), GL_INVALID_VALUE);  /* all four with SUM_UNITY */
+    CHECK_INT(Core31_Enable(&core, GL_WEIGHT_SUM_UNITY_ARB, 0), 1);
+
+    /* MODELVIEW1: its own stack, swapped through the core's */
+    CHECK_INT(Core31_VbMatrixMode(&core, GL_MODELVIEW1_ARB), 1);
+    CHECK_INT(Core31_VbMatrixModeOf(&core), GL_MODELVIEW1_ARB);
+    CHECK_INT(Core31_VbSelected(&core), 1);
+    Core_LoadIdentity(&core);
+    Core_Translatef(&core, 12.0f, 0.0f, 0.0f);
+    CHECK_INT(Core31_VbQuery(&core, GL_MODELVIEW1_ARB, v), 16);
+    CHECK(v[12] == 12.0f);
+    CHECK_INT(Core31_VbMatrixMode(&core, GL_MODELVIEW), 0);
+    Core_MatrixMode(&core, GL_MODELVIEW);
+    CHECK_INT(Core31_VbSelected(&core), 0);
+    CHECK(core.mv[core.mv_top].m[12] == 0.0f);          /* MODELVIEW0 untouched */
+    CHECK_INT(Core31_VbQuery(&core, GL_MODELVIEW1_ARB, v), 16);
+    CHECK(v[12] == 12.0f && v[0] == 1.0f);
+    CHECK_INT(Core31_VbMatrixMode(&core, GL_MODELVIEW2_ARB + 2), 1);    /* MODELVIEW4: past the four */
+    CHECK_INT(Core_GetError(&core), GL_INVALID_ENUM);
+
+    /* a blended triangle: x y z w0 w1 colour, the registers in effect */
+    start = (ULONG) (cs.ptr - stream);
+    Core31_VbBegin(&core, GL_TRIANGLES);
+    for (i = 0; i < 3; i++)
+    {
+        w[0] = 1.0f - 0.25f * (float) i;
+        w[1] = 0.25f * (float) i;
+        Core31_Weights(&core, 2, w);
+        Core31_VbRoom(&core, NULL, NULL);
+        Core_Vertex3f(&core, (float) i, 2.0f * (float) i, 3.0f * (float) i);
+    }
+    Core31_VbEnd(&core);
+    CHECK_INT(Core_GetError(&core), 0);
+    at = ImmdAt(start, &nv, &vd, &fmt0, &ctl, &sel0);
+    CHECK(at != 0);
+    CHECK_INT(nv, 3);
+    CHECK_INT(vd, 6);
+    CHECK_INT((fmt0 >> R_VTX_WEIGHT_COUNT_SHIFT) & 7, 2);
+    CHECK_HEX(ctl & 0x01ff0000UL, (1UL << 16) | (1UL << 17) | (1UL << 23) | (1UL << 24));
+    CHECK_HEX(sel0, 0x110e0b00UL);
+    for (i = 0; i < 3; i++)
+    {
+        CHECK(F(V(at + i * 6 + 0)) == (float) i);
+        CHECK(F(V(at + i * 6 + 2)) == 3.0f * (float) i);
+        CHECK(F(V(at + i * 6 + 3)) == 1.0f - 0.25f * (float) i);
+        CHECK(F(V(at + i * 6 + 4)) == 0.25f * (float) i);
+        CHECK_HEX(V(at + i * 6 + 5), core.cur_color);
+    }
+    CHECK_INT((LastReg(R_SE_VTX_FMT_0) >> R_VTX_WEIGHT_COUNT_SHIFT) & 7, 0);    /* back after */
+    CHECK_INT(LastReg(R_SE_TCL_UCP_VERT_BLEND_CTL) & (1UL << 16), 0);
+    CHECK_HEX(LastReg(R_SE_TCL_MATRIX_SEL_0), 0);
+    memset(&st, 0, sizeof(st));
+    CHECK_INT(Checked(&st), R2CE_OK);
+
+    /* a line loop: closed by the first vertex and its weights */
+    start = (ULONG) (cs.ptr - stream);
+    Core31_VbBegin(&core, GL_LINE_LOOP);
+    for (i = 0; i < 3; i++)
+    {
+        w[0] = 0.5f;
+        w[1] = 0.125f * (float) i;
+        Core31_Weights(&core, 2, w);
+        Core31_VbRoom(&core, NULL, NULL);
+        Core_Vertex3f(&core, (float) i, 0.0f, 0.0f);
+    }
+    Core31_VbEnd(&core);
+    at = ImmdAt(start, &nv, &vd, &fmt0, &ctl, &sel0);
+    CHECK_INT(nv, 4);
+    CHECK(F(V(at + 3 * 6 + 0)) == 0.0f && F(V(at + 3 * 6 + 4)) == 0.0f);
+
+    /* the palette: unit 0 at palette matrix 1 = T(10, 0, 0), on the CPU */
+    CHECK_INT(Core31_Enable(&core, GL_MATRIX_PALETTE_ARB, 1), 1);
+    CHECK_INT(Core31_VbOn(&core), 2);
+    Core31_CurrentPalette(&core, 1);
+    CHECK_INT(Core31_VbMatrixMode(&core, GL_MATRIX_PALETTE_ARB), 1);
+    Core_LoadIdentity(&core);
+    Core_Translatef(&core, 10.0f, 0.0f, 0.0f);
+    CHECK_INT(Core31_VbMatrixMode(&core, GL_MODELVIEW), 0);
+    Core_MatrixMode(&core, GL_MODELVIEW);
+    Core31_CurrentPalette(&core, 64);
+    CHECK_INT(Core_GetError(&core), GL_INVALID_VALUE);
+    Core31_VertexBlend(&core, 1);
+    w[0] = 1.0f;
+    Core31_Weights(&core, 1, w);
+    ix[0] = 1;
+    Core31_MatrixIndices(&core, 1, ix);
+    start = (ULONG) (cs.ptr - stream);
+    Core31_VbBegin(&core, GL_TRIANGLES);
+    for (i = 0; i < 3; i++)
+    {
+        Core31_VbRoom(&core, NULL, NULL);
+        Core_Vertex3f(&core, (i == 1) ? 1.0f : 0.0f, (i == 2) ? 1.0f : 0.0f, 0.0f);
+    }
+    Core31_VbEnd(&core);
+    CHECK_INT(Core_GetError(&core), 0);
+    at = ImmdAt(start, &nv, &vd, &fmt0, &ctl, &sel0);
+    CHECK_INT(nv, 3);
+    CHECK_INT(vd, 4);
+    CHECK_INT((fmt0 >> R_VTX_WEIGHT_COUNT_SHIFT) & 7, 0);
+    CHECK(F(V(at + 0)) == 10.0f && F(V(at + 4)) == 11.0f && F(V(at + 9)) == 1.0f);
+    CHECK(core.mv[core.mv_top].m[12] == 0.0f && core.mv[core.mv_top].m[0] == 1.0f);   /* the modelview back */
+    memset(&st, 0, sizeof(st));
+    CHECK_INT(Checked(&st), R2CE_OK);
+    CHECK_INT(Core31_Enable(&core, GL_MATRIX_PALETTE_ARB, 0), 1);
+
+    /* long primitives in pieces: a fan's every packet starts at vertex 0
+     * and carries the last one; a strip's at an even vertex, two carried */
+    {
+        ULONG mode, k, total, packets, first, ok, last;
+
+        for (mode = 0; mode < 2; mode++)
+        {
+            Core31_VertexBlend(&core, 2);
+            start = (ULONG) (cs.ptr - stream);
+            Core31_VbBegin(&core, mode ? GL_TRIANGLE_STRIP : GL_TRIANGLE_FAN);
+            for (i = 0; i < 600; i++)
+            {
+                Core31_VbRoom(&core, NULL, NULL);
+                Core_Vertex3f(&core, (float) i, 0.0f, 0.0f);
+            }
+            Core31_VbEnd(&core);
+            CHECK_INT(Core_GetError(&core), 0);
+            total = packets = last = 0;
+            ok = 1;
+            for (k = start; (at = ImmdAt(k, &nv, &vd, &fmt0, &ctl, &sel0)) != 0; k = at + nv * vd)
+            {
+                first = (ULONG) F(V(at));
+                if (mode == 0 && first != 0)
+                    ok = 0;
+                if (mode == 1 && (first & 1) != 0)
+                    ok = 0;
+                /* carried on: the fan's second vertex is the last one before,
+                 * the strip's first two the last two before */
+                if (packets > 0 && mode == 0 && (ULONG) F(V(at + vd)) != last)
+                    ok = 0;
+                if (packets > 0 && mode == 1 && first != last - 1)
+                    ok = 0;
+                last = (ULONG) F(V(at + (nv - 1) * vd));
+                total += nv;
+                packets++;
+            }
+            CHECK_INT(last, 599);
+            CHECK(packets > 1);
+            CHECK(ok);
+            CHECK_INT(total, 600 + (packets - 1) * 2);
+        }
+    }
+    memset(&st, 0, sizeof(st));
+    CHECK_INT(Checked(&st), R2CE_OK);
+    CHECK_INT(Core31_Enable(&core, GL_VERTEX_BLEND_ARB, 0), 1);
+    CHECK_INT(Core31_VbOn(&core), 0);
+}
+
 int main(void)
 {
     struct CoreTarget t;
@@ -7381,6 +7608,7 @@ int main(void)
     test_v31_m10();
     test_v31_texel();
     test_v31_fboread();
+    test_v31_m9();
     (void) t;
     (void) e;
     return tk_done("test_core");

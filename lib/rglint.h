@@ -182,6 +182,11 @@ void RglHook_GLCopyTexSubImage2D(GLcontext context, GLenum target, GLint level, 
 /* v31: the reads, renamed alone; rgl31.c's hooks read a bound framebuffer object themselves */
 void SsHook_GLReadPixels(GLcontext context, GLint x, GLint y, GLsizei width, GLsizei height,
                          GLenum format, GLenum type, GLvoid *pixels);                     /* rglss.c */
+/* v31 M9: glMatrixMode and the client states, renamed alone; rgl31.c's take M9's first */
+void RglHook_GLMatrixMode(GLcontext context, GLenum mode);                                       /* rgl.c */
+void RglHook_GLEnableClientState(GLcontext context, GLenum cap);                                 /* rgl.c */
+void RglHook_GLDisableClientState(GLcontext context, GLenum cap);                                /* rgl.c */
+void V31_Aim(MGLDispatchTable *t, ULONG want);  /* rgltable.c's Aim, at its end: M9's blend slots */
 void RglHook_GLCopyTexImage2D(GLcontext context, GLenum target, GLint level, GLenum internalformat,
                               GLint x, GLint y, GLsizei width, GLsizei height, GLint border); /* rglread.c */
 /* rgl31.c's answers to rgltable.c (an element array buffer bound, the draw through it) */

@@ -507,7 +507,7 @@ static ULONG Want(struct Core *c)
  * among it) sit 0x400 bytes behind 0.61's places with tex13.o's 48 (M3, M5),
  * so it keeps its alignment to the 68060's cache lines. Resize it with
  * every change here: cardflip.o at 0.61's place + 0x400 (build/rgl/minigl.map) */
-const unsigned char Rgltab_Pad31[40] = { 0x52 };   /* M4's GLEnd and posts: 188 -> 40 (tex13.c's pad) */
+const unsigned char Rgltab_Pad31[28] = { 0x52 };   /* M4's GLEnd and posts: 188 -> 40 (tex13.c's pad); M9's V31_Aim call in Sync: 40 -> 28 */
 
 /* rgl31.c's EBO draw, the offset made an address: on as AimArrays would
  * have sent it with no element buffer bound */
@@ -589,6 +589,7 @@ static void Sync(struct Core *c)
         return;
     }
     Aim(t, want);
+    V31_Aim(t, want);               /* minigl 31's vertex blending (rgl31.c) */
     TableHolds(t, want);
 }
 

@@ -145,4 +145,75 @@
 #define GL_STENCIL_BITS                      0x0D57UL
 #endif
 
+/* M9: GL_ARB_vertex_blend, GL_ARB_matrix_palette */
+#ifndef GL_MAX_VERTEX_UNITS_ARB
+#define GL_MAX_VERTEX_UNITS_ARB               0x86A4UL
+#endif
+#ifndef GL_ACTIVE_VERTEX_UNITS_ARB
+#define GL_ACTIVE_VERTEX_UNITS_ARB            0x86A5UL
+#endif
+#ifndef GL_WEIGHT_SUM_UNITY_ARB
+#define GL_WEIGHT_SUM_UNITY_ARB               0x86A6UL
+#endif
+#ifndef GL_VERTEX_BLEND_ARB
+#define GL_VERTEX_BLEND_ARB                   0x86A7UL
+#endif
+#ifndef GL_CURRENT_WEIGHT_ARB
+#define GL_CURRENT_WEIGHT_ARB                 0x86A8UL
+#endif
+#ifndef GL_WEIGHT_ARRAY_TYPE_ARB
+#define GL_WEIGHT_ARRAY_TYPE_ARB              0x86A9UL
+#endif
+#ifndef GL_WEIGHT_ARRAY_STRIDE_ARB
+#define GL_WEIGHT_ARRAY_STRIDE_ARB            0x86AAUL
+#endif
+#ifndef GL_WEIGHT_ARRAY_SIZE_ARB
+#define GL_WEIGHT_ARRAY_SIZE_ARB              0x86ABUL
+#endif
+#ifndef GL_WEIGHT_ARRAY_POINTER_ARB
+#define GL_WEIGHT_ARRAY_POINTER_ARB           0x86ACUL
+#endif
+#ifndef GL_WEIGHT_ARRAY_ARB
+#define GL_WEIGHT_ARRAY_ARB                   0x86ADUL
+#endif
+#ifndef GL_MODELVIEW1_ARB
+#define GL_MODELVIEW1_ARB                     0x850AUL
+#endif
+#ifndef GL_MODELVIEW2_ARB
+#define GL_MODELVIEW2_ARB                     0x8722UL
+#endif
+#ifndef GL_MODELVIEW3_ARB
+#define GL_MODELVIEW3_ARB                     0x8723UL
+#endif
+#ifndef GL_MATRIX_PALETTE_ARB
+#define GL_MATRIX_PALETTE_ARB                 0x8840UL
+#endif
+#ifndef GL_MAX_MATRIX_PALETTE_STACK_DEPTH_ARB
+#define GL_MAX_MATRIX_PALETTE_STACK_DEPTH_ARB 0x8841UL
+#endif
+#ifndef GL_MAX_PALETTE_MATRICES_ARB
+#define GL_MAX_PALETTE_MATRICES_ARB           0x8842UL
+#endif
+#ifndef GL_CURRENT_PALETTE_MATRIX_ARB
+#define GL_CURRENT_PALETTE_MATRIX_ARB         0x8843UL
+#endif
+#ifndef GL_MATRIX_INDEX_ARRAY_ARB
+#define GL_MATRIX_INDEX_ARRAY_ARB             0x8844UL
+#endif
+#ifndef GL_CURRENT_MATRIX_INDEX_ARB
+#define GL_CURRENT_MATRIX_INDEX_ARB           0x8845UL
+#endif
+#ifndef GL_MATRIX_INDEX_ARRAY_SIZE_ARB
+#define GL_MATRIX_INDEX_ARRAY_SIZE_ARB        0x8846UL
+#endif
+#ifndef GL_MATRIX_INDEX_ARRAY_TYPE_ARB
+#define GL_MATRIX_INDEX_ARRAY_TYPE_ARB        0x8847UL
+#endif
+#ifndef GL_MATRIX_INDEX_ARRAY_STRIDE_ARB
+#define GL_MATRIX_INDEX_ARRAY_STRIDE_ARB      0x8848UL
+#endif
+#ifndef GL_MATRIX_INDEX_ARRAY_POINTER_ARB
+#define GL_MATRIX_INDEX_ARRAY_POINTER_ARB     0x8849UL
+#endif
+
 #endif /* CORE_GL31_H */

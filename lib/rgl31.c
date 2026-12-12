@@ -7,6 +7,7 @@
 #include <exec/types.h>
 #include <exec/memory.h>
 #include <proto/exec.h>
+#include <proto/dos.h>
 #include <libraries/minigl_dispatch.h>
 
 #include "rgl_dispatch.h"
@@ -55,6 +56,7 @@ void Hook_GLDrawRangeElements(GLcontext context, GLenum mode, GLuint start, GLui
 static ULONG V31BufQuery(struct Rgl *r, GLenum pname, float *v);    /* M2, below */
 static ULONG V31PxQuery(struct Rgl *r, GLenum pname, float *v);     /* M7, below */
 static ULONG V31FbQuery(struct Rgl *r, GLenum pname, float *v);     /* M8, below */
+static ULONG VbArrQuery(struct Rgl *r, GLenum pname, float *v);     /* M9, at the end */
 static void FboFreeAll(struct Rgl *r);                              /* M8, below */
 
 static ULONG V31Query(struct Rgl *r, GLenum pname, float *v)
@@ -64,6 +66,8 @@ static ULONG V31Query(struct Rgl *r, GLenum pname, float *v)
     /* M4: stencil's state, 8 bits (the buffer comes with the first stencil
      * call), the depth's 16 or 24 */
     if ((n = Core31_StencilQuery(&r->core, pname, v)) != 0)
+        return n;
+    if ((n = VbArrQuery(r, pname, v)) != 0)     /* M9 */
         return n;
     switch (pname)
     {
@@ -196,6 +200,7 @@ const GLubyte *Hook_GLGetString(GLcontext context, GLenum name)
         Cat(ext31, sizeof(ext31), " GL_EXT_texture3D");                                             /* M6 */
         Cat(ext31, sizeof(ext31), " GL_EXT_stencil_wrap");                                          /* M4 */
         Cat(ext31, sizeof(ext31), " GL_EXT_framebuffer_object");                                    /* M8 */
+        Cat(ext31, sizeof(ext31), " GL_ARB_vertex_blend GL_ARB_matrix_palette");                    /* M9 */
     }
     return (const GLubyte *) ext31;
 }
@@ -443,7 +448,14 @@ struct V31Ctx
     struct V31Fb fb[V31_FBOS];
     struct V31Rb rb[V31_FBOS];
     ULONG fb_bound, rb_bound, fb_next, rb_next;
+    /* M9: the weight and matrix index arrays (glWeightPointerARB,
+     * glMatrixIndexPointerARB), the table armed */
+    struct V31Arr vb_wa, vb_ma;
+    ULONG vb_armed;
 };
+
+#define TAB_VB  64UL                /* rgltable.c's groups: blending on (V31_Want, V31_Aim) */
+#define TAB_VB_VP 4UL               /* ... and its TAB_VP: a vertex program runs */
 
 static struct V31Ctx *v31_list = NULL;
 
@@ -984,7 +996,8 @@ ULONG V31_Want(struct Rgl *r)
 
     v = V31Of(r, FALSE);
     return ((v != NULL && v->bind_element != 0) ? 16UL : 0UL)
-         | ((Core31_Active(&r->core) || (v != NULL && v->ptable != NULL)) ? 32UL : 0UL);
+         | ((Core31_Active(&r->core) || (v != NULL && v->ptable != NULL)) ? 32UL : 0UL)
+         | (Core31_VbOn(&r->core) ? TAB_VB : 0UL);         /* M9 */
 }
 
 static void PalPrep(struct Rgl *r);     /* M1b, below */
@@ -3430,4 +3443,558 @@ void Hook_GLAccum(GLcontext context, GLenum op, GLfloat value)
     PalUnpackBack(context, &u);
     FreeVec(px);
     NOTE31(v->r, "glAccum", op);
+}
+
+/* --- M9: vertex blending and the matrix palette (slots 237-251, core31.c) ---------
+ * The calls set the core's state; the weight and matrix index arrays are
+ * kept here (into an array buffer bound as glWeightPointerARB was called,
+ * as M2's arrays are). While blending is on, the task's table sends
+ * glBegin, the vertices, glEnd and the array draws through the collector
+ * (V31_Aim, called at the end of rgltable.c's Aim): each vertex packed by
+ * the core into fast RAM with its weights and indices noted, the packets
+ * written at the end. An array draw takes its elements one by one
+ * (Core_ArrayElement), each with its weights and indices from the arrays.
+ * RadeonGLBlendProbe (read at a context's first M9 call): core31.c. */
+
+
+/* a decimal environment variable, def when unset (cardwait.c's EnvNum) */
+static ULONG VbEnvNum(const char *name, ULONG def)
+{
+    char s[16];
+    ULONG n;
+    ULONG i;
+
+    if (GetVar((STRPTR) name, (STRPTR) s, sizeof(s), 0) <= 0)
+        return def;
+    for (i = 0, n = 0; s[i] >= '0' && s[i] <= '9'; i++)
+        n = n * 10 + (ULONG) (s[i] - '0');
+    return i > 0 ? n : def;
+}
+
+/* A context's first M9 call: the table follows its state from now on
+ * (rgltable.c), the probe switch read */
+static struct V31Ctx *VbArm(struct Rgl *r)
+{
+    struct V31Ctx *v;
+
+    v = V31Of(r, TRUE);
+    if (v != NULL && !v->vb_armed)
+    {
+        v->vb_armed = 1;
+        Core31_VbProbe(&r->core, VbEnvNum("RadeonGLBlendProbe", 0));
+        Rgltab_Arm(&r->core);
+    }
+    return v;
+}
+
+/* Component k of an array or call's weights as a float: GL 1.2 table 2.6
+ * (the signed types (2c + 1) / (2^b - 1)) */
+static float VbComp(ULONG type, const UBYTE *p, ULONG k)
+{
+    switch (type)
+    {
+        case GL_BYTE:           return (2.0f * (float) ((const BYTE *) p)[k] + 1.0f) / 255.0f;
+        case GL_UNSIGNED_BYTE:  return (float) p[k] / 255.0f;
+        case GL_SHORT:          return (2.0f * (float) ((const WORD *) (const void *) p)[k] + 1.0f) / 65535.0f;
+        case GL_UNSIGNED_SHORT: return (float) ((const UWORD *) (const void *) p)[k] / 65535.0f;
+        case GL_INT:            return (float) ((2.0 * (double) ((const LONG *) (const void *) p)[k] + 1.0)
+                                                / 4294967295.0);
+        case GL_UNSIGNED_INT:   return (float) ((double) ((const ULONG *) (const void *) p)[k] / 4294967295.0);
+        case GL_DOUBLE:         return (float) ((const double *) (const void *) p)[k];
+    }
+    return ((const float *) (const void *) p)[k];
+}
+
+static ULONG VbTypeBytes(ULONG type)
+{
+    switch (type)
+    {
+        case GL_BYTE:
+        case GL_UNSIGNED_BYTE:  return 1;
+        case GL_SHORT:
+        case GL_UNSIGNED_SHORT: return 2;
+        case GL_INT:
+        case GL_UNSIGNED_INT:
+        case GL_FLOAT:          return 4;
+        case GL_DOUBLE:         return 8;
+    }
+    return 0;
+}
+
+static void VbWeights(GLcontext context, GLint size, ULONG type, const void *p)
+{
+    struct Rgl *r;
+    float w[CORE31_VB_UNITS];
+    ULONG k;
+
+    if ((r = (struct Rgl *) context) == NULL)
+        return;
+    (void) VbArm(r);
+    for (k = 0; k < CORE31_VB_UNITS; k++)
+        w[k] = (p != NULL && size > 0 && k < (ULONG) size) ? VbComp(type, (const UBYTE *) p, k) : 0.0f;
+    Core31_Weights(&r->core, size, w);
+    NOTE31(r, "glWeight*vARB", size);
+}
+
+void Hook_GLWeightbvARB(GLcontext context, GLint size, const GLbyte *weights)
+{
+    VbWeights(context, size, GL_BYTE, weights);
+}
+
+void Hook_GLWeightsvARB(GLcontext context, GLint size, const GLshort *weights)
+{
+    VbWeights(context, size, GL_SHORT, weights);
+}
+
+void Hook_GLWeightivARB(GLcontext context, GLint size, const GLint *weights)
+{
+    VbWeights(context, size, GL_INT, weights);
+}
+
+void Hook_GLWeightfvARB(GLcontext context, GLint size, const GLfloat *weights)
+{
+    VbWeights(context, size, GL_FLOAT, weights);
+}
+
+void Hook_GLWeightdvARB(GLcontext context, GLint size, const GLdouble *weights)
+{
+    VbWeights(context, size, GL_DOUBLE, weights);
+}
+
+void Hook_GLWeightubvARB(GLcontext context, GLint size, const GLubyte *weights)
+{
+    VbWeights(context, size, GL_UNSIGNED_BYTE, weights);
+}
+
+void Hook_GLWeightusvARB(GLcontext context, GLint size, const GLushort *weights)
+{
+    VbWeights(context, size, GL_UNSIGNED_SHORT, weights);
+}
+
+void Hook_GLWeightuivARB(GLcontext context, GLint size, const GLuint *weights)
+{
+    VbWeights(context, size, GL_UNSIGNED_INT, weights);
+}
+
+void Hook_GLVertexBlendARB(GLcontext context, GLint count)
+{
+    struct Rgl *r;
+
+    if ((r = (struct Rgl *) context) == NULL)
+        return;
+    (void) VbArm(r);
+    Core31_VertexBlend(&r->core, count);
+    NOTE31(r, "glVertexBlendARB", count);
+}
+
+void Hook_GLCurrentPaletteMatrixARB(GLcontext context, GLint index)
+{
+    struct Rgl *r;
+
+    if ((r = (struct Rgl *) context) == NULL)
+        return;
+    (void) VbArm(r);
+    Core31_CurrentPalette(&r->core, index);
+    NOTE31(r, "glCurrentPaletteMatrixARB", index);
+}
+
+static void VbIndices(GLcontext context, GLint size, ULONG type, const void *p)
+{
+    struct Rgl *r;
+    ULONG ix[CORE31_VB_UNITS];
+    ULONG k;
+
+    if ((r = (struct Rgl *) context) == NULL)
+        return;
+    (void) VbArm(r);
+    for (k = 0; k < CORE31_VB_UNITS; k++)
+    {
+        ix[k] = 0;
+        if (p != NULL && size > 0 && k < (ULONG) size)
+            ix[k] = (type == GL_UNSIGNED_BYTE) ? ((const UBYTE *) p)[k]
+                  : (type == GL_UNSIGNED_SHORT) ? ((const UWORD *) p)[k] : ((const ULONG *) p)[k];
+    }
+    Core31_MatrixIndices(&r->core, size, ix);
+    NOTE31(r, "glMatrixIndex*vARB", size);
+}
+
+void Hook_GLMatrixIndexubvARB(GLcontext context, GLint size, const GLubyte *indices)
+{
+    VbIndices(context, size, GL_UNSIGNED_BYTE, indices);
+}
+
+void Hook_GLMatrixIndexusvARB(GLcontext context, GLint size, const GLushort *indices)
+{
+    VbIndices(context, size, GL_UNSIGNED_SHORT, indices);
+}
+
+void Hook_GLMatrixIndexuivARB(GLcontext context, GLint size, const GLuint *indices)
+{
+    VbIndices(context, size, GL_UNSIGNED_INT, indices);
+}
+
+/* glWeightPointerARB, glMatrixIndexPointerARB: size 1..4, their types */
+static void VbPointer(GLcontext context, struct V31Arr *(*which)(struct V31Ctx *), GLint size, GLenum type,
+                      GLsizei stride, const GLvoid *p, ULONG index)
+{
+    struct Rgl *r;
+    struct V31Ctx *v;
+    struct V31Arr *a;
+    ULONG ok;
+
+    if ((r = (struct Rgl *) context) == NULL)
+        return;
+    if ((v = VbArm(r)) == NULL)
+    {
+        Core_Error(&r->core, GL_OUT_OF_MEMORY);
+        return;
+    }
+    if (size < 1 || size > CORE31_VB_UNITS || stride < 0)
+    {
+        Core_Error(&r->core, GL_INVALID_VALUE);
+        return;
+    }
+    ok = index ? (type == GL_UNSIGNED_BYTE || type == GL_UNSIGNED_SHORT || type == GL_UNSIGNED_INT)
+               : (VbTypeBytes(type) != 0);
+    if (!ok)
+    {
+        Core_Error(&r->core, GL_INVALID_ENUM);
+        return;
+    }
+    a = which(v);
+    a->size = size;
+    a->type = type;
+    a->stride = stride;
+    a->off = (ULONG) p;
+    a->buf = v->bind_array;             /* into the array buffer bound now (M2) */
+}
+
+static struct V31Arr *VbWa(struct V31Ctx *v)
+{
+    return &v->vb_wa;
+}
+
+static struct V31Arr *VbMa(struct V31Ctx *v)
+{
+    return &v->vb_ma;
+}
+
+void Hook_GLWeightPointerARB(GLcontext context, GLint size, GLenum type, GLsizei stride, const GLvoid *pointer)
+{
+    VbPointer(context, VbWa, size, type, stride, pointer, 0);
+}
+
+void Hook_GLMatrixIndexPointerARB(GLcontext context, GLint size, GLenum type, GLsizei stride,
+                                  const GLvoid *pointer)
+{
+    VbPointer(context, VbMa, size, type, stride, pointer, 1);
+}
+
+/* glEnableClientState / glDisableClientState: M9's two arrays here, the
+ * rest rgl.c's (renamed alone) */
+void Hook_GLEnableClientState(GLcontext context, GLenum cap)
+{
+    if (context != NULL && Core31_VbArray(&((struct Rgl *) context)->core, cap, 1))
+    {
+        (void) VbArm((struct Rgl *) context);
+        return;
+    }
+    RglHook_GLEnableClientState(context, cap);
+}
+
+void Hook_GLDisableClientState(GLcontext context, GLenum cap)
+{
+    if (context != NULL && Core31_VbArray(&((struct Rgl *) context)->core, cap, 0))
+        return;
+    RglHook_GLDisableClientState(context, cap);
+}
+
+/* glMatrixMode: MODELVIEWn_ARB and the palette here (core31.c), the rest
+ * rgl.c's (renamed alone) */
+void Hook_GLMatrixMode(GLcontext context, GLenum mode)
+{
+    struct Rgl *r;
+
+    r = (struct Rgl *) context;
+    if (r != NULL && Core31_VbMatrixMode(&r->core, mode))
+    {
+        (void) VbArm(r);
+        NOTE31(r, "glMatrixMode", mode);
+        return;
+    }
+    RglHook_GLMatrixMode(context, mode);
+}
+
+/* The arrays' glGet values (0: not theirs) */
+static ULONG VbArrQuery(struct Rgl *r, GLenum pname, float *v)
+{
+    struct V31Ctx *x;
+    struct V31Arr *a;
+
+    x = V31Of(r, FALSE);
+    switch (pname)
+    {
+        case GL_WEIGHT_ARRAY_ARB:
+        case GL_MATRIX_INDEX_ARRAY_ARB:
+            v[0] = (float) Core31_VbArrayOn(&r->core, pname);
+            return 1;
+        case GL_WEIGHT_ARRAY_SIZE_ARB:
+        case GL_WEIGHT_ARRAY_TYPE_ARB:
+        case GL_WEIGHT_ARRAY_STRIDE_ARB:
+            a = (x != NULL) ? &x->vb_wa : NULL;
+            v[0] = (pname == GL_WEIGHT_ARRAY_SIZE_ARB) ? (float) (a ? a->size : 0)
+                 : (pname == GL_WEIGHT_ARRAY_TYPE_ARB) ? (float) ((a && a->type) ? a->type : GL_FLOAT)
+                 : (float) (a ? a->stride : 0);
+            return 1;
+        case GL_MATRIX_INDEX_ARRAY_SIZE_ARB:
+        case GL_MATRIX_INDEX_ARRAY_TYPE_ARB:
+        case GL_MATRIX_INDEX_ARRAY_STRIDE_ARB:
+            a = (x != NULL) ? &x->vb_ma : NULL;
+            v[0] = (pname == GL_MATRIX_INDEX_ARRAY_SIZE_ARB) ? (float) (a ? a->size : 0)
+                 : (pname == GL_MATRIX_INDEX_ARRAY_TYPE_ARB) ? (float) ((a && a->type) ? a->type : GL_UNSIGNED_BYTE)
+                 : (float) (a ? a->stride : 0);
+            return 1;
+    }
+    return Core31_VbQuery(&r->core, pname, v);
+}
+
+/* --- the collector's slots ---------------------------------------------------- */
+
+static void Vb_GLBegin(GLcontext context, GLenum mode)
+{
+    struct Rgl *r;
+
+    if ((r = (struct Rgl *) context) == NULL)
+        return;
+    V31_Prep(r);
+    Core31_VbBegin(&r->core, mode);
+    if (!IN_BEGIN(&r->core))
+        V31_Post(r);                    /* refused: no glEnd follows for it */
+}
+
+static void Vb_GLEnd(GLcontext context)
+{
+    struct Rgl *r;
+
+    if ((r = (struct Rgl *) context) == NULL)
+        return;
+    if (!IN_BEGIN(&r->core))
+    {
+        Core_Error(&r->core, GL_INVALID_OPERATION);
+        return;
+    }
+    Core31_VbEnd(&r->core);
+    V31_Post(r);
+}
+
+static void Vb_GLVertex4f(GLcontext context, GLfloat x, GLfloat y, GLfloat z, GLfloat w)
+{
+    if (context != NULL)
+        Core31_VbRoom(&((struct Rgl *) context)->core, NULL, NULL);
+    MiniGLDispatchTable.GLVertex4f(context, x, y, z, w);
+}
+
+static void Vb_GLVertex2fv(GLcontext context, GLfloat *v)
+{
+    if (context != NULL)
+        Core31_VbRoom(&((struct Rgl *) context)->core, NULL, NULL);
+    MiniGLDispatchTable.GLVertex2fv(context, v);
+}
+
+static void Vb_GLVertex3fv(GLcontext context, GLfloat *v)
+{
+    if (context != NULL)
+        Core31_VbRoom(&((struct Rgl *) context)->core, NULL, NULL);
+    MiniGLDispatchTable.GLVertex3fv(context, v);
+}
+
+static void Vb_GLVertex4fv(GLcontext context, GLfloat *v)
+{
+    if (context != NULL)
+        Core31_VbRoom(&((struct Rgl *) context)->core, NULL, NULL);
+    MiniGLDispatchTable.GLVertex4fv(context, v);
+}
+
+/* Element i: its weights and indices from the arrays (when on), then the
+ * core's glArrayElement into the collector */
+static void VbElement(struct Rgl *r, struct V31Ctx *v, ULONG i)
+{
+    struct Core *c;
+    const UBYTE *p;
+    float in[CORE31_VB_UNITS], w[CORE31_VB_UNITS];
+    ULONG ix[CORE31_VB_UNITS];
+    const float *wp;
+    const ULONG *ip;
+    ULONG k, n, stride;
+
+    c = &r->core;
+    wp = NULL;
+    ip = NULL;
+    if (v != NULL && Core31_VbArrayOn(c, GL_WEIGHT_ARRAY_ARB) && v->vb_wa.size > 0)
+    {
+        n = (ULONG) v->vb_wa.size;
+        stride = v->vb_wa.stride ? (ULONG) v->vb_wa.stride : n * VbTypeBytes(v->vb_wa.type);
+        p = (const UBYTE *) ArrAddr(v, &v->vb_wa) + i * stride;
+        for (k = 0; k < n; k++)
+            in[k] = VbComp(v->vb_wa.type, p, k);
+        Core31_VbWeightsOf(c, n, in, w);
+        wp = w;
+    }
+    if (v != NULL && Core31_VbArrayOn(c, GL_MATRIX_INDEX_ARRAY_ARB) && v->vb_ma.size > 0)
+    {
+        n = (ULONG) v->vb_ma.size;
+        stride = v->vb_ma.stride ? (ULONG) v->vb_ma.stride : n * VbTypeBytes(v->vb_ma.type);
+        p = (const UBYTE *) ArrAddr(v, &v->vb_ma) + i * stride;
+        for (k = 0; k < CORE31_VB_UNITS; k++)
+            ix[k] = (k >= n) ? 0UL
+                  : (v->vb_ma.type == GL_UNSIGNED_BYTE) ? p[k]
+                  : (v->vb_ma.type == GL_UNSIGNED_SHORT) ? ((const UWORD *) (const void *) p)[k]
+                  : ((const ULONG *) (const void *) p)[k];
+        ip = ix;
+    }
+    Core31_VbRoom(c, wp, ip);
+    Core_ArrayElement(c, (LONG) i);
+}
+
+static void Vb_GLArrayElement(GLcontext context, GLint i)
+{
+    struct Rgl *r;
+
+    if ((r = (struct Rgl *) context) == NULL)
+        return;
+    if (IN_BEGIN(&r->core) && i >= 0)
+        VbElement(r, V31Of(r, FALSE), (ULONG) i);
+    else
+        MiniGLDispatchTable.GLArrayElement(context, i);
+}
+
+static void Vb_GLDrawArrays(GLcontext context, GLenum mode, GLint first, GLsizei count)
+{
+    struct Rgl *r;
+    struct V31Ctx *v;
+    LONG i;
+
+    if ((r = (struct Rgl *) context) == NULL)
+        return;
+    if (count < 0 || first < 0)
+    {
+        Core_Error(&r->core, GL_INVALID_VALUE);
+        return;
+    }
+    if (IN_BEGIN(&r->core))
+    {
+        Core_Error(&r->core, GL_INVALID_OPERATION);
+        return;
+    }
+    v = V31Of(r, FALSE);
+    V31_Prep(r);
+    Core31_VbBegin(&r->core, mode);
+    if (IN_BEGIN(&r->core))
+    {
+        for (i = 0; i < count; i++)
+            VbElement(r, v, (ULONG) (first + i));
+        Core31_VbEnd(&r->core);
+    }
+    V31_Post(r);
+}
+
+static void Vb_GLMultiDrawArrays(GLcontext context, GLenum mode, const GLint *first, const GLsizei *count,
+                                 GLsizei primcount)
+{
+    LONG k;
+
+    if (context == NULL || first == NULL || count == NULL)
+        return;
+    if (primcount < 0)
+    {
+        Core_Error(&((struct Rgl *) context)->core, GL_INVALID_VALUE);
+        return;
+    }
+    for (k = 0; k < primcount; k++)
+        Vb_GLDrawArrays(context, mode, first[k], count[k]);
+}
+
+static void Vb_GLDrawElements(GLcontext context, GLenum mode, GLsizei count, GLenum type,
+                              const GLvoid *indices)
+{
+    struct Rgl *r;
+    struct V31Ctx *v;
+    struct V31Buf *b;
+    const UBYTE *ip;
+    ULONG n, k, idx;
+
+    if ((r = (struct Rgl *) context) == NULL)
+        return;
+    n = IndexBytes(type);
+    if (count < 0)
+    {
+        Core_Error(&r->core, GL_INVALID_VALUE);
+        return;
+    }
+    if (n == 0)
+    {
+        Core_Error(&r->core, GL_INVALID_ENUM);
+        return;
+    }
+    if (IN_BEGIN(&r->core))
+    {
+        Core_Error(&r->core, GL_INVALID_OPERATION);
+        return;
+    }
+    v = V31Of(r, FALSE);
+    ip = (const UBYTE *) indices;
+    if (v != NULL && v->bind_element != 0)
+    {
+        /* M2: the offset into the element array buffer */
+        b = FindBuf(v, v->bind_element);
+        if (b == NULL || b->data == NULL || (ULONG) indices + (ULONG) count * n > b->size)
+        {
+            Core_Error(&r->core, GL_INVALID_OPERATION);
+            return;
+        }
+        ip = b->data + (ULONG) indices;
+    }
+    if (ip == NULL)
+        return;
+    V31_Prep(r);
+    Core31_VbBegin(&r->core, mode);
+    if (IN_BEGIN(&r->core))
+    {
+        for (k = 0; k < (ULONG) count; k++)
+        {
+            idx = (n == 1) ? ip[k] : (n == 2) ? ((const UWORD *) (const void *) ip)[k]
+                : ((const ULONG *) (const void *) ip)[k];
+            VbElement(r, v, idx);
+        }
+        Core31_VbEnd(&r->core);
+    }
+    V31_Post(r);
+}
+
+/* rgltable.c's Aim, at its end: while blending is on (TAB_VB) the draws are
+ * the collector's -- after whatever else the table chose for them */
+void V31_Aim(MGLDispatchTable *t, ULONG want)
+{
+    /* a vertex program replaces the TCL's blend: its own draws (TAB_VP) */
+    if (!(want & TAB_VB) || (want & TAB_VB_VP))
+    {
+        /* off: the slots Aim does not set, back where they were */
+        if (t->GLVertex2fv == Vb_GLVertex2fv)
+            t->GLVertex2fv = MiniGLDispatchTable.GLVertex2fv;
+        if (t->GLVertex4fv == Vb_GLVertex4fv)
+            t->GLVertex4fv = MiniGLDispatchTable.GLVertex4fv;
+        if (t->GLArrayElement == Vb_GLArrayElement)
+            t->GLArrayElement = MiniGLDispatchTable.GLArrayElement;
+        return;
+    }
+    t->GLBegin = Vb_GLBegin;
+    t->GLEnd = Vb_GLEnd;
+    t->GLVertex4f = Vb_GLVertex4f;
+    t->GLVertex2fv = Vb_GLVertex2fv;
+    t->GLVertex3fv = Vb_GLVertex3fv;
+    t->GLVertex4fv = Vb_GLVertex4fv;
+    t->GLArrayElement = Vb_GLArrayElement;
+    t->GLDrawArrays = Vb_GLDrawArrays;
+    t->GLMultiDrawArrays = Vb_GLMultiDrawArrays;
+    t->GLDrawElements = Vb_GLDrawElements;
 }

@@ -126,4 +126,33 @@ WORD *Core31_AccumBuf(struct Core *c, ULONG *w, ULONG *h);
 ULONG Core31_AccumArea(struct Core *c, LONG *x, LONG *y, LONG *w, LONG *h);
 void  Core31_AccumClear(struct Core *c);
 
+/* M9: vertex blending (GL_ARB_vertex_blend, the TCL's) and the matrix
+ * palette (GL_ARB_matrix_palette, on the CPU). Core31_VbMatrixMode: 1 when
+ * mode is M9's (MODELVIEWn_ARB, MATRIX_PALETTE_ARB), else 0 after the
+ * modelview's own stack is back -- the core's glMatrixMode then. The caps
+ * through Core31_Enable. Core31_VbOn: 0 no blend, 1 the TCL's, 2 the CPU's.
+ * The collector, while Core31_VbOn: Core31_VbBegin for glBegin (or an array
+ * draw), Core31_VbRoom before every vertex the core packs (w, ix: this
+ * vertex's weights and matrix indices, NULL the current ones),
+ * Core31_VbEnd draws. Core31_VbQuery: glGet's M9 values (how many, 0 not
+ * M9's); the weight and index arrays are the library's. */
+#define CORE31_VB_UNITS 4           /* GL_MAX_VERTEX_UNITS_ARB: the R200's (ATI's fglrx) */
+#define CORE31_PALETTE  64          /* GL_MAX_PALETTE_MATRICES_ARB */
+ULONG Core31_VbMatrixMode(struct Core *c, ULONG mode);
+ULONG Core31_VbMatrixModeOf(struct Core *c);
+ULONG Core31_VbSelected(struct Core *c);
+void  Core31_VertexBlend(struct Core *c, LONG count);
+void  Core31_Weights(struct Core *c, LONG size, const float *w);
+void  Core31_CurrentPalette(struct Core *c, LONG index);
+void  Core31_MatrixIndices(struct Core *c, LONG size, const ULONG *ix);
+ULONG Core31_VbOn(struct Core *c);
+ULONG Core31_VbQuery(struct Core *c, ULONG pname, float *v);
+void  Core31_VbProbe(struct Core *c, ULONG bits);
+void  Core31_VbBegin(struct Core *c, ULONG mode);
+void  Core31_VbRoom(struct Core *c, const float *w, const ULONG *ix);
+void  Core31_VbEnd(struct Core *c);
+ULONG Core31_VbArray(struct Core *c, ULONG cap, ULONG on);
+ULONG Core31_VbArrayOn(struct Core *c, ULONG cap);
+void  Core31_VbWeightsOf(struct Core *c, ULONG size, const float *in, float *out);
+
 #endif /* CORE_CORE31_H */

@@ -25,13 +25,14 @@
  */
 #include <exec/types.h>
 #include <string.h>
+#include <stdio.h>
 #include <exec/libraries.h>
 #include <dos/dos.h>
 #include <proto/exec.h>
 #include <proto/dos.h>
 #include <proto/minigl.h>
 
-static const char ver[] = "$VER: GLV31 0.10 (12.12.2026)";
+static const char ver[] = "$VER: GLV31 0.11 (12.12.2026)";
 
 #define W 640
 #define H 480
@@ -790,6 +791,166 @@ static void CaseM8(void)
     ErrCheck("deleting them", GL_NO_ERROR);
 }
 
+/* M9: vertex blending and the matrix palette. MODELVIEW (the identity),
+ * MODELVIEW1 = T(100, 0), MODELVIEW2 = T(0, 80), MODELVIEW3 = T(-60, 0);
+ * 20 x 20 quads whose blended place the CPU knows: two units at 0.5/0.5
+ * (+50, 0), GL_WEIGHT_SUM_UNITY_ARB with one weight 0.25 (+75, 0), three
+ * units 0.5/0.25/0.25 (+25, +20), four at 0.25 each (+10, +20), an array
+ * draw with a weight array (+50, 0), the palette's matrix 1 = T(0, -100);
+ * each checked inside its blended place and at its own. Then blending off:
+ * a quad at its own place again (the table's slots back). */
+static void Quad9(float x, float y)
+{
+    glBegin(GL_QUADS);
+    glVertex2f(x, y);
+    glVertex2f(x + 20.0f, y);
+    glVertex2f(x + 20.0f, y + 20.0f);
+    glVertex2f(x, y + 20.0f);
+    glEnd();
+}
+
+static void Blend9(const char *what, int x, int y, int dx, int dy, int r, int g, int b, int seen)
+{
+    GLubyte px[4];
+    char line[96];
+
+    if (!seen)
+        return;
+    Px(x + dx + 10, y + dy + 10, px);
+    sprintf(line, "%s: at its blended place", what);
+    Check(line, Is(px, r, g, b));
+    Px(x + 3, y + 3, px);
+    sprintf(line, "%s: not at its own", what);
+    Check(line, Is(px, 0, 0, 0) || (dx == 0 && dy == 0));
+}
+
+static void CaseM9(void)
+{
+    static const GLfloat va[8] = { 200, 330, 220, 330, 220, 350, 200, 350 };
+    static const GLfloat wa[8] = { 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f };
+    GLfloat w[4];
+    GLubyte ix[1];
+    GLubyte px[4];
+    GLint n;
+    int seen;
+    const char *ext;
+
+    PutStr("GLV31 M9: vertex blending, the matrix palette\n");
+    ext = (const char *) glGetString(GL_EXTENSIONS);
+    Check("GL_ARB_vertex_blend listed", ext != NULL && strstr(ext, "GL_ARB_vertex_blend") != NULL);
+    Check("GL_ARB_matrix_palette listed", ext != NULL && strstr(ext, "GL_ARB_matrix_palette") != NULL);
+    glGetError();
+    n = 0;
+    glGetIntegerv(GL_MAX_VERTEX_UNITS_ARB, &n);
+    Check("GL_MAX_VERTEX_UNITS_ARB 4", n == 4);
+    glMatrixMode(GL_PROJECTION);
+    glLoadIdentity();
+    glOrtho(0.0, (GLdouble) W, 0.0, (GLdouble) H, -1.0, 1.0);
+    glMatrixMode(GL_MODELVIEW1_ARB);
+    n = 0;
+    glGetIntegerv(GL_MATRIX_MODE, &n);
+    Check("GL_MATRIX_MODE says MODELVIEW1", n == GL_MODELVIEW1_ARB);
+    glLoadIdentity();
+    glTranslatef(100.0f, 0.0f, 0.0f);
+    glMatrixMode(GL_MODELVIEW2_ARB);
+    glLoadIdentity();
+    glTranslatef(0.0f, 80.0f, 0.0f);
+    glMatrixMode(GL_MODELVIEW3_ARB);
+    glLoadIdentity();
+    glTranslatef(-60.0f, 0.0f, 0.0f);
+    glMatrixMode(GL_MODELVIEW);
+    glLoadIdentity();
+    ErrCheck("MODELVIEW1..3 set", GL_NO_ERROR);
+    glDisable(GL_TEXTURE_2D);
+    glDisable(GL_DEPTH_TEST);
+    glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glEnable(GL_VERTEX_BLEND_ARB);
+    /* two units, 0.5 each */
+    glVertexBlendARB(2);
+    w[0] = w[1] = 0.5f;
+    glWeightfvARB(2, w);
+    glColor3f(1.0f, 0.0f, 0.0f);
+    Quad9(200.0f, 200.0f);
+    /* SUM_UNITY: 0.25 given, 0.75 the rest */
+    glEnable(GL_WEIGHT_SUM_UNITY_ARB);
+    w[0] = 0.25f;
+    glWeightfvARB(1, w);
+    glColor3f(0.0f, 1.0f, 0.0f);
+    Quad9(200.0f, 260.0f);
+    glDisable(GL_WEIGHT_SUM_UNITY_ARB);
+    /* three units */
+    glVertexBlendARB(3);
+    w[0] = 0.5f;
+    w[1] = w[2] = 0.25f;
+    glWeightfvARB(3, w);
+    glColor3f(0.0f, 0.0f, 1.0f);
+    Quad9(300.0f, 100.0f);
+    /* four units */
+    glVertexBlendARB(4);
+    w[0] = w[1] = w[2] = w[3] = 0.25f;
+    glWeightfvARB(4, w);
+    glColor3f(1.0f, 1.0f, 0.0f);
+    Quad9(400.0f, 100.0f);
+    ErrCheck("immediate blended quads", GL_NO_ERROR);
+    /* an array draw, the weights from an array */
+    glVertexBlendARB(2);
+    glVertexPointer(2, GL_FLOAT, 0, va);
+    glEnableClientState(GL_VERTEX_ARRAY);
+    glWeightPointerARB(2, GL_FLOAT, 0, wa);
+    glEnableClientState(GL_WEIGHT_ARRAY_ARB);
+    Check("glIsEnabled(GL_WEIGHT_ARRAY_ARB)", glIsEnabled(GL_WEIGHT_ARRAY_ARB) == GL_TRUE);
+    glColor3f(0.0f, 1.0f, 1.0f);
+    glDrawArrays(GL_TRIANGLE_FAN, 0, 4);
+    glDisableClientState(GL_WEIGHT_ARRAY_ARB);
+    glDisableClientState(GL_VERTEX_ARRAY);
+    ErrCheck("an array draw with weights", GL_NO_ERROR);
+    /* the palette: unit 0 at matrix 1 = T(0, -100) */
+    glEnable(GL_MATRIX_PALETTE_ARB);
+    glCurrentPaletteMatrixARB(1);
+    glMatrixMode(GL_MATRIX_PALETTE_ARB);
+    glLoadIdentity();
+    glTranslatef(0.0f, -100.0f, 0.0f);
+    glMatrixMode(GL_MODELVIEW);
+    glVertexBlendARB(1);
+    w[0] = 1.0f;
+    glWeightfvARB(1, w);
+    ix[0] = 1;
+    glMatrixIndexubvARB(1, ix);
+    glColor3f(1.0f, 1.0f, 1.0f);
+    Quad9(500.0f, 300.0f);
+    glDisable(GL_MATRIX_PALETTE_ARB);
+    ErrCheck("a palette quad", GL_NO_ERROR);
+    /* the errors */
+    glVertexBlendARB(0);
+    ErrCheck("glVertexBlendARB(0)", GL_INVALID_VALUE);
+    glWeightfvARB(5, w);
+    ErrCheck("glWeightfvARB(5)", GL_INVALID_VALUE);
+    glMatrixMode(GL_MODELVIEW2_ARB + 2);
+    ErrCheck("glMatrixMode(MODELVIEW4)", GL_INVALID_ENUM);
+    /* off: at its own place again */
+    glDisable(GL_VERTEX_BLEND_ARB);
+    glColor3f(1.0f, 0.0f, 1.0f);
+    Quad9(100.0f, 400.0f);
+    glColor3f(1.0f, 1.0f, 1.0f);
+    glFinish();
+    Px(260, 210, px);
+    seen = px[0] | px[1] | px[2];
+    if (!seen)
+        PutStr("  (no pixels read back: the null card -- GL errors only)\n");
+    Blend9("two units", 200, 200, 50, 0, 1, 0, 0, seen);
+    Blend9("SUM_UNITY, one weight", 200, 260, 75, 0, 0, 1, 0, seen);
+    Blend9("three units", 300, 100, 25, 20, 0, 0, 1, seen);
+    Blend9("four units", 400, 100, 10, 20, 1, 1, 0, seen);
+    Blend9("weight array", 200, 330, 50, 0, 0, 1, 1, seen);
+    Blend9("palette matrix 1", 500, 300, 0, -100, 1, 1, 1, seen);
+    Blend9("blending off", 100, 400, 0, 0, 1, 0, 1, seen);
+    mglSwitchDisplay();
+    glMatrixMode(GL_PROJECTION);
+    glLoadIdentity();
+    glMatrixMode(GL_MODELVIEW);
+}
+
 /* M10: the accumulation buffer -- cleared to red 0.25, a red frame x 0.5,
  * a green one x 0.25, all x 0.5, 0.25 added: (0.625, 0.375, 0.25); returned
  * x 1 into the left half and x 2 into the right (red clamped), each half by
@@ -1098,6 +1259,7 @@ int main(void)
     CaseM6();
     CaseM7();
     CaseM8();
+    CaseM9();
     CaseM10();
 
     Printf("GLV31: GL error 0x%04lx at the end; %ld failed\n", (LONG) glGetError(), (LONG) fails);
