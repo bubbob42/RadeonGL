@@ -489,10 +489,10 @@ static ULONG Want(struct Core *c)
 
 /* 2026-12-12, v31: the EBO group (M2) and the X31 group (M3) grew this
  * object; the pad makes what follows (cardflip.o on, CORE_FINAL's hot waits
- * among it) sit 0x400 bytes behind 0.61's places with tex13.o's 32 (M3),
+ * among it) sit 0x400 bytes behind 0.61's places with tex13.o's 48 (M3, M5),
  * so it keeps its alignment to the 68060's cache lines. Resize it with
  * every change here: cardflip.o at 0.61's place + 0x400 (build/rgl/minigl.map) */
-const unsigned char Rgltab_Pad31[204] = { 0x52 };
+const unsigned char Rgltab_Pad31[188] = { 0x52 };
 
 /* rgl31.c's EBO draw, the offset made an address: on as AimArrays would
  * have sent it with no element buffer bound */

@@ -36,4 +36,12 @@ void  Core31_ClipPlane(struct Core *c, ULONG plane, const double *eq);
 void  Core31_GetClipPlane(struct Core *c, ULONG plane, double *eq);
 LONG  Core31_Prep(struct Core *c);
 
+/* M5: S3TC (DXT1, DXT3, DXT5) compressed textures, powers of two; a
+ * compressed texture is one tex13.c stores and refuses texel uploads to */
+ULONG Core31_IsCompressed(const struct CoreTex *t);
+void  Core31_CompressedTexImage2D(struct Core *c, ULONG target, LONG level, ULONG internal, LONG w, LONG h,
+                                  LONG border, LONG size, const void *data);
+void  Core31_CompressedTexSubImage2D(struct Core *c, ULONG target, LONG level, LONG x, LONG y, LONG w, LONG h,
+                                     ULONG format, LONG size, const void *data);
+
 #endif /* CORE_CORE31_H */

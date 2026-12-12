@@ -6824,6 +6824,76 @@ static void test_v31_m3(void)
     Core31_Free(&core);
 }
 
+
+/* minigl.library 31, M5 (core31.c): S3TC blocks into the heap in Mesa's
+ * layout -- levels one after the other, a block row at least 32 bytes --
+ * the texture tex13.c's (x13), texel uploads refused, sub-blocks in place */
+static void test_v31_m5(void)
+{
+    UBYTE d[32], s[8], rgba[4 * 4 * 4];
+    struct CoreTex *t;
+    const ULONG *w;
+    ULONG i, want;
+
+    Fresh(1);
+    for (i = 0; i < sizeof(d); i++)
+        d[i] = (UBYTE) (i * 5 + 1);
+    Core_BindTexture(&core, GL_TEXTURE_2D, 11);
+    /* 8 x 8 DXT1: 2 x 2 blocks of 8 bytes */
+    Core31_CompressedTexImage2D(&core, GL_TEXTURE_2D, 0, GL_COMPRESSED_RGB_S3TC_DXT1_EXT, 8, 8, 0, 32, d);
+    CHECK_INT(Core_GetError(&core), 0);
+    t = core.tex[11];
+    CHECK(t != NULL && Core31_IsCompressed(t));
+    CHECK_HEX(t->hwfmt, 12UL);                  /* TXFORMAT_DXT1, no alpha */
+    CHECK_INT(t->x13, 1);
+    CHECK_INT(t->pitch[0], 32);                 /* 16 bytes of blocks, rows of 32 */
+    CHECK_INT(t->lofs[1], 64);                  /* two block rows */
+    CHECK_INT(t->lofs[2], 96);
+    CHECK_INT(t->lofs[3], 128);
+    CHECK_INT(t->bytes, 160);
+    CHECK_INT(t->levels, 1);
+    /* the bytes in their order (with tex_swap the word as loaded) */
+    w = core.heap.cpu + (t->gpu - core.heap.gpu) / 4;
+    want = ((ULONG) d[0] << 24) | ((ULONG) d[1] << 16) | ((ULONG) d[2] << 8) | d[3];
+    CHECK_HEX(w[0], core.tex_swap ? want : ((want >> 24) | ((want >> 8) & 0xff00UL)
+                                           | ((want << 8) & 0xff0000UL) | (want << 24)));
+    /* the second block row starts at the pitch, not at 16 */
+    want = ((ULONG) d[16] << 24) | ((ULONG) d[17] << 16) | ((ULONG) d[18] << 8) | d[19];
+    CHECK_HEX(w[8], core.tex_swap ? want : ((want >> 24) | ((want >> 8) & 0xff00UL)
+                                           | ((want << 8) & 0xff0000UL) | (want << 24)));
+    /* a sub-block: the block at (4, 4) */
+    for (i = 0; i < sizeof(s); i++)
+        s[i] = (UBYTE) (0xa0 + i);
+    Core31_CompressedTexSubImage2D(&core, GL_TEXTURE_2D, 0, 4, 4, 4, 4, GL_COMPRESSED_RGB_S3TC_DXT1_EXT, 8, s);
+    CHECK_INT(Core_GetError(&core), 0);
+    want = 0xa0a1a2a3UL;
+    CHECK_HEX(w[10], core.tex_swap ? want : 0xa3a2a1a0UL);
+    /* level 1 (4 x 4): one block */
+    Core31_CompressedTexImage2D(&core, GL_TEXTURE_2D, 1, GL_COMPRESSED_RGB_S3TC_DXT1_EXT, 4, 4, 0, 8, s);
+    CHECK_INT(Core_GetError(&core), 0);
+    CHECK_INT(t->levels, 3);
+    /* the refusals */
+    Core31_CompressedTexImage2D(&core, GL_TEXTURE_2D, 0, GL_COMPRESSED_RGB_S3TC_DXT1_EXT, 8, 8, 0, 31, d);
+    CHECK_INT(Core_GetError(&core), GL_INVALID_VALUE);
+    Core31_CompressedTexImage2D(&core, GL_TEXTURE_2D, 0, GL_COMPRESSED_RGB_S3TC_DXT1_EXT, 12, 8, 0, 48, d);
+    CHECK_INT(Core_GetError(&core), GL_INVALID_VALUE);       /* not a power of two */
+    Core31_CompressedTexSubImage2D(&core, GL_TEXTURE_2D, 0, 2, 0, 4, 4, GL_COMPRESSED_RGB_S3TC_DXT1_EXT, 8, s);
+    CHECK_INT(Core_GetError(&core), GL_INVALID_OPERATION);   /* not on a block */
+    for (i = 0; i < sizeof(rgba); i++)
+        rgba[i] = (UBYTE) i;
+    Core_TexSubImage2D(&core, GL_TEXTURE_2D, 0, 0, 0, 4, 4, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+    CHECK_INT(Core_GetError(&core), GL_INVALID_OPERATION);   /* texels into blocks */
+    /* colours again: a plain texture, no longer compressed */
+    Core_TexImage2D(&core, GL_TEXTURE_2D, 0, 4, 4, 4, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+    CHECK_INT(Core_GetError(&core), 0);
+    CHECK(!Core31_IsCompressed(core.tex[11]));
+    /* DXT5: alpha in the map, 16-byte blocks */
+    Core_BindTexture(&core, GL_TEXTURE_2D, 12);
+    Core31_CompressedTexImage2D(&core, GL_TEXTURE_2D, 0, GL_COMPRESSED_RGBA_S3TC_DXT5_EXT, 4, 4, 0, 16, d);
+    CHECK_INT(Core_GetError(&core), 0);
+    CHECK_HEX(core.tex[12]->hwfmt, 15UL | R_TXFORMAT_ALPHA_IN_MAP);
+}
+
 int main(void)
 {
     struct CoreTarget t;
@@ -6894,6 +6964,7 @@ int main(void)
     test_hang_stale();
     test_v31_m1();
     test_v31_m3();
+    test_v31_m5();
     (void) t;
     (void) e;
     return tk_done("test_core");

@@ -185,8 +185,8 @@ ULONG Tex13_Enable(struct Core *c, ULONG cap, ULONG on)
     return Core31_Enable(c, cap, on);   /* minigl 31's caps (core31.c), else 0 */
 }
 
-/* 2026-12-12, v31 M3: the calls to core31.c grew this object by 24 bytes;
- * these 8 make it 32, so what follows keeps its alignment to the 68060's
+/* 2026-12-12, v31 M3 + M5: the calls to core31.c grew this object by 40 bytes;
+ * these 8 make it 48, so what follows keeps its alignment to the 68060's
  * 16-byte cache lines */
 const unsigned char Tex13_Pad31[8] = { 0x52 };
 
@@ -1326,9 +1326,9 @@ void Tex13_TexSubImage2D(struct Core *c, ULONG target, LONG level, LONG x, LONG 
     }
     have = (t != NULL && level >= 0 && level < CORE_MAX_LEVELS)
          ? ((face >= 0) ? t->face_lv[face] : t->levels) & (1UL << level) : 0;
-    if (t == NULL || t->gpu == 0 || !have || (face >= 0) != (t->cube != 0))
+    if (t == NULL || t->gpu == 0 || !have || (face >= 0) != (t->cube != 0) || Core31_IsCompressed(t))
     {
-        Core_Error(c, GL_INVALID_OPERATION);
+        Core_Error(c, GL_INVALID_OPERATION);    /* (S3TC blocks take no texels: core31.c) */
         return;
     }
     lw = (t->w >> level) ? (t->w >> level) : 1;

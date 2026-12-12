@@ -77,6 +77,15 @@ static ULONG V31Query(struct Rgl *r, GLenum pname, float *v)
         case GL_LOGIC_OP_MODE:
             v[0] = (float) Core31_LogicOpMode(&r->core);
             return 1;
+        case GL_NUM_COMPRESSED_TEXTURE_FORMATS:     /* M5: the S3TC four */
+            v[0] = 4.0f;
+            return 1;
+        case GL_COMPRESSED_TEXTURE_FORMATS:
+            v[0] = (float) GL_COMPRESSED_RGB_S3TC_DXT1_EXT;
+            v[1] = (float) GL_COMPRESSED_RGBA_S3TC_DXT1_EXT;
+            v[2] = (float) GL_COMPRESSED_RGBA_S3TC_DXT3_EXT;
+            v[3] = (float) GL_COMPRESSED_RGBA_S3TC_DXT5_EXT;
+            return 4;
     }
     return V31BufQuery(r, pname, v);
 }
@@ -167,6 +176,7 @@ const GLubyte *Hook_GLGetString(GLcontext context, GLenum name)
     {
         Cat(ext31, sizeof(ext31), (const char *) s);
         Cat(ext31, sizeof(ext31), " GL_ARB_vertex_buffer_object");     /* M2 */
+        Cat(ext31, sizeof(ext31), " GL_ARB_texture_compression GL_EXT_texture_compression_s3tc");    /* M5 */
     }
     return (const GLubyte *) ext31;
 }
@@ -1255,6 +1265,52 @@ static struct V31Pal *PalOf(struct V31Ctx *v, struct V31Tex *t)
     return (t->own != NULL) ? t->own : t->upl;
 }
 
+/* Where an index image's rows start, as the unpack state lays them out
+ * (GL 1.1 3.6.1: row length, skips, alignment) */
+static const UBYTE *PalSrc(struct Core *c, const UBYTE *pixels, ULONG w, ULONG *stride)
+{
+    ULONG rl, a;
+
+    rl = c->unpack_row ? c->unpack_row : w;
+    a = c->unpack_align ? c->unpack_align : 1;
+    *stride = (rl + a - 1) & ~(a - 1);
+    return pixels + c->unpack_skip_rows * *stride + c->unpack_skip_px;
+}
+
+/* the unpack state as GL's defaults for our own upload of tight rows, and back */
+struct PalUnpack
+{
+    ULONG align, row, skip_px, skip_rows;
+};
+
+static void PalUnpackPlain(GLcontext ctx, struct Core *c, struct PalUnpack *u)
+{
+    u->align = c->unpack_align;
+    u->row = c->unpack_row;
+    u->skip_px = c->unpack_skip_px;
+    u->skip_rows = c->unpack_skip_rows;
+    if (u->align != 1)
+        MiniGLDispatchTable.GLPixelStorei(ctx, GL_UNPACK_ALIGNMENT, 1);
+    if (u->row != 0)
+        MiniGLDispatchTable.GLPixelStorei(ctx, GL_UNPACK_ROW_LENGTH, 0);
+    if (u->skip_px != 0)
+        MiniGLDispatchTable.GLPixelStorei(ctx, GL_UNPACK_SKIP_PIXELS, 0);
+    if (u->skip_rows != 0)
+        MiniGLDispatchTable.GLPixelStorei(ctx, GL_UNPACK_SKIP_ROWS, 0);
+}
+
+static void PalUnpackBack(GLcontext ctx, const struct PalUnpack *u)
+{
+    if (u->align != 1)
+        MiniGLDispatchTable.GLPixelStorei(ctx, GL_UNPACK_ALIGNMENT, (GLint) u->align);
+    if (u->row != 0)
+        MiniGLDispatchTable.GLPixelStorei(ctx, GL_UNPACK_ROW_LENGTH, (GLint) u->row);
+    if (u->skip_px != 0)
+        MiniGLDispatchTable.GLPixelStorei(ctx, GL_UNPACK_SKIP_PIXELS, (GLint) u->skip_px);
+    if (u->skip_rows != 0)
+        MiniGLDispatchTable.GLPixelStorei(ctx, GL_UNPACK_SKIP_ROWS, (GLint) u->skip_rows);
+}
+
 /* One level of t again, through the library's own glTexSubImage2D with the
  * palette it shows in the context's place for the call */
 static void PalExpand(struct V31Ctx *v, struct V31Tex *t, ULONG l)
@@ -1263,7 +1319,8 @@ static void PalExpand(struct V31Ctx *v, struct V31Tex *t, ULONG l)
     GLcontext ctx;
     struct V31Pal *p;
     struct V31Pal save;
-    ULONG bound, align;
+    struct PalUnpack u;
+    ULONG bound;
 
     c = &v->r->core;
     ctx = (GLcontext) v->r;
@@ -1273,20 +1330,31 @@ static void PalExpand(struct V31Ctx *v, struct V31Tex *t, ULONG l)
     if (p == NULL)
         return;                         /* the colours of its upload stay (0.61's way) */
     bound = c->x_route ? c->bound_2d[c->active_unit] : c->bound[c->active_unit];
-    align = c->unpack_align;
     (void) PalCopy(c, &save);
     c->pal_size = p->size;
     c->pal_base = p->base;
     CopyMem(p->e, c->pal, 256 * 4);
     if (bound != t->name)
         MiniGLDispatchTable.GLBindTexture(ctx, GL_TEXTURE_2D, t->name);
-    if (align != 1)
-        MiniGLDispatchTable.GLPixelStorei(ctx, GL_UNPACK_ALIGNMENT, 1);
+    PalUnpackPlain(ctx, c, &u);
     MiniGLDispatchTable.GLTexSubImage2D(ctx, GL_TEXTURE_2D, (GLint) l, 0, 0, (GLsizei) t->lev[l].w,
                                         (GLsizei) t->lev[l].h, GL_COLOR_INDEX, GL_UNSIGNED_BYTE,
                                         t->lev[l].idx);
-    if (align != 1)
-        MiniGLDispatchTable.GLPixelStorei(ctx, GL_UNPACK_ALIGNMENT, (GLint) align);
+    PalUnpackBack(ctx, &u);
+    /* the units that draw it take TXOFFSET again at the next draw: writing it
+     * drops the R200's texel cache (ATI's __R200FlushTexelCache), which a
+     * glTexSubImage2D alone leaves holding the old colours (GLBench
+     * tex.palette.live, 2026-12-12: the draw after the change showed them) */
+    {
+        ULONG k;
+
+        for (k = 0; k < CORE_UNITS; k++)
+            if (c->bound[k] == t->name || c->bound_2d[k] == t->name)
+            {
+                DIRTY_UNIT(c, k);
+                c->hw_tex[k][6] = 0xffffffffUL;
+            }
+    }
     if (bound != t->name)
         MiniGLDispatchTable.GLBindTexture(ctx, GL_TEXTURE_2D, bound);
     c->pal_size = save.size;
@@ -1321,6 +1389,7 @@ static void V31_GLTexImage2D(GLcontext context, GLenum target, GLint level, GLin
     struct V31Pal *p;
     struct V31Pal save;
     ULONG name, stride, y;
+    const UBYTE *src;
     BOOL swap;
 
     if (context == NULL)
@@ -1330,8 +1399,7 @@ static void V31_GLTexImage2D(GLcontext context, GLenum target, GLint level, GLin
     name = c->x_route ? c->bound_2d[c->active_unit] : c->bound[c->active_unit];
     t = (v != NULL && target == GL_TEXTURE_2D) ? PalTex(v, name, FALSE) : NULL;
     if (v == NULL || target != GL_TEXTURE_2D || level < 0 || level >= CORE_MAX_LEVELS
-        || format != GL_COLOR_INDEX || type != GL_UNSIGNED_BYTE || pixels == NULL || w <= 0 || h <= 0
-        || c->unpack_row != 0 || c->unpack_skip_px != 0 || c->unpack_skip_rows != 0)
+        || format != GL_COLOR_INDEX || type != GL_UNSIGNED_BYTE || pixels == NULL || w <= 0 || h <= 0)
     {
         /* no index image to keep: what this level held goes */
         if (t != NULL && level >= 0 && level < CORE_MAX_LEVELS && t->lev[level].idx != NULL)
@@ -1355,10 +1423,9 @@ static void V31_GLTexImage2D(GLcontext context, GLenum target, GLint level, GLin
         {
             t->lev[level].w = (ULONG) w;
             t->lev[level].h = (ULONG) h;
-            stride = ((ULONG) w + c->unpack_align - 1) & ~(c->unpack_align - 1);
+            src = PalSrc(c, (const UBYTE *) pixels, (ULONG) w, &stride);
             for (y = 0; y < (ULONG) h; y++)
-                CopyMem((APTR) ((const UBYTE *) pixels + y * stride), t->lev[level].idx + y * (ULONG) w,
-                        (ULONG) w);
+                CopyMem((APTR) (src + y * stride), t->lev[level].idx + y * (ULONG) w, (ULONG) w);
         }
     }
     /* expanded through the palette it shows (the context's if none) */
@@ -1387,6 +1454,7 @@ static void V31_GLTexSubImage2D(GLcontext context, GLenum target, GLint level, G
     struct Core *c;
     struct V31Tex *t;
     struct V31Lev *L;
+    const UBYTE *src;
     ULONG name, stride, k;
 
     if (context == NULL)
@@ -1401,8 +1469,7 @@ static void V31_GLTexSubImage2D(GLcontext context, GLenum target, GLint level, G
         return;
     }
     if (format != GL_COLOR_INDEX || type != GL_UNSIGNED_BYTE || pixels == NULL || x < 0 || y < 0 || w < 0
-        || h < 0 || (ULONG) (x + w) > L->w || (ULONG) (y + h) > L->h || c->unpack_row != 0
-        || c->unpack_skip_px != 0 || c->unpack_skip_rows != 0)
+        || h < 0 || (ULONG) (x + w) > L->w || (ULONG) (y + h) > L->h)
     {
         /* colours into an index level (or an error): it is not one any more */
         if (format != GL_COLOR_INDEX)
@@ -1413,10 +1480,9 @@ static void V31_GLTexSubImage2D(GLcontext context, GLenum target, GLint level, G
         MiniGLDispatchTable.GLTexSubImage2D(context, target, level, x, y, w, h, format, type, pixels);
         return;
     }
-    stride = ((ULONG) w + c->unpack_align - 1) & ~(c->unpack_align - 1);
+    src = PalSrc(c, (const UBYTE *) pixels, (ULONG) w, &stride);
     for (k = 0; k < (ULONG) h; k++)
-        CopyMem((APTR) ((const UBYTE *) pixels + k * stride), L->idx + ((ULONG) y + k) * L->w + (ULONG) x,
-                (ULONG) w);
+        CopyMem((APTR) (src + k * stride), L->idx + ((ULONG) y + k) * L->w + (ULONG) x, (ULONG) w);
     /* the whole level again through its palette (a sub-image would need the
      * palette swap too: one path) */
     PalExpand(v, t, (ULONG) level);
@@ -1456,7 +1522,9 @@ void Hook_GLColorTable(GLcontext context, GLenum target, GLenum internalformat, 
     MGLDispatchTable *tab;
 
     RglHook_GLColorTable(context, target, internalformat, width, format, type, data);
-    if ((r = (struct Rgl *) context) == NULL || r->core.error != 0 || r->core.pal == NULL)
+    /* (not r->core.error: GL's errors wait for glGetError, an older one
+     * would stop this; a refused call left the palette as it was) */
+    if ((r = (struct Rgl *) context) == NULL || r->core.pal == NULL)
         return;
     if ((v = V31Of(r, TRUE)) == NULL)
         return;
@@ -1483,7 +1551,7 @@ static void PalChanged(struct Rgl *r, GLenum target)
 
     c = &r->core;
     v = V31Of(r, FALSE);
-    if (v == NULL || v->ptable == NULL || c->error != 0 || c->pal == NULL)
+    if (v == NULL || v->ptable == NULL || c->pal == NULL)
         return;
     if (target == GL_TEXTURE_2D)
     {
@@ -1516,4 +1584,31 @@ static void PalPrep(struct Rgl *r)
     v->shared_last = r->core.shared_pal;
     if (v->shared != NULL)
         PalExpandAll(v);
+}
+
+/* --- M5: S3TC compressed textures (core31.c) ------------------------------------- */
+void Hook_GLCompressedTexImage2D(GLcontext context, GLenum target, GLint level, GLenum internalformat,
+                                 GLsizei width, GLsizei height, GLint border, GLsizei imageSize,
+                                 const GLvoid *data)
+{
+    struct Rgl *r;
+
+    if ((r = (struct Rgl *) context) == NULL)
+        return;
+    Core31_CompressedTexImage2D(&r->core, target, level, internalformat, width, height, border,
+                                imageSize, data);
+    NOTE31(r, "glCompressedTexImage2D", internalformat);
+}
+
+void Hook_GLCompressedTexSubImage2D(GLcontext context, GLenum target, GLint level, GLint xoffset,
+                                    GLint yoffset, GLsizei width, GLsizei height, GLenum format,
+                                    GLsizei imageSize, const GLvoid *data)
+{
+    struct Rgl *r;
+
+    if ((r = (struct Rgl *) context) == NULL)
+        return;
+    Core31_CompressedTexSubImage2D(&r->core, target, level, xoffset, yoffset, width, height, format,
+                                   imageSize, data);
+    NOTE31(r, "glCompressedTexSubImage2D", format);
 }

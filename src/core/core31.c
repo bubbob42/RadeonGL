@@ -447,6 +447,7 @@ ULONG Core31_GetColorTableParameter(struct Core *c, ULONG target, ULONG pname, f
 #define R31_RE_STIPPLE_DATA     0x1cccUL
 #define R31_STIPPLE_ENABLE      0x1UL           /* RE_CNTL */
 #define R31_UCP_ENABLE_0        (1UL << 2)      /* UCP_VERT_BLEND_CTL, 6 bits */
+#define R31_STIPPLE_BIG_BIT_ORDER (1UL << 16)   /* RE_MISC: bit 31 the leftmost pixel (Mesa's) */
 #define R31_VS_UCP_ADDR         0x60UL          /* TCL vector memory */
 
 struct Core31X
@@ -853,6 +854,10 @@ LONG Core31_Prep(struct Core *c)
             x->stip_gen = c->rebase_gen;
             x->stip_h = c->target.height;
         }
+        /* RadeonGL never writes RE_MISC: its default reads a row's bit 0 as
+         * the leftmost pixel (GLBench fill.stipple, 2026-12-12); the rows
+         * keep GL's order, MSB leftmost, as Mesa sets it (r200_state_init.c) */
+        (void) R2E_Reg(c->cs, R_RE_MISC, R31_STIPPLE_BIG_BIT_ORDER);
         (void) R2E_Reg(c->cs, R_RE_CNTL, R_PERSPECTIVE_ENABLE | R_SCISSOR_ENABLE | c->hw_stq_d3d
                                          | R31_STIPPLE_ENABLE);
         x->stip_en_sent = 1;
@@ -872,4 +877,266 @@ LONG Core31_Prep(struct Core *c)
                 }
     }
     return R2_OK;
+}
+
+/* --- M5: S3TC compressed textures (slots 267-268) ------------------------------------
+ * The R200 samples DXT1, DXT3 and DXT5 itself (Mesa r200_tex.h: TXFORMAT_DXT1,
+ * DXT23, DXT45, ALPHA_IN_MAP for the alpha kinds). The blocks go into the
+ * heap as they come, in their file order (the bytes of a block row as
+ * texture.c writes an 8-bit texture's bytes): Mesa's layout, levels one
+ * after the other, a block row at least 32 bytes (radeon_mipmap_tree.c,
+ * texture_compressed_row_align), every level 32-byte aligned. GL 1.1's
+ * textures are powers of two; so are these.
+ *
+ * A compressed texture is one tex13.c stores (x13): glTexImage2D with
+ * colours makes it a plain one again there, and tex13.c refuses
+ * glTexSubImage2D on it (Core31_IsCompressed) -- texel rows written at a
+ * block row's pitch would run far past its storage. */
+
+#define R31_TXFORMAT_DXT1       12UL
+#define R31_TXFORMAT_DXT23      14UL
+#define R31_TXFORMAT_DXT45      15UL
+
+static ULONG DxtOf(ULONG internal, ULONG *bb, ULONG *base)
+{
+    switch (internal)
+    {
+        case GL_COMPRESSED_RGB_S3TC_DXT1_EXT:
+            *bb = 8;  *base = GL_RGB;  return R31_TXFORMAT_DXT1;
+        case GL_COMPRESSED_RGBA_S3TC_DXT1_EXT:
+            *bb = 8;  *base = GL_RGBA; return R31_TXFORMAT_DXT1 | R_TXFORMAT_ALPHA_IN_MAP;
+        case GL_COMPRESSED_RGBA_S3TC_DXT3_EXT:
+            *bb = 16; *base = GL_RGBA; return R31_TXFORMAT_DXT23 | R_TXFORMAT_ALPHA_IN_MAP;
+        case GL_COMPRESSED_RGBA_S3TC_DXT5_EXT:
+            *bb = 16; *base = GL_RGBA; return R31_TXFORMAT_DXT45 | R_TXFORMAT_ALPHA_IN_MAP;
+    }
+    return 0;
+}
+
+ULONG Core31_IsCompressed(const struct CoreTex *t)
+{
+    ULONG f;
+
+    if (t == NULL || !t->x13 || t->cpp != 0)
+        return 0;
+    f = t->hwfmt & ~R_TXFORMAT_ALPHA_IN_MAP;
+    return (f == R31_TXFORMAT_DXT1 || f == R31_TXFORMAT_DXT23 || f == R31_TXFORMAT_DXT45) ? 1UL : 0UL;
+}
+
+static ULONG IsPot(ULONG v)
+{
+    return (v != 0 && (v & (v - 1)) == 0) ? 1UL : 0UL;
+}
+
+static ULONG Lg2(ULONG v)
+{
+    ULONG n;
+
+    n = 0;
+    while ((1UL << n) < v)
+        n++;
+    return n;
+}
+
+/* a level's block rows: stride (bytes) and count */
+static void BlockRows(ULONG w, ULONG h, ULONG bb, ULONG *stride, ULONG *rows)
+{
+    *stride = ((w + 3) / 4) * bb;
+    if (*stride < 32)
+        *stride = 32;
+    *rows = (h + 3) / 4;
+}
+
+/* the blocks of rows [r0, r0 + n) of level l from data (bytes per row:
+ * rowbytes), each row from block column x0 on, into the heap */
+static void PutBlocks(struct Core *c, struct CoreTex *t, ULONG l, ULONG x0, ULONG r0, ULONG n,
+                      ULONG rowbytes, const UBYTE *data, ULONG bb)
+{
+    ULONG *dst;
+    ULONG r, i, v;
+    const UBYTE *p;
+    ULONG *p32;
+
+    Core_TexHazard(c, t);               /* the card may still read the old blocks */
+    if (c->vram_begin != NULL)
+    {
+        p32 = c->vram_begin(c->env.env);
+        if (p32 == NULL)
+        {
+            c->stat_vram_lost++;
+            return;
+        }
+        c->heap.cpu = p32;
+    }
+    for (r = 0; r < n; r++)
+    {
+        dst = c->heap.cpu + (t->gpu - c->heap.gpu + t->lofs[l] + (r0 + r) * t->pitch[l] + x0 * bb) / 4;
+        p = data + r * rowbytes;
+        for (i = 0; i < rowbytes; i += 4, p += 4)
+        {
+            /* the bytes in their order, as texture.c's 8-bit rows (WriteRow8) */
+            v = ((ULONG) p[0] << 24) | ((ULONG) p[1] << 16) | ((ULONG) p[2] << 8) | (ULONG) p[3];
+            if (!c->tex_swap)
+                R2_SWAPI(v);
+            *dst++ = v;
+        }
+    }
+    if (c->vram_end != NULL)
+        c->vram_end(c->env.env);
+}
+
+void Core31_CompressedTexImage2D(struct Core *c, ULONG target, LONG level, ULONG internal, LONG w, LONG h,
+                                 LONG border, LONG size, const void *data)
+{
+    struct CoreTex *t;
+    ULONG fmt, bb, base, lw, lh, l, stride, rows, total, off, n;
+
+    if (IN_BEGIN(c))
+    {
+        Core_Error(c, GL_INVALID_OPERATION);
+        return;
+    }
+    if (target != GL_TEXTURE_2D)
+    {
+        Core_Error(c, GL_INVALID_ENUM);
+        return;
+    }
+    if ((fmt = DxtOf(internal, &bb, &base)) == 0)
+    {
+        Core_Error(c, GL_INVALID_ENUM);
+        return;
+    }
+    if (level < 0 || level >= CORE_MAX_LEVELS || border != 0 || w < 1 || h < 1
+        || w > CORE_MAX_TEXSIZE || h > CORE_MAX_TEXSIZE || !IsPot((ULONG) w) || !IsPot((ULONG) h))
+    {
+        Core_Error(c, GL_INVALID_VALUE);
+        return;
+    }
+    BlockRows((ULONG) w, (ULONG) h, bb, &stride, &rows);
+    if (size != (LONG) (((ULONG) w + 3) / 4 * bb * rows))
+    {
+        Core_Error(c, GL_INVALID_VALUE);
+        return;
+    }
+    if ((t = BoundTex(c, GL_TEXTURE_2D)) == NULL)
+    {
+        Core_Error(c, GL_INVALID_OPERATION);
+        return;
+    }
+    if (t->view != 0 || t->cube)
+    {
+        Core_Error(c, GL_INVALID_OPERATION);
+        return;
+    }
+    if (level == 0)
+    {
+        if (!(t->gpu != 0 && Core31_IsCompressed(t) && t->hwfmt == fmt && t->w == (ULONG) w
+              && t->h == (ULONG) h))
+        {
+            /* the whole chain, as Allocate13 lays one out */
+            if (t->gpu != 0)
+            {
+                Core_TexHazard(c, t);
+                Heap_Free(c, t->gpu - c->heap.gpu);
+                t->gpu = 0;
+                t->bytes = 0;
+            }
+            total = 0;
+            for (l = 0; l < CORE_MAX_LEVELS; l++)
+            {
+                lw = ((ULONG) w >> l) ? ((ULONG) w >> l) : 1;
+                lh = ((ULONG) h >> l) ? ((ULONG) h >> l) : 1;
+                BlockRows(lw, lh, bb, &t->pitch[l], &n);
+                t->lofs[l] = total;
+                total += t->pitch[l] * n;
+                if (lw == 1 && lh == 1)
+                    break;
+            }
+            off = Heap_Alloc(c, total, 32);
+            if (off == 0xffffffffUL)
+            {
+                t->levels = 0;
+                Core_Error(c, GL_OUT_OF_MEMORY);
+                Retake(c, t);
+                return;
+            }
+            t->gpu = c->heap.gpu + off;
+            t->bytes = total;
+            t->w = (ULONG) w;
+            t->h = (ULONG) h;
+            t->pot = 1;
+            t->lw = Lg2((ULONG) w);
+            t->lh = Lg2((ULONG) h);
+            t->base = base;
+            t->hwfmt = fmt;
+            t->cpp = 0;                 /* blocks, not texels: Core31_IsCompressed */
+            t->x13 = 1;                 /* tex13.c's from now on (it refuses texel uploads) */
+            t->levels = 0;
+        }
+    }
+    else
+    {
+        /* a level of the chain level 0 set up, of its size */
+        lw = (t->w >> level) ? (t->w >> level) : 1;
+        lh = (t->h >> level) ? (t->h >> level) : 1;
+        if (!Core31_IsCompressed(t) || t->gpu == 0 || t->hwfmt != fmt || lw != (ULONG) w || lh != (ULONG) h)
+        {
+            Core_Error(c, GL_INVALID_OPERATION);
+            return;
+        }
+    }
+    if (data != NULL)
+        PutBlocks(c, t, (ULONG) level, 0, 0, rows, ((ULONG) w + 3) / 4 * bb, (const UBYTE *) data, bb);
+    t->levels |= 1UL << level;
+    Retake(c, t);
+}
+
+void Core31_CompressedTexSubImage2D(struct Core *c, ULONG target, LONG level, LONG x, LONG y, LONG w, LONG h,
+                                    ULONG format, LONG size, const void *data)
+{
+    struct CoreTex *t;
+    ULONG fmt, bb, base, lw, lh, bw, rows;
+
+    if (IN_BEGIN(c))
+    {
+        Core_Error(c, GL_INVALID_OPERATION);
+        return;
+    }
+    if (target != GL_TEXTURE_2D)
+    {
+        Core_Error(c, GL_INVALID_ENUM);
+        return;
+    }
+    if ((fmt = DxtOf(format, &bb, &base)) == 0)
+    {
+        Core_Error(c, GL_INVALID_ENUM);
+        return;
+    }
+    t = BoundTex(c, GL_TEXTURE_2D);
+    if (t == NULL || !Core31_IsCompressed(t) || t->hwfmt != fmt || level < 0 || level >= CORE_MAX_LEVELS
+        || !(t->levels & (1UL << level)))
+    {
+        Core_Error(c, GL_INVALID_OPERATION);
+        return;
+    }
+    lw = (t->w >> level) ? (t->w >> level) : 1;
+    lh = (t->h >> level) ? (t->h >> level) : 1;
+    /* whole blocks (S3TC: offsets on 4, sizes on 4 or to the level's edge) */
+    if (x < 0 || y < 0 || w < 0 || h < 0 || (ULONG) (x + w) > lw || (ULONG) (y + h) > lh
+        || (x & 3) || (y & 3) || ((w & 3) && (ULONG) (x + w) != lw) || ((h & 3) && (ULONG) (y + h) != lh))
+    {
+        Core_Error(c, GL_INVALID_OPERATION);
+        return;
+    }
+    bw = ((ULONG) w + 3) / 4;
+    rows = ((ULONG) h + 3) / 4;
+    if (size != (LONG) (bw * bb * rows))
+    {
+        Core_Error(c, GL_INVALID_VALUE);
+        return;
+    }
+    if (data == NULL || w == 0 || h == 0)
+        return;
+    PutBlocks(c, t, (ULONG) level, (ULONG) x / 4, (ULONG) y / 4, rows, bw * bb, (const UBYTE *) data, bb);
+    Retake(c, t);
 }
