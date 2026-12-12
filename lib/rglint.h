@@ -166,6 +166,12 @@ void RglHook_GLGetIntegerv(GLcontext context, GLenum pname, GLint *params);     
 void RglHook_GLGetBooleanv(GLcontext context, GLenum pname, GLboolean *params);                /* rgl.c */
 void SsHook_GLGetDoublev(GLcontext context, GLenum pname, GLdouble *params);                   /* rglss.c */
 const GLubyte *SsHook_GLGetString(GLcontext context, GLenum name);                             /* rglss.c */
+/* v31 M2 (rgl31.c, VBOs): the context's end, renamed alone */
+void RglHook_MGLDeleteContext(GLcontext context);                                                                /* rglread.c */
+/* rgl31.c's answers to rgltable.c (an element array buffer bound, the draw through it) */
+ULONG V31_EboBound(struct Rgl *r);
+void V31_Ebo_GLDrawElements(GLcontext context, GLenum mode, GLsizei count, GLenum type, const GLvoid *indices);
+void Rgltab_DrawElementsNoEbo(GLcontext context, GLenum mode, GLsizei count, GLenum type, const GLvoid *indices);
 void Rglc_GetIntegerv(struct Core *c, ULONG pname, LONG *out);
 
 #endif /* RADEONGL_RGLINT_H */

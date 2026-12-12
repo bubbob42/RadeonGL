@@ -777,7 +777,7 @@ GLboolean Hook_MGLResizeContext(GLcontext context, GLsizei width, GLsizei height
     return Rgl_ResizeContext(context, width, height);
 }
 
-void Hook_MGLDeleteContext(GLcontext context)
+void RglHook_MGLDeleteContext(GLcontext context)
 {
     struct Rgl *p;
     BOOL tell;

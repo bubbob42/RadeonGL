@@ -30,7 +30,7 @@
 #include <proto/dos.h>
 #include <proto/minigl.h>
 
-static const char ver[] = "$VER: GLV31 0.1 (12.12.2026)";
+static const char ver[] = "$VER: GLV31 0.2 (12.12.2026)";
 
 #define W 640
 #define H 480
@@ -219,6 +219,211 @@ static void Sweep(GLuint tex)
            (LONG) taken, (LONG) notimpl, (LONG) other);
 }
 
+
+/* --- the cases ---------------------------------------------------------------- */
+
+static int HasExt(const char *name)
+{
+    const char *e;
+    const char *p;
+    int n;
+
+    e = (const char *) glGetString(GL_EXTENSIONS);
+    if (e == NULL)
+        return 0;
+    for (n = 0; name[n] != 0; n++)
+        ;
+    for (p = e; *p != 0; p++)
+    {
+        int i;
+
+        for (i = 0; i < n && p[i] == name[i]; i++)
+            ;
+        if (i == n && (p[n] == ' ' || p[n] == 0) && (p == e || p[-1] == ' '))
+            return 1;
+    }
+    return 0;
+}
+
+static void Check(const char *what, int ok)
+{
+    Printf("  %-56s %s\n", (LONG) what, (LONG) (ok ? "PASS" : "FAIL"));
+    if (!ok)
+        fails++;
+}
+
+static void ErrCheck(const char *what, GLenum want)
+{
+    GLenum e;
+
+    e = glGetError();
+    if (e != want)
+    {
+        Printf("  %-56s FAIL (GL error 0x%04lx, want 0x%04lx)\n", (LONG) what, (LONG) e, (LONG) want);
+        fails++;
+    }
+}
+
+/* the pixel at the screen's (x, y), from the bottom */
+static void Px(int x, int y, GLubyte *px)
+{
+    px[0] = px[1] = px[2] = px[3] = 0;
+    glReadPixels(x, y, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, px);
+}
+
+static int Same(const GLubyte *a, const GLubyte *b)
+{
+    int i;
+
+    for (i = 0; i < 3; i++)
+        if (a[i] > b[i] + 2 || b[i] > a[i] + 2)
+            return 0;
+    return 1;
+}
+
+/* a quad over the middle of the screen, two triangles by index, a colour per
+ * corner: x y z r g b a (floats) */
+struct QV { GLfloat x, y, z; GLubyte r, g, b, a; };
+static const struct QV quad[4] = {
+    { -0.5f, -0.5f, 0.0f, 255,   0,   0, 255 },
+    {  0.5f, -0.5f, 0.0f,   0, 255,   0, 255 },
+    {  0.5f,  0.5f, 0.0f,   0,   0, 255, 255 },
+    { -0.5f,  0.5f, 0.0f, 255, 255, 255, 255 },
+};
+static const GLushort quadidx[6] = { 0, 1, 2, 0, 2, 3 };
+static const int probe[3][2] = { { W / 2, H / 2 }, { W / 2 - 100, H / 2 - 80 }, { W / 2 + 100, H / 2 + 80 } };
+
+static void QuadFrame(const GLvoid *idx, GLubyte got[3][4])
+{
+    int i;
+
+    glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glEnableClientState(GL_VERTEX_ARRAY);
+    glEnableClientState(GL_COLOR_ARRAY);
+    glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_SHORT, idx);
+    glDisableClientState(GL_COLOR_ARRAY);
+    glDisableClientState(GL_VERTEX_ARRAY);
+    glFinish();
+    for (i = 0; i < 3; i++)
+        Px(probe[i][0], probe[i][1], got[i]);
+    mglSwitchDisplay();
+}
+
+/* M2: vertex buffer objects against the same draw from the program's memory */
+static void CaseVBO(void)
+{
+    GLubyte ref[3][4], got[3][4];
+    struct QV green[4];
+    struct QV *m;
+    GLuint b[2];
+    GLint iv;
+    int i, seen;
+
+    PutStr("GLV31 M2: vertex buffer objects\n");
+    if (!HasExt("GL_ARB_vertex_buffer_object"))
+    {
+        PutStr("  not offered (no GL_ARB_vertex_buffer_object)\n");
+        return;
+    }
+    glDisable(GL_TEXTURE_2D);
+    glShadeModel(GL_SMOOTH);
+    glGetError();
+    /* the reference: the program's memory */
+    glVertexPointer(3, GL_FLOAT, sizeof(struct QV), &quad[0].x);
+    glColorPointer(4, GL_UNSIGNED_BYTE, sizeof(struct QV), &quad[0].r);
+    QuadFrame(quadidx, ref);
+    seen = 0;
+    for (i = 0; i < 3; i++)
+        seen |= ref[i][0] | ref[i][1] | ref[i][2];
+    if (!seen)
+        PutStr("  (no pixels read back: the null card -- GL errors only)\n");
+
+    /* the same from two buffers: vertices and indices */
+    glGenBuffers(2, b);
+    glBindBuffer(GL_ARRAY_BUFFER, b[0]);
+    glBufferData(GL_ARRAY_BUFFER, sizeof(quad), quad, GL_STATIC_DRAW);
+    glVertexPointer(3, GL_FLOAT, sizeof(struct QV), (const GLvoid *) 0);
+    glColorPointer(4, GL_UNSIGNED_BYTE, sizeof(struct QV), (const GLvoid *) 12);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, b[1]);
+    glBufferData(GL_ELEMENT_ARRAY_BUFFER, sizeof(quadidx), quadidx, GL_STATIC_DRAW);
+    ErrCheck("buffers made", GL_NO_ERROR);
+    glGetIntegerv(GL_ELEMENT_ARRAY_BUFFER_BINDING, &iv);
+    Check("GL_ELEMENT_ARRAY_BUFFER_BINDING", iv == (GLint) b[1]);
+    glGetIntegerv(GL_VERTEX_ARRAY_BUFFER_BINDING, &iv);
+    Check("GL_VERTEX_ARRAY_BUFFER_BINDING", iv == (GLint) b[0]);
+    QuadFrame((const GLvoid *) 0, got);
+    ErrCheck("a draw from two buffers", GL_NO_ERROR);
+    if (seen)
+        Check("static buffers: the same pixels as client arrays",
+              Same(got[0], ref[0]) && Same(got[1], ref[1]) && Same(got[2], ref[2]));
+
+    /* glBufferSubData: every corner green */
+    for (i = 0; i < 4; i++)
+    {
+        green[i] = quad[i];
+        green[i].r = 0; green[i].g = 255; green[i].b = 0;
+    }
+    glBufferSubData(GL_ARRAY_BUFFER, 0, sizeof(green), green);
+    QuadFrame((const GLvoid *) 0, got);
+    ErrCheck("glBufferSubData and a draw", GL_NO_ERROR);
+    if (seen)
+        Check("glBufferSubData: green", got[0][1] > 200 && got[0][0] < 40 && got[0][2] < 40);
+
+    /* glMapBuffer: every corner red, through the mapped storage */
+    m = (struct QV *) glMapBuffer(GL_ARRAY_BUFFER, GL_WRITE_ONLY);
+    Check("glMapBuffer gives storage", m != NULL);
+    if (m != NULL)
+    {
+        for (i = 0; i < 4; i++)
+        {
+            m[i].r = 255; m[i].g = 0; m[i].b = 0;
+        }
+        glGetBufferParameteriv(GL_ARRAY_BUFFER, GL_BUFFER_MAPPED, &iv);
+        Check("GL_BUFFER_MAPPED while mapped", iv == GL_TRUE);
+        Check("glUnmapBuffer", glUnmapBuffer(GL_ARRAY_BUFFER) == GL_TRUE);
+        QuadFrame((const GLvoid *) 0, got);
+        if (seen)
+            Check("glMapBuffer: red", got[0][0] > 200 && got[0][1] < 40 && got[0][2] < 40);
+    }
+    ErrCheck("map, unmap and a draw", GL_NO_ERROR);
+
+    /* glBufferData with another size moves the storage: the arrays follow */
+    glBufferData(GL_ARRAY_BUFFER, sizeof(quad) + 64, NULL, GL_DYNAMIC_DRAW);
+    glBufferSubData(GL_ARRAY_BUFFER, 0, sizeof(quad), quad);
+    glGetBufferParameteriv(GL_ARRAY_BUFFER, GL_BUFFER_SIZE, &iv);
+    Check("GL_BUFFER_SIZE after a new size", iv == (GLint) sizeof(quad) + 64);
+    QuadFrame((const GLvoid *) 0, got);
+    ErrCheck("a draw after the storage moved", GL_NO_ERROR);
+    if (seen)
+        Check("new storage: the same pixels as client arrays",
+              Same(got[0], ref[0]) && Same(got[1], ref[1]) && Same(got[2], ref[2]));
+
+    /* the errors */
+    glBufferSubData(GL_ARRAY_BUFFER, 0, 4096, quad);
+    ErrCheck("glBufferSubData past the end: GL_INVALID_VALUE", GL_INVALID_VALUE);
+    Check("glUnmapBuffer when not mapped: FALSE", glUnmapBuffer(GL_ARRAY_BUFFER) == GL_FALSE);
+    ErrCheck("... and GL_INVALID_OPERATION", GL_INVALID_OPERATION);
+    glBindBuffer(0x1234, b[0]);
+    ErrCheck("glBindBuffer to a wrong target: GL_INVALID_ENUM", GL_INVALID_ENUM);
+
+    /* delete: the bindings back to 0 */
+    glDeleteBuffers(2, b);
+    glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &iv);
+    Check("GL_ARRAY_BUFFER_BINDING 0 after the delete", iv == 0);
+    glGetIntegerv(GL_ELEMENT_ARRAY_BUFFER_BINDING, &iv);
+    Check("GL_ELEMENT_ARRAY_BUFFER_BINDING 0 after the delete", iv == 0);
+    Check("glIsBuffer after the delete: FALSE", glIsBuffer(b[0]) == GL_FALSE);
+    ErrCheck("the delete", GL_NO_ERROR);
+    /* client arrays again, as before: the same pixels */
+    glVertexPointer(3, GL_FLOAT, sizeof(struct QV), &quad[0].x);
+    glColorPointer(4, GL_UNSIGNED_BYTE, sizeof(struct QV), &quad[0].r);
+    QuadFrame(quadidx, got);
+    if (seen)
+        Check("client arrays again after the buffers", Same(got[0], ref[0]));
+    ErrCheck("the end of the case", GL_NO_ERROR);
+}
+
 /* --- main ------------------------------------------------------------------- */
 
 int main(void)
@@ -276,6 +481,14 @@ int main(void)
 
     if (args[0])
         Sweep(tex);
+    glMatrixMode(GL_PROJECTION);
+    glLoadIdentity();
+    glMatrixMode(GL_MODELVIEW);
+    glLoadIdentity();
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_CULL_FACE);
+    glGetError();
+    CaseVBO();
 
     Printf("GLV31: GL error 0x%04lx at the end; %ld failed\n", (LONG) glGetError(), (LONG) fails);
     glDeleteTextures(1, &tex);

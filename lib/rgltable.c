@@ -76,6 +76,8 @@ extern const MGLDispatchTable MiniGLDispatchTable;
 #define TAB_PM      2UL
 #define TAB_VP      4UL             /* a vertex program runs (r200shaders, vprog.c) */
 #define TAB_SPLIT   8UL             /* a lock past split_min (rglsplit.c, arraysplit.c) */
+#define TAB_EBO     16UL            /* an element array buffer bound (rgl31.c, minigl 31's VBOs):
+                                     * glDrawElements' indices are an offset into it */
 #define TAB_UNKNOWN 0x80000000UL    /* a list's recorders changed slots */
 
 /* --- LIT ---------------------------------------------------------------------- */
@@ -372,7 +374,8 @@ static void Vp_MGLSwitchDisplay(GLcontext context)
 /* The slots a list's recorders do not own (rgldlist.c): the array draws */
 static void AimArrays(MGLDispatchTable *t, ULONG want)
 {
-    t->GLDrawElements = (want & TAB_VP) ? Vp_GLDrawElements
+    t->GLDrawElements = (want & TAB_EBO) ? V31_Ebo_GLDrawElements
+                      : (want & TAB_VP) ? Vp_GLDrawElements
                       : (want & TAB_PM) ? Pm_GLDrawElements
                       : (want & TAB_SPLIT) ? Split_GLDrawElements : LIB.GLDrawElements;
     t->GLDrawArrays = (want & TAB_VP) ? Vp_GLDrawArrays
@@ -405,7 +408,33 @@ static ULONG Want(struct Core *c)
 {
     return (c->vnorm ? TAB_LIT : 0UL) | (c->pm_mask ? TAB_PM : 0UL)
          | ((c->vp != NULL && (c->vp->enabled || c->vp->fs_enabled)) ? TAB_VP : 0UL)
-         | (((struct Rgl *) c)->split_lock ? TAB_SPLIT : 0UL);
+         | (((struct Rgl *) c)->split_lock ? TAB_SPLIT : 0UL)
+         | (V31_EboBound((struct Rgl *) c) ? TAB_EBO : 0UL);
+}
+
+/* 2026-12-12, v31 M2: the EBO group grew this object by 232 bytes; these 24
+ * make it 256, so what follows (cardflip.o on, CORE_FINAL's hot waits among it)
+ * keeps its alignment to the 68060's cache lines */
+const unsigned char Rgltab_Pad31[24] = { 0x52 };
+
+/* rgl31.c's EBO draw, the offset made an address: on as AimArrays would
+ * have sent it with no element buffer bound */
+void Rgltab_DrawElementsNoEbo(GLcontext context, GLenum mode, GLsizei count, GLenum type,
+                              const GLvoid *indices)
+{
+    ULONG want;
+
+    if (context == NULL)
+        return;
+    want = Want((struct Core *) context);
+    if (want & TAB_VP)
+        Vp_GLDrawElements(context, mode, count, type, indices);
+    else if (want & TAB_PM)
+        Pm_GLDrawElements(context, mode, count, type, indices);
+    else if (want & TAB_SPLIT)
+        Split_GLDrawElements(context, mode, count, type, indices);
+    else
+        LIB.GLDrawElements(context, mode, count, type, indices);
 }
 
 /* The groups a task's table must hold: every armed context drawing through
