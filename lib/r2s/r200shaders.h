@@ -169,6 +169,19 @@
          _r2a[6] = (a3); _r2a[7] = (r3); _r2a[8] = (m3); \
          r2sAlphaFragmentOpATI((op), (dst), (mod), 3, _r2a); } while (0)
 
+/* Shader arguments MiniGL's gl.h does not define: the primary colour
+ * (ARB_texture_env_combine's value), and texture units 4 and 5, which
+ * r2sPassTexCoordATI() and r2sSampleMapATI() take (gl.h stops at 3) */
+#ifndef GL_PRIMARY_COLOR_ARB
+#define GL_PRIMARY_COLOR_ARB            0x8577
+#endif
+#ifndef GL_TEXTURE4_ARB
+#define GL_TEXTURE4_ARB                 0x84C4
+#endif
+#ifndef GL_TEXTURE5_ARB
+#define GL_TEXTURE5_ARB                 0x84C5
+#endif
+
 /* a program compiled by tools/vpcompile.py (an RVP blob) */
 #ifndef GL_PROGRAM_FORMAT_RVP_RGL
 #define GL_PROGRAM_FORMAT_RVP_RGL               0x52474c20
