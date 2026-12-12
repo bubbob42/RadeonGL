@@ -817,8 +817,16 @@ LONG Core31_Prep(struct Core *c)
     float inv[16], p[4];
 
     x = X31(c, 0);
+    /* nothing of M3's in use (the X31 group can be on for M1b's palettes
+     * alone): no early validate -- the draw validates as always. A vertex
+     * program or fragment shader runs its own preparation inside the draw
+     * (vprog.c, VAP_CNTL with the TCL flush before it): validating the
+     * fixed-function state ahead of it stopped the card (GLBench
+     * shader.vp.matrix after the palette tests, 2026-12-12: CP reset). */
+    if (x == NULL || !(x->logic_used || x->stip_used || x->ucp_on) || VProg_Enabled(c))
+        return R2_OK;
     e = Core_Validate(c);
-    if (x == NULL || e != R2_OK)
+    if (e != R2_OK)
         return e;
     if (x->logic_used && (c->enables & EN_LOGIC_OP))
     {
