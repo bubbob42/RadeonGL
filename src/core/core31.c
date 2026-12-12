@@ -470,6 +470,13 @@ struct Core31X
     ULONG z24, z24_off, z24_bytes;  /* the buffer: made, its heap offset, its size */
     ULONG z24_w, z24_h, z24_pitch;  /* the target it was made for */
     ULONG z24_sent;                 /* Core31_Prep sent its registers: Core31_Post takes them back */
+    /* M8: a framebuffer object's target */
+    ULONG fbo_on, fbo_tex, fbo_level;
+    ULONG fbo_zoff, fbo_zpitch;     /* its Z16 depth in the heap */
+    ULONG fbo_zown, fbo_zbytes;     /* ... ours (no depth attached: its test off) */
+    struct CoreTarget fbo_last;     /* the target we set */
+    struct CoreTarget win;          /* the window's, to come back to */
+    ULONG stip_up;                  /* the stipple's rows went out upright (an FBO's) */
 };
 
 static struct Core31X *x31_list = NULL;
@@ -514,6 +521,11 @@ static struct Core31X *X31(struct Core *c, ULONG make)
     x->z24_off = x->z24_bytes = 0;
     x->z24_w = x->z24_h = x->z24_pitch = 0;
     x->z24_sent = 0;
+    x->fbo_on = 0;
+    x->fbo_tex = x->fbo_level = 0;
+    x->fbo_zoff = 0xffffffffUL;
+    x->fbo_zpitch = x->fbo_zown = x->fbo_zbytes = 0;
+    x->stip_up = 0;
     x->next = x31_list;
     x31_list = x;
     return x;
@@ -531,6 +543,8 @@ void Core31_Free(struct Core *c)
     *pp = x->next;
     if (x->z24)
         Heap_Free(c, x->z24_off);   /* (before Core_Free: the library's order) */
+    if (x->fbo_zown)
+        Heap_Free(c, x->fbo_zoff);
     c->env.free(c->env.env, x, sizeof(*x));
 }
 
@@ -539,7 +553,7 @@ ULONG Core31_Active(struct Core *c)
     struct Core31X *x;
 
     x = X31(c, 0);
-    return (x != NULL && (x->logic_used || x->stip_used || x->ucp_on || x->z24)) ? 1UL : 0UL;
+    return (x != NULL && (x->logic_used || x->stip_used || x->ucp_on || x->z24 || x->fbo_on)) ? 1UL : 0UL;
 }
 
 /* the library's table follows (rgltable.c's Sync, when armed) */
@@ -791,13 +805,16 @@ static const UBYTE rop_of[16] = {
     15      /* GL_SET */
 };
 
-/* RB3D_CNTL as the validate builds it (hwvalid.h Rb3dCntl, kept in step) */
+/* RB3D_CNTL as the validate builds it (hwvalid.h Rb3dCntl, kept in step);
+ * an FBO without a depth attachment has no depth test (M8) */
 static ULONG Rb3d(struct Core *c)
 {
+    struct Core31X *x;
     ULONG v;
 
     v = c->target.color_format;
-    if (c->enables & EN_DEPTH_TEST)
+    x = X31(c, 0);
+    if ((c->enables & EN_DEPTH_TEST) && !(x != NULL && x->fbo_on && x->fbo_zown))
         v |= R_Z_ENABLE;
     if (c->enables & EN_BLEND)
         v |= R_ALPHA_BLEND_ENABLE | c->blend_x * R_SEPARATE_ALPHA_ENABLE;
@@ -827,6 +844,286 @@ static ULONG Ucp(struct Core *c)
             v |= R_CULL_BACK;
     }
     return v;
+}
+
+/* --- M8: framebuffer objects (core side) ------------------------------------------
+ * Draws go into a texture level in the heap: RB3D_COLOROFFSET at the level,
+ * its pitch (32-byte rows: 8 pixels at 32 bits, 16 at 16 -- the colour
+ * buffer's multiple), the RB3D colour format of its TXFORMAT (the R200
+ * writes and samples the same layout, no conversion). Depth: a Z16 buffer
+ * in the heap, the library's renderbuffer or one of ours (no depth
+ * attached: its test off). Drawn upright, as Mesa's r200 draws into a user
+ * framebuffer (r200UpdateWindow, radeonUpdateScissor, r200FrontFace): the
+ * viewport's y not flipped, the scissor box as GL gives it, the front face
+ * the other way round for the setup engine and the TCL's culling -- so
+ * texture row 0 is GL's y 0. The card's rebase writes its own addresses
+ * into the target: Core31_Prep takes them as the window's and points the
+ * target back (FboRepoint). */
+
+static ULONG FboColor(ULONG hwfmt)
+{
+    switch (hwfmt & ~R_TXFORMAT_ALPHA_IN_MAP)
+    {
+        case R_TXFORMAT_ARGB8888:   return R_COLOR_FORMAT_ARGB8888;
+        case R_TXFORMAT_RGB565:     return R_COLOR_FORMAT_RGB565;
+        case R_TXFORMAT_ARGB1555:   return R_COLOR_FORMAT_ARGB1555;
+        case R_TXFORMAT_ARGB4444:   return R_COLOR_FORMAT_ARGB4444;
+    }
+    return 0;
+}
+
+ULONG Core31_FboFormat(struct Core *c, ULONG tex, ULONG level, ULONG *w, ULONG *h)
+{
+    struct CoreTex *t;
+    ULONG f;
+
+    t = (tex != 0 && tex < CORE_MAX_TEX) ? c->tex[tex] : NULL;
+    if (t == NULL || t->gpu == 0 || t->view != 0 || t->cube || t->vol || level >= CORE_MAX_LEVELS
+        || !(t->levels & (1UL << level)) || t->cpp == 0)
+        return 0;
+    f = FboColor(t->hwfmt);
+    if (f == 0 || (t->pitch[level] / t->cpp) % 8 != 0 || (t->gpu + t->lofs[level]) % 16 != 0)
+        return 0;
+    *w = (t->w >> level) ? (t->w >> level) : 1;
+    *h = (t->h >> level) ? (t->h >> level) : 1;
+    return f;
+}
+
+static BOOL SameTarget(const struct CoreTarget *a, const struct CoreTarget *b)
+{
+    return (BOOL) (a->width == b->width && a->height == b->height && a->color_gpu == b->color_gpu
+                   && a->color_pitch == b->color_pitch && a->color_format == b->color_format
+                   && a->depth_gpu == b->depth_gpu && a->depth_pitch == b->depth_pitch);
+}
+
+/* What the card changed in the target since we set it is the window's */
+static void FboCapture(struct Core *c, struct Core31X *x)
+{
+    const struct CoreTarget *t;
+
+    t = &c->target;
+    if (SameTarget(t, &x->fbo_last))
+        return;
+    if (t->width == x->fbo_last.width && t->height == x->fbo_last.height
+        && t->color_pitch == x->fbo_last.color_pitch && t->color_format == x->fbo_last.color_format
+        && t->depth_pitch == x->fbo_last.depth_pitch)
+    {
+        x->win.color_gpu = t->color_gpu;            /* a rebase: the addresses */
+        x->win.depth_gpu = t->depth_gpu;
+    }
+    else
+        x->win = *t;                                /* a new target (a resize) */
+}
+
+static ULONG FboRepoint(struct Core *c, struct Core31X *x)
+{
+    struct CoreTarget ft;
+    struct CoreTex *t;
+    ULONG lv;
+
+    FboCapture(c, x);
+    t = c->tex[x->fbo_tex];
+    lv = x->fbo_level;
+    ft.color_format = (t != NULL && t->gpu != 0 && t->cpp != 0) ? FboColor(t->hwfmt) : 0;
+    if (ft.color_format == 0 || !(t->levels & (1UL << lv)))
+    {
+        /* the texture went (deleted, or no longer of a renderable kind):
+         * the window again */
+        Core31_FboOff(c);
+        return 0;
+    }
+    ft.width = (t->w >> lv) ? (t->w >> lv) : 1;
+    ft.height = (t->h >> lv) ? (t->h >> lv) : 1;
+    ft.color_gpu = t->gpu + t->lofs[lv];
+    ft.color_pitch = t->pitch[lv] / t->cpp;
+    ft.depth_gpu = c->heap.gpu + x->fbo_zoff;
+    ft.depth_pitch = x->fbo_zpitch;
+    x->fbo_last = ft;
+    if (!SameTarget(&c->target, &ft))
+        Core_Retarget(c, &ft);
+    return 1;
+}
+
+/* SE_CNTL as the validate builds it (hwvalid.h SeCntl, kept in step) */
+static ULONG SeCntl(struct Core *c)
+{
+    ULONG v;
+
+    v = R_FLAT_SHADE_VTX_LAST | R_VTX_PIX_CENTER_OGL | R_ROUND_MODE_TRUNC | R_ROUND_PREC_8TH_PIX
+      | R_BFACE_SOLID | R_FFACE_SOLID;
+    if (c->shade_model == GL_FLAT)
+        v |= R_DIFFUSE_SHADE_FLAT | R_ALPHA_SHADE_FLAT | R_SPECULAR_SHADE_FLAT
+           | R_FOG_SHADE_GOURAUD | R_DISC_FOG_SHADE_GOURAUD;
+    else
+        v |= R_DIFFUSE_SHADE_GOURAUD | R_ALPHA_SHADE_GOURAUD | R_SPECULAR_SHADE_GOURAUD
+           | R_FOG_SHADE_GOURAUD | R_DISC_FOG_SHADE_GOURAUD;
+    if (c->front_face == GL_CCW)
+        v |= R_FFACE_CULL_CCW;
+    if (c->enables & EN_CULL_FACE)
+    {
+        if (c->cull_mode != GL_BACK)
+            v &= ~R_FFACE_SOLID;
+        if (c->cull_mode != GL_FRONT)
+            v &= ~R_BFACE_SOLID;
+    }
+    if (c->enables & (EN_POLY_OFFSET | EN_ZOFFSET))
+        v |= R_ZBIAS_ENABLE_TRI;
+    v |= c->x_se;
+    return v;
+}
+
+/* The scissor box upright: GL's rows are the buffer's */
+static void FboScissor(struct Core *c)
+{
+    LONG x1, y1, x2, y2;
+    LONG W, H;
+
+    W = (LONG) c->target.width;
+    H = (LONG) c->target.height;
+    if (c->enables & EN_SCISSOR)
+    {
+        x1 = c->sc_x;
+        x2 = c->sc_x + c->sc_w - 1;
+        y1 = c->sc_y;
+        y2 = c->sc_y + c->sc_h - 1;
+    }
+    else
+    {
+        x1 = 0;
+        y1 = 0;
+        x2 = W - 1;
+        y2 = H - 1;
+    }
+    if (x1 < 0) x1 = 0;
+    if (y1 < 0) y1 = 0;
+    if (x2 > W - 1) x2 = W - 1;
+    if (y2 > H - 1) y2 = H - 1;
+    if (x2 < x1 || y2 < y1)
+    {
+        x2 = x1;
+        y2 = y1;
+    }
+    (void) R2E_Scissor(c->cs, (ULONG) x1, (ULONG) y1, (ULONG) x2, (ULONG) y2);
+}
+
+/* After the validate: the viewport, scissor and front face upright (under a
+ * vertex program, the dirty bits they answer cleared instead of a validate
+ * ahead; with the defaults due, that one draw goes as the validate sends it) */
+static void FboRegs(struct Core *c, struct Core31X *x, ULONG vp)
+{
+    struct R2Cs *cs;
+    ULONG v[6];
+    float f[6];
+    ULONG i;
+
+    if (vp && (c->dirty & D_INIT))
+        return;
+    CORE_ROOM(c, 32);
+    cs = c->cs;
+    if (vp && (c->dirty & D_TARGET))
+    {
+        R2E_ColorTarget(cs, c->target.color_gpu, c->target.color_pitch, 0);
+        R2E_DepthTarget(cs, c->target.depth_gpu, c->target.depth_pitch);
+    }
+    f[0] = (float) c->vp_w * 0.5f;
+    f[1] = (float) c->vp_x + (float) c->vp_w * 0.5f;
+    f[2] = (float) c->vp_h * 0.5f;
+    f[3] = (float) c->vp_y + (float) c->vp_h * 0.5f;
+    f[4] = (c->depth_far - c->depth_near) * 0.5f;
+    f[5] = (c->depth_far + c->depth_near) * 0.5f;
+    for (i = 0; i < 6; i++)
+        v[i] = R2Cs_FloatBits(f[i]);
+    (void) R2E_Regs(cs, R_SE_VPORT_XSCALE, 6, v);
+    FboScissor(c);
+    (void) R2E_Reg(cs, R_SE_CNTL, SeCntl(c) ^ R_FFACE_CULL_CCW);
+    (void) R2E_Reg(cs, R_SE_TCL_UCP_VERT_BLEND_CTL, (Ucp(c) | (x->ucp_on << 2)) ^ R_CULL_FRONT_IS_CCW);
+    if (x->fbo_zown)
+        (void) R2E_Reg(cs, R_RB3D_CNTL, Rb3d(c));       /* no depth test without depth */
+    if (vp)
+        c->dirty &= ~(D_TARGET | D_VIEWPORT | D_SCISSOR | D_SECNTL | (x->fbo_zown ? D_RB3D : 0UL));
+}
+
+ULONG Core31_FboOn(struct Core *c, ULONG tex, ULONG level, ULONG zoff, ULONG zpitch)
+{
+    struct Core31X *x;
+    ULONG w, h, bytes;
+
+    x = X31(c, 1);
+    if (x == NULL)
+        return GL_OUT_OF_MEMORY;
+    if (Core31_FboFormat(c, tex, level, &w, &h) == 0)
+        return GL_INVALID_OPERATION;
+    if (x->fbo_on)
+        Core31_FboOff(c);           /* the last one's texture ready to sample */
+    x->win = c->target;             /* (a Z24S8 context's: Repoint's, back with it) */
+    x->fbo_tex = tex;
+    x->fbo_level = level;
+    x->fbo_zown = 0;
+    if (zoff == 0xffffffffUL)
+    {
+        /* no depth attached: a Z16 buffer of ours, its test off */
+        zpitch = (w + 63) & ~63UL;
+        bytes = zpitch * ((h + 15) & ~15UL) * 2;
+        zoff = Heap_Alloc(c, bytes, 4096);
+        if (zoff == 0xffffffffUL)
+            return GL_OUT_OF_MEMORY;
+        x->fbo_zown = 1;
+        x->fbo_zbytes = bytes;
+    }
+    x->fbo_zoff = zoff;
+    x->fbo_zpitch = zpitch;
+    x->fbo_on = 1;
+    x->fbo_last = c->target;            /* (FboCapture: nothing changed by the card yet) */
+    (void) FboRepoint(c, x);
+    return GL_NO_ERROR;
+}
+
+void Core31_FboOff(struct Core *c)
+{
+    struct Core31X *x;
+    struct CoreTex *t;
+    struct R2Cs *cs;
+
+    x = X31(c, 0);
+    if (x == NULL || !x->fbo_on)
+        return;
+    FboCapture(c, x);
+    /* what was drawn into the texture out of the destination cache before
+     * anything samples it (the present's flush, frame.c), and the units
+     * drawing it take TXOFFSET again (the texel cache, Retake) */
+    CORE_ROOM(c, 8);
+    cs = c->cs;
+    (void) R2E_Reg(cs, R_RB3D_DSTCACHE_CTLSTAT, R_RB3D_DC_FLUSH_ALL);
+    (void) R2E_Reg(cs, R_WAIT_UNTIL, R_WAIT_3D_IDLECLEAN);
+    t = c->tex[x->fbo_tex];
+    if (t != NULL)
+    {
+        Retake(c, t);
+        t->use_epoch = c->epoch;        /* an upload into it waits for the GPU (Core_TexHazard) */
+    }
+    if (x->fbo_zown)
+        Heap_Free(c, x->fbo_zoff);
+    x->fbo_zown = 0;
+    x->fbo_zoff = 0xffffffffUL;
+    x->fbo_on = 0;
+    Core_Retarget(c, &x->win);
+}
+
+ULONG Core31_FboBound(struct Core *c)
+{
+    struct Core31X *x;
+
+    x = X31(c, 0);
+    return (x != NULL && x->fbo_on) ? x->fbo_tex : 0UL;
+}
+
+void Core31_ClearFbo(struct Core *c)
+{
+    struct Core31X *x;
+
+    x = X31(c, 0);
+    if (x != NULL && x->fbo_on)
+        FboScissor(c);              /* the clear's box upright too */
 }
 
 /* --- M4: stencil and the Z24S8 buffer (slots 252-255) ---------------------------
@@ -1098,6 +1395,11 @@ ULONG Core31_Z24On(struct Core *c)
     struct Core31X *x;
 
     x = X31(c, 0);
+    if (x != NULL && x->fbo_on)
+    {
+        FboRepoint(c, x);           /* M8: the clear goes into the FBO (no stencil there) */
+        return 0;
+    }
     return (x != NULL && x->z24) ? Repoint(c, x) : 0UL;
 }
 
@@ -1168,7 +1470,18 @@ LONG Core31_Prep(struct Core *c)
     float inv[16], p[4];
 
     x = X31(c, 0);
-    if (x != NULL && x->z24)
+    if (x != NULL && x->fbo_on)
+    {
+        /* M8: the target at the FBO's texture (again after a rebase), the
+         * validate, then the registers an upright target needs */
+        if (!FboRepoint(c, x))
+            return R2_OK;
+        e = VProg_Enabled(c) ? R2_OK : Core_Validate(c);
+        if (e != R2_OK)
+            return e;
+        FboRegs(c, x, VProg_Enabled(c));
+    }
+    else if (x != NULL && x->z24)
     {
         /* M4: the target at the Z24S8 buffer, then the validate (its Z16
          * values, the defaults when due), then ours over them -- under a
@@ -1212,15 +1525,18 @@ LONG Core31_Prep(struct Core *c)
     }
     if (x->stip_used && (c->enables & EN_POLY_STIPPLE))
     {
-        if (!x->stip_sent || x->stip_gen != c->rebase_gen || x->stip_h != c->target.height)
+        if (!x->stip_sent || x->stip_gen != c->rebase_gen || x->stip_h != c->target.height
+            || x->stip_up != x->fbo_on)
         {
             /* the card's row k is the screen's line k from the top: GL's
              * pattern is window-aligned from the bottom, so line k takes
-             * row (height - 1 - k) mod 32 */
+             * row (height - 1 - k) mod 32 -- in an FBO (drawn upright)
+             * row k mod 32 */
             (void) R2E_Reg(c->cs, R31_RE_STIPPLE_ADDR, 0);
             for (k = 0; k < 32; k++)
                 (void) R2E_Reg(c->cs, R31_RE_STIPPLE_DATA,
-                               x->stip[(c->target.height - 1 - k) & 31UL]);
+                               x->stip[(x->fbo_on ? k : c->target.height - 1 - k) & 31UL]);
+            x->stip_up = x->fbo_on;
             x->stip_sent = 1;
             x->stip_gen = c->rebase_gen;
             x->stip_h = c->target.height;
@@ -1235,7 +1551,8 @@ LONG Core31_Prep(struct Core *c)
     }
     if (x->ucp_on)
     {
-        (void) R2E_Reg(c->cs, R_SE_TCL_UCP_VERT_BLEND_CTL, Ucp(c) | (x->ucp_on << 2));
+        (void) R2E_Reg(c->cs, R_SE_TCL_UCP_VERT_BLEND_CTL,
+                       (Ucp(c) | (x->ucp_on << 2)) ^ (x->fbo_on ? R_CULL_FRONT_IS_CCW : 0UL));
         /* the planes in clip space: p_clip = p_eye * P^-1 (UCP_IN_CLIP_SPACE) */
         if (Invert(c->proj[c->proj_top].m, inv))
             for (i = 0; i < 6; i++)

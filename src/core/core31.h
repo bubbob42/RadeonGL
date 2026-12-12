@@ -86,4 +86,18 @@ ULONG Core31_ClearZst(struct Core *c, ULONG mask, ULONG *rb3d);
 void  Core31_Post(struct Core *c);
 ULONG Core31_StencilQuery(struct Core *c, ULONG pname, float *v);
 
+/* M8: framebuffer objects. Core31_FboFormat: the RB3D colour format a
+ * texture level is drawn into (ARGB8888, RGB565, ARGB1555, ARGB4444; 0: not
+ * renderable, or no such level), its size. Core31_FboOn: draws into that
+ * level, depth into the Z16 buffer at heap offset zoff, pitch zpitch pixels
+ * (~0: none -- one of the core's, its test off); the window's target kept
+ * to come back to. Core31_FboOff: back, the texture flushed out of the
+ * destination cache, its units retake it. Drawn upright (Core31_Prep);
+ * Core31_ClearFbo: the clear's scissor box likewise (clrfinal.c). */
+ULONG Core31_FboFormat(struct Core *c, ULONG tex, ULONG level, ULONG *w, ULONG *h);
+ULONG Core31_FboOn(struct Core *c, ULONG tex, ULONG level, ULONG zoff, ULONG zpitch);
+void  Core31_FboOff(struct Core *c);
+ULONG Core31_FboBound(struct Core *c);
+void  Core31_ClearFbo(struct Core *c);
+
 #endif /* CORE_CORE31_H */

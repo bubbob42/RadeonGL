@@ -552,7 +552,8 @@ static LONG OnReg(struct Ctx *c, ULONG reg, ULONG val)
         case R_RB3D_COLOROFFSET:
             if (val & 0xf)
                 return Err(c, R2CE_ALIGN, reg, val);
-            if (!InRange(c->cfg, R2K_COLOR, val, 1))
+            /* (2026-12-12, minigl 31's FBOs: a texture in our memory) */
+            if (!InRange(c->cfg, R2K_COLOR | R2K_TEXTURE, val, 1))
                 return Err(c, R2CE_ADDR, reg, val);
             st->color_offset = val;
             st->have |= R2CHK_HAVE_COLOR;
@@ -564,7 +565,7 @@ static LONG OnReg(struct Ctx *c, ULONG reg, ULONG val)
         case R_RB3D_DEPTHOFFSET:
             if (val & 0xf)
                 return Err(c, R2CE_ALIGN, reg, val);
-            if (!InRange(c->cfg, R2K_DEPTH, val, 1) && !InRange(c->cfg, R2K_TEXTURE, val, 1))
+            if (!InRange(c->cfg, R2K_DEPTH | R2K_TEXTURE, val, 1))
                 return Err(c, R2CE_ADDR, reg, val);
             st->depth_offset = val;
             st->have |= R2CHK_HAVE_DEPTH;
@@ -818,7 +819,7 @@ static LONG CheckTargets(struct Ctx *c)
     if ((st->color_pitch & R_COLOR_TILE_ENABLE)
         && ((st->color_offset & 0x7ffUL) != 0 || ((pitch * cpp) & 0xffUL) != 0))
         return Err(c, R2CE_ALIGN, R_RB3D_COLOROFFSET, st->color_offset);  /* mirq: 2 KB, pitch 256 B */
-    if (!InRange(c->cfg, R2K_COLOR, st->color_offset, pitch * cpp * rows))
+    if (!InRange(c->cfg, R2K_COLOR | R2K_TEXTURE, st->color_offset, pitch * cpp * rows))
         return Err(c, R2CE_TARGET, R_RB3D_COLOROFFSET, pitch * cpp * rows);
     /* the depth buffer, read and written for depth or stencil: the card's
      * (R2K_DEPTH) or one in our own memory (2026-12-12: minigl 31's Z24S8
@@ -836,8 +837,7 @@ static LONG CheckTargets(struct Ctx *c)
             return Err(c, R2CE_ALIGN, R_RB3D_DEPTHPITCH, st->depth_pitch);
         if (right >= pitch)
             return Err(c, R2CE_TARGET, R_RE_WIDTH_HEIGHT, st->re_bottom_right);
-        if (!InRange(c->cfg, R2K_DEPTH, st->depth_offset, pitch * cpp * rows)
-            && !InRange(c->cfg, R2K_TEXTURE, st->depth_offset, pitch * cpp * rows))
+        if (!InRange(c->cfg, R2K_DEPTH | R2K_TEXTURE, st->depth_offset, pitch * cpp * rows))
             return Err(c, R2CE_TARGET, R_RB3D_DEPTHOFFSET, pitch * cpp * rows);
     }
     return R2CE_OK;

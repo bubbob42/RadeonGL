@@ -203,10 +203,11 @@ ULONG Tex13_Enable(struct Core *c, ULONG cap, ULONG on)
  * 16-byte cache lines. M6 (3D textures: Show, the 3D binding, targets) grew
  * the code another 0x288, r2check.o (a 3D texture's slices) 0x6c and the
  * sub-image's Touched 0x70; M4 r2check.o another 0x6c, rgltable.o 0xc4 (its
- * pad shrank to 40): with these 8, cardflip.o sits 0x800 behind 0.61's place
- * (M5: 0x400) -- the same lines of the 68060's 2 KB cache ways as in 0.61,
- * relative to the hot code in front (build/rgl/minigl.map). */
-const unsigned char Tex13_Pad31[8] = { 0x52 };
+ * pad shrank to 40); M8 merged r2check.o's range tests (InRange with two
+ * kinds), 0x54 smaller: with these 92, cardflip.o sits 0x800 behind 0.61's
+ * place (M5: 0x400) -- the same lines of the 68060's 2 KB cache ways as in
+ * 0.61, relative to the hot code in front (build/rgl/minigl.map). */
+const unsigned char Tex13_Pad31[92] = { 0x52 };
 
 ULONG Tex13_IsEnabled(struct Core *c, ULONG cap, ULONG *on)
 {

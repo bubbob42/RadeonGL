@@ -7012,6 +7012,120 @@ static void test_v31_m4(void)
     CHECK_INT(core.heap.used, used);
 }
 
+/* minigl 31 M8: a framebuffer object's target -- the texture level as the
+ * colour buffer, a Z16 buffer from the heap, drawn upright (viewport,
+ * scissor, front face), the checker's view, the card's rebase taken as the
+ * window's, no depth attached (ours, its test off), the way back */
+static void test_v31_m8(void)
+{
+    static UBYTE px[64 * 64 * 4];
+    struct R2ChkState st;
+    struct CoreTex *t;
+    ULONG w, h, f, zoff, zpitch, used, v;
+    float fy;
+
+    Fresh(1);
+    Core31_Free(&core);
+    Core_BindTexture(&core, GL_TEXTURE_2D, 40);
+    Core_TexImage2D(&core, GL_TEXTURE_2D, 0, GL_RGBA8, 64, 64, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
+    Core_BindTexture(&core, GL_TEXTURE_2D, 41);
+    Core_TexImage2D(&core, GL_TEXTURE_2D, 0, GL_LUMINANCE, 64, 64, 0, GL_LUMINANCE, GL_UNSIGNED_BYTE, px);
+    Core_BindTexture(&core, GL_TEXTURE_2D, 0);
+    CHECK_INT(Core_GetError(&core), 0);
+    t = core.tex[40];
+    f = Core31_FboFormat(&core, 40, 0, &w, &h);
+    CHECK_HEX(f, R_COLOR_FORMAT_ARGB8888);
+    CHECK(w == 64 && h == 64);
+    CHECK_INT(Core31_FboFormat(&core, 41, 0, &w, &h), 0);          /* luminance: not drawn into */
+    CHECK_INT(Core31_FboFormat(&core, 40, 1, &w, &h), 0);          /* no level 1 */
+    zpitch = 64;
+    used = core.heap.used;
+    zoff = Heap_Alloc(&core, zpitch * 64 * 2, 4096);
+    CHECK(zoff != 0xffffffffUL);
+    CHECK_INT(Core31_FboOn(&core, 40, 0, zoff, zpitch), GL_NO_ERROR);
+    CHECK_INT(Core31_FboBound(&core), 40);
+    CHECK_INT(Core31_Active(&core), 1);
+    CHECK_HEX(core.target.color_gpu, t->gpu);
+    CHECK_INT(core.target.color_pitch, 64);
+    CHECK(core.target.width == 64 && core.target.height == 64);
+    CHECK_HEX(core.target.depth_gpu, core.heap.gpu + zoff);
+
+    /* a draw: into the texture, upright */
+    Core_Viewport(&core, 0, 0, 64, 64);
+    Core_Enable(&core, GL_DEPTH_TEST, 1);
+    Core_Enable(&core, GL_SCISSOR_TEST, 1);
+    Core_Scissor(&core, 4, 8, 16, 32);
+    Core_FrontFace(&core, GL_CCW);
+    CHECK_INT(Core31_Prep(&core), R2_OK);
+    Draw1();
+    CHECK_HEX(LastReg(R_RB3D_COLOROFFSET), t->gpu);
+    CHECK_HEX(LastReg(R_RB3D_DEPTHOFFSET), core.heap.gpu + zoff);
+    v = LastReg(R_SE_VPORT_XSCALE + 8);                 /* YSCALE: +h/2, not flipped */
+    memcpy(&fy, &v, 4);
+    CHECK(fy == 32.0f);
+    CHECK_HEX(LastReg(R_RE_TOP_LEFT), 4UL | (8UL << 16));
+    CHECK_HEX(LastReg(R_RE_WIDTH_HEIGHT), 19UL | (39UL << 16));
+    CHECK(!(LastReg(R_SE_CNTL) & R_FFACE_CULL_CCW));    /* CCW the other way round */
+    CHECK(LastReg(R_RB3D_CNTL) & R_Z_ENABLE);
+    memset(&st, 0, sizeof(st));
+    CHECK_INT(Checked(&st), R2CE_OK);
+    /* the clear: its box upright too */
+    Core_Clear(&core, GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    CHECK_HEX(LastReg(R_RE_TOP_LEFT), 4UL | (8UL << 16));
+    memset(&st, 0, sizeof(st));
+    CHECK_INT(Checked(&st), R2CE_OK);
+
+    /* the card's rebase writes its addresses: the window's, the FBO's back */
+    core.target.color_gpu = COLOR_GPU + 0x2000;
+    core.target.depth_gpu = DEPTH_GPU + 0x2000;
+    core.dirty |= D_TARGET;
+    CHECK_INT(Core31_Prep(&core), R2_OK);
+    CHECK_HEX(core.target.color_gpu, t->gpu);
+    Draw1();
+    CHECK_HEX(LastReg(R_RB3D_COLOROFFSET), t->gpu);
+
+    /* off: flushed, the window's target as the rebase left it */
+    Core31_FboOff(&core);
+    CHECK_HEX(LastReg(R_RB3D_DSTCACHE_CTLSTAT), R_RB3D_DC_FLUSH_ALL);
+    CHECK_HEX(core.target.color_gpu, COLOR_GPU + 0x2000);
+    CHECK_HEX(core.target.depth_gpu, DEPTH_GPU + 0x2000);
+    CHECK(core.target.width == W_ && core.target.height == H_);
+    CHECK_INT(Core31_FboBound(&core), 0);
+    core.target.color_gpu = COLOR_GPU;
+    core.target.depth_gpu = DEPTH_GPU;
+    core.dirty |= D_TARGET;
+    Draw1();
+    v = LastReg(R_SE_VPORT_XSCALE + 8);
+    memcpy(&fy, &v, 4);
+    CHECK(fy < 0.0f);                                   /* the window: flipped again */
+
+    /* no depth attached: ours, its test off even with GL_DEPTH_TEST on */
+    CHECK_INT(Core31_FboOn(&core, 40, 0, 0xffffffffUL, 0), GL_NO_ERROR);
+    CHECK(core.heap.used > used + zpitch * 64 * 2);
+    CHECK_INT(Core31_Prep(&core), R2_OK);
+    Draw1();
+    CHECK(!(LastReg(R_RB3D_CNTL) & R_Z_ENABLE));
+    memset(&st, 0, sizeof(st));
+    CHECK_INT(Checked(&st), R2CE_OK);
+    Core31_FboOff(&core);
+    Heap_Free(&core, zoff);
+    CHECK_INT(core.heap.used, used);
+
+    /* the texture deleted while bound: the window again at the next draw */
+    CHECK_INT(Core31_FboOn(&core, 40, 0, 0xffffffffUL, 0), GL_NO_ERROR);
+    {
+        ULONG name = 40;
+
+        Core_DeleteTextures(&core, 1, &name);
+    }
+    CHECK_INT(Core31_Prep(&core), R2_OK);
+    CHECK_INT(Core31_FboBound(&core), 0);
+    CHECK_HEX(core.target.color_gpu, COLOR_GPU);
+    CHECK_INT(Core_GetError(&core), 0);
+    Core_Enable(&core, GL_SCISSOR_TEST, 0);
+    Core_Enable(&core, GL_DEPTH_TEST, 0);
+}
+
 int main(void)
 {
     struct CoreTarget t;
@@ -7084,6 +7198,7 @@ int main(void)
     test_v31_m3();
     test_v31_m5();
     test_v31_m4();
+    test_v31_m8();
     (void) t;
     (void) e;
     return tk_done("test_core");

@@ -54,6 +54,8 @@ void Hook_GLDrawRangeElements(GLcontext context, GLenum mode, GLuint start, GLui
  * 0 stencil and accumulation bits (GLBench reads 0 bits as "not offered"). */
 static ULONG V31BufQuery(struct Rgl *r, GLenum pname, float *v);    /* M2, below */
 static ULONG V31PxQuery(struct Rgl *r, GLenum pname, float *v);     /* M7, below */
+static ULONG V31FbQuery(struct Rgl *r, GLenum pname, float *v);     /* M8, below */
+static void FboFreeAll(struct Rgl *r);                              /* M8, below */
 
 static ULONG V31Query(struct Rgl *r, GLenum pname, float *v)
 {
@@ -99,7 +101,9 @@ static ULONG V31Query(struct Rgl *r, GLenum pname, float *v)
         if ((n = V31BufQuery(r, pname, v)) != 0)
             return n;
     }
-    return V31PxQuery(r, pname, v);
+    if ((n = V31PxQuery(r, pname, v)) != 0)
+        return n;
+    return V31FbQuery(r, pname, v);
 }
 
 void Hook_GLGetFloatv(GLcontext context, GLenum pname, GLfloat *params)
@@ -191,6 +195,7 @@ const GLubyte *Hook_GLGetString(GLcontext context, GLenum name)
         Cat(ext31, sizeof(ext31), " GL_ARB_texture_compression GL_EXT_texture_compression_s3tc");    /* M5 */
         Cat(ext31, sizeof(ext31), " GL_EXT_texture3D");                                             /* M6 */
         Cat(ext31, sizeof(ext31), " GL_EXT_stencil_wrap");                                          /* M4 */
+        Cat(ext31, sizeof(ext31), " GL_EXT_framebuffer_object");                                    /* M8 */
     }
     return (const GLubyte *) ext31;
 }
@@ -380,6 +385,24 @@ struct V31Arr
 struct V31Pal;
 struct V31Tex;
 
+/* M8: framebuffer and renderbuffer objects (below) */
+#define V31_FBOS 32
+struct V31Rb
+{
+    ULONG name;                 /* 0: a free entry */
+    ULONG fmt, w, h;            /* glRenderbufferStorage's; fmt 0: none yet */
+    ULONG off, pitch;           /* its Z16 buffer in the heap (~0: none) */
+};
+struct V31Fb
+{
+    ULONG name;
+    ULONG tex, level;           /* GL_COLOR_ATTACHMENT0's texture level (tex 0: none) */
+    ULONG tex_bad;              /* ... a 1D, 3D or cube face (unsupported) */
+    ULONG depth_rb;             /* GL_DEPTH_ATTACHMENT's renderbuffer */
+    ULONG other;                /* anything else attached (unsupported): a colour
+                                 * renderbuffer, a depth texture, stencil */
+};
+
 struct V31Ctx
 {
     struct V31Ctx *next;
@@ -402,6 +425,10 @@ struct V31Ctx
     float zoom_x, zoom_y;
     ULONG px_tex, px_w, px_h;   /* glDrawPixels' texture and its size (0: none yet) */
     ULONG bm_tex, bm_w, bm_h;   /* glBitmap's */
+    /* M8 */
+    struct V31Fb fb[V31_FBOS];
+    struct V31Rb rb[V31_FBOS];
+    ULONG fb_bound, rb_bound, fb_next, rb_next;
 };
 
 static struct V31Ctx *v31_list = NULL;
@@ -425,6 +452,12 @@ static struct V31Ctx *V31Of(struct Rgl *r, BOOL make)
     v->rp[3] = 1.0f;
     v->rp_color[0] = v->rp_color[1] = v->rp_color[2] = v->rp_color[3] = 1.0f;
     v->zoom_x = v->zoom_y = 1.0f;
+    {
+        ULONG i;
+
+        for (i = 0; i < V31_FBOS; i++)
+            v->rb[i].off = 0xffffffffUL;    /* (the rest MEMF_CLEAR's zeros) */
+    }
     Forbid();
     v->next = v31_list;
     v31_list = v;
@@ -1057,7 +1090,10 @@ void Hook_MGLDeleteContext(GLcontext context)
     BOOL other;
 
     if (context != NULL)
+    {
+        FboFreeAll((struct Rgl *) context);             /* M8's renderbuffers, the window target back */
         Core31_Free(&((struct Rgl *) context)->core);   /* M3's state (core31.c) */
+    }
     v = (context != NULL) ? V31Of((struct Rgl *) context, FALSE) : NULL;
     if (v != NULL)
     {
@@ -2143,4 +2179,572 @@ static ULONG V31PxQuery(struct Rgl *r, GLenum pname, float *v)
         case GL_ZOOM_Y:     v[0] = x ? x->zoom_y : 1.0f; return 1;
     }
     return 0;
+}
+
+#ifndef GL_DEPTH24_STENCIL8_EXT
+#define GL_DEPTH24_STENCIL8_EXT 0x88F0      /* EXT_packed_depth_stencil */
+#endif
+#ifndef GL_DEPTH_COMPONENT24
+#define GL_DEPTH_COMPONENT24 0x81A6
+#endif
+#ifndef GL_DEPTH_COMPONENT32
+#define GL_DEPTH_COMPONENT32 0x81A7
+#endif
+
+/* --- M8: framebuffer objects (216-232) --------------------------------------------
+ * GL_EXT_framebuffer_object's first cut: GL_COLOR_ATTACHMENT0 a 2D texture
+ * level in a format the R200 draws (RGBA8, RGB565, RGB5_A1, RGBA4: core31.c
+ * Core31_FboFormat), GL_DEPTH_ATTACHMENT a DEPTH_COMPONENT(16) renderbuffer
+ * (Z16 in the heap: 64-pixel tiles across, bands of 16 rows). Everything
+ * else -- colour renderbuffers, depth textures, Z24 and stencil
+ * renderbuffers, 1D/3D/cube attachments -- says
+ * GL_FRAMEBUFFER_UNSUPPORTED_EXT. A complete framebuffer bound: the core
+ * draws into it (upright), an incomplete one: into the window still (GL
+ * would refuse the draws). glGenerateMipmapEXT: not yet. Unbind before
+ * mglSwitchDisplay: the present shows the target it finds. */
+
+static struct V31Fb *FbOf(struct V31Ctx *v, ULONG name, BOOL make)
+{
+    ULONG i;
+
+    if (name == 0)
+        return NULL;
+    for (i = 0; i < V31_FBOS; i++)
+        if (v->fb[i].name == name)
+            return &v->fb[i];
+    if (!make)
+        return NULL;
+    for (i = 0; i < V31_FBOS; i++)
+        if (v->fb[i].name == 0)
+        {
+            v->fb[i].name = name;
+            v->fb[i].tex = v->fb[i].level = v->fb[i].tex_bad = 0;
+            v->fb[i].depth_rb = v->fb[i].other = 0;
+            return &v->fb[i];
+        }
+    return NULL;
+}
+
+static struct V31Rb *RbOf(struct V31Ctx *v, ULONG name, BOOL make)
+{
+    ULONG i;
+
+    if (name == 0)
+        return NULL;
+    for (i = 0; i < V31_FBOS; i++)
+        if (v->rb[i].name == name)
+            return &v->rb[i];
+    if (!make)
+        return NULL;
+    for (i = 0; i < V31_FBOS; i++)
+        if (v->rb[i].name == 0)
+        {
+            v->rb[i].name = name;
+            v->rb[i].fmt = v->rb[i].w = v->rb[i].h = v->rb[i].pitch = 0;
+            v->rb[i].off = 0xffffffffUL;
+            return &v->rb[i];
+        }
+    return NULL;
+}
+
+static ULONG IsZ16(ULONG fmt)
+{
+    return (fmt == GL_DEPTH_COMPONENT || fmt == GL_DEPTH_COMPONENT16) ? 1UL : 0UL;
+}
+
+static ULONG FbStatus(struct V31Ctx *v, struct V31Fb *f)
+{
+    struct V31Rb *rb;
+    ULONG w, h;
+
+    if (f->tex == 0 && f->depth_rb == 0 && f->other == 0 && !f->tex_bad)
+        return GL_FRAMEBUFFER_INCOMPLETE_MISSING_ATTACHMENT_EXT;
+    if (f->tex_bad || f->other)
+        return GL_FRAMEBUFFER_UNSUPPORTED_EXT;
+    if (f->tex == 0)
+        return GL_FRAMEBUFFER_INCOMPLETE_DRAW_BUFFER_EXT;   /* nothing for COLOR_ATTACHMENT0 */
+    if (Core31_FboFormat(&v->r->core, f->tex, f->level, &w, &h) == 0)
+        return GL_FRAMEBUFFER_INCOMPLETE_ATTACHMENT_EXT;    /* no such level, or not drawable here */
+    if (f->depth_rb != 0)
+    {
+        rb = RbOf(v, f->depth_rb, FALSE);
+        if (rb == NULL || rb->fmt == 0)
+            return GL_FRAMEBUFFER_INCOMPLETE_ATTACHMENT_EXT;
+        if (!IsZ16(rb->fmt) || rb->off == 0xffffffffUL)
+            return GL_FRAMEBUFFER_UNSUPPORTED_EXT;
+        if (rb->w != w || rb->h != h)
+            return GL_FRAMEBUFFER_INCOMPLETE_DIMENSIONS_EXT;
+    }
+    return GL_FRAMEBUFFER_COMPLETE_EXT;
+}
+
+/* The bound framebuffer drawn into when complete, else the window */
+static void FbApply(struct V31Ctx *v)
+{
+    struct Core *c;
+    struct V31Fb *f;
+    struct V31Rb *rb;
+    ULONG e;
+
+    c = &v->r->core;
+    f = FbOf(v, v->fb_bound, FALSE);
+    if (f == NULL || FbStatus(v, f) != GL_FRAMEBUFFER_COMPLETE_EXT)
+    {
+        Core31_FboOff(c);
+        return;
+    }
+    rb = (f->depth_rb != 0) ? RbOf(v, f->depth_rb, FALSE) : NULL;
+    e = Core31_FboOn(c, f->tex, f->level, rb ? rb->off : 0xffffffffUL, rb ? rb->pitch : 0);
+    if (e != GL_NO_ERROR)
+        Err(v->r, e, "glBindFramebufferEXT");
+    else
+        Arm31(v->r);                    /* every draw through Core31_Prep: drawn upright */
+}
+
+/* (a name used by the bound framebuffer changed: it again) */
+static void FbChanged(struct V31Ctx *v, ULONG fb_name)
+{
+    if (fb_name != 0 && fb_name == v->fb_bound)
+        FbApply(v);
+}
+
+static struct V31Ctx *FbCtx(GLcontext context, GLenum target, GLenum want, const char *name)
+{
+    struct V31Ctx *v;
+
+    if ((v = Ctx31(context)) == NULL)
+        return NULL;
+    if (IN_BEGIN(&v->r->core))
+    {
+        Err(v->r, GL_INVALID_OPERATION, name);
+        return NULL;
+    }
+    if (target != want)
+    {
+        Err(v->r, GL_INVALID_ENUM, name);
+        return NULL;
+    }
+    return v;
+}
+
+void Hook_GLGenFramebuffers(GLcontext context, GLsizei n, GLuint *names)
+{
+    struct V31Ctx *v;
+    GLsizei i;
+
+    if ((v = Ctx31(context)) == NULL || names == NULL)
+        return;
+    if (n < 0)
+    {
+        Err(v->r, GL_INVALID_VALUE, "glGenFramebuffersEXT");
+        return;
+    }
+    for (i = 0; i < n; i++)
+    {
+        do
+            v->fb_next++;
+        while (v->fb_next == 0 || FbOf(v, v->fb_next, FALSE) != NULL);
+        names[i] = v->fb_next;
+    }
+}
+
+void Hook_GLGenRenderbuffers(GLcontext context, GLsizei n, GLuint *names)
+{
+    struct V31Ctx *v;
+    GLsizei i;
+
+    if ((v = Ctx31(context)) == NULL || names == NULL)
+        return;
+    if (n < 0)
+    {
+        Err(v->r, GL_INVALID_VALUE, "glGenRenderbuffersEXT");
+        return;
+    }
+    for (i = 0; i < n; i++)
+    {
+        do
+            v->rb_next++;
+        while (v->rb_next == 0 || RbOf(v, v->rb_next, FALSE) != NULL);
+        names[i] = v->rb_next;
+    }
+}
+
+GLboolean Hook_GLIsFramebuffer(GLcontext context, GLuint name)
+{
+    struct V31Ctx *v;
+
+    v = Ctx31(context);
+    return (v != NULL && FbOf(v, name, FALSE) != NULL) ? GL_TRUE : GL_FALSE;
+}
+
+GLboolean Hook_GLIsRenderbuffer(GLcontext context, GLuint name)
+{
+    struct V31Ctx *v;
+
+    v = Ctx31(context);
+    return (v != NULL && RbOf(v, name, FALSE) != NULL) ? GL_TRUE : GL_FALSE;
+}
+
+void Hook_GLBindFramebuffer(GLcontext context, GLenum target, GLuint name)
+{
+    struct V31Ctx *v;
+
+    if ((v = FbCtx(context, target, GL_FRAMEBUFFER_EXT, "glBindFramebufferEXT")) == NULL)
+        return;
+    if (name != 0 && FbOf(v, name, TRUE) == NULL)
+    {
+        Err(v->r, GL_OUT_OF_MEMORY, "glBindFramebufferEXT (32 framebuffers)");
+        return;
+    }
+    if (name == v->fb_bound)
+        return;
+    v->fb_bound = name;
+    FbApply(v);
+    NOTE31(v->r, "glBindFramebufferEXT", name);
+}
+
+void Hook_GLBindRenderbuffer(GLcontext context, GLenum target, GLuint name)
+{
+    struct V31Ctx *v;
+
+    if ((v = FbCtx(context, target, GL_RENDERBUFFER_EXT, "glBindRenderbufferEXT")) == NULL)
+        return;
+    if (name != 0 && RbOf(v, name, TRUE) == NULL)
+    {
+        Err(v->r, GL_OUT_OF_MEMORY, "glBindRenderbufferEXT (32 renderbuffers)");
+        return;
+    }
+    v->rb_bound = name;
+}
+
+static void RbStorageFree(struct V31Ctx *v, struct V31Rb *rb)
+{
+    if (rb->off != 0xffffffffUL)
+        Heap_Free(&v->r->core, rb->off);
+    rb->off = 0xffffffffUL;
+}
+
+void Hook_GLDeleteFramebuffers(GLcontext context, GLsizei n, const GLuint *names)
+{
+    struct V31Ctx *v;
+    struct V31Fb *f;
+    GLsizei i;
+
+    if ((v = Ctx31(context)) == NULL || names == NULL || n <= 0)
+        return;
+    for (i = 0; i < n; i++)
+    {
+        if ((f = FbOf(v, names[i], FALSE)) == NULL)
+            continue;
+        if (v->fb_bound == names[i])
+        {
+            v->fb_bound = 0;
+            Core31_FboOff(&v->r->core);     /* GL: deleting the bound one binds 0 */
+        }
+        f->name = 0;
+    }
+}
+
+void Hook_GLDeleteRenderbuffers(GLcontext context, GLsizei n, const GLuint *names)
+{
+    struct V31Ctx *v;
+    struct V31Rb *rb;
+    GLsizei i;
+    ULONG k;
+
+    if ((v = Ctx31(context)) == NULL || names == NULL || n <= 0)
+        return;
+    for (i = 0; i < n; i++)
+    {
+        if ((rb = RbOf(v, names[i], FALSE)) == NULL)
+            continue;
+        if (v->rb_bound == names[i])
+            v->rb_bound = 0;
+        /* detached from the bound framebuffer (GL: only from the bound one) */
+        for (k = 0; k < V31_FBOS; k++)
+            if (v->fb[k].name != 0 && v->fb[k].name == v->fb_bound && v->fb[k].depth_rb == names[i])
+            {
+                v->fb[k].depth_rb = 0;
+                FbApply(v);
+            }
+        if (Core31_FboBound(&v->r->core) != 0 && v->fb_bound != 0)
+            FbApply(v);                 /* (before its memory goes) */
+        RbStorageFree(v, rb);
+        rb->name = 0;
+    }
+}
+
+void Hook_GLRenderbufferStorage(GLcontext context, GLenum target, GLenum fmt, GLsizei w, GLsizei h)
+{
+    struct V31Ctx *v;
+    struct V31Rb *rb;
+    ULONG pitch, bytes, off;
+
+    if ((v = FbCtx(context, target, GL_RENDERBUFFER_EXT, "glRenderbufferStorageEXT")) == NULL)
+        return;
+    if ((rb = RbOf(v, v->rb_bound, FALSE)) == NULL)
+    {
+        Err(v->r, GL_INVALID_OPERATION, "glRenderbufferStorageEXT (renderbuffer 0)");
+        return;
+    }
+    if (w < 1 || h < 1 || w > 2048 || h > 2048)
+    {
+        Err(v->r, GL_INVALID_VALUE, "glRenderbufferStorageEXT");
+        return;
+    }
+    switch (fmt)
+    {
+        case GL_DEPTH_COMPONENT: case GL_DEPTH_COMPONENT16: case GL_DEPTH_COMPONENT24:
+        case GL_DEPTH_COMPONENT32: case GL_DEPTH24_STENCIL8_EXT: case GL_STENCIL_INDEX:
+        case GL_STENCIL_INDEX1_EXT: case GL_STENCIL_INDEX4_EXT: case GL_STENCIL_INDEX8_EXT:
+        case GL_STENCIL_INDEX16_EXT: case GL_RGB: case GL_RGBA: case GL_RGB5: case GL_RGB8:
+        case GL_RGBA4: case GL_RGB5_A1: case GL_RGBA8: case 3: case 4:
+            break;
+        default:
+            Err(v->r, GL_INVALID_ENUM, "glRenderbufferStorageEXT");
+            return;
+    }
+    RbStorageFree(v, rb);
+    rb->fmt = fmt;
+    rb->w = (ULONG) w;
+    rb->h = (ULONG) h;
+    rb->pitch = 0;
+    if (IsZ16(fmt))
+    {
+        pitch = ((ULONG) w + 63) & ~63UL;
+        bytes = pitch * (((ULONG) h + 15) & ~15UL) * 2;
+        off = Heap_Alloc(&v->r->core, bytes, 4096);
+        if (off == 0xffffffffUL)
+        {
+            Err(v->r, GL_OUT_OF_MEMORY, "glRenderbufferStorageEXT (texture heap full)");
+            return;
+        }
+        rb->off = off;
+        rb->pitch = pitch;
+    }
+    /* (the others are kept: the framebuffer says UNSUPPORTED) */
+    {
+        ULONG k;
+
+        for (k = 0; k < V31_FBOS; k++)
+            if (v->fb[k].name != 0 && v->fb[k].depth_rb == rb->name)
+                FbChanged(v, v->fb[k].name);
+    }
+}
+
+void Hook_GLGetRenderbufferParameteriv(GLcontext context, GLenum target, GLenum pname, GLint *params)
+{
+    struct V31Ctx *v;
+    struct V31Rb *rb;
+
+    if ((v = FbCtx(context, target, GL_RENDERBUFFER_EXT, "glGetRenderbufferParameterivEXT")) == NULL
+        || params == NULL)
+        return;
+    if ((rb = RbOf(v, v->rb_bound, FALSE)) == NULL)
+    {
+        Err(v->r, GL_INVALID_OPERATION, "glGetRenderbufferParameterivEXT");
+        return;
+    }
+    switch (pname)
+    {
+        case GL_RENDERBUFFER_WIDTH_EXT:             params[0] = (GLint) rb->w; break;
+        case GL_RENDERBUFFER_HEIGHT_EXT:            params[0] = (GLint) rb->h; break;
+        case GL_RENDERBUFFER_INTERNAL_FORMAT_EXT:   params[0] = (GLint) (rb->fmt ? rb->fmt : GL_RGBA); break;
+        case GL_RENDERBUFFER_DEPTH_SIZE_EXT:        params[0] = IsZ16(rb->fmt) ? 16 : 0; break;
+        case GL_RENDERBUFFER_RED_SIZE_EXT: case GL_RENDERBUFFER_GREEN_SIZE_EXT:
+        case GL_RENDERBUFFER_BLUE_SIZE_EXT: case GL_RENDERBUFFER_ALPHA_SIZE_EXT:
+        case GL_RENDERBUFFER_STENCIL_SIZE_EXT:      params[0] = 0; break;
+        default:
+            Err(v->r, GL_INVALID_ENUM, "glGetRenderbufferParameterivEXT");
+            break;
+    }
+}
+
+static struct V31Fb *FbBound(struct V31Ctx *v, const char *name)
+{
+    struct V31Fb *f;
+
+    f = FbOf(v, v->fb_bound, FALSE);
+    if (f == NULL)
+        Err(v->r, GL_INVALID_OPERATION, name);      /* framebuffer 0: the window's */
+    return f;
+}
+
+static void FbTexture(GLcontext context, GLenum target, GLenum attachment, GLenum textarget, GLuint tex,
+                      GLint level, ULONG dims)
+{
+    struct V31Ctx *v;
+    struct V31Fb *f;
+
+    if ((v = FbCtx(context, target, GL_FRAMEBUFFER_EXT, "glFramebufferTextureEXT")) == NULL)
+        return;
+    if ((f = FbBound(v, "glFramebufferTextureEXT")) == NULL)
+        return;
+    if (level < 0 || (tex != 0 && level >= CORE_MAX_LEVELS))
+    {
+        Err(v->r, GL_INVALID_VALUE, "glFramebufferTextureEXT");
+        return;
+    }
+    switch (attachment)
+    {
+        case GL_COLOR_ATTACHMENT0_EXT:
+            f->tex = tex;
+            f->level = (ULONG) level;
+            f->tex_bad = (tex != 0 && (dims != 2 || textarget != GL_TEXTURE_2D)) ? 1UL : 0UL;
+            break;
+        case GL_DEPTH_ATTACHMENT_EXT:
+        case GL_STENCIL_ATTACHMENT_EXT:
+            if (tex != 0)
+                f->other |= (attachment == GL_DEPTH_ATTACHMENT_EXT) ? 1UL : 2UL;
+            else
+                f->other &= ~((attachment == GL_DEPTH_ATTACHMENT_EXT) ? 1UL : 2UL);
+            break;
+        default:
+            Err(v->r, GL_INVALID_ENUM, "glFramebufferTextureEXT (one colour attachment)");
+            return;
+    }
+    FbChanged(v, f->name);
+}
+
+void Hook_GLFramebufferTexture1D(GLcontext context, GLenum target, GLenum attachment, GLenum textarget,
+                                 GLuint tex, GLint level)
+{
+    FbTexture(context, target, attachment, textarget, tex, level, 1);
+}
+
+void Hook_GLFramebufferTexture2D(GLcontext context, GLenum target, GLenum attachment, GLenum textarget,
+                                 GLuint tex, GLint level)
+{
+    FbTexture(context, target, attachment, textarget, tex, level, 2);
+}
+
+void Hook_GLFramebufferTexture3D(GLcontext context, GLenum target, GLenum attachment, GLenum textarget,
+                                 GLuint tex, GLint level, GLint zoffset)
+{
+    (void) zoffset;
+    FbTexture(context, target, attachment, textarget, tex, level, 3);
+}
+
+void Hook_GLFramebufferRenderbuffer(GLcontext context, GLenum target, GLenum attachment, GLenum rbtarget,
+                                    GLuint name)
+{
+    struct V31Ctx *v;
+    struct V31Fb *f;
+
+    if ((v = FbCtx(context, target, GL_FRAMEBUFFER_EXT, "glFramebufferRenderbufferEXT")) == NULL)
+        return;
+    if ((f = FbBound(v, "glFramebufferRenderbufferEXT")) == NULL)
+        return;
+    if (rbtarget != GL_RENDERBUFFER_EXT || (name != 0 && RbOf(v, name, FALSE) == NULL))
+    {
+        Err(v->r, rbtarget != GL_RENDERBUFFER_EXT ? GL_INVALID_ENUM : GL_INVALID_OPERATION,
+            "glFramebufferRenderbufferEXT");
+        return;
+    }
+    switch (attachment)
+    {
+        case GL_DEPTH_ATTACHMENT_EXT:
+            f->depth_rb = name;
+            f->other &= ~1UL;
+            break;
+        case GL_COLOR_ATTACHMENT0_EXT:
+            if (name != 0)
+                f->other |= 4UL;        /* a colour renderbuffer: not yet */
+            else
+                f->other &= ~4UL;
+            break;
+        case GL_STENCIL_ATTACHMENT_EXT:
+            if (name != 0)
+                f->other |= 2UL;
+            else
+                f->other &= ~2UL;
+            break;
+        default:
+            Err(v->r, GL_INVALID_ENUM, "glFramebufferRenderbufferEXT");
+            return;
+    }
+    FbChanged(v, f->name);
+}
+
+GLenum Hook_GLCheckFramebufferStatus(GLcontext context, GLenum target)
+{
+    struct V31Ctx *v;
+    struct V31Fb *f;
+
+    if ((v = FbCtx(context, target, GL_FRAMEBUFFER_EXT, "glCheckFramebufferStatusEXT")) == NULL)
+        return 0;
+    f = FbOf(v, v->fb_bound, FALSE);
+    return (f == NULL) ? GL_FRAMEBUFFER_COMPLETE_EXT : (GLenum) FbStatus(v, f);
+}
+
+void Hook_GLGetFramebufferAttachmentParameteriv(GLcontext context, GLenum target, GLenum attachment,
+                                                GLenum pname, GLint *params)
+{
+    struct V31Ctx *v;
+    struct V31Fb *f;
+    ULONG type, name;
+
+    if ((v = FbCtx(context, target, GL_FRAMEBUFFER_EXT, "glGetFramebufferAttachmentParameterivEXT")) == NULL
+        || params == NULL)
+        return;
+    if ((f = FbBound(v, "glGetFramebufferAttachmentParameterivEXT")) == NULL)
+        return;
+    type = GL_NONE;
+    name = 0;
+    if (attachment == GL_COLOR_ATTACHMENT0_EXT && f->tex != 0)
+    {
+        type = GL_TEXTURE;
+        name = f->tex;
+    }
+    else if (attachment == GL_DEPTH_ATTACHMENT_EXT && f->depth_rb != 0)
+    {
+        type = GL_RENDERBUFFER_EXT;
+        name = f->depth_rb;
+    }
+    else if (attachment != GL_COLOR_ATTACHMENT0_EXT && attachment != GL_DEPTH_ATTACHMENT_EXT
+             && attachment != GL_STENCIL_ATTACHMENT_EXT)
+    {
+        Err(v->r, GL_INVALID_ENUM, "glGetFramebufferAttachmentParameterivEXT");
+        return;
+    }
+    switch (pname)
+    {
+        case GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE_EXT:     params[0] = (GLint) type; break;
+        case GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME_EXT:     params[0] = (GLint) name; break;
+        case GL_FRAMEBUFFER_ATTACHMENT_TEXTURE_LEVEL_EXT:   params[0] = (type == GL_TEXTURE) ? (GLint) f->level : 0; break;
+        case GL_FRAMEBUFFER_ATTACHMENT_TEXTURE_CUBE_MAP_FACE_EXT:
+        case GL_FRAMEBUFFER_ATTACHMENT_TEXTURE_3D_ZOFFSET_EXT: params[0] = 0; break;
+        default:
+            Err(v->r, GL_INVALID_ENUM, "glGetFramebufferAttachmentParameterivEXT");
+            break;
+    }
+}
+
+static ULONG V31FbQuery(struct Rgl *r, GLenum pname, float *v)
+{
+    struct V31Ctx *x;
+
+    x = V31Of(r, FALSE);
+    switch (pname)
+    {
+        case GL_FRAMEBUFFER_BINDING_EXT:    v[0] = x ? (float) x->fb_bound : 0.0f; return 1;
+        case GL_RENDERBUFFER_BINDING_EXT:   v[0] = x ? (float) x->rb_bound : 0.0f; return 1;
+        case GL_MAX_COLOR_ATTACHMENTS_EXT:  v[0] = 1.0f; return 1;
+        case GL_MAX_RENDERBUFFER_SIZE_EXT:  v[0] = 2048.0f; return 1;
+    }
+    return 0;
+}
+
+/* The context's end: the window's target back, the renderbuffers' memory */
+static void FboFreeAll(struct Rgl *r)
+{
+    struct V31Ctx *v;
+    ULONG i;
+
+    if ((v = V31Of(r, FALSE)) == NULL)
+        return;
+    Core31_FboOff(&r->core);
+    for (i = 0; i < V31_FBOS; i++)
+        if (v->rb[i].name != 0)
+            RbStorageFree(v, &v->rb[i]);
 }

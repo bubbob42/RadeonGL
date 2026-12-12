@@ -82,6 +82,7 @@ void Core_Clear(struct Core *c, ULONG mask)
     else
         c->blend_since = before;
     cs = c->cs;
+    Core31_ClearFbo(c);             /* minigl 31 M8: an FBO's box upright */
 
     rb3d = c->target.color_format;
     plane = 0;

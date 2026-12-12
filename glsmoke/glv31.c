@@ -24,13 +24,14 @@
  * rc 0 PASS, 5 not offered (a library older than 31), 10 FAIL, 20 no setup.
  */
 #include <exec/types.h>
+#include <string.h>
 #include <exec/libraries.h>
 #include <dos/dos.h>
 #include <proto/exec.h>
 #include <proto/dos.h>
 #include <proto/minigl.h>
 
-static const char ver[] = "$VER: GLV31 0.6 (12.12.2026)";
+static const char ver[] = "$VER: GLV31 0.7 (12.12.2026)";
 
 #define W 640
 #define H 480
@@ -581,6 +582,127 @@ static void CaseM4(void)
     mglSwitchDisplay();
 }
 
+/* M8: a framebuffer object -- a 64 x 64 RGBA8 texture with a Z16
+ * renderbuffer: cleared blue, a red quad in its lower left, green near and
+ * red far over the upper right (GL_LESS keeps green), white cleared inside
+ * a scissor box at the lower right; then the texture drawn on the screen,
+ * upright: GL's y 0 is the texture's t 0. And what is not supported says so. */
+static void Quad2(float x0, float y0, float x1, float y1, float z)
+{
+    glBegin(GL_QUADS);
+    glVertex3f(x0, y0, z);
+    glVertex3f(x1, y0, z);
+    glVertex3f(x1, y1, z);
+    glVertex3f(x0, y1, z);
+    glEnd();
+}
+
+static void CaseM8(void)
+{
+    GLuint tex, fb, rb, dt;
+    GLubyte px[4];
+    GLenum st;
+    int seen;
+    const char *ext;
+
+    PutStr("GLV31 M8: framebuffer objects\n");
+    ext = (const char *) glGetString(GL_EXTENSIONS);
+    Check("GL_EXT_framebuffer_object listed", ext != NULL && strstr(ext, "GL_EXT_framebuffer_object") != NULL);
+    glGetError();
+    glGenTextures(1, &tex);
+    glBindTexture(GL_TEXTURE_2D, tex);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 64, 64, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glGenFramebuffersEXT(1, &fb);
+    glGenRenderbuffersEXT(1, &rb);
+    glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, fb);
+    st = glCheckFramebufferStatusEXT(GL_FRAMEBUFFER_EXT);
+    Check("nothing attached: INCOMPLETE_MISSING_ATTACHMENT", st == GL_FRAMEBUFFER_INCOMPLETE_MISSING_ATTACHMENT_EXT);
+    glBindRenderbufferEXT(GL_RENDERBUFFER_EXT, rb);
+    glRenderbufferStorageEXT(GL_RENDERBUFFER_EXT, GL_DEPTH_COMPONENT16, 64, 64);
+    glFramebufferTexture2DEXT(GL_FRAMEBUFFER_EXT, GL_COLOR_ATTACHMENT0_EXT, GL_TEXTURE_2D, tex, 0);
+    glFramebufferRenderbufferEXT(GL_FRAMEBUFFER_EXT, GL_DEPTH_ATTACHMENT_EXT, GL_RENDERBUFFER_EXT, rb);
+    st = glCheckFramebufferStatusEXT(GL_FRAMEBUFFER_EXT);
+    Check("RGBA8 + DEPTH_COMPONENT16: COMPLETE", st == GL_FRAMEBUFFER_COMPLETE_EXT);
+    ErrCheck("building it", GL_NO_ERROR);
+    glViewport(0, 0, 64, 64);
+    glMatrixMode(GL_PROJECTION);
+    glLoadIdentity();
+    glOrtho(0.0, 64.0, 0.0, 64.0, -1.0, 1.0);
+    glMatrixMode(GL_MODELVIEW);
+    glLoadIdentity();
+    glDisable(GL_TEXTURE_2D);
+    glDisable(GL_SCISSOR_TEST);
+    glClearColor(0.0f, 0.0f, 1.0f, 1.0f);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    glEnable(GL_DEPTH_TEST);
+    glDepthFunc(GL_LESS);
+    glColor3f(1.0f, 0.0f, 0.0f);
+    Quad2(0.0f, 0.0f, 32.0f, 32.0f, 0.0f);
+    glColor3f(0.0f, 1.0f, 0.0f);
+    Quad2(32.0f, 32.0f, 64.0f, 64.0f, 0.5f);       /* near */
+    glColor3f(1.0f, 0.0f, 0.0f);
+    Quad2(32.0f, 32.0f, 64.0f, 64.0f, -0.5f);      /* far: fails GL_LESS */
+    glDisable(GL_DEPTH_TEST);
+    glEnable(GL_SCISSOR_TEST);
+    glScissor(48, 0, 16, 16);
+    glClearColor(1.0f, 1.0f, 1.0f, 1.0f);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glDisable(GL_SCISSOR_TEST);
+    ErrCheck("drawing into it", GL_NO_ERROR);
+    glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, 0);
+    /* on the screen */
+    glViewport(0, 0, W, H);
+    glMatrixMode(GL_PROJECTION);
+    glLoadIdentity();
+    glOrtho(0.0, (GLdouble) W, 0.0, (GLdouble) H, -1.0, 1.0);
+    glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glBindTexture(GL_TEXTURE_2D, tex);
+    glEnable(GL_TEXTURE_2D);
+    glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_REPLACE);
+    glBegin(GL_QUADS);
+    glTexCoord2f(0.0f, 0.0f); glVertex2f(400.0f, 300.0f);
+    glTexCoord2f(1.0f, 0.0f); glVertex2f(464.0f, 300.0f);
+    glTexCoord2f(1.0f, 1.0f); glVertex2f(464.0f, 364.0f);
+    glTexCoord2f(0.0f, 1.0f); glVertex2f(400.0f, 364.0f);
+    glEnd();
+    glDisable(GL_TEXTURE_2D);
+    glFinish();
+    Px(10, 10, px);
+    Px(408, 308, px);
+    seen = px[0] | px[1] | px[2];
+    if (!seen)
+        PutStr("  (no pixels read back: the null card -- GL errors only)\n");
+    else
+    {
+        Check("t 0 is GL's y 0: red at the lower left", Is(px, 1, 0, 0));
+        Px(410, 352, px);
+        Check("the clear's blue at the upper left", Is(px, 0, 0, 1));
+        Px(452, 352, px);
+        Check("Z16 in the FBO: the near green kept", Is(px, 0, 1, 0));
+        Px(460, 304, px);
+        Check("the scissored clear's white at the lower right", Is(px, 1, 1, 1));
+        Px(444, 304, px);
+        Check("outside the box: blue", Is(px, 0, 0, 1));
+    }
+    mglSwitchDisplay();
+    /* unsupported: a depth texture */
+    glGenTextures(1, &dt);
+    glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, fb);
+    glFramebufferTexture2DEXT(GL_FRAMEBUFFER_EXT, GL_DEPTH_ATTACHMENT_EXT, GL_TEXTURE_2D, dt, 0);
+    st = glCheckFramebufferStatusEXT(GL_FRAMEBUFFER_EXT);
+    Check("a depth texture attached: UNSUPPORTED", st == GL_FRAMEBUFFER_UNSUPPORTED_EXT);
+    glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, 0);
+    glDeleteFramebuffersEXT(1, &fb);
+    glDeleteRenderbuffersEXT(1, &rb);
+    glDeleteTextures(1, &tex);
+    glDeleteTextures(1, &dt);
+    ErrCheck("deleting them", GL_NO_ERROR);
+}
+
 /* M6: a 3D texture, 4 x 4 x 4, slices red, green, blue, white: each slice
  * at its r (nearest), linear filtering between slices 0 and 1, slice 2
  * replaced by glTexSubImage3D */
@@ -827,6 +949,7 @@ int main(void)
     CaseM4();
     CaseM6();
     CaseM7();
+    CaseM8();
 
     Printf("GLV31: GL error 0x%04lx at the end; %ld failed\n", (LONG) glGetError(), (LONG) fails);
     glDeleteTextures(1, &tex);
