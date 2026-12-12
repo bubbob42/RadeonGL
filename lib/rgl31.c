@@ -3471,11 +3471,35 @@ static ULONG VbEnvNum(const char *name, ULONG def)
     return i > 0 ? n : def;
 }
 
+/* glEnableClientState / glDisableClientState: M9's two arrays here, the
+ * rest rgl.c's. In the task's table only from its first M9 call (VbArm):
+ * GLQuake switches arrays around every batch: MEASURED 2026-12-12 on
+ * Hamiller, M9 with these two and glMatrixMode wrapped in front of rgl.c's
+ * hooks for every program made GLQuake 0.78 % slower (ab-v31m9), the same
+ * build without the wrappers +0.12 %, noise (ab-v31m9nw). glMatrixMode
+ * (about 11 calls a frame) stays wrapped. A program that enables an M9
+ * array before any other M9 call gets GL_INVALID_ENUM for it (the pointer
+ * call comes first in practice). */
+static void V31_GLEnableClientState(GLcontext context, GLenum cap)
+{
+    if (context != NULL && Core31_VbArray(&((struct Rgl *) context)->core, cap, 1))
+        return;
+    MiniGLDispatchTable.GLEnableClientState(context, cap);
+}
+
+static void V31_GLDisableClientState(GLcontext context, GLenum cap)
+{
+    if (context != NULL && Core31_VbArray(&((struct Rgl *) context)->core, cap, 0))
+        return;
+    MiniGLDispatchTable.GLDisableClientState(context, cap);
+}
+
 /* A context's first M9 call: the table follows its state from now on
- * (rgltable.c), the probe switch read */
+ * (rgltable.c), the client-state slots here, the probe switch read */
 static struct V31Ctx *VbArm(struct Rgl *r)
 {
     struct V31Ctx *v;
+    MGLDispatchTable *t;
 
     v = V31Of(r, TRUE);
     if (v != NULL && !v->vb_armed)
@@ -3483,6 +3507,11 @@ static struct V31Ctx *VbArm(struct Rgl *r)
         v->vb_armed = 1;
         Core31_VbProbe(&r->core, VbEnvNum("RadeonGLBlendProbe", 0));
         Rgltab_Arm(&r->core);
+        if ((t = Shell_TaskTable()) != NULL)
+        {
+            t->GLEnableClientState = V31_GLEnableClientState;
+            t->GLDisableClientState = V31_GLDisableClientState;
+        }
     }
     return v;
 }
@@ -3688,25 +3717,6 @@ void Hook_GLMatrixIndexPointerARB(GLcontext context, GLint size, GLenum type, GL
                                   const GLvoid *pointer)
 {
     VbPointer(context, VbMa, size, type, stride, pointer, 1);
-}
-
-/* glEnableClientState / glDisableClientState: M9's two arrays here, the
- * rest rgl.c's (renamed alone) */
-void Hook_GLEnableClientState(GLcontext context, GLenum cap)
-{
-    if (context != NULL && Core31_VbArray(&((struct Rgl *) context)->core, cap, 1))
-    {
-        (void) VbArm((struct Rgl *) context);
-        return;
-    }
-    RglHook_GLEnableClientState(context, cap);
-}
-
-void Hook_GLDisableClientState(GLcontext context, GLenum cap)
-{
-    if (context != NULL && Core31_VbArray(&((struct Rgl *) context)->core, cap, 0))
-        return;
-    RglHook_GLDisableClientState(context, cap);
 }
 
 /* glMatrixMode: MODELVIEWn_ARB and the palette here (core31.c), the rest
