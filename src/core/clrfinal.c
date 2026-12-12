@@ -57,6 +57,8 @@ void Core_Clear(struct Core *c, ULONG mask)
     z24 = Core31_Z24On(c);
     if (!z24)
         mask &= ~GL_STENCIL_BUFFER_BIT;
+    if (mask & GL_ACCUM_BUFFER_BIT)
+        Core31_AccumClear(c);       /* M10: in fast RAM (core31.c) */
     if (!(mask & (GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT)))
         return;                     /* no stencil (Z16) or accumulation buffer */
     if ((mask & GL_DEPTH_BUFFER_BIT) && !c->depth_mask)

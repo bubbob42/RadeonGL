@@ -7126,6 +7126,42 @@ static void test_v31_m8(void)
     Core_Enable(&core, GL_DEPTH_TEST, 0);
 }
 
+/* minigl 31 M10: the accumulation buffer's core half -- its size, the
+ * clear value clamped, glClear's bit inside the scissor box only */
+static void test_v31_m10(void)
+{
+    WORD *a;
+    ULONG w, h;
+    LONG x, y, aw, ah;
+
+    Fresh(1);
+    Core31_Free(&core);
+    a = Core31_AccumBuf(&core, &w, &h);
+    CHECK(a != NULL && w == W_ && h == H_);
+    if (a == NULL)
+        return;
+    CHECK_INT(a[0], 0);
+    Core31_ClearAccum(&core, 0.25f, -2.0f, 1.5f, 0.0f);
+    Core_Enable(&core, GL_SCISSOR_TEST, 1);
+    Core_Scissor(&core, 10, 20, 4, 2);
+    CHECK_INT(Core31_AccumArea(&core, &x, &y, &aw, &ah), 1);
+    CHECK(x == 10 && y == 20 && aw == 4 && ah == 2);
+    Core_Clear(&core, GL_ACCUM_BUFFER_BIT);
+    CHECK_INT(Core_GetError(&core), 0);
+    CHECK_INT(a[(20 * W_ + 10) * 4], CORE31_ACC_ONE / 4);
+    CHECK_INT(a[(20 * W_ + 10) * 4 + 1], -CORE31_ACC_ONE);      /* -2 clamped to -1 */
+    CHECK_INT(a[(20 * W_ + 10) * 4 + 2], CORE31_ACC_ONE);       /* 1.5 clamped to 1 */
+    CHECK_INT(a[(21 * W_ + 13) * 4], CORE31_ACC_ONE / 4);
+    CHECK_INT(a[(20 * W_ + 14) * 4], 0);                        /* outside the box */
+    CHECK_INT(a[(22 * W_ + 10) * 4], 0);
+    Core_Scissor(&core, 10, 20, 0, 2);
+    CHECK_INT(Core31_AccumArea(&core, &x, &y, &aw, &ah), 0);    /* an empty box */
+    Core_Enable(&core, GL_SCISSOR_TEST, 0);
+    CHECK_INT(Core31_AccumArea(&core, &x, &y, &aw, &ah), 1);
+    CHECK(x == 0 && y == 0 && aw == W_ && ah == H_);
+    Core31_Free(&core);
+}
+
 int main(void)
 {
     struct CoreTarget t;
@@ -7199,6 +7235,7 @@ int main(void)
     test_v31_m5();
     test_v31_m4();
     test_v31_m8();
+    test_v31_m10();
     (void) t;
     (void) e;
     return tk_done("test_core");

@@ -31,7 +31,7 @@
 #include <proto/dos.h>
 #include <proto/minigl.h>
 
-static const char ver[] = "$VER: GLV31 0.8 (12.12.2026)";
+static const char ver[] = "$VER: GLV31 0.9 (12.12.2026)";
 
 #define W 640
 #define H 480
@@ -741,6 +741,67 @@ static void CaseM8(void)
     ErrCheck("deleting them", GL_NO_ERROR);
 }
 
+/* M10: the accumulation buffer -- cleared to red 0.25, a red frame x 0.5,
+ * a green one x 0.25, all x 0.5, 0.25 added: (0.625, 0.375, 0.25); returned
+ * x 1 into the left half and x 2 into the right (red clamped), each half by
+ * the scissor box -- GLBench fill.accum's numbers */
+static void CaseM10(void)
+{
+    GLubyte px[4];
+    GLint bits;
+    int seen;
+
+    PutStr("GLV31 M10: the accumulation buffer\n");
+    glMatrixMode(GL_PROJECTION);
+    glLoadIdentity();
+    glOrtho(0.0, (GLdouble) W, 0.0, (GLdouble) H, -1.0, 1.0);
+    glMatrixMode(GL_MODELVIEW);
+    glLoadIdentity();
+    glDisable(GL_TEXTURE_2D);
+    glDisable(GL_DEPTH_TEST);
+    glGetError();
+    bits = 0;
+    glGetIntegerv(GL_ACCUM_RED_BITS, &bits);
+    Check("GL_ACCUM_RED_BITS 16", bits == 16);
+    glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glEnable(GL_SCISSOR_TEST);
+    glScissor(100, 100, 64, 64);
+    glClearAccum(0.25f, 0.0f, 0.0f, 0.0f);
+    glClear(GL_ACCUM_BUFFER_BIT);
+    glColor3f(1.0f, 0.0f, 0.0f);
+    Rect4(100.0f, 100.0f, 64.0f, 64.0f);
+    glAccum(GL_ACCUM, 0.5f);
+    glColor3f(0.0f, 1.0f, 0.0f);
+    Rect4(100.0f, 100.0f, 64.0f, 64.0f);
+    glAccum(GL_ACCUM, 0.25f);
+    glAccum(GL_MULT, 0.5f);
+    glAccum(GL_ADD, 0.25f);
+    glScissor(100, 100, 32, 64);
+    glAccum(GL_RETURN, 1.0f);
+    glScissor(132, 100, 32, 64);
+    glAccum(GL_RETURN, 2.0f);
+    glDisable(GL_SCISSOR_TEST);
+    glClearAccum(0.0f, 0.0f, 0.0f, 0.0f);
+    ErrCheck("glClearAccum, glAccum (all five)", GL_NO_ERROR);
+    glAccum(0x1234, 1.0f);
+    ErrCheck("glAccum(0x1234): GL_INVALID_ENUM", GL_INVALID_ENUM);
+    glFinish();
+    Px(116, 132, px);
+    seen = px[0] | px[1] | px[2];
+    if (!seen)
+        PutStr("  (no pixels read back: the null card -- GL errors only)\n");
+    else
+    {
+        Check("x 1: (0.625, 0.375, 0.25)", px[0] > 141 && px[0] < 178 && px[1] > 77 && px[1] < 114
+                                          && px[2] > 45 && px[2] < 83);
+        Px(148, 132, px);
+        Check("x 2: (1, 0.75, 0.5), red clamped", px[0] > 236 && px[1] > 173 && px[1] < 210
+                                                  && px[2] > 109 && px[2] < 146);
+    }
+    mglSwitchDisplay();
+}
+
 /* M6: a 3D texture, 4 x 4 x 4, slices red, green, blue, white: each slice
  * at its r (nearest), linear filtering between slices 0 and 1, slice 2
  * replaced by glTexSubImage3D */
@@ -988,6 +1049,7 @@ int main(void)
     CaseM6();
     CaseM7();
     CaseM8();
+    CaseM10();
 
     Printf("GLV31: GL error 0x%04lx at the end; %ld failed\n", (LONG) glGetError(), (LONG) fails);
     glDeleteTextures(1, &tex);

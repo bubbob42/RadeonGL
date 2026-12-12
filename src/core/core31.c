@@ -477,6 +477,10 @@ struct Core31X
     struct CoreTarget fbo_last;     /* the target we set */
     struct CoreTarget win;          /* the window's, to come back to */
     ULONG stip_up;                  /* the stipple's rows went out upright (an FBO's) */
+    /* M10: the accumulation buffer */
+    WORD *acc;
+    ULONG acc_w, acc_h;
+    WORD acc_clear[4];
 };
 
 static struct Core31X *x31_list = NULL;
@@ -526,6 +530,9 @@ static struct Core31X *X31(struct Core *c, ULONG make)
     x->fbo_zoff = 0xffffffffUL;
     x->fbo_zpitch = x->fbo_zown = x->fbo_zbytes = 0;
     x->stip_up = 0;
+    x->acc = NULL;
+    x->acc_w = x->acc_h = 0;
+    x->acc_clear[0] = x->acc_clear[1] = x->acc_clear[2] = x->acc_clear[3] = 0;
     x->next = x31_list;
     x31_list = x;
     return x;
@@ -545,6 +552,8 @@ void Core31_Free(struct Core *c)
         Heap_Free(c, x->z24_off);   /* (before Core_Free: the library's order) */
     if (x->fbo_zown)
         Heap_Free(c, x->fbo_zoff);
+    if (x->acc != NULL)
+        c->env.free(c->env.env, x->acc, x->acc_w * x->acc_h * 4 * sizeof(WORD));
     c->env.free(c->env.env, x, sizeof(*x));
 }
 
@@ -2019,4 +2028,116 @@ void Core31_TexSubImage3D(struct Core *c, ULONG target, LONG level, LONG x, LONG
      * cache, which would show the old slices (GLV31 M6 on Hamiller,
      * 2026-12-12: the slice replaced after a draw read back as before) */
     Retake(c, t);
+}
+
+/* --- M10: the accumulation buffer (slots 256-257, with the library) ---------------
+ * The R200 has no buffer of more than 8 bits a channel to draw into: the
+ * sums live in fast RAM, 16 bits a channel (CORE31_ACC_ONE = 1.0). The
+ * library reads the colour buffer (glReadPixels) for GL_LOAD and GL_ACCUM
+ * and draws GL_RETURN's colours (glDrawPixels' way); glClear's
+ * GL_ACCUM_BUFFER_BIT is here. Every operation keeps to the scissor box
+ * when it is on (GL 1.1 4.2.4). */
+
+static WORD AccOf(float f)
+{
+    f *= (float) CORE31_ACC_ONE;
+    if (f > 32767.0f)
+        return 32767;
+    if (f < -32767.0f)
+        return -32767;
+    return (WORD) (LONG) (f < 0.0f ? f - 0.5f : f + 0.5f);
+}
+
+void Core31_ClearAccum(struct Core *c, float r, float g, float b, float a)
+{
+    struct Core31X *x;
+
+    if (IN_BEGIN(c))
+    {
+        Core_Error(c, GL_INVALID_OPERATION);
+        return;
+    }
+    if ((x = X31(c, 1)) == NULL)
+        return;
+    /* GL: clamped to -1 .. 1 */
+    x->acc_clear[0] = AccOf(r < -1.0f ? -1.0f : r > 1.0f ? 1.0f : r);
+    x->acc_clear[1] = AccOf(g < -1.0f ? -1.0f : g > 1.0f ? 1.0f : g);
+    x->acc_clear[2] = AccOf(b < -1.0f ? -1.0f : b > 1.0f ? 1.0f : b);
+    x->acc_clear[3] = AccOf(a < -1.0f ? -1.0f : a > 1.0f ? 1.0f : a);
+}
+
+WORD *Core31_AccumBuf(struct Core *c, ULONG *w, ULONG *h)
+{
+    struct Core31X *x;
+    ULONG bytes;
+
+    if ((x = X31(c, 1)) == NULL)
+        return NULL;
+    if (x->acc == NULL || x->acc_w != c->target.width || x->acc_h != c->target.height)
+    {
+        if (x->acc != NULL)
+            c->env.free(c->env.env, x->acc, x->acc_w * x->acc_h * 4 * sizeof(WORD));
+        x->acc = NULL;
+        bytes = c->target.width * c->target.height * 4 * sizeof(WORD);
+        x->acc = (WORD *) c->env.alloc(c->env.env, bytes);     /* zeros (MEMF_CLEAR) */
+        if (x->acc == NULL)
+        {
+            x->acc_w = x->acc_h = 0;
+            Core_Error(c, GL_OUT_OF_MEMORY);
+            return NULL;
+        }
+        x->acc_w = c->target.width;
+        x->acc_h = c->target.height;
+    }
+    *w = x->acc_w;
+    *h = x->acc_h;
+    return x->acc;
+}
+
+ULONG Core31_AccumArea(struct Core *c, LONG *px, LONG *py, LONG *pw, LONG *ph)
+{
+    LONG x0, y0, x1, y1;
+
+    x0 = 0;
+    y0 = 0;
+    x1 = (LONG) c->target.width;
+    y1 = (LONG) c->target.height;
+    if (c->enables & EN_SCISSOR)
+    {
+        if (c->sc_x > x0) x0 = c->sc_x;
+        if (c->sc_y > y0) y0 = c->sc_y;
+        if (c->sc_x + c->sc_w < x1) x1 = c->sc_x + c->sc_w;
+        if (c->sc_y + c->sc_h < y1) y1 = c->sc_y + c->sc_h;
+    }
+    if (x1 <= x0 || y1 <= y0)
+        return 0;
+    *px = x0;
+    *py = y0;
+    *pw = x1 - x0;
+    *ph = y1 - y0;
+    return 1;
+}
+
+void Core31_AccumClear(struct Core *c)
+{
+    struct Core31X *x;
+    WORD *a, *row;
+    ULONG w, h;
+    LONG ax, ay, aw, ah, i, j;
+
+    if ((x = X31(c, 0)) == NULL || x->fbo_on)
+        return;                     /* (no accumulation buffer in an FBO) */
+    if ((a = Core31_AccumBuf(c, &w, &h)) == NULL || !Core31_AccumArea(c, &ax, &ay, &aw, &ah))
+        return;
+    for (j = 0; j < ah; j++)
+    {
+        row = a + ((ULONG) (ay + j) * w + (ULONG) ax) * 4;
+        for (i = 0; i < aw; i++)
+        {
+            row[4 * i] = x->acc_clear[0];
+            row[4 * i + 1] = x->acc_clear[1];
+            row[4 * i + 2] = x->acc_clear[2];
+            row[4 * i + 3] = x->acc_clear[3];
+        }
+    }
 }

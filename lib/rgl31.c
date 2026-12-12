@@ -67,11 +67,11 @@ static ULONG V31Query(struct Rgl *r, GLenum pname, float *v)
         return n;
     switch (pname)
     {
-        case GL_ACCUM_RED_BITS:
+        case GL_ACCUM_RED_BITS:             /* M10: 16 bits a channel in fast RAM */
         case GL_ACCUM_GREEN_BITS:
         case GL_ACCUM_BLUE_BITS:
         case GL_ACCUM_ALPHA_BITS:
-            v[0] = 0.0f;
+            v[0] = 16.0f;
             return 1;
         /* glDrawRangeElements: the sizes it draws best at -- a lock's
          * vertices go through in pieces anyway (rglsplit.c) */
@@ -2854,4 +2854,147 @@ void Hook_GLGenerateMipmap(GLcontext context, GLenum target)
             MiniGLDispatchTable.MGLSetState(context, gm_caps[i], GL_TRUE);
     (void) fbo_level;
     NOTE31(v->r, "glGenerateMipmapEXT", name);
+}
+
+/* --- M10: the accumulation buffer (256-257): the sums in fast RAM (core31.c),
+ * GL_LOAD and GL_ACCUM read the colour buffer through the library's own
+ * glReadPixels, GL_RETURN draws through glDrawPixels' way (above) with the
+ * fragment operations GL does not apply to it off -- the scissor box and
+ * the colour mask stay. Slow for a whole window (the card's memory read by
+ * the CPU), quick for a scissored part; no accumulation buffer in an FBO. */
+static const GLenum acc_caps[] = {
+    GL_BLEND, GL_ALPHA_TEST, GL_DEPTH_TEST, GL_STENCIL_TEST, GL_FOG, GL_COLOR_LOGIC_OP,
+    GL_POLYGON_STIPPLE, GL_DITHER, GL_LIGHTING,
+    GL_CLIP_PLANE0, GL_CLIP_PLANE1, GL_CLIP_PLANE2, GL_CLIP_PLANE3, GL_CLIP_PLANE4, GL_CLIP_PLANE5
+};
+#define ACC_CAPS (sizeof(acc_caps) / sizeof(acc_caps[0]))
+
+void Hook_GLClearAccum(GLcontext context, GLfloat red, GLfloat green, GLfloat blue, GLfloat alpha)
+{
+    struct Rgl *r;
+
+    if ((r = (struct Rgl *) context) == NULL)
+        return;
+    Core31_ClearAccum(&r->core, red, green, blue, alpha);
+    NOTE31(r, "glClearAccum", 0);
+}
+
+static UBYTE AccByte(LONG v)
+{
+    if (v <= 0)
+        return 0;
+    if (v >= CORE31_ACC_ONE)
+        return 255;
+    return (UBYTE) ((v * 255 + CORE31_ACC_ONE / 2) / CORE31_ACC_ONE);
+}
+
+static WORD AccSat(LONG v)
+{
+    return (WORD) (v > 32767 ? 32767 : v < -32767 ? -32767 : v);
+}
+
+void Hook_GLAccum(GLcontext context, GLenum op, GLfloat value)
+{
+    struct V31Ctx *v;
+    struct Core *c;
+    struct PalUnpack u;
+    GLboolean on[ACC_CAPS];
+    UBYTE *px;
+    WORD *a, *row;
+    ULONG w, h, i, n, k;
+    LONG ax, ay, aw, ah, j, sv;
+    float rp[4], zx, zy, f;
+    ULONG rpv;
+
+    if ((v = Ctx31(context)) == NULL)
+        return;
+    c = &v->r->core;
+    if (IN_BEGIN(c) || Core31_FboBound(c) != 0)
+    {
+        Err(v->r, GL_INVALID_OPERATION, "glAccum");
+        return;
+    }
+    if (op != GL_ACCUM && op != GL_LOAD && op != GL_RETURN && op != GL_MULT && op != GL_ADD)
+    {
+        Err(v->r, GL_INVALID_ENUM, "glAccum");
+        return;
+    }
+    if ((a = Core31_AccumBuf(c, &w, &h)) == NULL || !Core31_AccumArea(c, &ax, &ay, &aw, &ah))
+        return;
+    n = (ULONG) aw * (ULONG) ah;
+    sv = (LONG) (value * (float) CORE31_ACC_ONE + (value < 0.0f ? -0.5f : 0.5f));   /* value, fixed */
+    if (op == GL_MULT || op == GL_ADD)
+    {
+        for (j = 0; j < ah; j++)
+        {
+            row = a + ((ULONG) (ay + j) * w + (ULONG) ax) * 4;
+            for (i = 0; i < (ULONG) aw * 4; i++)
+                row[i] = (op == GL_MULT) ? AccSat(((LONG) row[i] * sv) / CORE31_ACC_ONE)
+                                         : AccSat((LONG) row[i] + sv);
+        }
+        NOTE31(v->r, "glAccum", op);
+        return;
+    }
+    px = (UBYTE *) AllocVec(n * 4, MEMF_ANY);
+    if (px == NULL)
+    {
+        Err(v->r, GL_OUT_OF_MEMORY, "glAccum");
+        return;
+    }
+    PalUnpackPlain(context, c, &u);     /* (pack: the library's read takes GL's defaults the same way) */
+    if (op == GL_LOAD || op == GL_ACCUM)
+    {
+        MiniGLDispatchTable.GLReadPixels(context, ax, ay, aw, ah, GL_RGBA, GL_UNSIGNED_BYTE, px);
+        for (j = 0; j < ah; j++)
+        {
+            row = a + ((ULONG) (ay + j) * w + (ULONG) ax) * 4;
+            for (i = 0; i < (ULONG) aw * 4; i++)
+            {
+                k = (ULONG) j * (ULONG) aw * 4 + i;
+                /* value x colour, the colour's byte as 0 .. 1 */
+                f = value * (float) px[k] * ((float) CORE31_ACC_ONE / 255.0f);
+                row[i] = AccSat((op == GL_LOAD ? 0L : (LONG) row[i])
+                                + (LONG) (f < 0.0f ? f - 0.5f : f + 0.5f));
+            }
+        }
+    }
+    else
+    {
+        /* GL_RETURN: value x the sums into the colour buffer, clamped */
+        for (j = 0; j < ah; j++)
+        {
+            row = a + ((ULONG) (ay + j) * w + (ULONG) ax) * 4;
+            for (i = 0; i < (ULONG) aw * 4; i++)
+                px[(ULONG) j * (ULONG) aw * 4 + i] = AccByte(((LONG) row[i] * sv) / CORE31_ACC_ONE);
+        }
+        for (k = 0; k < ACC_CAPS; k++)
+        {
+            on[k] = MiniGLDispatchTable.GLIsEnabled(context, acc_caps[k]);
+            if (on[k])
+                MiniGLDispatchTable.MGLSetState(context, acc_caps[k], GL_FALSE);
+        }
+        for (k = 0; k < 4; k++)
+            rp[k] = v->rp[k];
+        rpv = v->rp_valid;
+        zx = v->zoom_x;
+        zy = v->zoom_y;
+        v->rp[0] = (float) ax;          /* window coordinates, depth 0 */
+        v->rp[1] = (float) ay;
+        v->rp[2] = 0.0f;
+        v->rp[3] = 1.0f;
+        v->rp_valid = 1;
+        v->zoom_x = v->zoom_y = 1.0f;
+        Hook_GLDrawPixels(context, aw, ah, GL_RGBA, GL_UNSIGNED_BYTE, px);
+        for (k = 0; k < 4; k++)
+            v->rp[k] = rp[k];
+        v->rp_valid = rpv;
+        v->zoom_x = zx;
+        v->zoom_y = zy;
+        for (k = ACC_CAPS; k-- > 0; )
+            if (on[k])
+                MiniGLDispatchTable.MGLSetState(context, acc_caps[k], GL_TRUE);
+    }
+    PalUnpackBack(context, &u);
+    FreeVec(px);
+    NOTE31(v->r, "glAccum", op);
 }

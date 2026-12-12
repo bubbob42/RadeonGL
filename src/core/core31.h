@@ -100,4 +100,15 @@ void  Core31_FboOff(struct Core *c);
 ULONG Core31_FboBound(struct Core *c);
 void  Core31_ClearFbo(struct Core *c);
 
+/* M10: the accumulation buffer, in fast RAM: 16 bits a channel, 1.0 =
+ * CORE31_ACC_ONE (values -2 .. 2), the window target's size (made anew for
+ * another size, zeros). Core31_AccumArea: the pixels an operation touches
+ * -- the scissor box when on, else the target -- 0 when none. glClear's
+ * GL_ACCUM_BUFFER_BIT: clrfinal.c calls Core31_AccumClear. */
+#define CORE31_ACC_ONE 16384
+void  Core31_ClearAccum(struct Core *c, float r, float g, float b, float a);
+WORD *Core31_AccumBuf(struct Core *c, ULONG *w, ULONG *h);
+ULONG Core31_AccumArea(struct Core *c, LONG *x, LONG *y, LONG *w, LONG *h);
+void  Core31_AccumClear(struct Core *c);
+
 #endif /* CORE_CORE31_H */
