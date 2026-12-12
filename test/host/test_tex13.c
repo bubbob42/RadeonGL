@@ -19,6 +19,7 @@
 #include "r2pm4.h"
 #include "r2check.h"
 #include "r200sim.h"
+#include "core31.h"
 
 #define W_          320
 #define H_          240
@@ -625,6 +626,107 @@ static void test_cube_regs(void)
     Core_Enable(&core, GL_TEXTURE_CUBE_MAP, 0);
     CHECK_INT(core.bound[0], 0);
     CHECK_INT(core.wide_on, 0);
+}
+
+/* minigl 31 M6: a 3D texture -- slices stacked as w x (h * d), TXFORMAT's
+ * height h's, TXFORMAT_X VOLUME with the depth, three coordinates, STQ_D3D,
+ * a slice replaced by glTexSubImage3D, and GL_TEXTURE_3D under a cube map */
+static void test_vol_regs(void)
+{
+    static UBYTE px[4 * 4 * 4 * 4];
+    UBYTE white[4 * 4 * 4];
+    struct CoreTex *t;
+    ULONG i;
+    ULONG at;
+    ULONG nv;
+    ULONG x;
+    LONG n;
+
+    Fresh();
+    Ortho();
+    for (i = 0; i < 4 * 4 * 4; i++)
+    {
+        px[4 * i] = (UBYTE) (i / 16 * 60);          /* red: the slice */
+        px[4 * i + 1] = (UBYTE) i;
+        px[4 * i + 2] = 0;
+        px[4 * i + 3] = 255;
+    }
+    Core_BindTexture(&core, GL_TEXTURE_3D, 50);
+    CHECK_INT(Core_GetError(&core), GL_NO_ERROR);
+    Core_TexParameteri(&core, GL_TEXTURE_3D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    Core_TexParameteri(&core, GL_TEXTURE_3D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    Core_TexParameteri(&core, GL_TEXTURE_3D, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
+    Core31_TexImage3D(&core, GL_TEXTURE_3D, 0, GL_RGBA8, 4, 4, 4, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
+    CHECK_INT(Core_GetError(&core), GL_NO_ERROR);
+    t = core.tex[50];
+    CHECK(t != NULL && t->vol && t->w == 4 && t->h == 16 && t->vol_ld == 2 && t->levels == 1);
+    if (t == NULL)
+        return;
+    CHECK_HEX(Texel(t, 0, 0, 1, 9), 0xff782500UL);      /* slice 2 (red 120), row 1, texel 37: ARGB */
+    Core_Enable(&core, GL_TEXTURE_3D, 1);
+    CHECK_INT(core.wide_on, 1);
+    CHECK_INT(core.bound[0], 50);
+    Core_Begin(&core, GL_TRIANGLES);
+    Core_TexCoord4f(&core, 0.25f, 0.5f, 0.625f, 1.0f);
+    Core_Vertex3f(&core, 0, 0, 0);
+    Core_Vertex3f(&core, 10, 0, 0);
+    Core_Vertex3f(&core, 0, 10, 0);
+    Core_End(&core);
+    CHECK_INT(core.vtx_dw, 7);
+    CHECK_HEX(LastReg(R_SE_VTX_FMT_1), 3);
+    at = LastImmd(&nv);
+    if (at != 0)
+        CHECK(F(V(at + 6)) == 0.625f);              /* r */
+    x = LastReg(R_PP_TXFORMAT_0);
+    CHECK_HEX((x >> 8) & 0xff, 0x22);               /* log2 w, log2 h: 4 x 4, not 4 x 16 */
+    CHECK(!(x & R_TXFORMAT_CUBIC_MAP_ENABLE));
+    x = LastReg(R_PP_TXFORMAT_X_0);
+    CHECK_HEX(x & R_TEXCOORD_MASK, R_TEXCOORD_VOLUME);
+    CHECK_HEX(x & R_DEPTH_LOG2_MASK, 2);
+    CHECK_HEX(x & R_VOLUME_FILTER_MASK, R_VOLUME_FILTER_LINEAR);
+    CHECK_HEX((x & R_CLAMP_Q_MASK) >> R_CLAMP_Q_SHIFT, R_CLAMP_LAST);
+    CHECK(LastReg(R_RE_CNTL) & R_VTX_STQ0_D3D);
+    CHECK_INT(Checked(), R2CE_OK);
+    CHECK_INT(Core_GetError(&core), GL_NO_ERROR);
+    Core_GetIntegervX(&core, GL_TEXTURE_BINDING_3D, &n);
+    CHECK_INT(n, 50);
+    Core_GetIntegervX(&core, GL_MAX_3D_TEXTURE_SIZE, &n);
+    CHECK_INT(n, CORE31_MAX_3D);
+    /* slice 3, rows 1..2 white (sub-slice: one 2D call per slice) */
+    memset(white, 255, sizeof(white));
+    Core31_TexSubImage3D(&core, GL_TEXTURE_3D, 0, 0, 1, 3, 4, 2, 1, GL_RGBA, GL_UNSIGNED_BYTE, white);
+    CHECK_INT(Core_GetError(&core), GL_NO_ERROR);
+    CHECK_HEX(Texel(t, 0, 0, 2, 13), 0xffffffffUL);
+    CHECK_HEX(Texel(t, 0, 0, 2, 15), 0xffb43e00UL);     /* row 3 of slice 3 kept: texel 62 */
+    CHECK_HEX(Texel(t, 0, 0, 2, 12) & 0x00ff0000UL, 0x00b40000UL);     /* row 0 of slice 3 kept */
+    /* whole slices 1..2: one call */
+    Core31_TexSubImage3D(&core, GL_TEXTURE_3D, 0, 0, 0, 1, 4, 4, 2, GL_RGBA, GL_UNSIGNED_BYTE, px);
+    CHECK_INT(Core_GetError(&core), GL_NO_ERROR);
+    CHECK_HEX(Texel(t, 0, 0, 0, 4), Texel(t, 0, 0, 0, 0));      /* slice 1 = the first of px: slice 0 */
+    /* the refusals */
+    Core31_TexSubImage3D(&core, GL_TEXTURE_3D, 0, 0, 0, 3, 4, 4, 2, GL_RGBA, GL_UNSIGNED_BYTE, px);
+    CHECK_INT(Core_GetError(&core), GL_INVALID_VALUE);          /* past the last slice */
+    Core31_TexImage3D(&core, GL_TEXTURE_3D, 0, GL_RGBA8, 4, 4, 3, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
+    CHECK_INT(Core_GetError(&core), GL_INVALID_VALUE);          /* depth 3 */
+    Core_TexImage2D(&core, GL_TEXTURE_3D, 0, GL_RGBA, 4, 4, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
+    CHECK_INT(Core_GetError(&core), GL_INVALID_ENUM);
+    Core_BindTexture(&core, GL_TEXTURE_2D, 50);
+    CHECK_INT(Core_GetError(&core), GL_INVALID_OPERATION);      /* a 3D name as 2D */
+    Core_BindTexture(&core, GL_TEXTURE_3D, 0);
+    Core31_TexImage3D(&core, GL_TEXTURE_3D, 0, GL_RGBA8, 4, 4, 4, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
+    CHECK_INT(Core_GetError(&core), GL_INVALID_OPERATION);      /* name 0 */
+    Core_BindTexture(&core, GL_TEXTURE_3D, 50);
+    /* a cube map over it on the same unit, then off: the 3D texture again */
+    CubeFaces(51, 4);
+    Core_Enable(&core, GL_TEXTURE_CUBE_MAP, 1);
+    CHECK_INT(core.bound[0], 51);
+    Core_Enable(&core, GL_TEXTURE_CUBE_MAP, 0);
+    CHECK_INT(core.bound[0], 50);
+    /* 3D off: the 2D binding (0), two coordinates */
+    Core_Enable(&core, GL_TEXTURE_3D, 0);
+    CHECK_INT(core.bound[0], 0);
+    CHECK_INT(core.wide_on, 0);
+    CHECK_INT(Core_GetError(&core), GL_NO_ERROR);
 }
 
 /* Reflection maps: S, T and R generated from the eye reflection vector */
@@ -1280,6 +1382,7 @@ int main(void)
     memset(&core, 0, sizeof(core));
     test_units6();
     test_units6_arrays();
+    test_vol_regs();
     test_wide_locked();
     test_narrow_untouched();
     test_combine_regs();

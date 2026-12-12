@@ -80,4 +80,22 @@
 #define GL_COMPRESSED_TEXTURE_FORMATS        0x86A3UL
 #endif
 
+/* M6: 3D textures (GL 1.2, EXT_texture3D) */
+#ifndef GL_TEXTURE_3D
+#define GL_TEXTURE_3D                        0x806FUL
+#endif
+#ifndef GL_TEXTURE_BINDING_3D
+#define GL_TEXTURE_BINDING_3D                0x806AUL
+#endif
+#ifndef GL_MAX_3D_TEXTURE_SIZE
+#define GL_MAX_3D_TEXTURE_SIZE               0x8073UL
+#endif
+#ifndef GL_TEXTURE_DEPTH
+#define GL_TEXTURE_DEPTH                     0x8071UL
+#endif
+#ifndef GL_PACK_IMAGE_HEIGHT
+#define GL_UNPACK_SKIP_IMAGES                0x806DUL
+#define GL_UNPACK_IMAGE_HEIGHT               0x806EUL
+#endif
+
 #endif /* CORE_GL31_H */

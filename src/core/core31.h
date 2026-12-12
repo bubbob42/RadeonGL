@@ -44,4 +44,22 @@ void  Core31_CompressedTexImage2D(struct Core *c, ULONG target, LONG level, ULON
 void  Core31_CompressedTexSubImage2D(struct Core *c, ULONG target, LONG level, LONG x, LONG y, LONG w, LONG h,
                                      ULONG format, LONG size, const void *data);
 
+/* M6: 3D textures, powers of two up to CORE31_MAX_3D. Their slices are
+ * stored one above the other as a 2D texture of w x (h * depth) (the R200's
+ * layout of level 0, and GL's of the client's image): core31.c calls
+ * tex13.c's 2D uploads with CORE31_VOL_TARGET, which names the active
+ * unit's 3D binding there and nowhere else (no GL enum: GL_TEXTURE_3D's
+ * value with bit 16 set). Level 0 only: glTexImage3D of a higher level is
+ * taken and dropped, mipmapped minification samples level 0. The default
+ * 3D texture (name 0) is the 2D one's object: glTexImage3D needs a name.
+ * Core31_VolRegs: TXFORMAT's height and TXFORMAT_X's depth, volume filter
+ * (the mag filter, Mesa r200_tex.c) and r's wrap (Tex13_TexRegs). */
+#define CORE31_VOL_TARGET 0x1806FUL
+#define CORE31_MAX_3D     256
+void  Core31_VolRegs(const struct CoreTex *t, struct R2Tex *r);
+void  Core31_TexImage3D(struct Core *c, ULONG target, LONG level, LONG internal, LONG w, LONG h, LONG d,
+                        LONG border, ULONG format, ULONG type, const void *pixels);
+void  Core31_TexSubImage3D(struct Core *c, ULONG target, LONG level, LONG x, LONG y, LONG z, LONG w, LONG h,
+                           LONG d, ULONG format, ULONG type, const void *pixels);
+
 #endif /* CORE_CORE31_H */

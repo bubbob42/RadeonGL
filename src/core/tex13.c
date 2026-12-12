@@ -53,7 +53,7 @@ static void SyncRoute(struct Core *c)
 
     for (u = 0; u < CORE_UNITS; u++)
     {
-        if (c->cube_on & (1UL << u))
+        if ((c->cube_on | c->vol_on) & (1UL << u))
             continue;
         c->bound_2d[u] = c->bound[u];
         if (c->tex_enabled[u])
@@ -81,14 +81,14 @@ void Tex13_Update(struct Core *c)
     ULONG wide;
     ULONG route;
 
-    wide = c->cube_on ? 1UL : 0UL;
+    wide = (c->cube_on | c->vol_on) ? 1UL : 0UL;
     for (u = CORE_NARROW; u < CORE_UNITS; u++)
         if (c->tex_enabled[u])
             wide = 1;
     /* V30's little-endian arrays read on this file's way alone (LeIn) */
     if (!c->array_xform)
         wide = 1;
-    route = (c->active_unit >= CORE_NARROW || c->cube_on) ? 1UL : 0UL;
+    route = (c->active_unit >= CORE_NARROW || c->cube_on || c->vol_on) ? 1UL : 0UL;
     if (route && !c->x_route)
         SyncRoute(c);
     c->x_route = route;
@@ -130,7 +130,7 @@ void Tex13_Enable2D(struct Core *c, ULONG on)
         c->en_2d |= bit;
     else
         c->en_2d &= ~bit;
-    if (!(c->cube_on & bit) && (c->tex_enabled[u] != 0) != (on != 0))
+    if (!((c->cube_on | c->vol_on) & bit) && (c->tex_enabled[u] != 0) != (on != 0))
     {
         c->tex_enabled[u] = on ? 1UL : 0UL;
         DIRTY_UNIT(c, u);
@@ -138,29 +138,39 @@ void Tex13_Enable2D(struct Core *c, ULONG on)
     Tex13_Update(c);
 }
 
-static void CubeEnable(struct Core *c, ULONG on)
+/* What unit u draws, in GL's order: the cube map, else the 3D texture
+ * (minigl 31 M6), else the 2D one */
+static void Show(struct Core *c, ULONG u)
+{
+    ULONG bit;
+
+    bit = 1UL << u;
+    if (c->cube_on & bit)
+        c->bound[u] = c->bound_cube[u];
+    else if (c->vol_on & bit)
+        c->bound[u] = c->bound_3d[u];
+    else
+        c->bound[u] = c->bound_2d[u];
+    c->tex_enabled[u] = ((c->cube_on | c->vol_on | c->en_2d) & bit) ? 1UL : 0UL;
+}
+
+/* GL_TEXTURE_CUBE_MAP (mask cube_on) or GL_TEXTURE_3D (vol_on) on the active unit */
+static void TargetEnable(struct Core *c, ULONG *mask, ULONG on)
 {
     ULONG u;
     ULONG bit;
 
     u = c->active_unit;
     bit = 1UL << u;
-    if (((c->cube_on & bit) != 0) == (on != 0))
+    if (((*mask & bit) != 0) == (on != 0))
         return;
     if (!c->x_route)
         SyncRoute(c);               /* the 2D bindings, before the first cube is on */
     if (on)
-    {
-        c->cube_on |= bit;
-        c->bound[u] = c->bound_cube[u];
-        c->tex_enabled[u] = 1;
-    }
+        *mask |= bit;
     else
-    {
-        c->cube_on &= ~bit;
-        c->bound[u] = c->bound_2d[u];
-        c->tex_enabled[u] = (c->en_2d & bit) ? 1UL : 0UL;
-    }
+        *mask &= ~bit;
+    Show(c, u);
     DirtyUnit(c, u);
     c->dirty |= D_VTXFMT;           /* three coordinates or two */
     Tex13_Update(c);
@@ -171,7 +181,10 @@ ULONG Tex13_Enable(struct Core *c, ULONG cap, ULONG on)
     switch (cap)
     {
         case GL_TEXTURE_CUBE_MAP:
-            CubeEnable(c, on);
+            TargetEnable(c, &c->cube_on, on);
+            return 1;
+        case GL_TEXTURE_3D:
+            TargetEnable(c, &c->vol_on, on);
             return 1;
         case GL_TEXTURE_GEN_R:
         case GL_TEXTURE_GEN_Q:
@@ -185,10 +198,14 @@ ULONG Tex13_Enable(struct Core *c, ULONG cap, ULONG on)
     return Core31_Enable(c, cap, on);   /* minigl 31's caps (core31.c), else 0 */
 }
 
-/* 2026-12-12, v31 M3 + M5: the calls to core31.c grew this object by 40 bytes;
- * these 8 make it 48, so what follows keeps its alignment to the 68060's
- * 16-byte cache lines */
-const unsigned char Tex13_Pad31[8] = { 0x52 };
+/* 2026-12-12, v31 M3 + M5: the calls to core31.c grew this object by 40
+ * bytes; 8 made it 48, so what follows kept its alignment to the 68060's
+ * 16-byte cache lines. M6 (3D textures: Show, the 3D binding, targets) grew
+ * the code another 0x288 and r2check.o (a 3D texture's slices) 0x6c: 268
+ * more put cardflip.o 0x800 behind 0.61's place (M5: 0x400) -- the same
+ * lines of the 68060's 2 KB cache ways as in 0.61, relative to the hot code
+ * in front (build/rgl/minigl.map). */
+const unsigned char Tex13_Pad31[276] = { 0x52 };
 
 ULONG Tex13_IsEnabled(struct Core *c, ULONG cap, ULONG *on)
 {
@@ -196,6 +213,9 @@ ULONG Tex13_IsEnabled(struct Core *c, ULONG cap, ULONG *on)
     {
         case GL_TEXTURE_CUBE_MAP:
             *on = (c->cube_on >> c->active_unit) & 1UL;
+            return 1;
+        case GL_TEXTURE_3D:
+            *on = (c->vol_on >> c->active_unit) & 1UL;
             return 1;
         case GL_TEXTURE_GEN_R:
         case GL_TEXTURE_GEN_Q:
@@ -232,7 +252,7 @@ void Tex13_BindTexture(struct Core *c, ULONG target, ULONG name)
 
     u = c->active_unit;
     bit = 1UL << u;
-    if (target != GL_TEXTURE_2D && target != GL_TEXTURE_CUBE_MAP)
+    if (target != GL_TEXTURE_2D && target != GL_TEXTURE_CUBE_MAP && target != GL_TEXTURE_3D)
     {
         Core_Error(c, GL_INVALID_ENUM);
         return;
@@ -247,35 +267,43 @@ void Tex13_BindTexture(struct Core *c, ULONG target, ULONG name)
         SyncRoute(c);               /* bound_2d from bound before anything changes */
     if (target == GL_TEXTURE_2D)
     {
-        if (t->cube && name != 0)
+        if ((t->cube || t->vol) && name != 0)
         {
-            Core_Error(c, GL_INVALID_OPERATION);    /* a cube map's name */
+            Core_Error(c, GL_INVALID_OPERATION);    /* a cube map's or 3D texture's name */
             return;
         }
         c->bound_2d[u] = name;
-        if (!(c->cube_on & bit) && c->bound[u] != name)
+        if (!((c->cube_on | c->vol_on) & bit) && c->bound[u] != name)
         {
             c->bound[u] = name;
             DIRTY_UNIT(c, u);
         }
         return;
     }
-    if (name != 0 && !t->cube)
+    if (name != 0 && ((target == GL_TEXTURE_3D) ? !t->vol : !t->cube))
     {
-        if (t->gpu != 0 || t->levels != 0)
+        if (t->gpu != 0 || t->levels != 0 || t->cube || t->vol)
         {
-            Core_Error(c, GL_INVALID_OPERATION);    /* a 2D texture already */
+            Core_Error(c, GL_INVALID_OPERATION);    /* a texture of another target already */
             return;
         }
-        t->cube = 1;
+        if (target == GL_TEXTURE_3D)
+            t->vol = 1;
+        else
+            t->cube = 1;
         t->x13 = 1;
         c->tex_x = 1;               /* its registers: Tex13_TexRegs */
     }
-    c->bound_cube[u] = name;
-    if ((c->cube_on & bit) && c->bound[u] != name)
+    if (target == GL_TEXTURE_3D)
+        c->bound_3d[u] = name;
+    else
+        c->bound_cube[u] = name;
+    if ((c->cube_on | c->vol_on) & bit)
     {
-        c->bound[u] = name;
-        DIRTY_UNIT(c, u);
+        name = c->bound[u];
+        Show(c, u);
+        if (c->bound[u] != name)
+            DIRTY_UNIT(c, u);
     }
 }
 
@@ -286,6 +314,8 @@ static struct CoreTex *TargetTex(struct Core *c, ULONG target)
         return c->tex[Obj2D(c)];
     if (target == GL_TEXTURE_CUBE_MAP || FaceOf(target) >= 0)
         return c->tex[c->bound_cube[c->active_unit]];
+    if (target == GL_TEXTURE_3D || target == CORE31_VOL_TARGET)
+        return c->tex[c->bound_3d[c->active_unit]];
     Core_Error(c, GL_INVALID_ENUM);
     return NULL;
 }
@@ -303,7 +333,7 @@ void Tex13_TexParameter(struct Core *c, ULONG target, ULONG pname, LONG param)
     ULONG p;
     ULONG n;
 
-    if (target != GL_TEXTURE_2D && target != GL_TEXTURE_CUBE_MAP)
+    if (target != GL_TEXTURE_2D && target != GL_TEXTURE_CUBE_MAP && target != GL_TEXTURE_3D)
     {
         Core_Error(c, GL_INVALID_ENUM);
         return;
@@ -347,7 +377,7 @@ void Tex13_TexParameter(struct Core *c, ULONG target, ULONG pname, LONG param)
             else if (pname == GL_TEXTURE_WRAP_T)
                 t->wrap_t = p;
             else
-                return;                 /* r: no 3D textures, a cube map clamps anyway */
+                t->wrap_r = p;          /* a 3D texture's (core31.c); a cube map clamps anyway */
             if (p == GL_MIRRORED_REPEAT || p == GL_CLAMP_TO_BORDER)
                 t->xparm = 1;
             break;
@@ -463,7 +493,7 @@ void Tex13_TexRegs(struct Core *c, ULONG u, struct CoreTex *t, struct R2Tex *r)
     if (c->hw_tex[u][0] == 0xffffffffUL)
         for (i = 0; i < 7; i++)
             c->hw_txx[u][i] = 0xffffffffUL;     /* the GPU's state was forgotten (Hw_Forget) */
-    if (!t->xparm && !t->cube && c->lod_bias[u] == 0.0f)
+    if (!t->xparm && !t->cube && !t->vol && c->lod_bias[u] == 0.0f)
         return;
     lw = t->lw;
     lh = t->lh;
@@ -550,7 +580,9 @@ void Tex13_TexRegs(struct Core *c, ULONG u, struct CoreTex *t, struct R2Tex *r)
             Reg(c, &c->hw_txx[u][1 + i], R_PP_CUBIC_OFFSET_F1_0 + u * R_PP_TXOFFSET_STRIDE + 4 * (i - 1),
                 r->offset + i * t->face_bytes);
     }
-    if (t->wrap_s == GL_CLAMP_TO_BORDER || t->wrap_t == GL_CLAMP_TO_BORDER)
+    if (t->vol)
+        Core31_VolRegs(t, r);       /* a 3D texture (core31.c) */
+    if (t->wrap_s == GL_CLAMP_TO_BORDER || t->wrap_t == GL_CLAMP_TO_BORDER || t->wrap_r == GL_CLAMP_TO_BORDER)
         Reg(c, &c->hw_txx[u][0], R_PP_BORDER_COLOR_0 + u * R_PP_TXUNIT_STRIDE, t->border);
 }
 
@@ -1214,7 +1246,7 @@ void Tex13_TexImage2D(struct Core *c, ULONG target, LONG level, LONG internal, L
     LONG face;
 
     face = FaceOf(target);
-    if (target != GL_TEXTURE_2D && face < 0)
+    if (target != GL_TEXTURE_2D && face < 0 && target != CORE31_VOL_TARGET)
     {
         Core_Error(c, GL_INVALID_ENUM);     /* GL_TEXTURE_CUBE_MAP itself, proxies */
         return;
@@ -1247,7 +1279,7 @@ void Tex13_TexImage2D(struct Core *c, ULONG target, LONG level, LONG internal, L
         return;
     }
     if (level < 0 || level >= CORE_MAX_LEVELS || border != 0 || w < 1 || h < 1
-        || w > CORE_MAX_TEXSIZE || h > CORE_MAX_TEXSIZE
+        || w > CORE_MAX_TEXSIZE || (h > CORE_MAX_TEXSIZE && target != CORE31_VOL_TARGET)
         || (face >= 0 && (w != h || (w & (w - 1)) != 0)))
     {
         Core_Error(c, GL_INVALID_VALUE);    /* a cube face: square, a power of two */
@@ -1306,7 +1338,7 @@ void Tex13_TexSubImage2D(struct Core *c, ULONG target, LONG level, LONG x, LONG 
     R2E_TexDirty = 1;               /* RadeonGLTexFlush (branch hang-probe) */
 #endif
     face = FaceOf(target);
-    if (target != GL_TEXTURE_2D && face < 0)
+    if (target != GL_TEXTURE_2D && face < 0 && target != CORE31_VOL_TARGET)
     {
         Core_Error(c, GL_INVALID_ENUM);
         return;
@@ -1836,7 +1868,7 @@ ULONG Tex13_PpCntl(struct Core *c, ULONG v, ULONG units)
 
 static ULONG Comps(struct Core *c, ULONG u)
 {
-    return (c->cube_on & (1UL << u)) ? 3UL : 2UL;
+    return ((c->cube_on | c->vol_on) & (1UL << u)) ? 3UL : 2UL;
 }
 
 ULONG Tex13_Dw(struct Core *c, ULONG units)
@@ -1872,7 +1904,7 @@ void Tex13_ReCntl(struct Core *c, ULONG units)
 
     d3d = 0;
     for (u = 0; u < CORE_UNITS; u++)
-        if ((units & c->cube_on) & (1UL << u))
+        if ((units & (c->cube_on | c->vol_on)) & (1UL << u))
             d3d |= R_VTX_STQ0_D3D << (2 * u);
     if (d3d == c->hw_stq_d3d)
         return;
@@ -1904,7 +1936,7 @@ void Tex13_Emit(struct Core *c, ULONG *p, ULONG x, ULONG y, ULONG z)
             continue;
         b[n++] = R2_FBITS(c->cur_st[u][0]);
         b[n++] = R2_FBITS(c->cur_st[u][1]);
-        if (c->cube_on & (1UL << u))
+        if ((c->cube_on | c->vol_on) & (1UL << u))
             b[n++] = R2_FBITS(c->cur_r[u]);
     }
     for (k = 0; k < n; k++)
@@ -2094,6 +2126,8 @@ ULONG Tex13_Query(struct Core *c, ULONG pname, float *v)
         case GL_MAX_CUBE_MAP_TEXTURE_SIZE:      v[0] = (float) CORE_MAX_TEXSIZE; return 1;
         case GL_MAX_TEXTURE_LOD_BIAS_EXT:       v[0] = 15.9f; return 1;
         case GL_TEXTURE_BINDING_CUBE_MAP:       v[0] = (float) c->bound_cube[u]; return 1;
+        case GL_TEXTURE_BINDING_3D:             v[0] = (float) c->bound_3d[u]; return 1;
+        case GL_MAX_3D_TEXTURE_SIZE:            v[0] = (float) CORE31_MAX_3D; return 1;
         case GL_TEXTURE_BINDING_2D:
             if (!c->x_route)
                 return 0;                       /* get.c's */

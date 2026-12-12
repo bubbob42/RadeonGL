@@ -30,7 +30,7 @@
 #include <proto/dos.h>
 #include <proto/minigl.h>
 
-static const char ver[] = "$VER: GLV31 0.3 (12.12.2026)";
+static const char ver[] = "$VER: GLV31 0.5 (12.12.2026)";
 
 #define W 640
 #define H 480
@@ -480,6 +480,184 @@ static void CaseM3(void)
     ErrCheck("the end of the case", GL_NO_ERROR);
 }
 
+
+/* M6: a 3D texture, 4 x 4 x 4, slices red, green, blue, white: each slice
+ * at its r (nearest), linear filtering between slices 0 and 1, slice 2
+ * replaced by glTexSubImage3D */
+static void Quad3(float x, float r)
+{
+    glBegin(GL_QUADS);
+    glTexCoord3f(0.0f, 0.0f, r);
+    glVertex2f(x, 300.0f);
+    glTexCoord3f(1.0f, 0.0f, r);
+    glVertex2f(x + 32.0f, 300.0f);
+    glTexCoord3f(1.0f, 1.0f, r);
+    glVertex2f(x + 32.0f, 332.0f);
+    glTexCoord3f(0.0f, 1.0f, r);
+    glVertex2f(x, 332.0f);
+    glEnd();
+}
+
+static void CaseM6(void)
+{
+    static const GLubyte col[4][3] = { { 255, 0, 0 }, { 0, 255, 0 }, { 0, 0, 255 }, { 255, 255, 255 } };
+    static GLubyte img[4 * 4 * 4 * 4], yel[4 * 4 * 4];
+    GLubyte px[4];
+    GLint mx, n;
+    GLuint tex;
+    GLboolean on;
+    int i, k, seen;
+
+    PutStr("GLV31 M6: 3D textures\n");
+    glMatrixMode(GL_PROJECTION);
+    glLoadIdentity();
+    glOrtho(0.0, (GLdouble) W, 0.0, (GLdouble) H, -1.0, 1.0);
+    glMatrixMode(GL_MODELVIEW);
+    glLoadIdentity();
+    glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+    glGetError();
+    for (k = 0; k < 4; k++)
+        for (i = 0; i < 16; i++)
+        {
+            img[(k * 16 + i) * 4] = col[k][0];
+            img[(k * 16 + i) * 4 + 1] = col[k][1];
+            img[(k * 16 + i) * 4 + 2] = col[k][2];
+            img[(k * 16 + i) * 4 + 3] = 255;
+        }
+    for (i = 0; i < 16; i++)
+    {
+        yel[4 * i] = 255; yel[4 * i + 1] = 255; yel[4 * i + 2] = 0; yel[4 * i + 3] = 255;
+    }
+    mx = 0;
+    glGetIntegerv(GL_MAX_3D_TEXTURE_SIZE, &mx);
+    Check("GL_MAX_3D_TEXTURE_SIZE at least 16", mx >= 16);
+    glGenTextures(1, &tex);
+    glBindTexture(GL_TEXTURE_3D, tex);
+    glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexImage3D(GL_TEXTURE_3D, 0, GL_RGBA, 4, 4, 4, 0, GL_RGBA, GL_UNSIGNED_BYTE, img);
+    ErrCheck("glTexImage3D 4 x 4 x 4", GL_NO_ERROR);
+    n = 0;
+    glGetIntegerv(GL_TEXTURE_BINDING_3D, &n);
+    Check("GL_TEXTURE_BINDING_3D", (GLuint) n == tex);
+    glEnable(GL_TEXTURE_3D);
+    on = glIsEnabled(GL_TEXTURE_3D);
+    Check("glIsEnabled(GL_TEXTURE_3D)", on == GL_TRUE);
+    glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_REPLACE);
+    for (k = 0; k < 4; k++)
+        Quad3(40.0f * (float) k, ((float) k + 0.5f) / 4.0f);
+    glTexSubImage3D(GL_TEXTURE_3D, 0, 0, 0, 2, 4, 4, 1, GL_RGBA, GL_UNSIGNED_BYTE, yel);
+    ErrCheck("glTexSubImage3D slice 2", GL_NO_ERROR);
+    Quad3(200.0f, 2.5f / 4.0f);
+    glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    Quad3(240.0f, 0.25f);                       /* halfway between slice 0's centre and slice 1's */
+    ErrCheck("drawing it", GL_NO_ERROR);
+    glFinish();
+    Px(16, 316, px);
+    seen = px[0] | px[1] | px[2];
+    if (!seen)
+        PutStr("  (no pixels read back: the null card -- GL errors only)\n");
+    else
+    {
+        for (k = 0; k < 4; k++)
+        {
+            Px(40 * k + 16, 316, px);
+            Check(k == 0 ? "slice 0 at r 0.125: red" : k == 1 ? "slice 1 at r 0.375: green"
+                  : k == 2 ? "slice 2 at r 0.625: blue" : "slice 3 at r 0.875: white",
+                  px[0] > (col[k][0] ? 200 : -1) && px[0] < (col[k][0] ? 256 : 40)
+                  && px[1] > (col[k][1] ? 200 : -1) && px[1] < (col[k][1] ? 256 : 40)
+                  && px[2] > (col[k][2] ? 200 : -1) && px[2] < (col[k][2] ? 256 : 40));
+        }
+        Px(216, 316, px);
+        Check("glTexSubImage3D: slice 2 yellow", px[0] > 200 && px[1] > 200 && px[2] < 40);
+        Px(256, 316, px);
+        Check("GL_LINEAR between slices 0 and 1: half red, half green",
+              px[0] > 100 && px[0] < 156 && px[1] > 100 && px[1] < 156 && px[2] < 40);
+    }
+    glDisable(GL_TEXTURE_3D);
+    glBindTexture(GL_TEXTURE_3D, 0);
+    glDeleteTextures(1, &tex);
+    mglSwitchDisplay();
+}
+
+/* M7: the raster position, glDrawPixels (with the zoom), glBitmap */
+static void CaseM7(void)
+{
+    static GLubyte red[4 * 4 * 4], green[4 * 4 * 4];
+    static const GLubyte bits[8] = { 0xaa, 0x55, 0xaa, 0x55, 0xaa, 0x55, 0xaa, 0x55 };
+    GLubyte px[4], bg[4];
+    GLfloat rp[4];
+    GLint valid;
+    int i, seen;
+
+    PutStr("GLV31 M7: raster position, glDrawPixels, glBitmap\n");
+    glMatrixMode(GL_PROJECTION);
+    glLoadIdentity();
+    glOrtho(0.0, (GLdouble) W, 0.0, (GLdouble) H, -1.0, 1.0);
+    glMatrixMode(GL_MODELVIEW);
+    glLoadIdentity();
+    glDisable(GL_TEXTURE_2D);
+    glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glGetError();
+    for (i = 0; i < 16; i++)
+    {
+        red[4 * i] = 255; red[4 * i + 1] = 0; red[4 * i + 2] = 0; red[4 * i + 3] = 255;
+        green[4 * i] = 0; green[4 * i + 1] = 255; green[4 * i + 2] = 0; green[4 * i + 3] = 255;
+    }
+    glRasterPos4f(100.0f, 100.0f, 0.0f, 1.0f);
+    glGetFloatv(GL_CURRENT_RASTER_POSITION, rp);
+    glGetIntegerv(GL_CURRENT_RASTER_POSITION_VALID, &valid);
+    Check("the raster position (100, 100), valid", valid && rp[0] > 99.5f && rp[0] < 100.5f
+                                                    && rp[1] > 99.5f && rp[1] < 100.5f);
+    glDrawPixels(4, 4, GL_RGBA, GL_UNSIGNED_BYTE, red);
+    ErrCheck("glDrawPixels", GL_NO_ERROR);
+    glRasterPos4f(200.0f, 100.0f, 0.0f, 1.0f);
+    glPixelZoom(2.0f, 2.0f);
+    glDrawPixels(4, 4, GL_RGBA, GL_UNSIGNED_BYTE, green);
+    glPixelZoom(1.0f, 1.0f);
+    ErrCheck("glDrawPixels with glPixelZoom 2", GL_NO_ERROR);
+    glColor4f(0.0f, 0.0f, 1.0f, 1.0f);
+    glRasterPos4f(300.0f, 100.0f, 0.0f, 1.0f);      /* the colour of the raster position: blue */
+    glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+    glBitmap(8, 8, 0.0f, 0.0f, 10.0f, 0.0f, bits);
+    ErrCheck("glBitmap", GL_NO_ERROR);
+    glGetFloatv(GL_CURRENT_RASTER_POSITION, rp);
+    Check("glBitmap moved the raster position by 10", rp[0] > 309.5f && rp[0] < 310.5f);
+    glDepthFunc(GL_LESS);
+    glFinish();
+    Px(10, 10, bg);
+    Px(101, 101, px);
+    seen = px[0] | px[1] | px[2];
+    if (!seen)
+        PutStr("  (no pixels read back: the null card -- GL errors only)\n");
+    else
+    {
+        Check("glDrawPixels: red at (101, 101)", px[0] > 200 && px[1] < 40 && px[2] < 40);
+        Px(106, 106, px);
+        Check("glDrawPixels: nothing past 4 x 4", Same(px, bg));
+        Px(206, 106, px);
+        Check("glPixelZoom 2: green at (206, 106)", px[1] > 200 && px[0] < 40);
+        Px(209, 109, px);
+        Check("glPixelZoom 2: nothing past 8 x 8", Same(px, bg));
+        Px(300, 100, px);
+        Check("glBitmap: bit set (0, 0) in the raster colour", px[2] > 200 && px[0] < 40);
+        Px(301, 100, px);
+        Check("glBitmap: bit clear (1, 0) leaves the background", Same(px, bg));
+    }
+    mglSwitchDisplay();
+    /* outside the view: invalid, and glDrawPixels draws nothing */
+    glRasterPos4f(-5000.0f, 0.0f, 0.0f, 1.0f);
+    glGetIntegerv(GL_CURRENT_RASTER_POSITION_VALID, &valid);
+    Check("a raster position outside the view: not valid", valid == 0);
+    glDrawPixels(4, 4, GL_RGBA, GL_UNSIGNED_BYTE, red);
+    ErrCheck("glDrawPixels at an invalid position: no error", GL_NO_ERROR);
+    glDrawPixels(4, 4, GL_DEPTH_COMPONENT, GL_FLOAT, red);
+    ErrCheck("glDrawPixels(GL_DEPTH_COMPONENT): GL_INVALID_OPERATION", GL_INVALID_OPERATION);
+}
+
 /* --- main ------------------------------------------------------------------- */
 
 int main(void)
@@ -546,6 +724,8 @@ int main(void)
     glGetError();
     CaseVBO();
     CaseM3();
+    CaseM6();
+    CaseM7();
 
     Printf("GLV31: GL error 0x%04lx at the end; %ld failed\n", (LONG) glGetError(), (LONG) fails);
     glDeleteTextures(1, &tex);

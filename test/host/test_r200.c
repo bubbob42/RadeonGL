@@ -2272,14 +2272,29 @@ static void test_checker_afs(void)
     }
     CHECK_INT(bad, 0);
 
-    /* --- PP_TXFORMAT_X: Mesa's kinds, volume only one slice deep ------------- */
+    /* --- PP_TXFORMAT_X: Mesa's kinds; a depth only with VOLUME ------------- */
     bad = 0;
     for (i = 0; i < 8; i++)
         if (AfsReg(R_PP_TXFORMAT_X_0 + 3 * R_PP_TXUNIT_STRIDE, R_LOD_BIAS_CORRECTION | (i << 16))
             != (i <= 3 ? R2CE_OK : R2CE_VALUE))
             bad++;
     CHECK_INT(bad, 0);
-    CHECK_INT(AfsReg(R_PP_TXFORMAT_X_0, R200_TEXCOORD_VOLUME | 1), R2CE_VALUE);   /* depth 2 */
+    /* 2026-12-12, minigl 31's 3D textures: a depth with VOLUME (up to 256
+     * slices), the draw counting every slice */
+    CHECK_INT(AfsReg(R_PP_TXFORMAT_X_0, R200_TEXCOORD_VOLUME | 1), R2CE_OK);      /* 2 slices */
+    CHECK_INT(AfsReg(R_PP_TXFORMAT_X_0, R200_TEXCOORD_VOLUME | 8), R2CE_OK);
+    CHECK_INT(AfsReg(R_PP_TXFORMAT_X_0, R200_TEXCOORD_VOLUME | 9), R2CE_VALUE);   /* 512 */
+    CHECK_INT(AfsReg(R_PP_TXFORMAT_X_0, R200_TEXCOORD_NONPROJ | 1), R2CE_VALUE);  /* a depth, no volume */
+    CHECK_INT(AfsReg(R_PP_TXFORMAT_X_0, R200_TEXCOORD_CUBIC_ENV | 1), R2CE_VALUE);
+    HardSetup(&cs);
+    HardTex(&cs, 0, AFS_FMT, R200_TEXCOORD_VOLUME | 1, 0, 0, TEX_GPU + TEX_SIZE - 0x80000UL);
+    CHECK_INT(HardRun(&cs), R2CE_OK);                                   /* 2 slices of 0x40000 */
+    HardSetup(&cs);
+    HardTex(&cs, 0, AFS_FMT, R200_TEXCOORD_VOLUME | 1, 0, 0, TEX_GPU + TEX_SIZE - 0x40000UL);
+    CHECK_INT(HardRun(&cs), R2CE_TEXTURE);                              /* the second past the end */
+    HardSetup(&cs);
+    HardTex(&cs, 0, AFS_FMT, R200_TEXCOORD_VOLUME, 0, 0, TEX_GPU + TEX_SIZE - 0x40000UL);
+    CHECK_INT(HardRun(&cs), R2CE_OK);                                   /* one slice fits */
     /* a volume of depth 1 samples a 2D texture's bytes: the same checks */
     HardSetup(&cs);
     HardTex(&cs, 0, AFS_FMT, R200_TEXCOORD_VOLUME, 0, 0, AFS_TEX(0));

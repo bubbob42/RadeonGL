@@ -1148,3 +1148,191 @@ void Core31_CompressedTexSubImage2D(struct Core *c, ULONG target, LONG level, LO
     PutBlocks(c, t, (ULONG) level, (ULONG) x / 4, (ULONG) y / 4, rows, bw * bb, (const UBYTE *) data, bb);
     Retake(c, t);
 }
+
+/* --- M6: 3D textures (slots 269-270) ------------------------------------------------ */
+
+static ULONG Log2Of(ULONG v)
+{
+    ULONG l;
+
+    l = 0;
+    while (v > 1)
+    {
+        v >>= 1;
+        l++;
+    }
+    return l;
+}
+
+void Core31_VolRegs(const struct CoreTex *t, struct R2Tex *r)
+{
+    ULONG lh;
+    ULONG q;
+
+    /* the stack's height is h << log2 depth: TXFORMAT takes h's */
+    lh = (t->lh > t->vol_ld) ? t->lh - t->vol_ld : 0;
+    r->format = (r->format & ~R_TXFORMAT_HEIGHT_MASK) | (lh << R_TXFORMAT_HEIGHT_SHIFT);
+    switch (t->wrap_r)
+    {
+        case GL_CLAMP:              q = R_CLAMP_LAST; break;    /* GL_CLAMP_TO_EDGE too (tex13.c) */
+        case GL_MIRRORED_REPEAT:    q = R_CLAMP_MIRROR; break;
+        case GL_CLAMP_TO_BORDER:    q = R_CLAMP_GL; break;
+        default:                    q = R_CLAMP_WRAP; break;
+    }
+    r->format_x = (r->format_x & ~(R_DEPTH_LOG2_MASK | R_VOLUME_FILTER_MASK | R_CLAMP_Q_MASK | R_TEXCOORD_MASK))
+                | (t->vol_ld << R_DEPTH_LOG2_SHIFT) | R_TEXCOORD_VOLUME | (q << R_CLAMP_Q_SHIFT)
+                | ((t->mag_filter == GL_LINEAR) ? R_VOLUME_FILTER_LINEAR : 0UL);
+    if (t->wrap_r == GL_CLAMP_TO_BORDER)
+        r->filter |= R_BORDER_MODE_D3D;
+    /* level 0 alone: the stack's 2D levels are not the 3D ones */
+    r->filter &= ~R_MAX_MIP_LEVEL_MASK;
+}
+
+/* The active unit's 3D texture, NULL with the error said */
+static struct CoreTex *VolTex(struct Core *c, ULONG target)
+{
+    struct CoreTex *t;
+    ULONG name;
+
+    if (target != GL_TEXTURE_3D)
+    {
+        Core_Error(c, GL_INVALID_ENUM);
+        return NULL;
+    }
+    name = c->bound_3d[c->active_unit];
+    t = (name != 0) ? c->tex[name] : NULL;
+    if (t == NULL || !t->vol)
+    {
+        Core_Error(c, GL_INVALID_OPERATION);    /* name 0: the 2D texture's object here */
+        return NULL;
+    }
+    return t;
+}
+
+void Core31_TexImage3D(struct Core *c, ULONG target, LONG level, LONG internal, LONG w, LONG h, LONG d,
+                       LONG border, ULONG format, ULONG type, const void *pixels)
+{
+    struct CoreTex *t;
+
+    if (IN_BEGIN(c))
+    {
+        Core_Error(c, GL_INVALID_OPERATION);
+        return;
+    }
+    if (target != GL_TEXTURE_3D)
+    {
+        Core_Error(c, GL_INVALID_ENUM);
+        return;
+    }
+    if (level < 0 || level >= CORE_MAX_LEVELS || border != 0 || w < 1 || h < 1 || d < 1
+        || w > CORE31_MAX_3D || h > CORE31_MAX_3D || d > CORE31_MAX_3D
+        || !IsPot((ULONG) w) || !IsPot((ULONG) h) || !IsPot((ULONG) d))
+    {
+        Core_Error(c, GL_INVALID_VALUE);
+        return;
+    }
+    if ((t = VolTex(c, target)) == NULL)
+        return;
+    if (level > 0)
+        return;                         /* level 0 alone (core31.h) */
+    Tex13_TexImage2D(c, CORE31_VOL_TARGET, 0, internal, w, h * d, 0, format, type, pixels);
+    if (t->gpu != 0 && t->w == (ULONG) w && t->h == (ULONG) (h * d))
+        t->vol_ld = Log2Of((ULONG) d);
+}
+
+/* Bytes from one row of the client's image to the next (GL 1.2 3.6.4:
+ * the row length or the width, aligned when a component is smaller than
+ * GL_UNPACK_ALIGNMENT); 0 for a format or type tex13.c would refuse too */
+static ULONG SrcRow(struct Core *c, ULONG w, ULONG format, ULONG type)
+{
+    ULONG n;
+    ULONG s;
+    ULONG px;
+    ULONG row;
+    ULONG a;
+
+    switch (format)
+    {
+        case GL_RGBA: case GL_BGRA:             n = 4; break;
+        case GL_RGB:                            n = 3; break;
+        case GL_LUMINANCE_ALPHA:                n = 2; break;
+        case GL_LUMINANCE: case GL_ALPHA: case GL_INTENSITY: case GL_COLOR_INDEX:
+                                                n = 1; break;
+        default:                                n = 0; break;
+    }
+    switch (type)
+    {
+        case GL_UNSIGNED_BYTE: case GL_BYTE:    s = 1; px = n; break;
+        case GL_UNSIGNED_SHORT: case GL_SHORT:  s = 2; px = 2 * n; break;
+        case GL_UNSIGNED_INT: case GL_INT: case GL_FLOAT:
+                                                s = 4; px = 4 * n; break;
+        case GL_UNSIGNED_SHORT_5_6_5: case GL_UNSIGNED_SHORT_4_4_4_4: case GL_UNSIGNED_SHORT_5_5_5_1:
+        case GL_UNSIGNED_SHORT_4_4_4_4_REV: case GL_UNSIGNED_SHORT_1_5_5_5_REV:
+                                                s = 2; px = 2; break;
+        case GL_UNSIGNED_INT_8_8_8_8: case GL_UNSIGNED_INT_8_8_8_8_REV:
+                                                s = 4; px = 4; break;
+        default:                                s = 0; px = 0; break;
+    }
+    if (format == MGL_UNSIGNED_SHORT_4_4_4_4 || format == MGL_UNSIGNED_SHORT_5_6_5
+        || type == MGL_UNSIGNED_SHORT_4_4_4_4 || type == MGL_UNSIGNED_SHORT_5_6_5)
+    {
+        s = 2;
+        px = 2;
+    }
+    if (px == 0)
+        return 0;
+    row = (c->unpack_row != 0 ? c->unpack_row : w) * px;
+    a = (c->unpack_align != 0) ? c->unpack_align : 1;
+    if (s < a)
+        row = (row + a - 1) & ~(a - 1);
+    return row;
+}
+
+void Core31_TexSubImage3D(struct Core *c, ULONG target, LONG level, LONG x, LONG y, LONG z, LONG w, LONG h,
+                          LONG d, ULONG format, ULONG type, const void *pixels)
+{
+    struct CoreTex *t;
+    ULONG H;
+    ULONG D;
+    ULONG row;
+    LONG k;
+
+    if (IN_BEGIN(c))
+    {
+        Core_Error(c, GL_INVALID_OPERATION);
+        return;
+    }
+    if ((t = VolTex(c, target)) == NULL)
+        return;
+    if (level != 0)
+        return;                         /* level 0 alone (core31.h) */
+    if (t->gpu == 0 || !(t->levels & 1UL))
+    {
+        Core_Error(c, GL_INVALID_OPERATION);
+        return;
+    }
+    D = 1UL << t->vol_ld;
+    H = t->h >> t->vol_ld;
+    if (x < 0 || y < 0 || z < 0 || w < 0 || h < 0 || d < 0 || (ULONG) (y + h) > H || (ULONG) (z + d) > D)
+    {
+        Core_Error(c, GL_INVALID_VALUE);
+        return;
+    }
+    if (w == 0 || h == 0 || d == 0 || pixels == NULL)
+        return;
+    /* whole slices: one 2D image across them, as the client lays them out */
+    if (y == 0 && (ULONG) h == H)
+    {
+        Tex13_TexSubImage2D(c, CORE31_VOL_TARGET, 0, x, z * (LONG) H, w, h * d, format, type, pixels);
+        return;
+    }
+    row = SrcRow(c, (ULONG) w, format, type);
+    if (row == 0)
+    {
+        Core_Error(c, GL_INVALID_ENUM);
+        return;
+    }
+    for (k = 0; k < d; k++)
+        Tex13_TexSubImage2D(c, CORE31_VOL_TARGET, 0, x, (z + k) * (LONG) H + y, w, h, format, type,
+                            (const UBYTE *) pixels + (ULONG) k * (ULONG) h * row);
+}

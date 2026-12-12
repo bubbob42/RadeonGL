@@ -53,6 +53,7 @@ void Hook_GLDrawRangeElements(GLcontext context, GLenum mode, GLuint start, GLui
  * feature without code answers what a program must see to leave it alone:
  * 0 stencil and accumulation bits (GLBench reads 0 bits as "not offered"). */
 static ULONG V31BufQuery(struct Rgl *r, GLenum pname, float *v);    /* M2, below */
+static ULONG V31PxQuery(struct Rgl *r, GLenum pname, float *v);     /* M7, below */
 
 static ULONG V31Query(struct Rgl *r, GLenum pname, float *v)
 {
@@ -87,7 +88,13 @@ static ULONG V31Query(struct Rgl *r, GLenum pname, float *v)
             v[3] = (float) GL_COMPRESSED_RGBA_S3TC_DXT5_EXT;
             return 4;
     }
-    return V31BufQuery(r, pname, v);
+    {
+        ULONG n;
+
+        if ((n = V31BufQuery(r, pname, v)) != 0)
+            return n;
+    }
+    return V31PxQuery(r, pname, v);
 }
 
 void Hook_GLGetFloatv(GLcontext context, GLenum pname, GLfloat *params)
@@ -177,6 +184,7 @@ const GLubyte *Hook_GLGetString(GLcontext context, GLenum name)
         Cat(ext31, sizeof(ext31), (const char *) s);
         Cat(ext31, sizeof(ext31), " GL_ARB_vertex_buffer_object");     /* M2 */
         Cat(ext31, sizeof(ext31), " GL_ARB_texture_compression GL_EXT_texture_compression_s3tc");    /* M5 */
+        Cat(ext31, sizeof(ext31), " GL_EXT_texture3D");                                             /* M6 */
     }
     return (const GLubyte *) ext31;
 }
@@ -381,6 +389,13 @@ struct V31Ctx
     struct V31Tex *texs;        /* the paletted textures: their indices */
     MGLDispatchTable *ptable;   /* the task table whose upload slots point here */
     ULONG shared_last;          /* c->shared_pal as the textures were last expanded */
+    /* M7: the raster position and the pixel path (below) */
+    ULONG rp_valid;
+    float rp[4];                /* window x, y, z; clip w */
+    float rp_color[4];
+    float zoom_x, zoom_y;
+    ULONG px_tex, px_w, px_h;   /* glDrawPixels' texture and its size (0: none yet) */
+    ULONG bm_tex, bm_w, bm_h;   /* glBitmap's */
 };
 
 static struct V31Ctx *v31_list = NULL;
@@ -400,6 +415,10 @@ static struct V31Ctx *V31Of(struct Rgl *r, BOOL make)
         return NULL;
     v->r = r;
     v->next_name = 1;
+    v->rp_valid = 1;            /* GL's initial raster position: (0, 0, 0, 1), valid, colour white */
+    v->rp[3] = 1.0f;
+    v->rp_color[0] = v->rp_color[1] = v->rp_color[2] = v->rp_color[3] = 1.0f;
+    v->zoom_x = v->zoom_y = 1.0f;
     Forbid();
     v->next = v31_list;
     v31_list = v;
@@ -1611,4 +1630,432 @@ void Hook_GLCompressedTexSubImage2D(GLcontext context, GLenum target, GLint leve
     Core31_CompressedTexSubImage2D(&r->core, target, level, xoffset, yoffset, width, height, format,
                                    imageSize, data);
     NOTE31(r, "glCompressedTexSubImage2D", format);
+}
+
+/* --- M6: 3D textures (269-270): core31.c, its slices through tex13.c's uploads */
+
+void Hook_GLTexImage3D(GLcontext context, GLenum target, GLint level, GLint internalformat, GLsizei width,
+                       GLsizei height, GLsizei depth, GLint border, GLenum format, GLenum type,
+                       const GLvoid *pixels)
+{
+    struct Rgl *r;
+
+    if ((r = (struct Rgl *) context) == NULL)
+        return;
+    Core31_TexImage3D(&r->core, target, level, internalformat, width, height, depth, border, format, type,
+                      pixels);
+    NOTE31(r, "glTexImage3D", target);
+}
+
+void Hook_GLTexSubImage3D(GLcontext context, GLenum target, GLint level, GLint xoffset, GLint yoffset,
+                          GLint zoffset, GLsizei width, GLsizei height, GLsizei depth, GLenum format,
+                          GLenum type, const GLvoid *pixels)
+{
+    struct Rgl *r;
+
+    if ((r = (struct Rgl *) context) == NULL)
+        return;
+    Core31_TexSubImage3D(&r->core, target, level, xoffset, yoffset, zoffset, width, height, depth, format,
+                         type, pixels);
+    NOTE31(r, "glTexSubImage3D", target);
+}
+
+/* --- M7: the raster position, glDrawPixels, glBitmap, glPixelZoom (263-266) ------
+ * The R200 has no pixel path of its own: glDrawPixels is a texture of the
+ * pixels drawn as a rectangle at the raster position (window-aligned, the
+ * zoom its size), glBitmap an alpha texture of the bits drawn in the raster
+ * colour with the alpha test, then the raster position moved. Both go
+ * through the library's own calls with the state they need set for them
+ * and put back afterwards; the program's fog, blending, depth, alpha and
+ * scissor tests apply to their fragments, as GL says. A raster position is
+ * transformed here, on the CPU (GL 1.1 2.12). Depth and stencil pixels:
+ * GL_INVALID_OPERATION (no such buffers to draw into here). */
+
+static void MulV(const float *m, const float *in, float *out)
+{
+    ULONG i;
+
+    for (i = 0; i < 4; i++)
+        out[i] = m[i] * in[0] + m[4 + i] * in[1] + m[8 + i] * in[2] + m[12 + i] * in[3];
+}
+
+void Hook_GLRasterPos4f(GLcontext context, GLfloat x, GLfloat y, GLfloat z, GLfloat w)
+{
+    struct V31Ctx *v;
+    struct Core *c;
+    float obj[4], eye[4], clip[4];
+    ULONG col;
+
+    if ((v = Ctx31(context)) == NULL)
+        return;
+    c = &v->r->core;
+    if (IN_BEGIN(c))
+    {
+        Err(v->r, GL_INVALID_OPERATION, "glRasterPos");
+        return;
+    }
+    obj[0] = x; obj[1] = y; obj[2] = z; obj[3] = w;
+    MulV(c->mv[c->mv_top].m, obj, eye);
+    MulV(c->proj[c->proj_top].m, eye, clip);
+    /* outside the view volume: the raster position is not valid */
+    if (clip[3] <= 0.0f || clip[0] < -clip[3] || clip[0] > clip[3] || clip[1] < -clip[3]
+        || clip[1] > clip[3] || clip[2] < -clip[3] || clip[2] > clip[3])
+    {
+        v->rp_valid = 0;
+        return;
+    }
+    v->rp[0] = (float) c->vp_x + (clip[0] / clip[3] + 1.0f) * (float) c->vp_w * 0.5f;
+    v->rp[1] = (float) c->vp_y + (clip[1] / clip[3] + 1.0f) * (float) c->vp_h * 0.5f;
+    v->rp[2] = c->depth_near + (clip[2] / clip[3] + 1.0f) * 0.5f * (c->depth_far - c->depth_near);
+    v->rp[3] = clip[3];
+    col = c->cur_color;             /* a << 24 | b << 16 | g << 8 | r */
+    v->rp_color[0] = (float) (col & 0xffUL) / 255.0f;
+    v->rp_color[1] = (float) ((col >> 8) & 0xffUL) / 255.0f;
+    v->rp_color[2] = (float) ((col >> 16) & 0xffUL) / 255.0f;
+    v->rp_color[3] = (float) ((col >> 24) & 0xffUL) / 255.0f;
+    v->rp_valid = 1;
+}
+
+void Hook_GLPixelZoom(GLcontext context, GLfloat xfactor, GLfloat yfactor)
+{
+    struct V31Ctx *v;
+
+    if ((v = Ctx31(context)) == NULL)
+        return;
+    v->zoom_x = xfactor;
+    v->zoom_y = yfactor;
+}
+
+/* the state a pixel rectangle is drawn with, and back */
+struct PxState
+{
+    ULONG au, en[CORE_UNITS], bound0, env0, gen_s, gen_t, cull, mode, color, colorf_set;
+    float st[2], r0, colorf[4];
+};
+
+static ULONG UnitOn(struct Core *c, ULONG u)
+{
+    return c->x_route ? ((c->en_2d >> u) & 1UL) : c->tex_enabled[u];
+}
+
+static void PxBegin(struct V31Ctx *v, ULONG tex, ULONG env, struct PxState *s)
+{
+    struct Core *c;
+    GLcontext ctx;
+    ULONG u;
+
+    c = &v->r->core;
+    ctx = (GLcontext) v->r;
+    s->au = c->active_unit;
+    s->mode = c->matrix_mode;
+    /* the current colour and unit 0's coordinate, kept as polymode.c keeps them */
+    s->color = c->cur_color;
+    s->colorf_set = c->colorf_set;
+    CopyMem(c->cur_colorf, s->colorf, sizeof(s->colorf));
+    s->st[0] = c->cur_st[0][0];
+    s->st[1] = c->cur_st[0][1];
+    s->r0 = c->cur_r[0];
+    for (u = CORE_UNITS; u-- > 0; )
+    {
+        s->en[u] = UnitOn(c, u);
+        if (u != 0 && s->en[u])
+        {
+            MiniGLDispatchTable.GLActiveTextureARB(ctx, GL_TEXTURE0_ARB + u);
+            MiniGLDispatchTable.MGLSetState(ctx, GL_TEXTURE_2D, GL_FALSE);
+        }
+    }
+    MiniGLDispatchTable.GLActiveTextureARB(ctx, GL_TEXTURE0_ARB);
+    s->bound0 = c->x_route ? c->bound_2d[0] : c->bound[0];
+    s->env0 = c->tex_env[0];
+    s->gen_s = Core_TexGenEnabled(c, GL_TEXTURE_GEN_S);
+    s->gen_t = Core_TexGenEnabled(c, GL_TEXTURE_GEN_T);
+    s->cull = (c->enables & EN_CULL_FACE) ? 1UL : 0UL;
+    if (s->gen_s)
+        MiniGLDispatchTable.MGLSetState(ctx, GL_TEXTURE_GEN_S, GL_FALSE);
+    if (s->gen_t)
+        MiniGLDispatchTable.MGLSetState(ctx, GL_TEXTURE_GEN_T, GL_FALSE);
+    if (s->cull)
+        MiniGLDispatchTable.MGLSetState(ctx, GL_CULL_FACE, GL_FALSE);
+    MiniGLDispatchTable.GLBindTexture(ctx, GL_TEXTURE_2D, tex);
+    if (!s->en[0])
+        MiniGLDispatchTable.MGLSetState(ctx, GL_TEXTURE_2D, GL_TRUE);
+    MiniGLDispatchTable.GLTexEnvi(ctx, GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, (GLint) env);
+    /* window coordinates: x and y as they are, z from the depth range back
+     * to -1..1 (glOrtho -1, 1 maps eye z -1 to window near) */
+    MiniGLDispatchTable.GLMatrixMode(ctx, GL_TEXTURE);
+    MiniGLDispatchTable.GLPushMatrix(ctx);
+    MiniGLDispatchTable.GLLoadIdentity(ctx);
+    MiniGLDispatchTable.GLMatrixMode(ctx, GL_PROJECTION);
+    MiniGLDispatchTable.GLPushMatrix(ctx);
+    MiniGLDispatchTable.GLLoadIdentity(ctx);
+    MiniGLDispatchTable.GLOrtho(ctx, (GLdouble) c->vp_x, (GLdouble) (c->vp_x + c->vp_w), (GLdouble) c->vp_y,
+                                (GLdouble) (c->vp_y + c->vp_h), -1.0, 1.0);
+    MiniGLDispatchTable.GLMatrixMode(ctx, GL_MODELVIEW);
+    MiniGLDispatchTable.GLPushMatrix(ctx);
+    MiniGLDispatchTable.GLLoadIdentity(ctx);
+}
+
+static void PxEnd(struct V31Ctx *v, const struct PxState *s)
+{
+    struct Core *c;
+    GLcontext ctx;
+    ULONG u;
+
+    c = &v->r->core;
+    ctx = (GLcontext) v->r;
+    MiniGLDispatchTable.GLMatrixMode(ctx, GL_MODELVIEW);
+    MiniGLDispatchTable.GLPopMatrix(ctx);
+    MiniGLDispatchTable.GLMatrixMode(ctx, GL_PROJECTION);
+    MiniGLDispatchTable.GLPopMatrix(ctx);
+    MiniGLDispatchTable.GLMatrixMode(ctx, GL_TEXTURE);
+    MiniGLDispatchTable.GLPopMatrix(ctx);
+    MiniGLDispatchTable.GLMatrixMode(ctx, s->mode);
+    MiniGLDispatchTable.GLTexEnvi(ctx, GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, (GLint) s->env0);
+    if (!s->en[0])
+        MiniGLDispatchTable.MGLSetState(ctx, GL_TEXTURE_2D, GL_FALSE);
+    MiniGLDispatchTable.GLBindTexture(ctx, GL_TEXTURE_2D, s->bound0);
+    if (s->gen_s)
+        MiniGLDispatchTable.MGLSetState(ctx, GL_TEXTURE_GEN_S, GL_TRUE);
+    if (s->gen_t)
+        MiniGLDispatchTable.MGLSetState(ctx, GL_TEXTURE_GEN_T, GL_TRUE);
+    if (s->cull)
+        MiniGLDispatchTable.MGLSetState(ctx, GL_CULL_FACE, GL_TRUE);
+    for (u = 1; u < CORE_UNITS; u++)
+        if (s->en[u])
+        {
+            MiniGLDispatchTable.GLActiveTextureARB(ctx, GL_TEXTURE0_ARB + u);
+            MiniGLDispatchTable.MGLSetState(ctx, GL_TEXTURE_2D, GL_TRUE);
+        }
+    MiniGLDispatchTable.GLActiveTextureARB(ctx, GL_TEXTURE0_ARB + s->au);
+    c->cur_color = s->color;
+    c->colorf_set = s->colorf_set;
+    CopyMem((APTR) s->colorf, c->cur_colorf, sizeof(s->colorf));
+    c->cur_st[0][0] = s->st[0];
+    c->cur_st[0][1] = s->st[1];
+    c->cur_r[0] = s->r0;
+}
+
+/* the rectangle [x0, x1] x [y0, y1] at depth z (window), texture 0..s, 0..t */
+static void PxQuad(GLcontext ctx, float x0, float y0, float x1, float y1, float z, float s, float t)
+{
+    MiniGLDispatchTable.GLBegin(ctx, GL_QUADS);
+    MiniGLDispatchTable.GLTexCoord2f(ctx, 0.0f, 0.0f);
+    MiniGLDispatchTable.GLVertex4f(ctx, x0, y0, z, 1.0f);
+    MiniGLDispatchTable.GLTexCoord2f(ctx, s, 0.0f);
+    MiniGLDispatchTable.GLVertex4f(ctx, x1, y0, z, 1.0f);
+    MiniGLDispatchTable.GLTexCoord2f(ctx, s, t);
+    MiniGLDispatchTable.GLVertex4f(ctx, x1, y1, z, 1.0f);
+    MiniGLDispatchTable.GLTexCoord2f(ctx, 0.0f, t);
+    MiniGLDispatchTable.GLVertex4f(ctx, x0, y1, z, 1.0f);
+    MiniGLDispatchTable.GLEnd(ctx);
+}
+
+/* the raster position's window z as the eye z of glOrtho(.., -1, 1): back
+ * through the depth range to -1..1, then GL's sign (eye -1 is window near) */
+static float PxZ(struct Core *c, float wz)
+{
+    float d;
+
+    d = c->depth_far - c->depth_near;
+    if (d == 0.0f)
+        return 1.0f;
+    return -(2.0f * (wz - c->depth_near) / d - 1.0f);
+}
+
+static ULONG Pot(ULONG v)
+{
+    ULONG p;
+
+    p = 1;
+    while (p < v)
+        p <<= 1;
+    return p;
+}
+
+/* the scratch texture name, its size grown to w x h (powers of two),
+ * nearest filtering, clamped; FALSE when it cannot be */
+static BOOL PxTex(struct V31Ctx *v, ULONG *name, ULONG *tw, ULONG *th, ULONG w, ULONG h, GLint internal,
+                  GLenum format)
+{
+    GLcontext ctx;
+    struct Core *c;
+    ULONG bound, nw, nh;
+
+    ctx = (GLcontext) v->r;
+    c = &v->r->core;
+    nw = Pot(w);
+    nh = Pot(h);
+    if (nw > CORE_MAX_TEXSIZE || nh > CORE_MAX_TEXSIZE)
+        return FALSE;
+    bound = c->x_route ? c->bound_2d[c->active_unit] : c->bound[c->active_unit];
+    if (*name == 0)
+    {
+        MiniGLDispatchTable.GLGenTextures(ctx, 1, (GLuint *) name);
+        if (*name == 0)
+            return FALSE;
+        *tw = *th = 0;
+    }
+    if (nw > *tw || nh > *th)
+    {
+        if (*tw > nw)
+            nw = *tw;
+        if (*th > nh)
+            nh = *th;
+        MiniGLDispatchTable.GLBindTexture(ctx, GL_TEXTURE_2D, *name);
+        MiniGLDispatchTable.GLTexParameteri(ctx, GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        MiniGLDispatchTable.GLTexParameteri(ctx, GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        MiniGLDispatchTable.GLTexParameteri(ctx, GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP);
+        MiniGLDispatchTable.GLTexParameteri(ctx, GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP);
+        MiniGLDispatchTable.GLTexImage2D(ctx, GL_TEXTURE_2D, 0, internal, (GLsizei) nw, (GLsizei) nh, 0,
+                                         format, GL_UNSIGNED_BYTE, NULL);
+        MiniGLDispatchTable.GLBindTexture(ctx, GL_TEXTURE_2D, bound);
+        if (c->error != GL_NO_ERROR && c->error == GL_OUT_OF_MEMORY)
+            return FALSE;
+        *tw = nw;
+        *th = nh;
+    }
+    return TRUE;
+}
+
+void Hook_GLDrawPixels(GLcontext context, GLsizei width, GLsizei height, GLenum format, GLenum type,
+                       const GLvoid *pixels)
+{
+    struct V31Ctx *v;
+    struct Core *c;
+    GLcontext ctx;
+    struct PxState s;
+    ULONG bound;
+
+    if ((v = Ctx31(context)) == NULL)
+        return;
+    c = &v->r->core;
+    ctx = context;
+    if (IN_BEGIN(c))
+    {
+        Err(v->r, GL_INVALID_OPERATION, "glDrawPixels");
+        return;
+    }
+    if (width < 0 || height < 0)
+    {
+        Err(v->r, GL_INVALID_VALUE, "glDrawPixels");
+        return;
+    }
+    if (format == GL_DEPTH_COMPONENT || format == GL_STENCIL_INDEX)
+    {
+        Err(v->r, GL_INVALID_OPERATION, "glDrawPixels (depth, stencil)");
+        return;
+    }
+    if (!v->rp_valid || width == 0 || height == 0 || pixels == NULL)
+        return;
+    if (!PxTex(v, &v->px_tex, &v->px_w, &v->px_h, (ULONG) width, (ULONG) height, GL_RGBA8, GL_RGBA))
+    {
+        Err(v->r, GL_OUT_OF_MEMORY, "glDrawPixels");
+        return;
+    }
+    /* the pixels into it, through the program's unpack state */
+    bound = c->x_route ? c->bound_2d[c->active_unit] : c->bound[c->active_unit];
+    MiniGLDispatchTable.GLBindTexture(ctx, GL_TEXTURE_2D, v->px_tex);
+    MiniGLDispatchTable.GLTexSubImage2D(ctx, GL_TEXTURE_2D, 0, 0, 0, width, height, format, type, pixels);
+    MiniGLDispatchTable.GLBindTexture(ctx, GL_TEXTURE_2D, bound);
+    PxBegin(v, v->px_tex, GL_REPLACE, &s);
+    PxQuad(ctx, v->rp[0], v->rp[1], v->rp[0] + (float) width * v->zoom_x, v->rp[1] + (float) height * v->zoom_y,
+           PxZ(c, v->rp[2]), (float) width / (float) v->px_w, (float) height / (float) v->px_h);
+    PxEnd(v, &s);
+}
+
+void Hook_GLBitmap(GLcontext context, GLsizei width, GLsizei height, GLfloat xorig, GLfloat yorig,
+                   GLfloat xmove, GLfloat ymove, const GLubyte *bitmap)
+{
+    struct V31Ctx *v;
+    struct Core *c;
+    GLcontext ctx;
+    struct PxState s;
+    struct PalUnpack u;
+    UBYTE *a;
+    const UBYTE *row;
+    ULONG x, y, stride, bound, alpha_on, func;
+    float ref;
+
+    if ((v = Ctx31(context)) == NULL)
+        return;
+    c = &v->r->core;
+    ctx = context;
+    if (IN_BEGIN(c))
+    {
+        Err(v->r, GL_INVALID_OPERATION, "glBitmap");
+        return;
+    }
+    if (width < 0 || height < 0)
+    {
+        Err(v->r, GL_INVALID_VALUE, "glBitmap");
+        return;
+    }
+    if (!v->rp_valid)
+        return;                         /* an invalid raster position: nothing, not even the move */
+    if (width > 0 && height > 0 && bitmap != NULL
+        && PxTex(v, &v->bm_tex, &v->bm_w, &v->bm_h, (ULONG) width, (ULONG) height, GL_ALPHA, GL_ALPHA)
+        && (a = (UBYTE *) AllocVec((ULONG) width * (ULONG) height, MEMF_ANY)) != NULL)
+    {
+        /* the bits (the unpack state's rows: GL_UNPACK_ALIGNMENT, the row
+         * length; MSB first, GL's default) as alpha 0 or 255 */
+        row = PalSrc(c, (const UBYTE *) bitmap, ((ULONG) width + 7) / 8, &stride);
+        if (c->unpack_row != 0)
+            stride = ((c->unpack_row + 7) / 8 + c->unpack_align - 1) & ~(c->unpack_align - 1);
+        for (y = 0; y < (ULONG) height; y++)
+            for (x = 0; x < (ULONG) width; x++)
+                a[y * (ULONG) width + x] = (UBYTE) (((row[y * stride + x / 8] >> (c->unpack_lsb ? (x & 7) : (7 - (x & 7)))) & 1)
+                                                    ? 255 : 0);
+        bound = c->x_route ? c->bound_2d[c->active_unit] : c->bound[c->active_unit];
+        MiniGLDispatchTable.GLBindTexture(ctx, GL_TEXTURE_2D, v->bm_tex);
+        PalUnpackPlain(ctx, c, &u);
+        MiniGLDispatchTable.GLTexSubImage2D(ctx, GL_TEXTURE_2D, 0, 0, 0, width, height, GL_ALPHA,
+                                            GL_UNSIGNED_BYTE, a);
+        PalUnpackBack(ctx, &u);
+        MiniGLDispatchTable.GLBindTexture(ctx, GL_TEXTURE_2D, bound);
+        FreeVec(a);
+        /* the raster colour where a bit is set (the alpha test keeps the rest out) */
+        alpha_on = (c->enables & EN_ALPHA_TEST) ? 1UL : 0UL;
+        func = c->alpha_func;
+        ref = c->alpha_ref;
+        PxBegin(v, v->bm_tex, GL_MODULATE, &s);
+        MiniGLDispatchTable.GLColor4f(ctx, v->rp_color[0], v->rp_color[1], v->rp_color[2], v->rp_color[3]);
+        MiniGLDispatchTable.GLAlphaFunc(ctx, GL_GREATER, 0.0f);
+        if (!alpha_on)
+            MiniGLDispatchTable.MGLSetState(ctx, GL_ALPHA_TEST, GL_TRUE);
+        PxQuad(ctx, (float) Core_Floor(v->rp[0] - xorig + 0.5f), (float) Core_Floor(v->rp[1] - yorig + 0.5f),
+               (float) Core_Floor(v->rp[0] - xorig + 0.5f) + (float) width,
+               (float) Core_Floor(v->rp[1] - yorig + 0.5f) + (float) height,
+               PxZ(c, v->rp[2]), (float) width / (float) v->bm_w, (float) height / (float) v->bm_h);
+        if (!alpha_on)
+            MiniGLDispatchTable.MGLSetState(ctx, GL_ALPHA_TEST, GL_FALSE);
+        MiniGLDispatchTable.GLAlphaFunc(ctx, func, ref);
+        PxEnd(v, &s);
+    }
+    v->rp[0] += xmove;
+    v->rp[1] += ymove;
+}
+
+static ULONG V31PxQuery(struct Rgl *r, GLenum pname, float *v)
+{
+    struct V31Ctx *x;
+    ULONG i;
+
+    x = V31Of(r, FALSE);
+    switch (pname)
+    {
+        case GL_CURRENT_RASTER_POSITION:
+            for (i = 0; i < 4; i++)
+                v[i] = x ? x->rp[i] : (i == 3 ? 1.0f : 0.0f);
+            return 4;
+        case GL_CURRENT_RASTER_POSITION_VALID:
+            v[0] = x ? (float) x->rp_valid : 1.0f;
+            return 1;
+        case GL_CURRENT_RASTER_COLOR:
+            for (i = 0; i < 4; i++)
+                v[i] = x ? x->rp_color[i] : 1.0f;
+            return 4;
+        case GL_ZOOM_X:     v[0] = x ? x->zoom_x : 1.0f; return 1;
+        case GL_ZOOM_Y:     v[0] = x ? x->zoom_y : 1.0f; return 1;
+    }
+    return 0;
 }

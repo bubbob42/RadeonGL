@@ -699,12 +699,16 @@ static LONG OnReg(struct Ctx *c, ULONG reg, ULONG val)
             st->tex[unit].format = val;
         else if (off == 0x08)
         {
-            /* depth 1 and Mesa's coordinate kinds: plain, cube map, volume
-             * or projective (a cube map's faces are checked at the draw).
-             * A volume of depth 1 is one slice, a 2D texture's bytes (Linux
-             * counts it so); a fragment shader's passed coordinates are
-             * VOLUME (r200UpdateFSRouting: "otherwise loose a coord") */
-            if ((val & 0xfUL) != 0 || ((val >> 16) & 7) > 3)
+            /* Mesa's coordinate kinds: plain, cube map, volume or projective
+             * (a cube map's faces are checked at the draw). A volume of depth
+             * 1 is one slice, a 2D texture's bytes (Linux counts it so); a
+             * fragment shader's passed coordinates are VOLUME
+             * (r200UpdateFSRouting: "otherwise loose a coord"). A depth
+             * (2026-12-12, minigl 31's 3D textures) only with VOLUME, up to
+             * 256 slices: the draw counts each level's (Linux r100.c's
+             * texture check: a level's slices, the depth >> level, at least 1) */
+            if (((val >> 16) & 7) > 3 || (val & 0xfUL) > 8
+                || ((val & 0xfUL) != 0 && ((val >> 16) & 7) != 2))
                 return Err(c, R2CE_VALUE, reg, val);
             st->tex[unit].format_x = val;
         }
@@ -849,6 +853,7 @@ static CHK_INLINE LONG CheckTextures(struct Ctx *c, ULONG pass1)
     ULONG u;
     ULONG cpp;
     ULONG bytes;
+    ULONG d;
     ULONG lw;
     ULONG lh;
     ULONG levels;
@@ -899,7 +904,10 @@ static CHK_INLINE LONG CheckTextures(struct Ctx *c, ULONG pass1)
                     w = 1;
                 if (h == 0)
                     h = 1;
-                bytes += ((w * cpp + 31) & ~31UL) * h;
+                d = (1UL << (t->format_x & 0xfUL)) >> l;    /* slices (3D: TXFORMAT_X's depth) */
+                if (d == 0)
+                    d = 1;
+                bytes += ((w * cpp + 31) & ~31UL) * h * d;
             }
         }
         if (!InRange(c->cfg, R2K_TEXTURE, t->offset, bytes))
