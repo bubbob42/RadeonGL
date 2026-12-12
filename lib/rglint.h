@@ -179,6 +179,11 @@ void RglHook_GLTexSubImage2D(GLcontext context, GLenum target, GLint level, GLin
                              const GLvoid *pixels);                                        /* rgl.c */
 void RglHook_GLCopyTexSubImage2D(GLcontext context, GLenum target, GLint level, GLint xoffset,
                                  GLint yoffset, GLint x, GLint y, GLsizei width, GLsizei height); /* rglread.c */
+/* v31: the reads, renamed alone; rgl31.c's hooks read a bound framebuffer object themselves */
+void SsHook_GLReadPixels(GLcontext context, GLint x, GLint y, GLsizei width, GLsizei height,
+                         GLenum format, GLenum type, GLvoid *pixels);                     /* rglss.c */
+void RglHook_GLCopyTexImage2D(GLcontext context, GLenum target, GLint level, GLenum internalformat,
+                              GLint x, GLint y, GLsizei width, GLsizei height, GLint border); /* rglread.c */
 /* rgl31.c's answers to rgltable.c (an element array buffer bound, the draw through it) */
 ULONG V31_Want(struct Rgl *r);       /* rgltable.c's TAB_EBO (16) and TAB_X31 (32) for r */
 void V31_Prep(struct Rgl *r);        /* TAB_X31: validate, then core31.c's registers */

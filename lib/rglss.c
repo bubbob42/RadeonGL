@@ -434,8 +434,8 @@ static ULONG PixelBytes(GLenum format, GLenum type, ULONG *comp)
     return n * *comp;
 }
 
-void Hook_GLReadPixels(GLcontext context, GLint x, GLint y, GLsizei width, GLsizei height,
-                       GLenum format, GLenum type, GLvoid *pixels)
+void SsHook_GLReadPixels(GLcontext context, GLint x, GLint y, GLsizei width, GLsizei height,
+                         GLenum format, GLenum type, GLvoid *pixels)
 {
     struct Rgl *r;
     struct Core *c;

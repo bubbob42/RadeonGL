@@ -510,8 +510,8 @@ static BOOL CopyArgs(struct Rgl *r, ULONG target, LONG w, LONG h)
     return FALSE;
 }
 
-void Hook_GLCopyTexImage2D(GLcontext context, GLenum target, GLint level, GLenum internalformat,
-                           GLint x, GLint y, GLsizei width, GLsizei height, GLint border)
+void RglHook_GLCopyTexImage2D(GLcontext context, GLenum target, GLint level, GLenum internalformat,
+                              GLint x, GLint y, GLsizei width, GLsizei height, GLint border)
 {
     struct Rgl *r;
     UBYTE *buf;

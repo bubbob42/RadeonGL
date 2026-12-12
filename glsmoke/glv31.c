@@ -31,7 +31,7 @@
 #include <proto/dos.h>
 #include <proto/minigl.h>
 
-static const char ver[] = "$VER: GLV31 0.9 (12.12.2026)";
+static const char ver[] = "$VER: GLV31 0.10 (12.12.2026)";
 
 #define W 640
 #define H 480
@@ -726,6 +726,55 @@ static void CaseM8(void)
         if (seen)
             Check("level 2 of 2 x 2 checkers: grey", px[0] > 100 && px[0] < 156 && px[1] > 100 && px[1] < 156);
         mglSwitchDisplay();
+    }
+    /* glReadPixels and glCopyTexSubImage2D read the bound FBO, not the
+     * window (GLBench tex.fbo.pingpong on Hamiller, 2026-12-12): known
+     * texels attached and nothing drawn read back as they went in -- on
+     * the null card too, whose window reads zeros */
+    {
+        static GLubyte kt[64 * 64 * 4];
+        GLubyte r4[4 * 4 * 4];
+        GLuint t2;
+        int i, ok;
+
+        for (i = 0; i < 64 * 64; i++)
+        {
+            kt[4 * i] = (GLubyte) ((i % 64) * 4);
+            kt[4 * i + 1] = (GLubyte) ((i / 64) * 4);
+            kt[4 * i + 2] = 0x5a;
+            kt[4 * i + 3] = (GLubyte) (0x80 + (i % 64));
+        }
+        glBindTexture(GL_TEXTURE_2D, tex);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 64, 64, 0, GL_RGBA, GL_UNSIGNED_BYTE, kt);
+        glBindTexture(GL_TEXTURE_2D, 0);
+        glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, fb);
+        memset(r4, 0, sizeof(r4));
+        glReadPixels(10, 20, 4, 4, GL_RGBA, GL_UNSIGNED_BYTE, r4);
+        ok = 1;
+        for (i = 0; i < 16; i++)
+            if (r4[4 * i] != (GLubyte) ((10 + i % 4) * 4) || r4[4 * i + 1] != (GLubyte) ((20 + i / 4) * 4)
+                || r4[4 * i + 2] != 0x5a || r4[4 * i + 3] != (GLubyte) (0x80 + 10 + i % 4))
+                ok = 0;
+        Check("glReadPixels reads the bound FBO's texels", ok);
+        /* 4 x 4 of them into another texture, read back with that one attached */
+        glGenTextures(1, &t2);
+        glBindTexture(GL_TEXTURE_2D, t2);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 64, 64, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+        glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 10, 20, 4, 4);
+        glBindTexture(GL_TEXTURE_2D, 0);
+        glFramebufferTexture2DEXT(GL_FRAMEBUFFER_EXT, GL_COLOR_ATTACHMENT0_EXT, GL_TEXTURE_2D, t2, 0);
+        memset(r4, 0, sizeof(r4));
+        glReadPixels(0, 0, 4, 4, GL_RGBA, GL_UNSIGNED_BYTE, r4);
+        ok = 1;
+        for (i = 0; i < 16; i++)
+            if (r4[4 * i] != (GLubyte) ((10 + i % 4) * 4) || r4[4 * i + 1] != (GLubyte) ((20 + i / 4) * 4)
+                || r4[4 * i + 2] != 0x5a || r4[4 * i + 3] != (GLubyte) (0x80 + 10 + i % 4))
+                ok = 0;
+        Check("glCopyTexSubImage2D copies from the bound FBO", ok);
+        glFramebufferTexture2DEXT(GL_FRAMEBUFFER_EXT, GL_COLOR_ATTACHMENT0_EXT, GL_TEXTURE_2D, tex, 0);
+        glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, 0);
+        glDeleteTextures(1, &t2);
+        ErrCheck("reading the FBO", GL_NO_ERROR);
     }
     /* unsupported: a depth texture */
     glGenTextures(1, &dt);

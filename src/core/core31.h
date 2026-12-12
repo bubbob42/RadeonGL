@@ -104,6 +104,16 @@ ULONG Core31_FboOn(struct Core *c, ULONG tex, ULONG level, ULONG zoff, ULONG zpi
 void  Core31_FboOff(struct Core *c);
 ULONG Core31_FboBound(struct Core *c);
 void  Core31_ClearFbo(struct Core *c);
+/* Core31_FboRead: glReadPixels and the copies into textures read the bound
+ * framebuffer object, not the window (EXT_framebuffer_object 4.3). Rows
+ * [y0, y1) of columns [x0, x1) of its level -- inside it: the caller clamps
+ * to c->target, the level's while one is bound -- upright (row 0 is GL's
+ * y 0), each to fn as 0xAARRGGBB in buf (x1 - x0 longwords), once the card
+ * has drawn it and written it out of the destination cache. fn runs inside
+ * the heap's lock: no I/O. 1: read; 0: none bound, outside the level, or
+ * the heap out of reach (fn never called). */
+ULONG Core31_FboRead(struct Core *c, LONG x0, LONG x1, LONG y0, LONG y1, ULONG *buf,
+                     void (*fn)(APTR ud, LONG row, const ULONG *argb), APTR ud);
 
 /* M10: the accumulation buffer, in fast RAM: 16 bits a channel, 1.0 =
  * CORE31_ACC_ONE (values -2 .. 2), the window target's size (made anew for

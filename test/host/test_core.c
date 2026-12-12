@@ -7194,6 +7194,117 @@ static void test_v31_texel(void)
     CHECK_INT(core.hw_tex[2][6], 0x1002);               /* unit 2 draws texture 8 */
 }
 
+/* minigl 31 M8: glReadPixels and the copies read a bound framebuffer object,
+ * its texture level in the heap (2026-12-12: GLBench's tex.fbo.pingpong
+ * read the window's corner on Hamiller). Both byte orders of the heap. */
+static ULONG fr_rows[4][8];
+static LONG fr_first;
+static ULONG fr_count;
+
+static void FrRow(APTR ud, LONG row, const ULONG *argb)
+{
+    ULONG i;
+
+    (void) ud;
+    if (fr_count == 0)
+        fr_first = row;
+    if (fr_count < 4)
+        for (i = 0; i < 8; i++)
+            fr_rows[fr_count][i] = argb[i];
+    fr_count++;
+}
+
+static ULONG Exp5(ULONG v)
+{
+    v >>= 3;
+    return (v << 3) | (v >> 2);
+}
+
+static ULONG Exp6(ULONG v)
+{
+    v >>= 2;
+    return (v << 2) | (v >> 4);
+}
+
+static void test_v31_fboread(void)
+{
+    static UBYTE px[64 * 64 * 4];
+    ULONG buf[8];
+    ULONG x, y, i, sw, r, g, b, want;
+    UBYTE *p;
+
+    for (y = 0; y < 64; y++)
+        for (x = 0; x < 64; x++)
+        {
+            p = px + (y * 64 + x) * 4;
+            p[0] = (UBYTE) (x * 4);
+            p[1] = (UBYTE) (y * 4);
+            p[2] = 0x5a;
+            p[3] = (UBYTE) (0xc0 + x);
+        }
+    for (sw = 0; sw < 2; sw++)
+    {
+        Fresh(1);
+        Core31_Free(&core);
+        core.tex_swap = sw;
+        Core_BindTexture(&core, GL_TEXTURE_2D, 40);
+        Core_TexImage2D(&core, GL_TEXTURE_2D, 0, GL_RGBA8, 64, 64, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
+        Core_BindTexture(&core, GL_TEXTURE_2D, 41);
+        Core_TexImage2D(&core, GL_TEXTURE_2D, 0, GL_RGB5, 64, 64, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
+        Core_BindTexture(&core, GL_TEXTURE_2D, 42);
+        Core_TexImage2D(&core, GL_TEXTURE_2D, 0, GL_RGB8, 64, 64, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
+        Core_BindTexture(&core, GL_TEXTURE_2D, 0);
+        CHECK_INT(Core_GetError(&core), 0);
+
+        /* none bound: nothing read */
+        fr_count = 0;
+        CHECK_INT(Core31_FboRead(&core, 0, 4, 0, 1, buf, FrRow, NULL), 0);
+        CHECK_INT(fr_count, 0);
+
+        /* RGBA8: the texels as uploaded, rows from GL's y 0, after the
+         * destination cache's flush */
+        CHECK_INT(Core31_FboOn(&core, 40, 0, 0xffffffffUL, 0), GL_NO_ERROR);
+        fr_count = 0;
+        CHECK_INT(Core31_FboRead(&core, 3, 7, 5, 7, buf, FrRow, NULL), 1);
+        CHECK_HEX(LastReg(R_RB3D_DSTCACHE_CTLSTAT), R_RB3D_DC_FLUSH_ALL);
+        CHECK_INT(fr_count, 2);
+        CHECK_INT(fr_first, 5);
+        for (y = 0; y < 2; y++)
+            for (i = 0; i < 4; i++)
+                CHECK_HEX(fr_rows[y][i], ((0xc0UL + 3 + i) << 24) | (((3 + i) * 4UL) << 16)
+                                         | (((5 + y) * 4UL) << 8) | 0x5aUL);
+        /* outside the level, or an empty box: nothing */
+        fr_count = 0;
+        CHECK_INT(Core31_FboRead(&core, 60, 65, 0, 1, buf, FrRow, NULL), 0);
+        CHECK_INT(Core31_FboRead(&core, 4, 4, 0, 1, buf, FrRow, NULL), 0);
+        CHECK_INT(fr_count, 0);
+        Core31_FboOff(&core);
+
+        /* RGB565: even and odd texels from their halves, alpha 1 */
+        CHECK_INT(Core31_FboOn(&core, 41, 0, 0xffffffffUL, 0), GL_NO_ERROR);
+        fr_count = 0;
+        CHECK_INT(Core31_FboRead(&core, 9, 14, 30, 31, buf, FrRow, NULL), 1);
+        CHECK_INT(fr_count, 1);
+        for (i = 0; i < 5; i++)
+        {
+            r = Exp5((9 + i) * 4);
+            g = Exp6(30 * 4);
+            b = Exp5(0x5a);
+            want = 0xff000000UL | (r << 16) | (g << 8) | b;
+            CHECK_HEX(fr_rows[0][i], want);
+        }
+        Core31_FboOff(&core);
+
+        /* RGB8 (no alpha in the map): alpha reads 1 */
+        CHECK_INT(Core31_FboOn(&core, 42, 0, 0xffffffffUL, 0), GL_NO_ERROR);
+        fr_count = 0;
+        CHECK_INT(Core31_FboRead(&core, 0, 2, 63, 64, buf, FrRow, NULL), 1);
+        CHECK_HEX(fr_rows[0][1], 0xff000000UL | (4UL << 16) | ((63UL * 4) << 8) | 0x5aUL);
+        Core31_FboOff(&core);
+        CHECK_INT(Core_GetError(&core), 0);
+    }
+}
+
 int main(void)
 {
     struct CoreTarget t;
@@ -7269,6 +7380,7 @@ int main(void)
     test_v31_m8();
     test_v31_m10();
     test_v31_texel();
+    test_v31_fboread();
     (void) t;
     (void) e;
     return tk_done("test_core");

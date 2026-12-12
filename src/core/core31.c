@@ -1158,6 +1158,100 @@ void Core31_ClearFbo(struct Core *c)
         FboScissor(c);              /* the clear's box upright too */
 }
 
+/* One texel of an FBO's level as 0xAARRGGBB: v the 32-bit texel, or the
+ * 16-bit one in its low half, as the GPU reads it (texture.c's In: the
+ * dword undone from tex_swap) */
+static ULONG FboTexel(ULONG v, ULONG f)
+{
+    ULONG r, g, b, a;
+
+    if (f == R_COLOR_FORMAT_ARGB8888)
+        return v;
+    if (f == R_COLOR_FORMAT_RGB565)
+    {
+        r = (v >> 11) & 31;
+        g = (v >> 5) & 63;
+        b = v & 31;
+        return 0xff000000UL | (((r << 3) | (r >> 2)) << 16) | (((g << 2) | (g >> 4)) << 8)
+             | ((b << 3) | (b >> 2));
+    }
+    if (f == R_COLOR_FORMAT_ARGB1555)
+    {
+        r = (v >> 10) & 31;
+        g = (v >> 5) & 31;
+        b = v & 31;
+        return ((v & 0x8000UL) ? 0xff000000UL : 0UL) | (((r << 3) | (r >> 2)) << 16)
+             | (((g << 3) | (g >> 2)) << 8) | ((b << 3) | (b >> 2));
+    }
+    a = (v >> 12) & 15;                 /* ARGB4444 */
+    r = (v >> 8) & 15;
+    g = (v >> 4) & 15;
+    b = v & 15;
+    return ((a * 17UL) << 24) | ((r * 17UL) << 16) | ((g * 17UL) << 8) | (b * 17UL);
+}
+
+ULONG Core31_FboRead(struct Core *c, LONG x0, LONG x1, LONG y0, LONG y1, ULONG *buf,
+                     void (*fn)(APTR ud, LONG row, const ULONG *argb), APTR ud)
+{
+    struct Core31X *x;
+    struct CoreTex *t;
+    struct R2Cs *cs;
+    ULONG *heap;
+    const ULONG *q;
+    ULONG f, w, h, i, n, v, xi, amask;
+    LONG row;
+
+    x = X31(c, 0);
+    if (x == NULL || !x->fbo_on)
+        return 0;
+    f = Core31_FboFormat(c, x->fbo_tex, x->fbo_level, &w, &h);
+    if (f == 0 || x0 < 0 || y0 < 0 || x1 > (LONG) w || y1 > (LONG) h || x1 <= x0 || y1 <= y0)
+        return 0;
+    t = c->tex[x->fbo_tex];
+    /* everything drawn into it finished and out of the destination cache
+     * (as Core31_FboOff), then read through the heap's lock */
+    CORE_ROOM(c, 8);
+    cs = c->cs;
+    (void) R2E_Reg(cs, R_RB3D_DSTCACHE_CTLSTAT, R_RB3D_DC_FLUSH_ALL);
+    (void) R2E_Reg(cs, R_WAIT_UNTIL, R_WAIT_3D_IDLECLEAN);
+    if (c->env.wait_idle != NULL)
+        (void) c->env.wait_idle(c->env.env);
+    heap = c->heap.cpu;
+    if (c->vram_begin != NULL)
+    {
+        heap = c->vram_begin(c->env.env);
+        if (heap == NULL)
+        {
+            c->stat_vram_lost++;
+            return 0;
+        }
+        c->heap.cpu = heap;
+    }
+    /* a level without alpha in its map (GL_RGB's ARGB8888) reads alpha 1 */
+    amask = (t->hwfmt & R_TXFORMAT_ALPHA_IN_MAP) ? 0UL : 0xff000000UL;
+    n = (ULONG) (x1 - x0);
+    for (row = y0; row < y1; row++)
+    {
+        /* rows of whole dwords: the level 16-byte aligned, its pitch 8 texels */
+        q = heap + (t->gpu - c->heap.gpu + t->lofs[x->fbo_level]
+                    + (ULONG) row * t->pitch[x->fbo_level]) / 4;
+        for (i = 0; i < n; i++)
+        {
+            xi = (ULONG) x0 + i;
+            v = q[(t->cpp == 4) ? xi : (xi >> 1)];
+            if (c->tex_swap)
+                R2_SWAPI(v);
+            if (t->cpp != 4)
+                v = (xi & 1) ? (v >> 16) : (v & 0xffffUL);     /* texel 0 the low half */
+            buf[i] = FboTexel(v, f) | amask;
+        }
+        fn(ud, row, buf);
+    }
+    if (c->vram_end != NULL)
+        c->vram_end(c->env.env);
+    return 1;
+}
+
 /* --- M4: stencil and the Z24S8 buffer (slots 252-255) ---------------------------
  * The R200's stencil lives in the depth buffer: 8 bits beside 24 of depth
  * (RB3D_ZSTENCILCNTL's DEPTH_FORMAT_24BIT_INT_Z, Mesa r200_reg.h), the test,

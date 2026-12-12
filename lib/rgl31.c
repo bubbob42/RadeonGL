@@ -1678,12 +1678,348 @@ void Hook_GLTexSubImage2D(GLcontext context, GLenum target, GLint level, GLint x
         Core31_SubImaged(&((struct Rgl *) context)->core);
 }
 
+/* --- M8: reading a bound framebuffer object (2026-12-12) --------------------------
+ * EXT_framebuffer_object 4.3: glReadPixels, glCopyTexImage2D and
+ * glCopyTexSubImage2D read the framebuffer object bound, not the window.
+ * rglread.c's and rglss.c's hooks read the window's bitmap and keep their
+ * bytes (linked in front of cardflip.o: renamed alone), so with one bound
+ * these read its texture level through core31.c's Core31_FboRead and pack
+ * it here -- rglread.c's ToClient, PutComp and CopyRect again. GLBench's
+ * tex.fbo.pingpong on Hamiller, 2026-12-12: glReadPixels from the FBO gave
+ * the window's corner (101421FF) for all 4096 texels. */
+
+struct FboTo
+{
+    UBYTE *pixels;              /* the request's first pixel, GL_PACK_SKIP_* applied */
+    LONG x, y, x0;              /* the request's corner; the first column read */
+    ULONG stride;               /* bytes a row (GL 1.1 4.3.2: the pack state) */
+    ULONG cpp;                  /* bytes a pixel out */
+    ULONG format;
+    ULONG type, tsize;          /* the component type and its bytes */
+    ULONG swap;                 /* GL_PACK_SWAP_BYTES */
+    ULONG n;                    /* columns read */
+};
+
+/* One component (0..255) as type, GL 1.1 table 2.7's conversion */
+static void FboPutComp(UBYTE *p, ULONG v, ULONG type, ULONG swap)
+{
+    ULONG u;
+    float f;
+    UBYTE *fb;
+
+    switch (type)
+    {
+        case GL_UNSIGNED_BYTE:  p[0] = (UBYTE) v; return;
+        case GL_BYTE:           p[0] = (UBYTE) (v >> 1); return;
+        case GL_UNSIGNED_SHORT: u = v * 257UL; break;
+        case GL_SHORT:          u = (v * 257UL) >> 1; break;
+        case GL_UNSIGNED_INT:   u = v * 0x01010101UL; break;
+        case GL_INT:            u = (v * 0x01010101UL) >> 1; break;
+        default:                /* GL_FLOAT: its bytes, as the 68k keeps them */
+            f = (float) v / 255.0f;
+            fb = (UBYTE *) &f;
+            u = ((ULONG) fb[0] << 24) | ((ULONG) fb[1] << 16) | ((ULONG) fb[2] << 8) | fb[3];
+            break;
+    }
+    if (type == GL_UNSIGNED_SHORT || type == GL_SHORT)
+    {
+        p[swap ? 1 : 0] = (UBYTE) (u >> 8);
+        p[swap ? 0 : 1] = (UBYTE) u;
+        return;
+    }
+    p[swap ? 3 : 0] = (UBYTE) (u >> 24);
+    p[swap ? 2 : 1] = (UBYTE) (u >> 16);
+    p[swap ? 1 : 2] = (UBYTE) (u >> 8);
+    p[swap ? 0 : 3] = (UBYTE) u;
+}
+
+static void FboToClient(APTR ud, LONG row, const ULONG *argb)
+{
+    struct FboTo *t;
+    UBYTE *p;
+    ULONG i, v, k, n, s;
+    ULONG c[4];
+
+    t = (struct FboTo *) ud;
+    s = t->tsize;
+    p = t->pixels + (ULONG) (row - t->y) * t->stride + (ULONG) (t->x0 - t->x) * t->cpp;
+    for (i = 0; i < t->n; i++)
+    {
+        v = argb[i];
+        n = 1;
+        switch (t->format)
+        {
+            case GL_RGBA:
+                c[0] = (v >> 16) & 0xff; c[1] = (v >> 8) & 0xff; c[2] = v & 0xff; c[3] = v >> 24;
+                n = 4;
+                break;
+            case GL_RGB:
+                c[0] = (v >> 16) & 0xff; c[1] = (v >> 8) & 0xff; c[2] = v & 0xff;
+                n = 3;
+                break;
+            case GL_RED:    c[0] = (v >> 16) & 0xff; break;
+            case GL_GREEN:  c[0] = (v >> 8) & 0xff; break;
+            case GL_BLUE:   c[0] = v & 0xff; break;
+            case GL_ALPHA:  c[0] = v >> 24; break;
+            default:        /* GL_LUMINANCE(_ALPHA): GL's R + G + B, clamped */
+                c[0] = ((v >> 16) & 0xff) + ((v >> 8) & 0xff) + (v & 0xff);
+                if (c[0] > 255)
+                    c[0] = 255;
+                if (t->format == GL_LUMINANCE_ALPHA)
+                {
+                    c[1] = v >> 24;
+                    n = 2;
+                }
+                break;
+        }
+        if (t->type == GL_UNSIGNED_BYTE)
+            for (k = 0; k < n; k++)
+                p[k] = (UBYTE) c[k];
+        else
+            for (k = 0; k < n; k++)
+                FboPutComp(p + k * s, c[k], t->type, t->swap);
+        p += t->cpp;
+    }
+}
+
+static ULONG FboComps(ULONG format)
+{
+    switch (format)
+    {
+        case GL_RGBA:               return 4;
+        case GL_RGB:                return 3;
+        case GL_LUMINANCE_ALPHA:    return 2;
+        case GL_RED:
+        case GL_GREEN:
+        case GL_BLUE:
+        case GL_ALPHA:
+        case GL_LUMINANCE:          return 1;
+    }
+    return 0;
+}
+
+static ULONG FboTypeSize(ULONG type)
+{
+    switch (type)
+    {
+        case GL_UNSIGNED_BYTE:
+        case GL_BYTE:           return 1;
+        case GL_UNSIGNED_SHORT:
+        case GL_SHORT:          return 2;
+        case GL_UNSIGNED_INT:
+        case GL_INT:
+        case GL_FLOAT:          return 4;
+    }
+    return 0;
+}
+
+/* glReadPixels from the bound FBO: rglread.c's checks, pack state and
+ * clamp (the target is the FBO's level while it is bound) */
+static void FboReadPixels(struct Rgl *r, LONG x, LONG y, LONG width, LONG height,
+                          ULONG format, ULONG type, GLvoid *pixels)
+{
+    struct Core *c;
+    struct FboTo t;
+    ULONG *buf;
+    LONG x0, x1, y0, y1;
+    ULONG n, s, l, k, a;
+
+    c = &r->core;
+    if (width < 0 || height < 0)
+    {
+        Core_Error(c, GL_INVALID_VALUE);
+        return;
+    }
+    if (format == GL_DEPTH_COMPONENT || format == GL_COLOR_INDEX)
+    {
+        Core_Error(c, GL_INVALID_OPERATION);
+        return;
+    }
+    n = FboComps(format);
+    s = FboTypeSize(type);
+    if (n == 0 || s == 0)
+    {
+        Core_Error(c, GL_INVALID_ENUM);
+        return;
+    }
+    if (pixels == NULL || width == 0 || height == 0)
+        return;
+    l = c->pack_row ? c->pack_row : (ULONG) width;
+    a = c->pack_align;
+    if (s >= a)
+        k = n * l;
+    else
+        k = (a / s) * ((s * n * l + a - 1) / a);
+    t.stride = s * k;
+    t.pixels = (UBYTE *) pixels + c->pack_skip_rows * t.stride + c->pack_skip_px * s * n;
+    t.x = x;
+    t.y = y;
+    t.format = format;
+    t.type = type;
+    t.tsize = s;
+    t.swap = c->pack_swap;
+    t.cpp = n * s;
+    x0 = (x < 0) ? 0 : x;
+    y0 = (y < 0) ? 0 : y;
+    x1 = x + width;
+    y1 = y + height;
+    if (x1 > (LONG) c->target.width)
+        x1 = (LONG) c->target.width;
+    if (y1 > (LONG) c->target.height)
+        y1 = (LONG) c->target.height;
+    if (x1 <= x0 || y1 <= y0)
+        return;
+    t.x0 = x0;
+    t.n = (ULONG) (x1 - x0);
+    buf = (ULONG *) AllocVec(t.n * 4, MEMF_ANY);
+    if (buf == NULL || !Core31_FboRead(c, x0, x1, y0, y1, buf, FboToClient, &t))
+        Core_Error(c, GL_OUT_OF_MEMORY);
+    if (buf != NULL)
+        FreeVec(buf);
+}
+
+void Hook_GLReadPixels(GLcontext context, GLint x, GLint y, GLsizei width, GLsizei height,
+                       GLenum format, GLenum type, GLvoid *pixels)
+{
+    struct Rgl *r;
+
+    r = (struct Rgl *) context;
+    if (r == NULL || Core31_FboBound(&r->core) == 0 || IN_BEGIN(&r->core))
+        SsHook_GLReadPixels(context, x, y, width, height, format, type, pixels);
+    else
+        FboReadPixels(r, x, y, width, height, format, type, pixels);
+}
+
+struct FboCopy
+{
+    UBYTE *buf;                 /* w x h RGBA */
+    LONG x, y, x0;              /* the rectangle's corner; the first column read */
+    ULONG w;                    /* the rectangle's width */
+    ULONG n;                    /* columns read */
+};
+
+static void FboToCopy(APTR ud, LONG row, const ULONG *argb)
+{
+    struct FboCopy *t;
+    UBYTE *p;
+    ULONG i, v;
+
+    t = (struct FboCopy *) ud;
+    p = t->buf + ((ULONG) (row - t->y) * t->w + (ULONG) (t->x0 - t->x)) * 4;
+    for (i = 0; i < t->n; i++)
+    {
+        v = argb[i];
+        p[0] = (UBYTE) (v >> 16);
+        p[1] = (UBYTE) (v >> 8);
+        p[2] = (UBYTE) v;
+        p[3] = (UBYTE) (v >> 24);
+        p += 4;
+    }
+}
+
+/* rglread.c's CopyArgs: GL's checks before the read. TRUE: go on. */
+static BOOL FboCopyArgs(struct Rgl *r, ULONG target, LONG w, LONG h)
+{
+    if (IN_BEGIN(&r->core))
+        Core_Error(&r->core, GL_INVALID_OPERATION);
+    else if (target != GL_TEXTURE_2D)
+        Core_Error(&r->core, GL_INVALID_ENUM);
+    else if (w < 1 || h < 1 || w > CORE_MAX_TEXSIZE || h > CORE_MAX_TEXSIZE)
+        Core_Error(&r->core, GL_INVALID_VALUE);
+    else
+        return TRUE;
+    return FALSE;
+}
+
+/* The w x h rectangle at (x, y) of the bound FBO as RGBA bytes (AllocVec,
+ * w * h * 4; outside the level black); NULL with a GL error raised */
+static UBYTE *FboRect(struct Rgl *r, LONG x, LONG y, LONG w, LONG h)
+{
+    struct FboCopy t;
+    UBYTE *buf;
+    ULONG *row;
+    LONG x0, x1, y0, y1;
+
+    buf = (UBYTE *) AllocVec((ULONG) w * (ULONG) h * 4, MEMF_ANY | MEMF_CLEAR);
+    if (buf == NULL)
+    {
+        Core_Error(&r->core, GL_OUT_OF_MEMORY);
+        return NULL;
+    }
+    t.buf = buf;
+    t.x = x;
+    t.y = y;
+    t.w = (ULONG) w;
+    x0 = (x < 0) ? 0 : x;
+    y0 = (y < 0) ? 0 : y;
+    x1 = x + w;
+    y1 = y + h;
+    if (x1 > (LONG) r->core.target.width)
+        x1 = (LONG) r->core.target.width;
+    if (y1 > (LONG) r->core.target.height)
+        y1 = (LONG) r->core.target.height;
+    if (x1 > x0 && y1 > y0)
+    {
+        t.x0 = x0;
+        t.n = (ULONG) (x1 - x0);
+        row = (ULONG *) AllocVec(t.n * 4, MEMF_ANY);
+        if (row == NULL || !Core31_FboRead(&r->core, x0, x1, y0, y1, row, FboToCopy, &t))
+        {
+            if (row != NULL)
+                FreeVec(row);
+            FreeVec(buf);
+            Core_Error(&r->core, GL_OUT_OF_MEMORY);
+            return NULL;
+        }
+        FreeVec(row);
+    }
+    return buf;
+}
+
+void Hook_GLCopyTexImage2D(GLcontext context, GLenum target, GLint level, GLenum internalformat,
+                           GLint x, GLint y, GLsizei width, GLsizei height, GLint border)
+{
+    struct Rgl *r;
+    UBYTE *buf;
+
+    r = (struct Rgl *) context;
+    if (r == NULL || Core31_FboBound(&r->core) == 0)
+    {
+        RglHook_GLCopyTexImage2D(context, target, level, internalformat, x, y, width, height, border);
+        return;
+    }
+    if (!FboCopyArgs(r, target, width, height))
+        return;
+    if (border != 0)
+    {
+        Core_Error(&r->core, GL_INVALID_VALUE);
+        return;
+    }
+    if ((buf = FboRect(r, x, y, width, height)) == NULL)
+        return;
+    Core_TexImage2D(&r->core, target, level, (LONG) internalformat, width, height, 0, GL_RGBA,
+                    GL_UNSIGNED_BYTE, buf);
+    FreeVec(buf);
+}
+
 void Hook_GLCopyTexSubImage2D(GLcontext context, GLenum target, GLint level, GLint xoffset,
                               GLint yoffset, GLint x, GLint y, GLsizei width, GLsizei height)
 {
-    RglHook_GLCopyTexSubImage2D(context, target, level, xoffset, yoffset, x, y, width, height);
-    if (context != NULL)
-        Core31_SubImaged(&((struct Rgl *) context)->core);
+    struct Rgl *r;
+    UBYTE *buf;
+
+    r = (struct Rgl *) context;
+    if (r == NULL)
+        return;
+    if (Core31_FboBound(&r->core) == 0)
+        RglHook_GLCopyTexSubImage2D(context, target, level, xoffset, yoffset, x, y, width, height);
+    else if (FboCopyArgs(r, target, width, height) && (buf = FboRect(r, x, y, width, height)) != NULL)
+    {
+        Core_TexSubImage2D(&r->core, target, level, xoffset, yoffset, width, height, GL_RGBA,
+                           GL_UNSIGNED_BYTE, buf);
+        FreeVec(buf);
+    }
+    Core31_SubImaged(&r->core);
 }
 
 /* --- M5: S3TC compressed textures (core31.c) ------------------------------------- */
