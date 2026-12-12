@@ -138,7 +138,25 @@
 *         .row[n]. No other GL state.
 *       - Outputs: result.position (it must be written), result.color
 *         (front, primary and secondary), result.fogcoord,
-*         result.pointsize and result.texcoord[0..5].
+*         result.pointsize and result.texcoord[0..5]. In v1
+*         result.fogcoord reaches no pixel: nothing passes it on to the
+*         fog stage. For fog, see below.
+*
+*       FOG UNDER A PROGRAM
+*
+*       The fog factor comes from the TCL, and a program replaces the
+*       TCL. With GL_FOG on, the R200 still mixes each pixel as
+*       f x colour + (1 - f) x fog colour, and takes f from the
+*       secondary colour's alpha. So a program that should be fogged
+*       works the factor out itself and writes it to
+*       result.color.secondary.w: 1 is no fog, 0 the fog colour. For
+*       linear fog f = (end - d) / (end - start), d the eye distance.
+*       Clamp f to 0..1 in the program: a value above 1 was measured to
+*       act as 1, one below 0 was not tested. A program that writes no
+*       secondary colour leaves f at 0 while fog is on, so everything it
+*       draws comes out in the plain fog colour. Measured on the card
+*       with RadeonGL 0.61 (GLBench's shader.vp.fog). A worked example
+*       is GLQuake for R200 68k 1.10's shaders/alerpf.vp.
 *
 *       Example programs are in the Source drawer's shaders/vp:
 *       transform.vp, light1.vp (one directional light) and keyblend.vp

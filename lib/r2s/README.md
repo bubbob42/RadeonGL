@@ -88,6 +88,18 @@ v1 limits:
 - Parameters can be literals, `program.local`, `program.env`, and
   `state.matrix.{modelview, projection, mvp, texture[n]}` with `.inverse`,
   `.transpose` and `.invtrans`.
+- `result.fogcoord` is accepted but reaches no pixel in v1.
+
+**Fog under a program.** The fog factor comes from the TCL, and a program
+replaces the TCL. With `GL_FOG` on, the R200 still mixes each pixel as
+f x colour + (1 - f) x fog colour, with f taken from the secondary
+colour's alpha. So a fogged program works f out itself (1 = no fog,
+0 = the fog colour; linear: (end - d) / (end - start), d the eye
+distance), clamps it to 0..1 and writes it to `result.color.secondary.w`.
+A program that writes no secondary colour draws everything in the plain
+fog colour while fog is on. Measured on the card with RadeonGL 0.61
+(GLBench's `shader.vp.fog`); GLQuake for R200 68k 1.10's
+`shaders/alerpf.vp` is a worked example.
 
 `tools/vpcompile.py` refuses anything outside this, and gives the line
 number. (`--full-banks` lets it use the hardware's 128 instructions and 192
