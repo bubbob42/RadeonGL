@@ -75,7 +75,7 @@
 #define RGL_CPU "68020/68030 + 68881/68882"
 #endif
 const char Back_IdString[] =
-    "$VER: minigl.library 29.1 (" DATE ") " VERS " (R200 through P96; null card without one), "
+    "$VER: minigl.library 31.0 (" DATE ") " VERS " (R200 through P96; null card without one), "
     "dispatch ABI 5, for the " RGL_CPU "\r\n";
 
 /* The fake GPU address map of the null card. */
@@ -1314,16 +1314,16 @@ void Hook_GLDeleteTextures(GLcontext context, GLsizei n, const GLuint *textures)
 }
 
 GLboolean Hook_GLIsTexture(GLcontext context, GLuint texture) { (void) context; return rgl ? (GLboolean) Core_IsTexture(C, texture) : GL_FALSE; }
-void Hook_GLGetFloatv(GLcontext context, GLenum pname, GLfloat *params) { (void) context; GUARD; Rglc_GetFloatv(C, pname, params); NOTE("glGetFloatv", pname); }
+void RglHook_GLGetFloatv(GLcontext context, GLenum pname, GLfloat *params) { (void) context; GUARD; Rglc_GetFloatv(C, pname, params); NOTE("glGetFloatv", pname); }
 
-void Hook_GLGetIntegerv(GLcontext context, GLenum pname, GLint *params)
+void RglHook_GLGetIntegerv(GLcontext context, GLenum pname, GLint *params)
 {
     (void) context; GUARD;
     Rglc_GetIntegerv(C, pname, (LONG *) params);
     NOTE("glGetIntegerv", pname);
 }
 
-void Hook_GLGetBooleanv(GLcontext context, GLenum pname, GLboolean *params)
+void RglHook_GLGetBooleanv(GLcontext context, GLenum pname, GLboolean *params)
 {
     float v[16];
     ULONG i;

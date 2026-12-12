@@ -159,6 +159,13 @@ void RglHook_GLReadPixels(GLcontext context, GLint x, GLint y, GLsizei width, GL
 void Rglc_GetFloatvBase(struct Core *c, ULONG pname, float *out);                              /* rglcompat.c */
 void Rgl_ViewsAttachBase(struct Rgl *r);                                                       /* cardview.c */
 const GLubyte *RglHook_GLGetString(GLcontext context, GLenum name);                           /* rgl.c */
+/* 2026-12-12, v31: rgl31.c holds the glGet slots now (the 31 names first);
+ * these are what they were, renamed alone, so their objects keep their bytes */
+void RglHook_GLGetFloatv(GLcontext context, GLenum pname, GLfloat *params);                    /* rgl.c */
+void RglHook_GLGetIntegerv(GLcontext context, GLenum pname, GLint *params);                    /* rgl.c */
+void RglHook_GLGetBooleanv(GLcontext context, GLenum pname, GLboolean *params);                /* rgl.c */
+void SsHook_GLGetDoublev(GLcontext context, GLenum pname, GLdouble *params);                   /* rglss.c */
+const GLubyte *SsHook_GLGetString(GLcontext context, GLenum name);                             /* rglss.c */
 void Rglc_GetIntegerv(struct Core *c, ULONG pname, LONG *out);
 
 #endif /* RADEONGL_RGLINT_H */

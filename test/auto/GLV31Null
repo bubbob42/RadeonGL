@@ -1,0 +1,29 @@
+; GLV31Null -- GLV31 on the null card (2026-12-12, docs/plan-v31-2026-12.md):
+; the new library answers version 31 and takes every call of slots 206-275
+; (the sweep), the checker stays clean; then the same program against a 29.1
+; library (DEV:GLSmoke/Libs29) must refuse to call the new slots (rc 5).
+; LIMIT 300
+FailAt 1000
+Wait 12
+Echo "=== machine ===" >DEV:Test/auto.log
+Avail >NIL: FLUSH
+Assign LIBS: DEV:GLSmoke/Libs ADD
+SetEnv RadeonGLCheck 1
+SetEnv RadeonGLLog DEV:Test/v31-lib.log
+DEV:GLSmoke/GLV31 SWEEP VERBOSE >>DEV:Test/auto.log
+Echo "rc=$RC" >>DEV:Test/auto.log
+UnSetEnv RadeonGLLog
+UnSetEnv RadeonGLCheck
+Assign LIBS: DEV:GLSmoke/Libs REMOVE
+Avail >NIL: FLUSH
+Echo "=== 29.1 library ===" >>DEV:Test/auto.log
+Assign LIBS: DEV:GLSmoke/Libs29 ADD
+DEV:GLSmoke/GLV31 SWEEP >>DEV:Test/auto.log
+Echo "rc29=$RC" >>DEV:Test/auto.log
+Assign LIBS: DEV:GLSmoke/Libs29 REMOVE
+Avail >NIL: FLUSH
+Search DEV:Test/v31-lib.log "checker" >>DEV:Test/auto.log
+Search DEV:Test/v31-lib.log "GL error" >>DEV:Test/auto.log
+Type DEV:Test/v31-lib.log >>DEV:Test/auto.log
+Echo "=== done ===" >>DEV:Test/auto.log
+Echo >DEV:Test/AutoDone done

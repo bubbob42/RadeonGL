@@ -1048,12 +1048,16 @@ probes: dist/Probe/C/R200Info dist/Probe/C/BusBench dist/Probe/C/CPRing dist/Pro
 # generated from the SDK header (tools/gen_dispatch.py), so every slot has the
 # SDK's exact signature. GCC only, -nostdlib, and NO -msasregparm: clients
 # call the table with GCC's stack convention. shell.o links first.
+# 2026-12-12 (v31-m0): the library and the census build against the 31 SDK
+# (sdk/minigl-31, tools/make_sdk31.py: 29.1 + slots 206-275 in 31.0's order);
+# the GLSmoke programs keep the 29.1 SDK, so they still run on a 29.1 library.
 MGL_SDK_INC   := sdk/minigl-29.1/minigl-shared-library/include
-MGL_DISPATCH  := $(MGL_SDK_INC)/libraries/minigl_dispatch.h
+MGL31_SDK_INC := sdk/minigl-31/minigl-shared-library/include
+MGL_DISPATCH  := $(MGL31_SDK_INC)/libraries/minigl_dispatch.h
 CENSUS_HOOKS  := GLBegin,GLMatrixMode,GLLoadIdentity,GLLoadMatrixf,GLLoadMatrixd,GLMultMatrixf,GLMultMatrixd,GLFrustum,GLUPerspective,GLPushMatrix,GLPopMatrix,GLEnd,GLVertex2fv,GLVertex3fv,GLVertex4f,GLVertex4fv,GLTexCoord2f,GLTexCoord2fv,GLTexCoord4f,GLTexCoord4fv,GLMultiTexCoord2fARB,GLMultiTexCoord2fvARB,GLColor3fv,GLColor3ubv,GLColor4f,GLColor4fv,GLColor4ub,GLColor4ubv,GLNormal3f,GLNormal3fv,GLArrayElement,GLEnableClientState,GLDisableClientState,GLClientActiveTextureARB,GLLockArrays,GLUnlockArrays,GLDrawElements,GLDrawArrays,GLMultiDrawArrays,GLGenTextures,GLIsTexture,GLBindTexture,GLActiveTextureARB,GLTexImage2D,GLTexSubImage2D,GLClear,GLGetString,GLGetIntegerv,GLGetFloatv,GLGetBooleanv,GLIsEnabled,MGLCreateContext,MGLDeleteContext,MGLSwitchDisplay,MGLGetWindowHandle,MGLGetInputWindowHandle,MGLLockDisplay,MGLResizeContext
 LIB_CFLAGS    := -Wall -Wextra -Wno-pointer-sign -Werror=implicit-function-declaration \
                  -O2 -fno-peephole2 -fomit-frame-pointer -fno-builtin -m68020 -noixemul \
-                 -I$(MGL_SDK_INC) -Ilib -Ibuild/lib
+                 -I$(MGL31_SDK_INC) -Ilib -Ibuild/lib
 CENSUS_OBJS   := build/lib/shell.o build/lib/census.o build/lib/census_dispatch.o
 CENSUS_LIB    := dist/Libs/Census/minigl.library
 
@@ -1250,10 +1254,10 @@ build/core-sasc/%.o: src/core/%.c $(CORE_HDRS) $(R200_HDRS) | $(VAMOSRC)
 # stub that records GL_INVALID_OPERATION and the slot name for the log.
 # -m68060 -m68881 together (without -m68881 GCC 6.5 falls back to soft float).
 RGL_LIB    := dist/Libs/RadeonGL/minigl.library
-RGL_HOOKS  := ${shell sed -n 's/^[A-Za-z].*[ *]Hook_\([A-Za-z0-9_]*\)(.*/\1/p' lib/rgl.c lib/rgllight.c lib/rglread.c lib/rglcompat.c lib/rgldlist.c lib/rglglut.c lib/cardflip.c lib/rglsmooth.c lib/rglss.c lib/rgldlfix.c lib/rglsplit.c | sort -u | paste -sd, -}
+RGL_HOOKS  := ${shell sed -n 's/^[A-Za-z].*[ *]Hook_\([A-Za-z0-9_]*\)(.*/\1/p' lib/rgl.c lib/rgllight.c lib/rglread.c lib/rglcompat.c lib/rgldlist.c lib/rglglut.c lib/cardflip.c lib/rglsmooth.c lib/rglss.c lib/rgldlfix.c lib/rglsplit.c lib/rgl31.c | sort -u | paste -sd, -}
 RGL_CFLAGS := -Wall -Wextra -Wno-pointer-sign -Werror=implicit-function-declaration \
               -O2 -fno-peephole2 -fomit-frame-pointer -fno-builtin -fno-tree-loop-distribute-patterns \
-              -fno-strict-aliasing -m68060 -m68881 -DRGL_CPU_040 -noixemul -I$(MGL_SDK_INC) -Ilib -Ibuild/rgl \
+              -fno-strict-aliasing -m68060 -m68881 -DRGL_CPU_040 -noixemul -I$(MGL31_SDK_INC) -Ilib -Ibuild/rgl \
               -Isrc/core -Isrc/r200 -I$(P96_INC) $(RGL_DEFS)
 # RGL_DEFS=-DCARD_OVERLAP_STAT: a measurement build with the overlap estimate
 # in the log (lib/card.c); remove build/rgl first, the objects do not see it.
@@ -1284,6 +1288,11 @@ LIB_LAST   := rglsmooth rglss rglctx rgldlfix rglprog rglsplit
 # 2026-12-06, likewise: glClear (clrfinal.c), which leaves those waits' in-flight
 # bits alone; frame.o keeps 0.60's bytes (Core_ClearLayout)
 CORE_FINAL := hangwait vpfinal clrfinal
+# 2026-12-12, v31: minigl.library 31's slots 206-275 -- their hooks (rgl31.c)
+# and the stubs of the slots still without code (rgl_dispatch31.c, gen_dispatch
+# --late-from) -- linked behind everything, CORE_FINAL included: a new hook
+# there moves none of GLQuake's code
+RGL31_LAST := rgl31 rgl_dispatch31
 # 2026-12-03, r200shaders: vertex-program objects and r200shaders.library's door (rglprog.c)
 # The dispatch object shrinks by a stub for every slot that becomes a hook
 # (the 29.1 calls of 2026-11-08: 708 bytes less), and the core in front of
@@ -1339,7 +1348,11 @@ CORE_FINAL := hangwait vpfinal clrfinal
 # (everything from core_vertex.o at 0.19's places) +0.33 %, pad 7752
 # (core_core..hwstate at 0.19's places, the rest 16 further) +0.22 % against
 # 0.19 -- this one, unchanged. Anisotropy users save 3.3 % (ab_anf2).
-RGL_DISPATCH_PAD := 7752
+# 2026-12-12, v31-m0: the 31 table's 70 more entries and slot names stay
+# here, their stubs went into the late rgl_dispatch31.o (gen_dispatch
+# --late-from): +1800 bytes, 7752 - 1800 keeps everything behind it at 0.19's
+# places. A slot from 206 on that becomes a hook no longer changes this size.
+RGL_DISPATCH_PAD := 5952
 RGL_OBJS   := build/rgl/shell.o build/rgl/rgl.o build/rgl/nullcard.o build/rgl/card.o build/rgl/runtime.o \
               build/rgl/rgl_dispatch.o \
               $(addprefix build/rgl/core_,$(addsuffix .o,$(filter-out $(CORE_LATE) $(CORE_LAST) $(CORE_FINAL),$(CORE_MODULES)))) \
@@ -1350,13 +1363,14 @@ RGL_OBJS   := build/rgl/shell.o build/rgl/rgl.o build/rgl/nullcard.o build/rgl/c
               build/rgl/cardwait.o build/rgl/cardheap.o \
               $(addprefix build/rgl/core_,$(addsuffix .o,$(CORE_LAST))) \
               $(addprefix build/rgl/,$(addsuffix .o,$(LIB_LAST))) \
-              $(addprefix build/rgl/core_,$(addsuffix .o,$(CORE_FINAL)))
+              $(addprefix build/rgl/core_,$(addsuffix .o,$(CORE_FINAL))) \
+              $(addprefix build/rgl/,$(addsuffix .o,$(RGL31_LAST)))
 
-build/rgl/rgl_dispatch.c build/rgl/rgl_dispatch.h: $(MGL_DISPATCH) tools/gen_dispatch.py lib/rgl.c lib/rgllight.c lib/rglread.c lib/rglcompat.c lib/rgldlist.c lib/rglglut.c lib/cardflip.c lib/rglsmooth.c lib/rglss.c lib/rgldlfix.c lib/rglsplit.c Makefile
+build/rgl/rgl_dispatch.c build/rgl/rgl_dispatch31.c build/rgl/rgl_dispatch.h &: $(MGL_DISPATCH) tools/gen_dispatch.py lib/rgl.c lib/rgllight.c lib/rglread.c lib/rglcompat.c lib/rgldlist.c lib/rglglut.c lib/cardflip.c lib/rglsmooth.c lib/rglss.c lib/rgldlfix.c lib/rglsplit.c lib/rgl31.c Makefile
 	@mkdir -p build/rgl
 	$(PYTHON) -I tools/gen_dispatch.py $(MGL_DISPATCH) build/rgl/rgl_dispatch \
 	    --prefix Rgl_ --direct Rgl_Unimpl --flags 0 --context '&Rgl_CurrentContext' --pad $(RGL_DISPATCH_PAD) \
-	    --include rgl.h --hooks $(RGL_HOOKS)
+	    --include rgl.h --hooks $(RGL_HOOKS) --late-from 205 --late-out build/rgl/rgl_dispatch31
 
 build/rgl/%.o: lib/%.c lib/backend.h lib/rgl.h lib/rglint.h lib/rglport.h lib/rglprog.h lib/rglview.h lib/rgltable.h lib/nullcard.h lib/card.h lib/cardflip.h lib/cardflip_sm.h build/rgl/rgl_dispatch.h $(CORE_HDRS) $(R200_HDRS) \
                src/RadeonGL_rev.h
@@ -1364,6 +1378,9 @@ build/rgl/%.o: lib/%.c lib/backend.h lib/rgl.h lib/rglint.h lib/rglport.h lib/rg
 	$(GCC_CC) $(RGL_CFLAGS) -c $< -o $@
 
 build/rgl/rgl_dispatch.o: build/rgl/rgl_dispatch.c lib/rgl.h
+	$(GCC_CC) $(RGL_CFLAGS) -Wno-unused-parameter -c $< -o $@
+
+build/rgl/rgl_dispatch31.o: build/rgl/rgl_dispatch31.c lib/rgl.h
 	$(GCC_CC) $(RGL_CFLAGS) -Wno-unused-parameter -c $< -o $@
 
 build/rgl/core_%.o: src/core/%.c $(CORE_HDRS) $(R200_HDRS)
@@ -1443,6 +1460,10 @@ build/rgl030/rgl_dispatch.o: build/rgl/rgl_dispatch.c lib/rgl.h
 	@mkdir -p build/rgl030
 	$(GCC_CC) $(RGL030_CFLAGS) -Wno-unused-parameter -c $< -o $@
 
+build/rgl030/rgl_dispatch31.o: build/rgl/rgl_dispatch31.c lib/rgl.h
+	@mkdir -p build/rgl030
+	$(GCC_CC) $(RGL030_CFLAGS) -Wno-unused-parameter -c $< -o $@
+
 build/rgl030/core_%.o: src/core/%.c $(CORE_HDRS) $(R200_HDRS)
 	@mkdir -p build/rgl030
 	$(GCC_CC) $(RGL030_CFLAGS) -c $< -o $@
@@ -1498,6 +1519,7 @@ GLLISTFIX := dist/GLSmoke/GLListFix
 GLALPHAZ := dist/GLSmoke/GLAlphaZ
 GLVPROG := dist/GLSmoke/GLVProg
 GLVPEDGE := dist/GLSmoke/GLVPEdge
+GLV31    := dist/GLSmoke/GLV31
 GLFPROG := dist/GLSmoke/GLFProg
 
 # 2026-11-14: R4, GL_RGL_bitmap_view checked on the card (pixels back)
@@ -1590,6 +1612,13 @@ $(GLVPEDGE): glsmoke/glvpedge.c lib/r2s/r200shaders.h lib/r2s/include/proto/r200
 	$(GCC_CC) -std=gnu99 -noixemul -m68020 -m68881 -O2 -Wall -Wextra -Wno-pointer-sign \
 	    -I$(MGL_SDK_INC) -Ilib/r2s/include -Ilib/r2s -Ibuild/glsmoke -o $@ glsmoke/glvpedge.c \
 	    -Lsdk/minigl-29.1/lib -lminigl -lamiga
+
+# GLV31 (2026-12-12, docs/plan-v31-2026-12.md): minigl.library 31.0's slots
+# 206-275 -- built against the 31 SDK, refuses to call them on an older library
+$(GLV31): glsmoke/glv31.c $(MGL31_SDK_INC)/libraries/minigl_dispatch.h $(MGL31_SDK_INC)/mgl/gl31.h
+	@mkdir -p dist/GLSmoke
+	$(GCC_CC) -std=gnu99 -noixemul -m68020 -m68881 -O2 -Wall -Wextra -Wno-pointer-sign \
+	    -I$(MGL31_SDK_INC) -o $@ glsmoke/glv31.c -Lsdk/minigl-31/lib -lminigl -lamiga
 
 build/glsmoke/vp_%.h: shaders/vp/%.vp tools/vpcompile.py src/r200/r2pvs.h
 	@mkdir -p build/glsmoke
@@ -1717,7 +1746,7 @@ $(GLGLUT): glsmoke/glglut.c
 	GCC_OBJDUMP=$(GCC_OBJDUMP) $(PYTHON) -I tools/check_fpu060.py $@
 
 .PHONY: glsmoke
-glsmoke: $(GLSMOKE) $(GLCOST) $(GLFILL) $(GLVIEW) $(GLGROW) $(GLSPLIT) $(GLMIX) $(GLFOG) $(GLLINES) $(GLCTXTASK) $(GLPRIO) $(GLVRAM) $(TOPAZSCR) $(GLLISTFIX) $(GLALPHAZ) $(GLVPROG) $(GLVPEDGE) $(GLFPROG) $(GLMODES) $(GLWINDOW) $(GLLIGHT) $(GLCOMPAT) $(GLFILT) $(GLGLUT) $(RGL_LIB) $(R2S_LIB)
+glsmoke: $(GLV31) $(GLSMOKE) $(GLCOST) $(GLFILL) $(GLVIEW) $(GLGROW) $(GLSPLIT) $(GLMIX) $(GLFOG) $(GLLINES) $(GLCTXTASK) $(GLPRIO) $(GLVRAM) $(TOPAZSCR) $(GLLISTFIX) $(GLALPHAZ) $(GLVPROG) $(GLVPEDGE) $(GLFPROG) $(GLMODES) $(GLWINDOW) $(GLLIGHT) $(GLCOMPAT) $(GLFILT) $(GLGLUT) $(RGL_LIB) $(R2S_LIB)
 	@mkdir -p dist/GLSmoke/Libs
 	@cp $(RGL_LIB) dist/GLSmoke/Libs/minigl.library
 	@cp $(R2S_LIB) dist/GLSmoke/Libs/r200shaders.library
