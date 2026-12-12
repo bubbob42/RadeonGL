@@ -1,0 +1,45 @@
+/*
+ * gl31.h -- the values the core's minigl.library 31 calls take (core31.c,
+ * 2026-12-12) that glconst.h, glextra.h and gl13.h do not define. Values
+ * from the OpenGL registry; the same as the SDK's mgl/gl31.h
+ * (tools/make_sdk31.py), which a client compiles against.
+ */
+
+#ifndef CORE_GL31_H
+#define CORE_GL31_H
+
+#ifndef GL_TEXTURE_BORDER_COLOR
+#define GL_TEXTURE_BORDER_COLOR              0x1004UL
+#endif
+#ifndef GL_TEXTURE_PRIORITY
+#define GL_TEXTURE_PRIORITY                  0x8066UL
+#endif
+#ifndef GL_TEXTURE_RESIDENT
+#define GL_TEXTURE_RESIDENT                  0x8067UL
+#endif
+#ifndef GL_COLOR_TABLE_FORMAT
+#define GL_COLOR_TABLE_FORMAT                0x80D8UL
+#endif
+#ifndef GL_COLOR_TABLE_WIDTH
+#define GL_COLOR_TABLE_WIDTH                 0x80D9UL
+#endif
+#ifndef GL_COLOR_TABLE_RED_SIZE
+#define GL_COLOR_TABLE_RED_SIZE              0x80DAUL
+#endif
+#ifndef GL_COLOR_TABLE_GREEN_SIZE
+#define GL_COLOR_TABLE_GREEN_SIZE            0x80DBUL
+#endif
+#ifndef GL_COLOR_TABLE_BLUE_SIZE
+#define GL_COLOR_TABLE_BLUE_SIZE             0x80DCUL
+#endif
+#ifndef GL_COLOR_TABLE_ALPHA_SIZE
+#define GL_COLOR_TABLE_ALPHA_SIZE            0x80DDUL
+#endif
+#ifndef GL_COLOR_TABLE_LUMINANCE_SIZE
+#define GL_COLOR_TABLE_LUMINANCE_SIZE        0x80DEUL
+#endif
+#ifndef GL_COLOR_TABLE_INTENSITY_SIZE
+#define GL_COLOR_TABLE_INTENSITY_SIZE        0x80DFUL
+#endif
+
+#endif /* CORE_GL31_H */

@@ -16,6 +16,7 @@
 #include "vtxfast.h"
 #include "vtxlit.h"
 #include "gtframe.h"
+#include "core31.h"
 
 #define W_          640
 #define H_          480
@@ -6639,6 +6640,103 @@ static void test_le_arrays(void)
     CHECK_INT(Core_GetError(&core), GL_NO_ERROR);
 }
 
+
+/* minigl.library 31, M1 (core31.c, 2026-12-12): the border colour through
+ * glTexParameterfv/iv into PP_BORDER_COLOR at the next draw, the parameters
+ * through the float path, their queries; the palette's sub-table and its
+ * queries, round trip and errors. */
+static int Near31(float got, float want)
+{
+    float d;
+
+    d = got - want;
+    return d < 0.002f && d > -0.002f;
+}
+
+static void test_v31_m1(void)
+{
+    UBYTE rgba[8 * 8 * 4];
+    static const float border[4] = { 1.0f, 0.5f, 0.0f, 1.0f };
+    LONG iborder[4];
+    float v[4];
+    ULONG n;
+    ULONG i;
+    /* glColorTable's GL_RGBA source is A, R, G, B (MiniGL's order) */
+    static const UBYTE pal[4 * 4] = { 255, 10, 20, 30,  255, 40, 50, 60,  128, 70, 80, 90,  0, 1, 2, 3 };
+    static const UBYTE sub[2 * 3] = { 100, 110, 120,  130, 140, 150 };
+    UBYTE got[4 * 3];
+    struct CoreTex *t;
+
+    Fresh(1);
+    for (i = 0; i < sizeof(rgba); i++)
+        rgba[i] = (UBYTE) i;
+    Core_BindTexture(&core, GL_TEXTURE_2D, 9);
+    Core_TexImage2D(&core, GL_TEXTURE_2D, 0, 4, 8, 8, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+    Core_Enable(&core, GL_TEXTURE_2D, 1);
+    t = core.tex[9];
+    CHECK(t != NULL);
+
+    /* the border colour: A R G B bytes, read back as floats */
+    Core31_TexParameterfv(&core, GL_TEXTURE_2D, GL_TEXTURE_BORDER_COLOR, border);
+    CHECK_INT(Core_GetError(&core), 0);
+    CHECK_HEX(t->border, 0xffff8000UL);
+    n = Core31_GetTexParameter(&core, GL_TEXTURE_2D, GL_TEXTURE_BORDER_COLOR, v);
+    CHECK_INT(n, 4);
+    CHECK(Near31(v[0], 1.0f) && Near31(v[1], 128.0f / 255.0f) && Near31(v[2], 0.0f) && Near31(v[3], 1.0f));
+    /* and at the next draw, once the wrap clamps to it */
+    Core_TexParameteri(&core, GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_BORDER);
+    Draw1();
+    CHECK_HEX(LastReg(R_PP_BORDER_COLOR_0), 0xffff8000UL);
+    /* a new colour reaches the register without another parameter */
+    iborder[0] = 0; iborder[1] = 0x7fffffffL; iborder[2] = 0; iborder[3] = 0x7fffffffL;
+    Core31_TexParameteriv(&core, GL_TEXTURE_2D, GL_TEXTURE_BORDER_COLOR, iborder);
+    CHECK_HEX(t->border, 0xff00ff00UL);
+    Draw1();
+    CHECK_HEX(LastReg(R_PP_BORDER_COLOR_0), 0xff00ff00UL);
+    /* a scalar through the float path, and back */
+    Core31_TexParameterf(&core, GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, (float) GL_LINEAR);
+    n = Core31_GetTexParameter(&core, GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, v);
+    CHECK_INT(n, 1);
+    CHECK_INT((ULONG) v[0], GL_LINEAR);
+    Core31_TexParameterf(&core, GL_TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY_EXT, 3.6f);
+    n = Core31_GetTexParameter(&core, GL_TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY_EXT, v);
+    CHECK(n == 1 && Near31(v[0], 4.0f));
+    CHECK_INT(Core_GetError(&core), 0);
+    /* the errors: a colour through the scalar call, a target the core has not */
+    Core31_TexParameterf(&core, GL_TEXTURE_2D, GL_TEXTURE_BORDER_COLOR, 1.0f);
+    CHECK_INT(Core_GetError(&core), GL_INVALID_ENUM);
+    CHECK_INT(Core31_GetTexParameter(&core, 0x806f /* GL_TEXTURE_3D */, GL_TEXTURE_MIN_FILTER, v), 0);
+    CHECK_INT(Core_GetError(&core), GL_INVALID_ENUM);
+    CHECK_INT(Core31_GetTexParameter(&core, GL_TEXTURE_2D, 0x1234, v), 0);
+    CHECK_INT(Core_GetError(&core), GL_INVALID_ENUM);
+
+    /* the palette: a sub-table without a table is refused */
+    Core31_ColorSubTable(&core, GL_TEXTURE_2D, 0, 1, GL_RGB, GL_UNSIGNED_BYTE, sub);
+    CHECK_INT(Core_GetError(&core), GL_INVALID_OPERATION);
+    Core_ColorTable(&core, GL_TEXTURE_2D, GL_RGBA, 4, GL_RGBA, GL_UNSIGNED_BYTE, pal);
+    CHECK_INT(Core_GetError(&core), 0);
+    Core31_ColorSubTable(&core, GL_TEXTURE_2D, 1, 2, GL_RGB, GL_UNSIGNED_BYTE, sub);
+    CHECK_INT(Core_GetError(&core), 0);
+    Core31_GetColorTable(&core, GL_TEXTURE_2D, GL_RGB, GL_UNSIGNED_BYTE, got);
+    CHECK_INT(got[0], 10);  CHECK_INT(got[1], 20);  CHECK_INT(got[2], 30);
+    CHECK_INT(got[3], 100); CHECK_INT(got[4], 110); CHECK_INT(got[5], 120);
+    CHECK_INT(got[6], 130); CHECK_INT(got[7], 140); CHECK_INT(got[8], 150);
+    CHECK_INT(got[9], 1);   CHECK_INT(got[10], 2);  CHECK_INT(got[11], 3);
+    /* an RGB sub-table into an RGBA table: alpha GL's default, 1 */
+    CHECK_INT(core.pal[1 * 4 + 3], 255);
+    CHECK_INT(Core31_GetColorTableParameter(&core, GL_TEXTURE_2D, GL_COLOR_TABLE_WIDTH, v), 1);
+    CHECK(Near31(v[0], 4.0f));
+    CHECK_INT(Core31_GetColorTableParameter(&core, GL_TEXTURE_2D, GL_COLOR_TABLE_FORMAT, v), 1);
+    CHECK_INT((ULONG) v[0], GL_RGBA);
+    CHECK_INT(Core31_GetColorTableParameter(&core, GL_TEXTURE_2D, GL_COLOR_TABLE_ALPHA_SIZE, v), 1);
+    CHECK(Near31(v[0], 8.0f));
+    /* past the table's end: GL_INVALID_VALUE, nothing written */
+    Core31_ColorSubTable(&core, GL_TEXTURE_2D, 3, 2, GL_RGB, GL_UNSIGNED_BYTE, sub);
+    CHECK_INT(Core_GetError(&core), GL_INVALID_VALUE);
+    CHECK_INT(core.pal[3 * 4 + 0], 1);
+    Core_Enable(&core, GL_TEXTURE_2D, 0);
+}
+
 int main(void)
 {
     struct CoreTarget t;
@@ -6707,6 +6805,7 @@ int main(void)
     test_hang_alpha();
     test_hang_clear();
     test_hang_stale();
+    test_v31_m1();
     (void) t;
     (void) e;
     return tk_done("test_core");

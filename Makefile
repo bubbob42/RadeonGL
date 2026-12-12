@@ -663,7 +663,7 @@ glquake glquake-data clean-glquake:
 
 # The GL core's modules (src/core): defined here, before the probe rules
 # that list them as prerequisites (those expand when the Makefile is read).
-CORE_MODULES    := core vram state matrix hwstate vertex texture get frame array light texgen fog arraylit compat polymode texview ucgrow tex13 arrayrun widelock extras ssaa vprog fshader arraysplit hangwait vpfinal clrfinal
+CORE_MODULES    := core vram state matrix hwstate vertex texture get frame array light texgen fog arraylit compat polymode texview ucgrow tex13 arrayrun widelock extras ssaa vprog fshader arraysplit hangwait vpfinal clrfinal core31
 CORE_HDRS       := $(wildcard src/core/*.h)
 
 # --- Probes: the day-one tools for the real machine (docs/probes.md) --------
@@ -1292,7 +1292,9 @@ CORE_FINAL := hangwait vpfinal clrfinal
 # and the stubs of the slots still without code (rgl_dispatch31.c, gen_dispatch
 # --late-from) -- linked behind everything, CORE_FINAL included: a new hook
 # there moves none of GLQuake's code
-RGL31_LAST := rgl31 rgl_dispatch31
+# core31.o (src/core/core31.c, the core's part of the 31 slots) comes first
+CORE_V31   := core31
+RGL31_LAST := core_core31 rgl31 rgl_dispatch31
 # 2026-12-03, r200shaders: vertex-program objects and r200shaders.library's door (rglprog.c)
 # The dispatch object shrinks by a stub for every slot that becomes a hook
 # (the 29.1 calls of 2026-11-08: 708 bytes less), and the core in front of
@@ -1355,7 +1357,7 @@ RGL31_LAST := rgl31 rgl_dispatch31
 RGL_DISPATCH_PAD := 5952
 RGL_OBJS   := build/rgl/shell.o build/rgl/rgl.o build/rgl/nullcard.o build/rgl/card.o build/rgl/runtime.o \
               build/rgl/rgl_dispatch.o \
-              $(addprefix build/rgl/core_,$(addsuffix .o,$(filter-out $(CORE_LATE) $(CORE_LAST) $(CORE_FINAL),$(CORE_MODULES)))) \
+              $(addprefix build/rgl/core_,$(addsuffix .o,$(filter-out $(CORE_LATE) $(CORE_LAST) $(CORE_FINAL) $(CORE_V31),$(CORE_MODULES)))) \
               $(addprefix build/rgl/r2_,$(addsuffix .o,$(R200_MODULES))) \
               $(addprefix build/rgl/core_,$(addsuffix .o,$(CORE_LATE))) \
               build/rgl/rgllight.o build/rgl/rglread.o build/rgl/rglcompat.o build/rgl/rgldlist.o build/rgl/rglglut.o \

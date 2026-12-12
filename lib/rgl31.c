@@ -12,6 +12,7 @@
 #include "rglint.h"
 #include "core.h"
 #include "coreint.h"
+#include "core31.h"
 
 extern const MGLDispatchTable MiniGLDispatchTable;     /* rgl_dispatch.c */
 
@@ -135,4 +136,132 @@ void Hook_GLGetDoublev(GLcontext context, GLenum pname, GLdouble *params)
 const GLubyte *Hook_GLGetString(GLcontext context, GLenum name)
 {
     return SsHook_GLGetString(context, name);
+}
+
+/* --- M1: texture parameters as floats and vectors, the palette's sub-table --
+ * The core's part is core31.c. Like rgl.c's hooks, each notes the first GL
+ * error with its call for the log. (Inside a display list these run at
+ * once: rgldlist.c records the 29.1 calls only.) */
+#define NOTE31(r, name, arg) \
+    if ((r)->core.error != 0 && (r)->err_where == NULL) \
+    { \
+        (r)->err_where = (name); \
+        (r)->err_arg = (ULONG) (arg); \
+    }
+
+void Hook_GLTexParameterf(GLcontext context, GLenum target, GLenum pname, GLfloat param)
+{
+    struct Rgl *r;
+
+    if ((r = (struct Rgl *) context) == NULL)
+        return;
+    Core31_TexParameterf(&r->core, target, pname, param);
+    NOTE31(r, "glTexParameterf", pname);
+}
+
+void Hook_GLTexParameterfv(GLcontext context, GLenum target, GLenum pname, const GLfloat *params)
+{
+    struct Rgl *r;
+
+    if ((r = (struct Rgl *) context) == NULL)
+        return;
+    Core31_TexParameterfv(&r->core, target, pname, params);
+    NOTE31(r, "glTexParameterfv", pname);
+}
+
+void Hook_GLTexParameteriv(GLcontext context, GLenum target, GLenum pname, const GLint *params)
+{
+    struct Rgl *r;
+
+    if ((r = (struct Rgl *) context) == NULL)
+        return;
+    Core31_TexParameteriv(&r->core, target, pname, (const LONG *) params);
+    NOTE31(r, "glTexParameteriv", pname);
+}
+
+void Hook_GLGetTexParameterfv(GLcontext context, GLenum target, GLenum pname, GLfloat *params)
+{
+    struct Rgl *r;
+    float v[4];
+    ULONG n;
+    ULONG i;
+
+    if ((r = (struct Rgl *) context) == NULL || params == NULL)
+        return;
+    n = Core31_GetTexParameter(&r->core, target, pname, v);
+    for (i = 0; i < n; i++)
+        params[i] = v[i];
+    NOTE31(r, "glGetTexParameterfv", pname);
+}
+
+void Hook_GLGetTexParameteriv(GLcontext context, GLenum target, GLenum pname, GLint *params)
+{
+    struct Rgl *r;
+    float v[4];
+    ULONG n;
+    ULONG i;
+
+    if ((r = (struct Rgl *) context) == NULL || params == NULL)
+        return;
+    n = Core31_GetTexParameter(&r->core, target, pname, v);
+    for (i = 0; i < n; i++)
+    {
+        /* a colour maps to the whole integer range (GL 1.1 6.1.2) */
+        if (pname == GL_TEXTURE_BORDER_COLOR)
+            params[i] = (v[i] >= 1.0f) ? 0x7fffffffL : (GLint) Core_Floor(v[i] * 2147483647.0f);
+        else
+            params[i] = (GLint) Core_Floor(v[i] + 0.5f);
+    }
+    NOTE31(r, "glGetTexParameteriv", pname);
+}
+
+void Hook_GLColorSubTable(GLcontext context, GLenum target, GLsizei start, GLsizei count,
+                          GLenum format, GLenum type, const GLvoid *data)
+{
+    struct Rgl *r;
+
+    if ((r = (struct Rgl *) context) == NULL)
+        return;
+    Core31_ColorSubTable(&r->core, target, start, count, format, type, data);
+    NOTE31(r, "glColorSubTable", target);
+}
+
+void Hook_GLGetColorTable(GLcontext context, GLenum target, GLenum format, GLenum type, GLvoid *table)
+{
+    struct Rgl *r;
+
+    if ((r = (struct Rgl *) context) == NULL)
+        return;
+    Core31_GetColorTable(&r->core, target, format, type, table);
+    NOTE31(r, "glGetColorTable", target);
+}
+
+void Hook_GLGetColorTableParameterfv(GLcontext context, GLenum target, GLenum pname, GLfloat *params)
+{
+    struct Rgl *r;
+    float v[4];
+    ULONG n;
+    ULONG i;
+
+    if ((r = (struct Rgl *) context) == NULL || params == NULL)
+        return;
+    n = Core31_GetColorTableParameter(&r->core, target, pname, v);
+    for (i = 0; i < n; i++)
+        params[i] = v[i];
+    NOTE31(r, "glGetColorTableParameterfv", pname);
+}
+
+void Hook_GLGetColorTableParameteriv(GLcontext context, GLenum target, GLenum pname, GLint *params)
+{
+    struct Rgl *r;
+    float v[4];
+    ULONG n;
+    ULONG i;
+
+    if ((r = (struct Rgl *) context) == NULL || params == NULL)
+        return;
+    n = Core31_GetColorTableParameter(&r->core, target, pname, v);
+    for (i = 0; i < n; i++)
+        params[i] = (GLint) Core_Floor(v[i] + 0.5f);
+    NOTE31(r, "glGetColorTableParameteriv", pname);
 }
