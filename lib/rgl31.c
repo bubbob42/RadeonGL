@@ -385,6 +385,19 @@ struct V31Arr
 struct V31Pal;
 struct V31Tex;
 
+/* M7: glBitmap's glyphs, each its own texture until evicted (below) */
+#define V31_GLYPHS 128
+struct V31Glyph
+{
+    const UBYTE *bits;          /* the bitmap's first row (unpack skips applied) */
+    ULONG w, h, stride, lsb, sum;   /* its size, rows, bit order, a checksum of its bytes */
+    ULONG tw, th;               /* the texture's size (0: an empty entry) */
+};
+/* The scratch textures' names: the top of the range, which programs hand
+ * out last (glGenTextures gives the lowest free) or name themselves rarely */
+#define V31_PX_NAME     (CORE_MAX_TEX - 1)
+#define V31_GLYPH_NAME0 (CORE_MAX_TEX - 2)  /* glyph i: V31_GLYPH_NAME0 - i */
+
 /* M8: framebuffer and renderbuffer objects (below) */
 #define V31_FBOS 32
 struct V31Rb
@@ -424,7 +437,8 @@ struct V31Ctx
     float rp_color[4];
     float zoom_x, zoom_y;
     ULONG px_tex, px_w, px_h;   /* glDrawPixels' texture and its size (0: none yet) */
-    ULONG bm_tex, bm_w, bm_h;   /* glBitmap's */
+    struct V31Glyph glyph[V31_GLYPHS];
+    ULONG glyph_next;           /* the entry the next new glyph takes */
     /* M8 */
     struct V31Fb fb[V31_FBOS];
     struct V31Rb rb[V31_FBOS];
@@ -2011,11 +2025,12 @@ static BOOL PxTex(struct V31Ctx *v, ULONG *name, ULONG *tw, ULONG *th, ULONG w, 
     bound = c->x_route ? c->bound_2d[c->active_unit] : c->bound[c->active_unit];
     if (*name == 0)
     {
-        MiniGLDispatchTable.GLGenTextures(ctx, 1, (GLuint *) name);
-        if (*name == 0)
-            return FALSE;
+        *name = V31_PX_NAME;
         *tw = *th = 0;
     }
+    /* deleted or respecified by the program since (a name of its own): anew */
+    if (c->tex[*name] == NULL || c->tex[*name]->gpu == 0 || c->tex[*name]->w != *tw || c->tex[*name]->h != *th)
+        *tw = *th = 0;
     if (nw > *tw || nh > *th)
     {
         if (*tw > nw)
@@ -2092,9 +2107,11 @@ void Hook_GLBitmap(GLcontext context, GLsizei width, GLsizei height, GLfloat xor
     GLcontext ctx;
     struct PxState s;
     struct PalUnpack u;
+    struct V31Glyph *g;
+    struct CoreTex *t;
     UBYTE *a;
     const UBYTE *row;
-    ULONG x, y, stride, bound, alpha_on, func;
+    ULONG x, y, stride, bound, alpha_on, func, sum, k, gi, name, tw, th;
     float ref;
 
     if ((v = Ctx31(context)) == NULL)
@@ -2113,32 +2130,93 @@ void Hook_GLBitmap(GLcontext context, GLsizei width, GLsizei height, GLfloat xor
     }
     if (!v->rp_valid)
         return;                         /* an invalid raster position: nothing, not even the move */
-    if (width > 0 && height > 0 && bitmap != NULL
-        && PxTex(v, &v->bm_tex, &v->bm_w, &v->bm_h, (ULONG) width, (ULONG) height, GL_ALPHA, GL_ALPHA)
-        && (a = (UBYTE *) AllocVec((ULONG) width * (ULONG) height, MEMF_ANY)) != NULL)
+    if (width > 0 && height > 0 && bitmap != NULL)
     {
-        /* the bits (the unpack state's rows: GL_UNPACK_ALIGNMENT, the row
-         * length; MSB first, GL's default) as alpha 0 or 255 */
+        /* the bits as the unpack state lays them out (GL_UNPACK_ALIGNMENT,
+         * the row length, the skips; MSB first unless GL_UNPACK_LSB_FIRST) */
         row = PalSrc(c, (const UBYTE *) bitmap, ((ULONG) width + 7) / 8, &stride);
         if (c->unpack_row != 0)
             stride = ((c->unpack_row + 7) / 8 + c->unpack_align - 1) & ~(c->unpack_align - 1);
-        for (y = 0; y < (ULONG) height; y++)
-            for (x = 0; x < (ULONG) width; x++)
-                a[y * (ULONG) width + x] = (UBYTE) (((row[y * stride + x / 8] >> (c->unpack_lsb ? (x & 7) : (7 - (x & 7)))) & 1)
-                                                    ? 255 : 0);
-        bound = c->x_route ? c->bound_2d[c->active_unit] : c->bound[c->active_unit];
-        MiniGLDispatchTable.GLBindTexture(ctx, GL_TEXTURE_2D, v->bm_tex);
-        PalUnpackPlain(ctx, c, &u);
-        MiniGLDispatchTable.GLTexSubImage2D(ctx, GL_TEXTURE_2D, 0, 0, 0, width, height, GL_ALPHA,
-                                            GL_UNSIGNED_BYTE, a);
-        PalUnpackBack(ctx, &u);
-        MiniGLDispatchTable.GLBindTexture(ctx, GL_TEXTURE_2D, bound);
-        FreeVec(a);
+        sum = 0;
+        for (k = 0; k < (ULONG) (height - 1) * stride + ((ULONG) width + 7) / 8; k++)
+            sum = sum * 31 + row[k];
+        /* a glyph drawn before (GLUT's fonts: the same bitmaps again and
+         * again) keeps its texture: no upload, so no wait for the card to
+         * finish the last glyph drawn from it (Core_TexHazard) -- the one
+         * scratch texture refilled every call waited every time (GLBench
+         * traffic.bitmap: 0.74 Kcall/s) */
+        g = NULL;
+        gi = V31_GLYPHS;
+        for (k = 0; k < V31_GLYPHS; k++)
+            if (v->glyph[k].tw != 0 && v->glyph[k].bits == row && v->glyph[k].w == (ULONG) width
+                && v->glyph[k].h == (ULONG) height && v->glyph[k].stride == stride
+                && v->glyph[k].lsb == c->unpack_lsb && v->glyph[k].sum == sum)
+            {
+                gi = k;
+                t = c->tex[V31_GLYPH_NAME0 - k];
+                if (t != NULL && t->gpu != 0 && t->w == v->glyph[k].tw && t->h == v->glyph[k].th)
+                    g = &v->glyph[k];
+                break;
+            }
+        if (g == NULL)
+        {
+            if (gi == V31_GLYPHS)
+            {
+                gi = v->glyph_next;
+                v->glyph_next = (v->glyph_next + 1) % V31_GLYPHS;
+            }
+            g = &v->glyph[gi];
+            g->tw = 0;
+            tw = Pot((ULONG) width);
+            th = Pot((ULONG) height);
+            if (tw > CORE_MAX_TEXSIZE || th > CORE_MAX_TEXSIZE
+                || (a = (UBYTE *) AllocVec(tw * th, MEMF_ANY | MEMF_CLEAR)) == NULL)
+                g = NULL;
+            else
+            {
+                for (y = 0; y < (ULONG) height; y++)
+                    for (x = 0; x < (ULONG) width; x++)
+                        a[y * tw + x] = (UBYTE) (((row[y * stride + x / 8] >> (c->unpack_lsb ? (x & 7) : (7 - (x & 7))))
+                                                  & 1) ? 255 : 0);
+                bound = c->x_route ? c->bound_2d[c->active_unit] : c->bound[c->active_unit];
+                MiniGLDispatchTable.GLBindTexture(ctx, GL_TEXTURE_2D, V31_GLYPH_NAME0 - gi);
+                PalUnpackPlain(ctx, c, &u);
+                MiniGLDispatchTable.GLTexImage2D(ctx, GL_TEXTURE_2D, 0, GL_ALPHA, (GLsizei) tw, (GLsizei) th, 0,
+                                                 GL_ALPHA, GL_UNSIGNED_BYTE, a);
+                PalUnpackBack(ctx, &u);
+                MiniGLDispatchTable.GLTexParameteri(ctx, GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+                MiniGLDispatchTable.GLTexParameteri(ctx, GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+                MiniGLDispatchTable.GLTexParameteri(ctx, GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP);
+                MiniGLDispatchTable.GLTexParameteri(ctx, GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP);
+                MiniGLDispatchTable.GLBindTexture(ctx, GL_TEXTURE_2D, bound);
+                FreeVec(a);
+                t = c->tex[V31_GLYPH_NAME0 - gi];
+                if (t != NULL && t->gpu != 0)
+                {
+                    g->bits = row;
+                    g->w = (ULONG) width;
+                    g->h = (ULONG) height;
+                    g->stride = stride;
+                    g->lsb = c->unpack_lsb;
+                    g->sum = sum;
+                    g->tw = tw;
+                    g->th = th;
+                }
+                else
+                    g = NULL;
+            }
+        }
+    }
+    else
+        g = NULL;
+    if (g != NULL)
+    {
+        name = V31_GLYPH_NAME0 - gi;
         /* the raster colour where a bit is set (the alpha test keeps the rest out) */
         alpha_on = (c->enables & EN_ALPHA_TEST) ? 1UL : 0UL;
         func = c->alpha_func;
         ref = c->alpha_ref;
-        PxBegin(v, v->bm_tex, GL_MODULATE, &s);
+        PxBegin(v, name, GL_MODULATE, &s);
         MiniGLDispatchTable.GLColor4f(ctx, v->rp_color[0], v->rp_color[1], v->rp_color[2], v->rp_color[3]);
         MiniGLDispatchTable.GLAlphaFunc(ctx, GL_GREATER, 0.0f);
         if (!alpha_on)
@@ -2146,7 +2224,7 @@ void Hook_GLBitmap(GLcontext context, GLsizei width, GLsizei height, GLfloat xor
         PxQuad(ctx, (float) Core_Floor(v->rp[0] - xorig + 0.5f), (float) Core_Floor(v->rp[1] - yorig + 0.5f),
                (float) Core_Floor(v->rp[0] - xorig + 0.5f) + (float) width,
                (float) Core_Floor(v->rp[1] - yorig + 0.5f) + (float) height,
-               PxZ(c, v->rp[2]), (float) width / (float) v->bm_w, (float) height / (float) v->bm_h);
+               PxZ(c, v->rp[2]), (float) width / (float) g->tw, (float) height / (float) g->th);
         if (!alpha_on)
             MiniGLDispatchTable.MGLSetState(ctx, GL_ALPHA_TEST, GL_FALSE);
         MiniGLDispatchTable.GLAlphaFunc(ctx, func, ref);
