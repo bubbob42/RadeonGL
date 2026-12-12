@@ -204,10 +204,13 @@ ULONG Tex13_Enable(struct Core *c, ULONG cap, ULONG on)
  * the code another 0x288, r2check.o (a 3D texture's slices) 0x6c and the
  * sub-image's Touched 0x70; M4 r2check.o another 0x6c, rgltable.o 0xc4 (its
  * pad shrank to 40); M8 merged r2check.o's range tests (InRange with two
- * kinds), 0x54 smaller: with these 92, cardflip.o sits 0x800 behind 0.61's
- * place (M5: 0x400) -- the same lines of the 68060's 2 KB cache ways as in
- * 0.61, relative to the hot code in front (build/rgl/minigl.map). */
-const unsigned char Tex13_Pad31[92] = { 0x52 };
+ * kinds), 0x54 smaller. With these 1116 cardflip.o (and CORE_FINAL's hot
+ * waits behind it) sits 0xC00 behind 0.61's place: on the 68060's cache
+ * sets as at M5's + 0x400. MEASURED, GLQuake A/B 12 + 12 against main: M5
+ * (+ 0x400) -0.06 %, + 0x800 +0.10 % and +0.18 % (B 28.000 s twice against
+ * 27.950), + 0xC00 -0.21 % (B 27.958 s), 2026-12-12. Keep it there
+ * (build/rgl/minigl.map: cardflip.o at 0x35e30). */
+const unsigned char Tex13_Pad31[1116] = { 0x52 };
 
 ULONG Tex13_IsEnabled(struct Core *c, ULONG cap, ULONG *on)
 {
