@@ -201,11 +201,11 @@ ULONG Tex13_Enable(struct Core *c, ULONG cap, ULONG on)
 /* 2026-12-12, v31 M3 + M5: the calls to core31.c grew this object by 40
  * bytes; 8 made it 48, so what follows kept its alignment to the 68060's
  * 16-byte cache lines. M6 (3D textures: Show, the 3D binding, targets) grew
- * the code another 0x288 and r2check.o (a 3D texture's slices) 0x6c: 268
- * more put cardflip.o 0x800 behind 0.61's place (M5: 0x400) -- the same
- * lines of the 68060's 2 KB cache ways as in 0.61, relative to the hot code
- * in front (build/rgl/minigl.map). */
-const unsigned char Tex13_Pad31[276] = { 0x52 };
+ * the code another 0x288, r2check.o (a 3D texture's slices) 0x6c and the
+ * sub-image's Touched 0x70: 156 more put cardflip.o 0x800 behind 0.61's
+ * place (M5: 0x400) -- the same lines of the 68060's 2 KB cache ways as in
+ * 0.61, relative to the hot code in front (build/rgl/minigl.map). */
+const unsigned char Tex13_Pad31[164] = { 0x52 };
 
 ULONG Tex13_IsEnabled(struct Core *c, ULONG cap, ULONG *on)
 {
@@ -1374,6 +1374,11 @@ void Tex13_TexSubImage2D(struct Core *c, ULONG target, LONG level, LONG x, LONG 
         return;
     Upload13(c, t, (face >= 0) ? (ULONG) face : 0, (ULONG) level, (ULONG) x, (ULONG) y, (ULONG) w,
              (ULONG) h, &s, (const UBYTE *) pixels);
+    /* TXOFFSET again for the units drawing it: the R200's texel cache keeps
+     * the old texels of a texture that stays bound (2026-12-12: GLBench
+     * tex.palette.live, GLV31's 3D slice; texture.c's own sub-image, GLQuake's
+     * lightmaps, left as it is until an A/B) */
+    Touched(c, t);
 }
 
 /* --- The texture environment ------------------------------------------------------------ */

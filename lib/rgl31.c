@@ -1777,6 +1777,12 @@ static void PxBegin(struct V31Ctx *v, ULONG tex, ULONG env, struct PxState *s)
     if (s->cull)
         MiniGLDispatchTable.MGLSetState(ctx, GL_CULL_FACE, GL_FALSE);
     MiniGLDispatchTable.GLBindTexture(ctx, GL_TEXTURE_2D, tex);
+    /* the scratch texture was filled since its last draw: TXOFFSET again,
+     * which drops the R200's texel cache (the register's shadow would keep
+     * it from going out: GLV31's second glDrawPixels showed the first's
+     * pixels, Hamiller 2026-12-12) */
+    DIRTY_UNIT(c, 0);
+    c->hw_tex[0][6] = 0xffffffffUL;
     if (!s->en[0])
         MiniGLDispatchTable.MGLSetState(ctx, GL_TEXTURE_2D, GL_TRUE);
     MiniGLDispatchTable.GLTexEnvi(ctx, GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, (GLint) env);

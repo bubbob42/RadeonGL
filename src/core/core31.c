@@ -43,7 +43,8 @@ static void Retake(struct Core *c, const struct CoreTex *t)
     ULONG u;
 
     for (u = 0; u < CORE_UNITS; u++)
-        if (c->bound[u] == t->name || c->bound_2d[u] == t->name || c->bound_cube[u] == t->name)
+        if (c->bound[u] == t->name || c->bound_2d[u] == t->name || c->bound_cube[u] == t->name
+            || c->bound_3d[u] == t->name)
         {
             DIRTY_UNIT(c, u);
             c->hw_tex[u][6] = 0xffffffffUL;
@@ -1322,17 +1323,21 @@ void Core31_TexSubImage3D(struct Core *c, ULONG target, LONG level, LONG x, LONG
         return;
     /* whole slices: one 2D image across them, as the client lays them out */
     if (y == 0 && (ULONG) h == H)
-    {
         Tex13_TexSubImage2D(c, CORE31_VOL_TARGET, 0, x, z * (LONG) H, w, h * d, format, type, pixels);
-        return;
-    }
-    row = SrcRow(c, (ULONG) w, format, type);
-    if (row == 0)
+    else
     {
-        Core_Error(c, GL_INVALID_ENUM);
-        return;
+        row = SrcRow(c, (ULONG) w, format, type);
+        if (row == 0)
+        {
+            Core_Error(c, GL_INVALID_ENUM);
+            return;
+        }
+        for (k = 0; k < d; k++)
+            Tex13_TexSubImage2D(c, CORE31_VOL_TARGET, 0, x, (z + k) * (LONG) H + y, w, h, format, type,
+                                (const UBYTE *) pixels + (ULONG) k * (ULONG) h * row);
     }
-    for (k = 0; k < d; k++)
-        Tex13_TexSubImage2D(c, CORE31_VOL_TARGET, 0, x, (z + k) * (LONG) H + y, w, h, format, type,
-                            (const UBYTE *) pixels + (ULONG) k * (ULONG) h * row);
+    /* the units drawing it send TXOFFSET again: that drops the R200's texel
+     * cache, which would show the old slices (GLV31 M6 on Hamiller,
+     * 2026-12-12: the slice replaced after a draw read back as before) */
+    Retake(c, t);
 }
