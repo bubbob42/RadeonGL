@@ -2113,10 +2113,10 @@ void Hook_GLCompressedTexSubImage2D(GLcontext context, GLenum target, GLint leve
 
 /* --- M4: stencil (252-255) -------------------------------------------------------
  * core31.c keeps the state; the first stencil call makes the context's
- * Z24S8 buffer (from the texture heap) and puts its draws on the X31 group,
- * which sends the Z24S8 registers around each draw. A context without a
- * stencil call keeps the card's Z16 buffer and GLQuake's code (the log says
- * which). */
+ * Z24S8 buffer (from the texture heap), and from then on the core's
+ * validate sends its registers for every draw (0.71: no X31 group for it).
+ * A context without a stencil call keeps the card's Z16 buffer and
+ * GLQuake's code (the log says which). */
 
 static void V31Stencil(struct Rgl *r, const char *name, ULONG arg)
 {
@@ -2128,10 +2128,7 @@ static void V31Stencil(struct Rgl *r, const char *name, ULONG arg)
         if (e != GL_NO_ERROR)
             Err(r, e, "the Z24S8 depth and stencil buffer (texture heap full)");
         else
-        {
             r->z24_kb = (Core31_Z24Bytes(&r->core) + 1023) / 1024;
-            Arm31(r);                   /* every draw through Core31_Prep / _Post */
-        }
     }
     NOTE31(r, name, arg);
 }

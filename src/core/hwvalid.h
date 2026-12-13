@@ -333,6 +333,14 @@ static LONG HWV(ValidateOnce)(struct Core *c)
         Texgen_Forget(c);           /* and the texgen registers */
         Fog_Forget(c);
     }
+#if HWV_WIDE
+    /* minigl 31 M4: a Z24S8 context's target at its buffer, the 24-bit
+     * depth format, stencil and polygon offset for every draw that
+     * validates -- display lists' and GLU's too; under a program ahead of
+     * its validate instead (core31.c) */
+    if (c->comb_x & COMB_X_Z24)
+        d = Core31_Validate24(c, d);
+#endif
     units = Core_UnitsOn(c);
     /* the R200 hang, general form (r2emit.h R2E_BlendMtWait): a state
      * block between blended multi-texture draws waits for the engine

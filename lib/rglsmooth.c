@@ -17,6 +17,7 @@
 #include "rgl.h"
 #include "rglint.h"
 #include "core.h"
+#include "core31.h"
 
 void Hook_MGLSetState(GLcontext context, GLenum cap, GLboolean state)
 {
@@ -25,6 +26,8 @@ void Hook_MGLSetState(GLcontext context, GLenum cap, GLboolean state)
     if (cap != GL_LINE_SMOOTH)
     {
         RglHook_MGLSetState(context, cap, state);
+        if (cap == GL_STENCIL_TEST && context != NULL)
+            Core31_StencilCap(&((struct Rgl *) context)->core);     /* 0.71: its registers again */
         return;
     }
     r = (struct Rgl *) context;

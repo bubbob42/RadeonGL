@@ -411,7 +411,8 @@ struct Core
     ULONG x_route;          /* glEnable(GL_TEXTURE_2D) and the texture calls go to tex13.c:
                              * the active unit above 1, or a cube map enabled anywhere */
     ULONG cube_on;          /* bit u: GL_TEXTURE_CUBE_MAP enabled on unit u */
-    ULONG comb_x;           /* bit u: unit u's environment is tex13.c's (GL_COMBINE) */
+    ULONG comb_x;           /* bit u: unit u's environment is tex13.c's (GL_COMBINE);
+                             * COMB_X_Z24 (below) no unit's */
     ULONG tex_x;            /* the texture registers need tex13.c's touch (Tex13_TexRegs):
                              * a texture with phase-1 parameters, or a unit's LOD bias */
     /* What lighting, fog, texgen and wide lines add to registers the hot
@@ -1088,6 +1089,13 @@ void Core_Disk(struct Core *c, const struct CoreQuadric *q, float inner, float o
  * turns off to it where a value it does not know arrives (an error branch)
  * or where one of the routing fields above says so. */
 void  Tex13_Update(struct Core *c);     /* wide_on, vslow, x_route, comb_x, tex_x from the state */
+/* minigl 31 M4 (core31.c, 2026-12-13): a Z24S8 buffer is made. comb_x's bit
+ * no unit has, so every validate takes the wide copy (hwvalid.h), whose
+ * Core31_Validate24 points the target at the buffer and sends its depth
+ * format and stencil: the narrow copy, GLQuake's, stays as it was. */
+#define COMB_X_Z24 0x80000000UL
+ULONG Core31_Validate24(struct Core *c, ULONG d);   /* the dirty bits left to the validate */
+void  Core31_ProgPre(struct Core *c);   /* under a program: ahead of its validate (vprog.c) */
 ULONG Tex13_UnitsOn(struct Core *c, ULONG on);      /* Core_UnitsOn's units 2.. (wide_on) */
 ULONG Tex13_Dw(struct Core *c, ULONG units);        /* a wide vertex's dwords */
 ULONG Tex13_Fmt1(struct Core *c, ULONG units);      /* SE_VTX_FMT_1 for it */

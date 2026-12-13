@@ -245,3 +245,12 @@ LONG Core_Validate(struct Core *c)
 #define HWV_WIDE 1
 #include "hwvalid.h"
 #undef HWV_WIDE
+
+/* 2026-12-13 (0.71): ValidateOnce_W's Z24S8 call (Core31_Validate24) grew
+ * this object by 56 bytes, which moved the hot code behind it (vertex.o to
+ * r2emit.o) against the hot code ahead of it. The pad makes the growth
+ * 2048 bytes, a whole period of the 68060's cache sets (8 KB, 4 ways,
+ * 16-byte lines; the branch cache's period is shorter), so every function
+ * behind keeps the sets it had. Resize it with every change in here:
+ * hwstate.o's .text = 0.70's + 2048 (build/rgl/minigl.map). */
+const unsigned char Hw_Pad71[1992] = { 0x52 };

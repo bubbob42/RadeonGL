@@ -492,14 +492,7 @@ struct Core31X
     ULONG st_fail, st_zfail, st_zpass;  /* the R200's op codes */
     ULONG z24, z24_off, z24_bytes;  /* the buffer: made, its heap offset, its size */
     ULONG z24_w, z24_h, z24_pitch;  /* the target it was made for */
-    ULONG z24_sent;                 /* the card holds Z24Prep's registers (Core31_Post leaves them) */
-    /* 2026-12-13: Core31_Post leaves the Z24 registers on the card and marks
-     * the blocks dirty instead (z24_fake); the next Prep (Z24Lazy) takes the
-     * marks off before any validate and sends only what differs from the
-     * card's (z24_zst, z24_ref, z24_rb3d). A draw that validates without
-     * Prep takes the marks (and sends the Z16 values, as before): the next
-     * Prep finds them gone and sends everything. */
-    ULONG z24_fake, z24_zst, z24_ref, z24_rb3d;
+    ULONG z24_due;                  /* the defaults came under a program: Core31_ProgPre sends all */
     ULONG post_active;              /* Core31_Active at the last Post: its 1 -> 0 tells the table */
     /* M8: a framebuffer object's target */
     ULONG fbo_on, fbo_tex, fbo_level;
@@ -564,8 +557,7 @@ static struct Core31X *X31(struct Core *c, ULONG make)
     x->z24 = 0;
     x->z24_off = x->z24_bytes = 0;
     x->z24_w = x->z24_h = x->z24_pitch = 0;
-    x->z24_sent = 0;
-    x->z24_fake = x->z24_zst = x->z24_ref = x->z24_rb3d = 0;
+    x->z24_due = 0;
     x->post_active = 1;
     x->fbo_on = 0;
     x->fbo_tex = x->fbo_level = 0;
@@ -594,6 +586,7 @@ void Core31_Free(struct Core *c)
     *pp = x->next;
     if (x->z24)
         Heap_Free(c, x->z24_off);   /* (before Core_Free: the library's order) */
+    c->comb_x &= ~COMB_X_Z24;       /* the narrow validate again */
     if (x->fbo_zown)
         Heap_Free(c, x->fbo_zoff);
     if (x->acc != NULL)
@@ -612,7 +605,7 @@ ULONG Core31_Active(struct Core *c)
      * watched in rgl31.c, which tells the table) */
     return (x != NULL && ((x->logic_used && ((c->enables & EN_LOGIC_OP) || x->rop_sent))
                           || (x->stip_used && ((c->enables & EN_POLY_STIPPLE) || x->stip_en_sent))
-                          || x->ucp_on || x->z24 || x->fbo_on
+                          || x->ucp_on || x->fbo_on
                           || (x->vb != NULL && Core31_VbSelected(c)))) ? 1UL : 0UL;
 }
 
@@ -1301,7 +1294,7 @@ ULONG Core31_FboRead(struct Core *c, LONG x0, LONG x1, LONG y0, LONG y1, ULONG *
 
 static ULONG StencilOn(struct Core *c, const struct Core31X *x)
 {
-    return (x->z24 && (c->enables & EN_STENCIL)) ? 1UL : 0UL;
+    return (x->z24 && !x->fbo_on && (c->enables & EN_STENCIL)) ? 1UL : 0UL;
 }
 
 static ULONG StencilBit(struct Core *c, const struct Core31X *x)
@@ -1361,6 +1354,7 @@ static ULONG Repoint(struct Core *c, struct Core31X *x)
             /* no room for the new size: no stencil from here on, the card's
              * Z16 buffer again (GL_OUT_OF_MEMORY said) */
             x->z24 = 0;
+            c->comb_x &= ~COMB_X_Z24;   /* the narrow validate again */
             Core_Error(c, GL_OUT_OF_MEMORY);
             return 0;
         }
@@ -1379,83 +1373,91 @@ static ULONG Repoint(struct Core *c, struct Core31X *x)
     return 1;
 }
 
-/* Before a draw, after Core31_Prep's validate: the Z24S8 registers over the
- * validate's Z16 ones. Under a vertex program (vp: no validate ahead of its
- * draw, which validates inside) the dirty bits they answer are cleared
- * instead, so that validate sends no Z16 over them -- unless the defaults
- * are due (D_INIT: a new context or a rebase), which rewrite every block:
- * that one draw goes without stencil. */
-static void Z24Vals(struct Core *c, const struct Core31X *x, ULONG *zst, ULONG *ref, ULONG *rb3d)
+/* 2026-12-13 (0.71): the Z24S8 registers from the validate itself (its wide
+ * copy, hwvalid.h, while comb_x has COMB_X_Z24), for every draw: 0.70 sent
+ * them around the draws of rgltable.c's X31 hooks alone, so a display
+ * list's draws and GLU's quadrics validated with the 16-bit depth format
+ * against the 32-bit buffer -- striped depth (GLBench's scenes after
+ * fill.stencil) -- and without stencil, and every later draw went through
+ * the hooks. Here: the target at the buffer (again after a rebase or a
+ * resize, which put the card's Z16 buffer back), then of the blocks due
+ * RB3D_ZSTENCILCNTL in 24 bits with STENCILREFMASK, SE_ZBIAS in 24-bit
+ * steps and, while stencil is on, RB3D_CNTL with STENCIL_ENABLE; what it
+ * sent leaves d. An FBO bound: its own Z16 buffer, the validate's way.
+ * Under a vertex program or fragment shader they go out ahead of its
+ * validate instead (Core31_ProgPre, from VProg_Prepare): sent from inside
+ * it -- any one of them, ZSTENCILCNTL or STENCILREFMASK alone too -- the
+ * R200 stopped (GLBench shader.vp.light1 after the fill tests: 3 CP resets
+ * a run; MEASURED 2026-12-13, run072-074), as 0.70's order never did. */
+static ULONG z24_pre;               /* Core31_ProgPre's call */
+
+ULONG Core31_Validate24(struct Core *c, ULONG d)
 {
-    *zst = Zst(c, x, R_DEPTH_FORMAT_24BIT_INT_Z);
-    *ref = (x->st_ref > 255 ? 255UL : x->st_ref) | (x->st_vmask << R_STENCIL_MASK_SHIFT)
-         | (x->st_wmask << R_STENCIL_WRITEMASK_SHIFT);
-    *rb3d = Rb3d(c) | StencilBit(c, x);
-    if (x->logic_used && (c->enables & EN_LOGIC_OP))
-        *rb3d = (*rb3d & ~(R_ALPHA_BLEND_ENABLE | R_SEPARATE_ALPHA_ENABLE)) | R31_ROP_ENABLE;
+    struct Core31X *x;
+
+    x = X31(c, 0);
+    if (x == NULL || !x->z24)
+    {
+        c->comb_x &= ~COMB_X_Z24;           /* no buffer: the narrow copy from now on */
+        return d;
+    }
+    if (x->fbo_on || (!z24_pre && VProg_Enabled(c)) || !Repoint(c, x))
+        return d;
+    d |= c->dirty & D_TARGET;               /* (Repoint's: the target moved to the buffer) */
+    if (d & D_TARGET)
+        d |= D_ZSTENCIL | D_RB3D | D_ZBIAS; /* the depth format follows the buffer */
+    if (d & D_ZSTENCIL)
+    {
+        (void) R2E_Reg(c->cs, R_RB3D_ZSTENCILCNTL, Zst(c, x, R_DEPTH_FORMAT_24BIT_INT_Z));
+        (void) R2E_Reg(c->cs, R_RB3D_STENCILREFMASK, (x->st_ref > 255 ? 255UL : x->st_ref)
+                                                     | (x->st_vmask << R_STENCIL_MASK_SHIFT)
+                                                     | (x->st_wmask << R_STENCIL_WRITEMASK_SHIFT));
+        d &= ~D_ZSTENCIL;
+    }
+    if (d & D_ZBIAS)
+    {
+        Zbias(c, 16777215.0f);
+        d &= ~D_ZBIAS;
+    }
+    if ((d & D_RB3D) && StencilOn(c, x))
+    {
+        (void) R2E_Reg(c->cs, R_RB3D_CNTL, Rb3d(c) | R_STENCIL_ENABLE);
+        if (c->blend_x)
+            d |= D_BLEND;                   /* as the validate: blending's registers follow RB3D_CNTL */
+        d &= ~D_RB3D;
+    }
+    return d;
 }
 
-/* 2026-12-13: the common case -- no vertex program, no polygon offset, no
- * defaults due. The validate sends nothing of ZSTENCILCNTL / RB3D_CNTL (its
- * Z16 values were overwritten at once), there is no early validate, and of
- * ours only what differs from the card's goes out. Core31_Post's marks gone
- * means a validate without Prep sent the Z16 values since: then all again. */
-static ULONG Z24Lazy(struct Core *c, struct Core31X *x)
+/* Before a program's validate (VProg_Prepare): the registers, the blocks
+ * they answer taken off. With the defaults due (D_INIT: a rebase) nothing
+ * yet -- they would overwrite it, and the validate sends the target the
+ * rebase gave with the Z16 values that go with it -- but all at the next
+ * program draw. */
+void Core31_ProgPre(struct Core *c)
 {
-    ULONG zst, ref, rb3d;
+    struct Core31X *x;
 
-    if ((c->dirty & (D_INIT | D_ZBIAS)) != 0 || (c->enables & (EN_POLY_OFFSET | EN_ZOFFSET)) != 0
-        || VProg_Enabled(c))
-        return 0;
-    if (x->z24_fake != 0 && (c->dirty & x->z24_fake) != x->z24_fake)
-        x->z24_sent = 0;                /* a validate past us: the card has the Z16 values */
-    Z24Vals(c, x, &zst, &ref, &rb3d);
-    if ((c->dirty & D_RB3D) && c->blend_x && (!x->z24_sent || rb3d != x->z24_rb3d))
-        c->dirty |= D_BLEND;            /* as the validate: blending's registers follow RB3D_CNTL */
-    c->dirty &= ~(D_ZSTENCIL | D_RB3D);
-    CORE_ROOM(c, 8);
-    if (!x->z24_sent || zst != x->z24_zst)
-        (void) R2E_Reg(c->cs, R_RB3D_ZSTENCILCNTL, zst);
-    if (!x->z24_sent || ref != x->z24_ref)
-        (void) R2E_Reg(c->cs, R_RB3D_STENCILREFMASK, ref);
-    if (!x->z24_sent || rb3d != x->z24_rb3d)
-        (void) R2E_Reg(c->cs, R_RB3D_CNTL, rb3d);
-    x->z24_zst = zst;
-    x->z24_ref = ref;
-    x->z24_rb3d = rb3d;
-    x->z24_sent = 1;
-    return 1;
-}
-
-static void Z24Prep(struct Core *c, struct Core31X *x, ULONG vp)
-{
-    struct R2Cs *cs;
-
-    if (vp && (c->dirty & D_INIT))
+    x = X31(c, 0);
+    if (x == NULL)
         return;
+    if (c->dirty & D_INIT)
+    {
+        x->z24_due = 1;
+        return;
+    }
+    if (x->z24_due)
+    {
+        c->dirty |= D_ZSTENCIL | D_RB3D | D_ZBIAS;
+        x->z24_due = 0;
+    }
     CORE_ROOM(c, 16);
-    cs = c->cs;
-    if (vp && (c->dirty & D_TARGET))
-    {
-        R2E_ColorTarget(cs, c->target.color_gpu, c->target.color_pitch, 0);
-        R2E_DepthTarget(cs, c->target.depth_gpu, c->target.depth_pitch);
-    }
-    Z24Vals(c, x, &x->z24_zst, &x->z24_ref, &x->z24_rb3d);
-    (void) R2E_Reg(cs, R_RB3D_ZSTENCILCNTL, x->z24_zst);
-    (void) R2E_Reg(cs, R_RB3D_STENCILREFMASK, x->z24_ref);
-    if ((vp && (c->dirty & D_ZBIAS)) || (c->enables & (EN_POLY_OFFSET | EN_ZOFFSET)))
-        Zbias(c, 16777215.0f);      /* (switched off since: its zeros, as the validate) */
-    (void) R2E_Reg(cs, R_RB3D_CNTL, x->z24_rb3d);
-    if (vp)
-    {
-        if ((c->dirty & D_RB3D) && c->blend_x)
-            c->dirty |= D_BLEND;    /* as the validate: blending's registers follow RB3D_CNTL */
-        c->dirty &= ~(D_TARGET | D_ZSTENCIL | D_ZBIAS | D_RB3D);
-    }
-    x->z24_sent = 1;
+    z24_pre = 1;
+    c->dirty = Core31_Validate24(c, c->dirty);
+    z24_pre = 0;
 }
 
-/* After the draw: the validate's Z16 values back (the depth target stays) */
+/* After the draw */
 void Core31_Post(struct Core *c)
 {
     struct Core31X *x;
@@ -1469,25 +1471,14 @@ void Core31_Post(struct Core *c)
     if (!v && x->post_active)
         Tell(c);                            /* 2026-12-13: nothing of ours on: the table drops X31 */
     x->post_active = v;
-    if (!x->z24_sent)
-        return;
-    if (!(c->enables & (EN_POLY_OFFSET | EN_ZOFFSET)) && !VProg_Enabled(c))
-    {
-        /* 2026-12-13: the Z24 values stay on the card; the blocks marked
-         * dirty, so a validate without Prep sends the Z16 ones as before */
-        x->z24_fake = D_ZSTENCIL | D_RB3D;
-        c->dirty |= D_ZSTENCIL | D_RB3D;
-        return;
-    }
-    CORE_ROOM(c, 8);
-    (void) R2E_Reg(c->cs, R_RB3D_ZSTENCILCNTL, Zst(c, x, R_DEPTH_FORMAT_16BIT_INT_Z));
-    v = Rb3d(c);
-    if (x->logic_used && (c->enables & EN_LOGIC_OP))
-        v = (v & ~(R_ALPHA_BLEND_ENABLE | R_SEPARATE_ALPHA_ENABLE)) | R31_ROP_ENABLE;
-    (void) R2E_Reg(c->cs, R_RB3D_CNTL, v);
-    if (c->enables & (EN_POLY_OFFSET | EN_ZOFFSET))
-        Zbias(c, 65535.0f);
-    x->z24_sent = 0;
+}
+
+/* glEnable / glDisable (GL_STENCIL_TEST), from lib/rglsmooth.c: state.c
+ * keeps the cap without a word (Core_Enable is hot code), so its blocks
+ * here */
+void Core31_StencilCap(struct Core *c)
+{
+    c->dirty |= D_ZSTENCIL | D_RB3D;
 }
 
 static ULONG StencilOp(ULONG op)
@@ -1522,6 +1513,7 @@ static struct Core31X *StX(struct Core *c)
     x = X31(c, 1);
     if (x != NULL)
         x->st_used = 1;
+    c->dirty |= D_ZSTENCIL;             /* STENCILREFMASK and the ops (Core31_Validate24) */
     return x;
 }
 
@@ -1601,6 +1593,8 @@ ULONG Core31_Z24(struct Core *c)
     x->z24_w = x->z24_h = x->z24_pitch = 0xffffffffUL;
     if (!Repoint(c, x))
         return GL_OUT_OF_MEMORY;
+    c->comb_x |= COMB_X_Z24;            /* every validate sends the buffer's registers */
+    c->dirty |= D_TARGET | D_ZSTENCIL | D_RB3D | D_ZBIAS;
     return GL_NO_ERROR;
 }
 
@@ -1647,8 +1641,6 @@ ULONG Core31_ClearZst(struct Core *c, ULONG mask, ULONG *rb3d)
     }
     else
         v |= R_STENCIL_TEST_ALWAYS;
-    if (x != NULL)
-        x->z24_sent = 0;            /* the clear marks its blocks dirty: the next Prep sends all */
     return v;
 }
 
@@ -1698,22 +1690,6 @@ LONG Core31_Prep(struct Core *c)
         if (e != R2_OK)
             return e;
         FboRegs(c, x, VProg_Enabled(c));
-    }
-    else if (x != NULL && x->z24)
-    {
-        /* M4: the target at the Z24S8 buffer, then the validate (its Z16
-         * values, the defaults when due), then ours over them -- under a
-         * vertex program without the validate (below) */
-        if (!Repoint(c, x))
-            return R2_OK;
-        if (!Z24Lazy(c, x))
-        {
-            e = VProg_Enabled(c) ? R2_OK : Core_Validate(c);
-            if (e != R2_OK)
-                return e;
-            Z24Prep(c, x, VProg_Enabled(c));
-        }
-        x->z24_fake = 0;
     }
     /* nothing of M3's in use (the X31 group can be on for M1b's palettes
      * alone): no early validate -- the draw validates as always. A vertex

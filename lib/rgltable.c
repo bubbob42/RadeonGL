@@ -392,7 +392,7 @@ static void X31_GLBegin(GLcontext context, GLenum mode)
         LIB.GLBegin(context, mode);
 }
 
-/* glEnd: the draw, then the registers Core31_Prep changed back (M4's Z16) */
+/* glEnd: the draw, then Core31_Post (M9's matrix stack, the table's group) */
 static void X31_GLEnd(GLcontext context)
 {
     if (context == NULL)

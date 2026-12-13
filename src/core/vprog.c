@@ -783,6 +783,10 @@ ULONG VProg_Prepare(struct Core *c)
     }
     if (!(s->active || s->fs_active))
         return 0;
+    /* minigl 31 M4: a Z24S8 context's registers ahead of the validate --
+     * from inside it they stopped the R200 (core31.c Core31_Validate24) */
+    if (c->comb_x & COMB_X_Z24)
+        Core31_ProgPre(c);
     HoldFixed(c, s);
     units = Core_UnitsOn(c);
     /* v1 fetches a unit's coordinates only while the unit has a texture:
