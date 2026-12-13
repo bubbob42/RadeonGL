@@ -1187,6 +1187,8 @@ void Core31_ClearFbo(struct Core *c)
 {
     struct Core31X *x;
 
+    if (!core31_tab_used)
+        return;                     /* (no record yet: glClear's own way) */
     x = X31(c, 0);
     if (x != NULL && x->fbo_on)
         FboScissor(c);              /* the clear's box upright too */
@@ -1606,6 +1608,8 @@ ULONG Core31_Z24On(struct Core *c)
 {
     struct Core31X *x;
 
+    if (!core31_tab_used)
+        return 0;                   /* (no record yet: glClear's own way) */
     x = X31(c, 0);
     if (x != NULL && x->fbo_on)
     {

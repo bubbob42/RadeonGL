@@ -63,6 +63,12 @@ static ULONG V31Query(struct Rgl *r, GLenum pname, float *v)
 {
     ULONG n;
 
+    /* 2026-12-13: the matrices are the core's, without the records walked
+     * below (GLQuake asks the modelview's once a frame): the modelview is
+     * ours only while an M9 matrix is selected, after a v31 call */
+    if (pname == GL_PROJECTION_MATRIX || pname == GL_TEXTURE_MATRIX
+        || (pname == GL_MODELVIEW_MATRIX && !core31_tab_used))
+        return 0;
     /* M4: stencil's state, 8 bits (the buffer comes with the first stencil
      * call), the depth's 16 or 24 */
     if ((n = Core31_StencilQuery(&r->core, pname, v)) != 0)
@@ -3768,6 +3774,13 @@ void Hook_GLMatrixMode(GLcontext context, GLenum mode)
 {
     struct Rgl *r;
 
+    /* 2026-12-13: the core's modes before any v31 call: no M9 stack to
+     * bring home (core31.c makes none without one) */
+    if (!core31_tab_used && mode >= GL_MODELVIEW && mode <= GL_TEXTURE)
+    {
+        RglHook_GLMatrixMode(context, mode);
+        return;
+    }
     r = (struct Rgl *) context;
     if (r != NULL && Core31_VbMatrixMode(&r->core, mode))
     {
