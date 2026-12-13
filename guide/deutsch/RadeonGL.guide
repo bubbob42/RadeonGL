@@ -1060,6 +1060,17 @@ Hardware getestet.
 
 @{b}Versionen@{ub}
 
+0.71 (13.12.2026)
+    * Behoben: Nach dem ersten Stencil-Aufruf eines Programms zeichneten
+      Display-Listen und die Kugeln, Zylinder und Scheiben von GLU mit
+      dem falschen Tiefenformat: gestreifte Tiefe mit Löchern, auch die
+      Tiefe daneben verdorben, und der Stencil-Test übergangen (GLBenchs
+      Szenen nach seinem Stencil-Test)
+    * Ein Programm, das Stencil benutzt hat, zeichnet danach schneller
+      (GLBenchs Car Showroom nach seinem Stencil-Test: 15,5 -> 17,9
+      Bilder pro Sekunde)
+    * Programme ohne Stencil laufen so schnell wie mit 0.70
+
 0.70 (13.12.2026)
     * minigl.library 31.0: die 275 Funktionen der aktuellen
       MiniGL-Schnittstelle (Dispatch-ABI 5). Programme, die mit dem

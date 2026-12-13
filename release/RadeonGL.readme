@@ -2,14 +2,14 @@ Short:        minigl.library for R200 Radeons on P96
 Uploader:     marcus.gerards@googlemail.com (Marcus Gerards)
 Author:       marcus.gerards@googlemail.com (Marcus Gerards)
 Type:         driver/video
-Version:      0.70
+Version:      0.71
 Architecture: m68k-amigaos >= 3.1
 Distribution: Aminet
 Replaces:     driver/video/RadeonGL.lha
 Requires:     R200 Radeon 8500-9250, Picasso96 3.6+, 68020+ with FPU
 Kurz:         minigl.library fuer R200-Radeons an P96
 
-RadeonGL 0.70  --  13.12.2026
+RadeonGL 0.71  --  13.12.2026
 
 
 WHAT IT IS
@@ -173,6 +173,14 @@ the package (the installed drawer's Licences, and Source/LICENSE).
 
 
 HISTORY
+
+0.71 (13.12.2026)
+  - fixed: after a program's first stencil call, display lists and GLU's
+    quadrics drew with the wrong depth format (striped depth, holes) and
+    ignored the stencil test
+  - a program that has used stencil draws faster afterwards (15.5 -> 17.9
+    fps in GLBench's Car Showroom)
+  - programs without stencil run as fast as with 0.70
 
 0.70 (13.12.2026)
   - minigl.library 31.0: the 275 functions of the current MiniGL

@@ -979,6 +979,16 @@ was tested on real hardware.
 
 @{b}History@{ub}
 
+0.71 (13.12.2026)
+    * fixed: after a program's first stencil call, display lists and
+      GLU's spheres, cylinders and disks drew with the wrong depth
+      format: striped depth with holes, the depth beside them spoilt
+      too, and the stencil test ignored (GLBench's scenes after its
+      stencil test)
+    * a program that has used stencil draws faster afterwards (GLBench's
+      Car Showroom after its stencil test: 15.5 -> 17.9 frames a second)
+    * programs without stencil run as fast as with 0.70
+
 0.70 (13.12.2026)
     * minigl.library 31.0: the 275 functions of the current MiniGL
       interface (dispatch ABI 5). Programs built with the 31.0 SDK open
