@@ -492,7 +492,15 @@ struct Core31X
     ULONG st_fail, st_zfail, st_zpass;  /* the R200's op codes */
     ULONG z24, z24_off, z24_bytes;  /* the buffer: made, its heap offset, its size */
     ULONG z24_w, z24_h, z24_pitch;  /* the target it was made for */
-    ULONG z24_sent;                 /* Core31_Prep sent its registers: Core31_Post takes them back */
+    ULONG z24_sent;                 /* the card holds Z24Prep's registers (Core31_Post leaves them) */
+    /* 2026-12-13: Core31_Post leaves the Z24 registers on the card and marks
+     * the blocks dirty instead (z24_fake); the next Prep (Z24Lazy) takes the
+     * marks off before any validate and sends only what differs from the
+     * card's (z24_zst, z24_ref, z24_rb3d). A draw that validates without
+     * Prep takes the marks (and sends the Z16 values, as before): the next
+     * Prep finds them gone and sends everything. */
+    ULONG z24_fake, z24_zst, z24_ref, z24_rb3d;
+    ULONG post_active;              /* Core31_Active at the last Post: its 1 -> 0 tells the table */
     /* M8: a framebuffer object's target */
     ULONG fbo_on, fbo_tex, fbo_level;
     ULONG fbo_zoff, fbo_zpitch;     /* its Z16 depth in the heap */
@@ -556,6 +564,8 @@ static struct Core31X *X31(struct Core *c, ULONG make)
     x->z24_off = x->z24_bytes = 0;
     x->z24_w = x->z24_h = x->z24_pitch = 0;
     x->z24_sent = 0;
+    x->z24_fake = x->z24_zst = x->z24_ref = x->z24_rb3d = 0;
+    x->post_active = 1;
     x->fbo_on = 0;
     x->fbo_tex = x->fbo_level = 0;
     x->fbo_zoff = 0xffffffffUL;
@@ -595,7 +605,12 @@ ULONG Core31_Active(struct Core *c)
     struct Core31X *x;
 
     x = X31(c, 0);
-    return (x != NULL && (x->logic_used || x->stip_used || x->ucp_on || x->z24 || x->fbo_on
+    /* the logic op and the stipple only while on, or until the draw that
+     * takes their registers back (2026-12-13: their caps' glEnable is
+     * watched in rgl31.c, which tells the table) */
+    return (x != NULL && ((x->logic_used && ((c->enables & EN_LOGIC_OP) || x->rop_sent))
+                          || (x->stip_used && ((c->enables & EN_POLY_STIPPLE) || x->stip_en_sent))
+                          || x->ucp_on || x->z24 || x->fbo_on
                           || (x->vb != NULL && Core31_VbSelected(c)))) ? 1UL : 0UL;
 }
 
@@ -1155,6 +1170,7 @@ void Core31_FboOff(struct Core *c)
     x->fbo_zoff = 0xffffffffUL;
     x->fbo_on = 0;
     Core_Retarget(c, &x->win);
+    Tell(c);                            /* the X31 group off again (Core31_Active) */
 }
 
 ULONG Core31_FboBound(struct Core *c)
@@ -1365,10 +1381,51 @@ static ULONG Repoint(struct Core *c, struct Core31X *x)
  * instead, so that validate sends no Z16 over them -- unless the defaults
  * are due (D_INIT: a new context or a rebase), which rewrite every block:
  * that one draw goes without stencil. */
+static void Z24Vals(struct Core *c, const struct Core31X *x, ULONG *zst, ULONG *ref, ULONG *rb3d)
+{
+    *zst = Zst(c, x, R_DEPTH_FORMAT_24BIT_INT_Z);
+    *ref = (x->st_ref > 255 ? 255UL : x->st_ref) | (x->st_vmask << R_STENCIL_MASK_SHIFT)
+         | (x->st_wmask << R_STENCIL_WRITEMASK_SHIFT);
+    *rb3d = Rb3d(c) | StencilBit(c, x);
+    if (x->logic_used && (c->enables & EN_LOGIC_OP))
+        *rb3d = (*rb3d & ~(R_ALPHA_BLEND_ENABLE | R_SEPARATE_ALPHA_ENABLE)) | R31_ROP_ENABLE;
+}
+
+/* 2026-12-13: the common case -- no vertex program, no polygon offset, no
+ * defaults due. The validate sends nothing of ZSTENCILCNTL / RB3D_CNTL (its
+ * Z16 values were overwritten at once), there is no early validate, and of
+ * ours only what differs from the card's goes out. Core31_Post's marks gone
+ * means a validate without Prep sent the Z16 values since: then all again. */
+static ULONG Z24Lazy(struct Core *c, struct Core31X *x)
+{
+    ULONG zst, ref, rb3d;
+
+    if ((c->dirty & (D_INIT | D_ZBIAS)) != 0 || (c->enables & (EN_POLY_OFFSET | EN_ZOFFSET)) != 0
+        || VProg_Enabled(c))
+        return 0;
+    if (x->z24_fake != 0 && (c->dirty & x->z24_fake) != x->z24_fake)
+        x->z24_sent = 0;                /* a validate past us: the card has the Z16 values */
+    Z24Vals(c, x, &zst, &ref, &rb3d);
+    if ((c->dirty & D_RB3D) && c->blend_x && (!x->z24_sent || rb3d != x->z24_rb3d))
+        c->dirty |= D_BLEND;            /* as the validate: blending's registers follow RB3D_CNTL */
+    c->dirty &= ~(D_ZSTENCIL | D_RB3D);
+    CORE_ROOM(c, 8);
+    if (!x->z24_sent || zst != x->z24_zst)
+        (void) R2E_Reg(c->cs, R_RB3D_ZSTENCILCNTL, zst);
+    if (!x->z24_sent || ref != x->z24_ref)
+        (void) R2E_Reg(c->cs, R_RB3D_STENCILREFMASK, ref);
+    if (!x->z24_sent || rb3d != x->z24_rb3d)
+        (void) R2E_Reg(c->cs, R_RB3D_CNTL, rb3d);
+    x->z24_zst = zst;
+    x->z24_ref = ref;
+    x->z24_rb3d = rb3d;
+    x->z24_sent = 1;
+    return 1;
+}
+
 static void Z24Prep(struct Core *c, struct Core31X *x, ULONG vp)
 {
     struct R2Cs *cs;
-    ULONG v;
 
     if (vp && (c->dirty & D_INIT))
         return;
@@ -1379,16 +1436,12 @@ static void Z24Prep(struct Core *c, struct Core31X *x, ULONG vp)
         R2E_ColorTarget(cs, c->target.color_gpu, c->target.color_pitch, 0);
         R2E_DepthTarget(cs, c->target.depth_gpu, c->target.depth_pitch);
     }
-    (void) R2E_Reg(cs, R_RB3D_ZSTENCILCNTL, Zst(c, x, R_DEPTH_FORMAT_24BIT_INT_Z));
-    v = (x->st_ref > 255 ? 255UL : x->st_ref) | (x->st_vmask << R_STENCIL_MASK_SHIFT)
-      | (x->st_wmask << R_STENCIL_WRITEMASK_SHIFT);
-    (void) R2E_Reg(cs, R_RB3D_STENCILREFMASK, v);
+    Z24Vals(c, x, &x->z24_zst, &x->z24_ref, &x->z24_rb3d);
+    (void) R2E_Reg(cs, R_RB3D_ZSTENCILCNTL, x->z24_zst);
+    (void) R2E_Reg(cs, R_RB3D_STENCILREFMASK, x->z24_ref);
     if ((vp && (c->dirty & D_ZBIAS)) || (c->enables & (EN_POLY_OFFSET | EN_ZOFFSET)))
         Zbias(c, 16777215.0f);      /* (switched off since: its zeros, as the validate) */
-    v = Rb3d(c) | StencilBit(c, x);
-    if (x->logic_used && (c->enables & EN_LOGIC_OP))
-        v = (v & ~(R_ALPHA_BLEND_ENABLE | R_SEPARATE_ALPHA_ENABLE)) | R31_ROP_ENABLE;
-    (void) R2E_Reg(cs, R_RB3D_CNTL, v);
+    (void) R2E_Reg(cs, R_RB3D_CNTL, x->z24_rb3d);
     if (vp)
     {
         if ((c->dirty & D_RB3D) && c->blend_x)
@@ -1405,10 +1458,23 @@ void Core31_Post(struct Core *c)
     ULONG v;
 
     x = X31(c, 0);
-    if (x != NULL)
-        VbHome(c, x, 0);                    /* M9: the selected matrix's stack back */
-    if (x == NULL || !x->z24_sent)
+    if (x == NULL)
         return;
+    VbHome(c, x, 0);                        /* M9: the selected matrix's stack back */
+    v = Core31_Active(c);
+    if (!v && x->post_active)
+        Tell(c);                            /* 2026-12-13: nothing of ours on: the table drops X31 */
+    x->post_active = v;
+    if (!x->z24_sent)
+        return;
+    if (!(c->enables & (EN_POLY_OFFSET | EN_ZOFFSET)) && !VProg_Enabled(c))
+    {
+        /* 2026-12-13: the Z24 values stay on the card; the blocks marked
+         * dirty, so a validate without Prep sends the Z16 ones as before */
+        x->z24_fake = D_ZSTENCIL | D_RB3D;
+        c->dirty |= D_ZSTENCIL | D_RB3D;
+        return;
+    }
     CORE_ROOM(c, 8);
     (void) R2E_Reg(c->cs, R_RB3D_ZSTENCILCNTL, Zst(c, x, R_DEPTH_FORMAT_16BIT_INT_Z));
     v = Rb3d(c);
@@ -1634,10 +1700,14 @@ LONG Core31_Prep(struct Core *c)
          * vertex program without the validate (below) */
         if (!Repoint(c, x))
             return R2_OK;
-        e = VProg_Enabled(c) ? R2_OK : Core_Validate(c);
-        if (e != R2_OK)
-            return e;
-        Z24Prep(c, x, VProg_Enabled(c));
+        if (!Z24Lazy(c, x))
+        {
+            e = VProg_Enabled(c) ? R2_OK : Core_Validate(c);
+            if (e != R2_OK)
+                return e;
+            Z24Prep(c, x, VProg_Enabled(c));
+        }
+        x->z24_fake = 0;
     }
     /* nothing of M3's in use (the X31 group can be on for M1b's palettes
      * alone): no early validate -- the draw validates as always. A vertex
@@ -1645,7 +1715,9 @@ LONG Core31_Prep(struct Core *c)
      * (vprog.c, VAP_CNTL with the TCL flush before it): validating the
      * fixed-function state ahead of it stopped the card (GLBench
      * shader.vp.matrix after the palette tests, 2026-12-12: CP reset). */
-    if (x == NULL || !(x->logic_used || x->stip_used || x->ucp_on) || VProg_Enabled(c))
+    if (x == NULL || VProg_Enabled(c)
+        || !((x->logic_used && ((c->enables & EN_LOGIC_OP) || x->rop_sent))
+             || (x->stip_used && ((c->enables & EN_POLY_STIPPLE) || x->stip_en_sent)) || x->ucp_on))
         return R2_OK;
     e = Core_Validate(c);
     if (e != R2_OK)

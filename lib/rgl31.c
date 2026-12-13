@@ -996,7 +996,7 @@ ULONG V31_Want(struct Rgl *r)
 
     v = V31Of(r, FALSE);
     return ((v != NULL && v->bind_element != 0) ? 16UL : 0UL)
-         | ((Core31_Active(&r->core) || (v != NULL && v->ptable != NULL)) ? 32UL : 0UL)
+         | (Core31_Active(&r->core) ? 32UL : 0UL)     /* (palettes: the glEnable watch, 2026-12-13) */
          | (Core31_VbOn(&r->core) ? TAB_VB : 0UL);         /* M9 */
 }
 
@@ -1190,6 +1190,43 @@ static void Arm31(struct Rgl *r)
     Rgltab_TableReset(r);
 }
 
+static void PalPrep(struct Rgl *r);
+
+/* 2026-12-13: glEnable / glDisable (MGLSetState) watched in the task's table from its first
+ * glLogicOp, glPolygonStipple or palette on. state.c keeps these caps
+ * without a word, so the X31 group stayed on for every later draw (GLBench
+ * state.enable after fill.logicop: 13.8 -> 9.55 Kcall/s). Now the group is on
+ * only while one of them is (Core31_Active), and the shared palette's switch
+ * re-expands at the switch, not at every draw. GLQuake never arms it. */
+static void V31_Watch(GLcontext context, GLenum cap)
+{
+    struct Rgl *r;
+
+    if ((r = (struct Rgl *) context) == NULL)
+        return;
+    if (cap == GL_COLOR_LOGIC_OP || cap == GL_POLYGON_STIPPLE)
+        Rgltab_TableReset(r);
+    else if (cap == GL_SHARED_TEXTURE_PALETTE_EXT)
+        PalPrep(r);
+}
+
+static void V31_MGLSetState(GLcontext context, GLenum cap, GLboolean state)
+{
+    MiniGLDispatchTable.MGLSetState(context, cap, state);
+    V31_Watch(context, cap);
+}
+
+static void EnWatch(struct Rgl *r)
+{
+    MGLDispatchTable *t;
+
+    (void) r;
+    if ((t = Shell_TaskTable()) != NULL)
+    {
+        t->MGLSetState = V31_MGLSetState;       /* glEnable and glDisable */
+    }
+}
+
 void Hook_GLLogicOp(GLcontext context, GLenum opcode)
 {
     struct Rgl *r;
@@ -1198,6 +1235,7 @@ void Hook_GLLogicOp(GLcontext context, GLenum opcode)
         return;
     Core31_LogicOp(&r->core, opcode);
     NOTE31(r, "glLogicOp", opcode);
+    EnWatch(r);
     Arm31(r);
 }
 
@@ -1209,6 +1247,7 @@ void Hook_GLPolygonStipple(GLcontext context, const GLubyte *mask)
         return;
     Core31_PolygonStipple(&r->core, (const UBYTE *) mask);
     NOTE31(r, "glPolygonStipple", 0);
+    EnWatch(r);
     Arm31(r);
 }
 
@@ -1629,7 +1668,7 @@ void Hook_GLColorTable(GLcontext context, GLenum target, GLenum internalformat, 
         tab->GLDeleteTextures = V31_GLDeleteTextures;
         v->ptable = tab;
         v->shared_last = r->core.shared_pal;
-        Arm31(r);                       /* the draws through V31_Prep: the shared switch */
+        EnWatch(r);                     /* the shared switch: at glEnable (2026-12-13) */
     }
     PalChanged(r, target);
 }

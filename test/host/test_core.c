@@ -6901,7 +6901,7 @@ static void test_v31_m5(void)
 static void test_v31_m4(void)
 {
     struct R2ChkState st;
-    ULONG used, z, bytes;
+    ULONG used, z, bytes, n0;
     float f[4];
 
     Fresh(1);
@@ -6952,7 +6952,17 @@ static void test_v31_m4(void)
     memset(&st, 0, sizeof(st));
     CHECK_INT(Checked(&st), R2CE_OK);
     Core31_Post(&core);
-    CHECK_HEX(LastReg(R_RB3D_ZSTENCILCNTL) & 0xfUL, R_DEPTH_FORMAT_16BIT_INT_Z);
+    /* 2026-12-13: Post leaves the Z24 values on the card and marks the blocks */
+    CHECK_HEX(LastReg(R_RB3D_ZSTENCILCNTL) & 0xfUL, R_DEPTH_FORMAT_24BIT_INT_Z);
+    CHECK((core.dirty & (D_ZSTENCIL | D_RB3D)) == (D_ZSTENCIL | D_RB3D));
+    /* the next prep, nothing changed: not a dword, the marks gone */
+    n0 = (ULONG) (cs.ptr - stream);
+    CHECK_INT(Core31_Prep(&core), R2_OK);
+    CHECK_INT((ULONG) (cs.ptr - stream), n0);
+    CHECK(!(core.dirty & (D_ZSTENCIL | D_RB3D)));
+    Draw1();
+    CHECK_HEX(LastReg(R_RB3D_ZSTENCILCNTL) & 0xfUL, R_DEPTH_FORMAT_24BIT_INT_Z);
+    Core31_Post(&core);
 
     /* stencil on: the draw's own validate sends no Z16 over it */
     Core_Enable(&core, GL_STENCIL_TEST, 1);
@@ -6972,8 +6982,8 @@ static void test_v31_m4(void)
     memset(&st, 0, sizeof(st));
     CHECK_INT(Checked(&st), R2CE_OK);
     Core31_Post(&core);
-    CHECK_HEX(LastReg(R_RB3D_ZSTENCILCNTL) & 0xfUL, R_DEPTH_FORMAT_16BIT_INT_Z);
-    CHECK(!(LastReg(R_RB3D_CNTL) & R_STENCIL_ENABLE));
+    CHECK_HEX(LastReg(R_RB3D_ZSTENCILCNTL) & 0xfUL, R_DEPTH_FORMAT_24BIT_INT_Z);   /* left on the card */
+    CHECK(LastReg(R_RB3D_CNTL) & R_STENCIL_ENABLE);
 
     /* a draw past the prep (the core's own, GLU): the validate's Z16 */
     Core_DepthFunc(&core, GL_LESS);
@@ -6981,6 +6991,13 @@ static void test_v31_m4(void)
     CHECK_HEX(LastReg(R_RB3D_ZSTENCILCNTL) & 0xfUL, R_DEPTH_FORMAT_16BIT_INT_Z);
     memset(&st, 0, sizeof(st));
     CHECK_INT(Checked(&st), R2CE_OK);                   /* Z16 in the bigger buffer: no overrun */
+    /* 2026-12-13: that validate took Post's marks: the next prep sends Z24 again */
+    CHECK_INT(Core31_Prep(&core), R2_OK);
+    CHECK_HEX(LastReg(R_RB3D_ZSTENCILCNTL) & 0xfUL, R_DEPTH_FORMAT_24BIT_INT_Z);
+    CHECK(LastReg(R_RB3D_CNTL) & R_STENCIL_ENABLE);
+    Draw1();
+    CHECK_HEX(LastReg(R_RB3D_ZSTENCILCNTL) & 0xfUL, R_DEPTH_FORMAT_24BIT_INT_Z);
+    Core31_Post(&core);
 
     /* the clear: stencil REPLACEd through the write mask, Z24S8's format */
     Core_Clear(&core, GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
