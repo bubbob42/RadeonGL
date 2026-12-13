@@ -517,6 +517,7 @@ struct Core31X
 };
 
 static struct Core31X *x31_list = NULL;
+ULONG core31_tab_used = 0;                 /* (core31.h) */
 
 /* M9 (at the end) */
 struct Core31Vb;
@@ -577,6 +578,7 @@ static struct Core31X *X31(struct Core *c, ULONG make)
     x->vb = NULL;
     x->next = x31_list;
     x31_list = x;
+    core31_tab_used = 1;                    /* rgltable.c asks V31_Want from now on */
     return x;
 }
 

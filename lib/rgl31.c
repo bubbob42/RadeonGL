@@ -839,6 +839,8 @@ void Hook_GLBindBuffer(GLcontext context, GLenum target, GLuint buffer)
     }
     was = v->bind_element;
     v->bind_element = buffer;
+    if (buffer != 0)
+        core31_tab_used = 1;                /* rgltable.c asks V31_Want from now on */
     if ((was != 0) != (buffer != 0))
     {
         /* rgltable.c's EBO group on or off */
@@ -994,6 +996,8 @@ ULONG V31_Want(struct Rgl *r)
 {
     struct V31Ctx *v;
 
+    if (!core31_tab_used)
+        return 0;                       /* 2026-12-13: nothing of it used yet (core31.h) */
     v = V31Of(r, FALSE);
     return ((v != NULL && v->bind_element != 0) ? 16UL : 0UL)
          | (Core31_Active(&r->core) ? 32UL : 0UL)     /* (palettes: the glEnable watch, 2026-12-13) */
@@ -4024,6 +4028,8 @@ static void Vb_GLDrawElements(GLcontext context, GLenum mode, GLsizei count, GLe
  * the collector's -- after whatever else the table chose for them */
 void V31_Aim(MGLDispatchTable *t, ULONG want)
 {
+    if (!core31_tab_used)
+        return;                         /* 2026-12-13: blending never on, no slot of ours */
     /* a vertex program replaces the TCL's blend: its own draws (TAB_VP) */
     if (!(want & TAB_VB) || (want & TAB_VB_VP))
     {

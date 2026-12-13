@@ -146,6 +146,14 @@ void  Core31_Weights(struct Core *c, LONG size, const float *w);
 void  Core31_CurrentPalette(struct Core *c, LONG index);
 void  Core31_MatrixIndices(struct Core *c, LONG size, const ULONG *ix);
 ULONG Core31_VbOn(struct Core *c);
+/* 2026-12-13: 1 from the first record of a context's minigl 31 state
+ * (logic op, stipple, clip planes, stencil, FBO, accumulation, vertex
+ * blending) or element buffer bind in any task; until then V31_Want and
+ * V31_Aim return at once (both answer nothing without one), so a program
+ * that toggles lighting per draw -- rgltable.c's state hook each time --
+ * does not pay for their lookups (the Car Showroom). The test sits in
+ * rgl31.c, linked last: rgltable.c keeps its size (cardflip.o's place). */
+extern ULONG core31_tab_used;
 ULONG Core31_VbQuery(struct Core *c, ULONG pname, float *v);
 void  Core31_VbProbe(struct Core *c, ULONG bits);
 void  Core31_VbBegin(struct Core *c, ULONG mode);
