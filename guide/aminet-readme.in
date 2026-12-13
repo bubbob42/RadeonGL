@@ -19,8 +19,9 @@ R200 family (8500, 9000, 9100, 9200, 9250) on a graphics card that
 Picasso96 drives. No Warp3D: it talks to the Radeon's command processor
 through Picasso96, while the Workbench keeps running.
 
-It is a minigl.library 29.1 with dispatch ABI 5, so programs built with
-the current MiniGL SDK open it like any other minigl.library 29.
+Since 0.70 it is a minigl.library 31.0 (275 functions, dispatch ABI 5):
+programs built with the 31.0 SDK open it, and programs built with the
+29.x SDK run on it as before.
 
 
 SOURCE CODE
@@ -39,7 +40,8 @@ FEATURES
   * Every GL primitive, in immediate mode and from vertex arrays (8-, 16-
     and 32-bit indices)
   * Compiled vertex arrays as indexed draws; an upload cache keeps what a
-    program sends again unchanged in the card's memory
+    program sends again unchanged in the card's memory; a locked range too
+    big for the card's command stream goes in pieces
   * Transformation and rasterising on the Radeon, the full float matrix
     stack
   * Six texture units; RGB565, ARGB4444, ARGB1555, ARGB8888 (GL_RGB8,
@@ -61,6 +63,12 @@ FEATURES
     gluBuild2DMipmaps, spheres, cylinders, disks), glArrayElement,
     interleaved arrays, double-precision calls, uploads and glReadPixels
     in every GL 1.1 layout and type, MiniGL's own main loop
+  * MiniGL 31.0's calls (since 0.70): vertex buffer objects, framebuffer
+    objects (drawing into a texture, glGenerateMipmapEXT), stencil, S3TC
+    compressed textures, 3D textures, six clip planes, logic operations,
+    the polygon stipple, glRasterPos, glDrawPixels, glBitmap, glPixelZoom,
+    the accumulation buffer, vertex blending and the matrix palette,
+    palettes of a texture's own
   * A Picasso96 screen of its own, 16 or 32 bit, up to 2048 x 2048, in
     every mode of the card, switched while the program runs; vertical
     sync, or three buffers without tearing
@@ -85,10 +93,11 @@ FEATURES
 
 NOT IMPLEMENTED YET
 
-All 205 functions of minigl.library 29.1 are there. Not yet:
+All 275 functions of minigl.library 31.0 are there. Not yet:
 
-  * Polygons as lines or points, stencil and accumulation buffers,
-    stipple, logic operations, reading the depth buffer
+  * Reading the depth buffer; framebuffer objects draw into 2D texture
+    levels only (no colour, 24-bit or stencil renderbuffers, no depth
+    textures); 3D textures have level 0 only
   * Generic 32-bit textures are stored with 16 bits (GL_RGBA8 and
     GL_RGB8 keep 8)
   * Contexts on 24- and 8-bit screens; textures beyond the heap are not
@@ -164,6 +173,25 @@ the package (the installed drawer's Licences, and Source/LICENSE).
 
 
 HISTORY
+
+0.70 (13.12.2026)
+  - minigl.library 31.0: the 275 functions of the current MiniGL
+    interface; programs built with the 31.0 SDK open RadeonGL now, those
+    built with the 29.x SDK run as before
+  - vertex buffer objects, framebuffer objects (drawing into a texture,
+    glGenerateMipmapEXT), stencil, S3TC compressed textures, 3D textures,
+    clip planes, logic operations, the polygon stipple, glRasterPos,
+    glDrawPixels, glBitmap, glPixelZoom, the accumulation buffer, vertex
+    blending, the matrix palette, palettes of a texture's own
+  - a locked range too big for the card's command stream goes to the card
+    in pieces instead of vertex by vertex (3.2 -> 19.2 fps in one model)
+  - fixed: a texture changed with glTexSubImage2D and drawn again could
+    show its old texels (the R200's texel cache)
+  - r200shaders.library: AutoDocs for every call, fog under a vertex
+    program documented
+  - the revision jumps from 61 to 70 to mark the new interface
+  - programs that use none of the new calls run almost as fast as with
+    0.61 (GLQuake's demo1 0.3 % slower, GLBench's Car Showroom 1.5 %)
 
 0.61 (6.12.2026)
   - fixed: the R200 could hang when a texture unit went on right after

@@ -40,8 +40,8 @@ Befehlsprozessor der Radeon, während die Workbench weiterläuft.
 
 Programme wie GLQuake zeichnen über die minigl.library, die kleine
 OpenGL-Bibliothek des Amiga. RadeonGL ist eine eigene minigl.library:
-derselbe Name, dieselbe Programmierschnittstelle (minigl.library 29.1,
-Dispatch-ABI 5), aber dahinter die 3D-Hardware der Radeon statt Warp3D
+derselbe Name, dieselbe Programmierschnittstelle (minigl.library 31.0
+seit 0.70, davor 29.1; Dispatch-ABI 5), aber dahinter die 3D-Hardware der Radeon statt Warp3D
 oder eines Software-Renderers.
 
 @{b}Was sie kann@{ub}
@@ -322,20 +322,54 @@ Glow 36, Landscape 64 Bilder pro Sekunde.
 
 @{b}Welche Programme laufen@{ub}
 
-RadeonGL ist eine minigl.library 29.1 mit der Dispatch-Schnittstelle
-(ABI 5) des aktuellen MiniGL-SDK. Programme, die mit diesem SDK übersetzt
-sind, öffnen sie wie jede andere minigl.library 29.
+RadeonGL ist eine minigl.library 31.0 (seit 0.70; davor 29.1) mit der
+Dispatch-Schnittstelle (ABI 5) des aktuellen MiniGL-SDK. Programme, die
+mit dem 31.0-SDK übersetzt sind, öffnen sie, und Programme mit dem
+29.x-SDK laufen wie bisher.
 
     * @{b}GLQuake@{ub}, übersetzt für die gemeinsame minigl.library, läuft,
       alle drei Demos, von 320 x 240 bis 1280 x 720.
     * @{b}Programme für ältere MiniGL-Versionen@{ub} (minigl.library 1.x
       oder 2.x, auf Warp3D gebaut) verwenden eine andere Schnittstelle
       und laufen mit RadeonGL nicht.
-    * @{b}Andere Programme@{ub} für die minigl.library 29 rufen vielleicht
+    * @{b}Andere Programme@{ub} für die minigl.library 29 oder 31 rufen vielleicht
       Funktionen auf, die RadeonGL noch nicht hat. Ein solcher Aufruf
       zeichnet nichts und setzt den Fehler GL_INVALID_OPERATION
       (glGetError); die @{" Protokolldatei " link Log} nennt sie unter
       "slots called but not implemented". Bitte melden Sie sie.
+
+@{b}Die Aufrufe der minigl.library 31.0@{ub} (seit 0.70)
+
+    * Vertex-Pufferobjekte (glGenBuffers ... glMapBuffer): Arrays und
+      Elementlisten im Fast-RAM; ein Zeichenbefehl aus einem
+      Elementpuffer sperrt die Ecken, die er braucht, selbst und nimmt so
+      den schnellen Weg
+    * Framebuffer-Objekte (EXT_framebuffer_object): Zeichnen in eine
+      Textur (RGBA8, RGB565, RGB5_A1, RGBA4) mit einem
+      16-Bit-Tiefenpuffer, und glGenerateMipmapEXT, jede Stufe von der
+      Karte aus der darüber gezeichnet; glReadPixels und das Kopieren in
+      Texturen lesen ein gebundenes Framebuffer-Objekt
+    * Stencil: 8 Bit neben einem 24-Bit-Tiefenpuffer, angelegt beim
+      ersten Stencil-Aufruf eines Programms (ein Programm, das ihn nie
+      aufruft, behält seinen 16-Bit-Tiefenpuffer)
+    * komprimierte Texturen (S3TC: DXT1, DXT3, DXT5), 3D-Texturen (Stufe
+      0), sechs eigene Clip-Ebenen, alle 16 logischen Verknüpfungen, das
+      Flächenmuster mit 32 x 32 Punkten
+    * der Pixelweg: glRasterPos4f, glDrawPixels, glBitmap (ein
+      Zeichen-Cache behält die Buchstaben von GLUT-Text auf der Karte)
+      und glPixelZoom
+    * der Akkumulationspuffer (glAccum), 16 Bit je Kanal im Fast-RAM
+    * Vertex-Blending (ARB_vertex_blend, bis zu vier Matrizen) über die
+      TCL der R200, und die Matrixpalette (ARB_matrix_palette, 64
+      Matrizen), auf der CPU gemischt
+    * Texturparameter als Gleitkommazahlen und Vektoren und ihre
+      Abfragen (auch die Randfarbe), glDrawRangeElements, glColorSubTable
+      und die Abfragen der Farbtabelle, und eigene Paletten einer Textur
+      (siehe @{" Grenzen dieser Version " link Limits})
+
+Programme, die nichts davon verwenden, laufen fast so schnell wie mit
+0.61 (GLQuakes demo1 0,3 % langsamer, GLBenchs Car Showroom 1,5 %): Die
+neuen Aufrufe schalten sich erst bei ihrer ersten Verwendung zu.
 
 Mehrere Programme können gleichzeitig über RadeonGL zeichnen, jedes auf
 einem eigenen Bildschirm, in einem Fenster oder in eine Bitmap (siehe
@@ -359,7 +393,7 @@ seine Programme zeichnen wieder. Kein Programm muss dafür geändert werden.
 @{b}Shader: r200shaders.library@{ub} (seit 0.60)
 
 Die R200 wurde für zwei OpenGL-Erweiterungen gebaut, für die die
-minigl.library 29.1 keine Aufrufe hat: Vertex-Programme
+minigl.library keine Aufrufe hat (29.1 wie 31.0): Vertex-Programme
 (ARB_vertex_program), die die feste Transformation und Beleuchtung der
 Radeon durch ein kleines Programm des Spiels ersetzen, und
 Fragment-Shader (ATI_fragment_shader), die bis zu sechs Texturzugriffe
@@ -855,11 +889,17 @@ Für gar kein Protokoll:
 
 @{b}Noch nicht umgesetzt@{ub}
 
-RadeonGL beantwortet alle 205 Funktionen der minigl.library 29.1
+RadeonGL beantwortet alle 275 Funktionen der minigl.library 31.0
 (einige davon ohne Wirkung, siehe unten). Noch nicht da:
 
-    * Stencil- und Akkumulationspuffer, Linien- und Flächenmuster, logische
-      Verknüpfungen, den Tiefenpuffer lesen.
+    * Den Tiefenpuffer lesen; Linienmuster (nicht in MiniGLs
+      Schnittstelle).
+    * Framebuffer-Objekte zeichnen nur in eine Stufe einer 2D-Textur:
+      keine Farb-Renderbuffer, keine Tiefentexturen, keine 24-Bit- oder
+      Stencil-Renderbuffer, keine 1D-, 3D- oder Cube-Map-Ziele.
+      3D-Texturen haben nur Stufe 0.
+    * Vertex-Blending und die Matrixpalette sind langsam (5.000 bis
+      38.000 Ecken pro Sekunde); noch braucht sie kein Amiga-Programm.
 
 Angenommen, aber ohne Wirkung: Kantenmarken und Farbindex-Werte,
 GL_POINT_SMOOTH und GL_POLYGON_SMOOTH (GL_LINE_SMOOTH wirkt seit 0.24),
@@ -869,11 +909,15 @@ mglProposeCloseDesktop. glTexCoord4f teilt an jeder Ecke durch q (die
 Radeon bekommt q nicht). mglLockBack gibt seit 0.20 das Bild heraus, das
 gerade entsteht (siehe die Versionen).
 
-Texturen mit Farbpalette, wie in MiniGL 29.1: glColorTable setzt eine
-Palette für den Kontext, und ein GL_COLOR_INDEX-Upload wird beim Hochladen
-über sie in Farben umgesetzt; eine spätere Palette ändert vorhandene
-Texturen also nicht. Eine GL_RGBA-Palette wird als Alpha, Rot, Grün, Blau
-gelesen, in MiniGLs Reihenfolge.
+Texturen mit Farbpalette: Seit 0.70 kann eine Textur eine eigene
+Palette haben (glColorTable(GL_TEXTURE_2D), während sie gebunden ist),
+und die gemeinsame Palette gilt, solange GL_SHARED_TEXTURE_PALETTE_EXT
+an ist; ändert sich eine davon, ändern sich die Texturen mit, die sie
+zeigen. Eine Textur ohne beide behält die Farben ihres Uploads, wie in
+MiniGL 29.1: glColorTable setzt eine Palette für den Kontext, und ein
+GL_COLOR_INDEX-Upload wird beim Hochladen über sie in Farben umgesetzt.
+Eine GL_RGBA-Palette wird als Alpha, Rot, Grün, Blau gelesen, in MiniGLs
+Reihenfolge.
 
 Texturränder, wie in jeder MiniGL: GL_CLAMP hält die letzten Texel der
 Textur fest, genau wie GL_CLAMP_TO_EDGE (Warp3D, über das die klassische
@@ -1015,6 +1059,39 @@ Hardware getestet.
 @prev Licences
 
 @{b}Versionen@{ub}
+
+0.70 (13.12.2026)
+    * minigl.library 31.0: die 275 Funktionen der aktuellen
+      MiniGL-Schnittstelle (Dispatch-ABI 5). Programme, die mit dem
+      31.0-SDK übersetzt sind, öffnen RadeonGL jetzt; Programme mit dem
+      29.x-SDK laufen wie bisher. Siehe
+      @{" Welche Programme laufen " link Programs}
+    * Vertex-Pufferobjekte, Framebuffer-Objekte (Zeichnen in eine Textur)
+      mit glGenerateMipmapEXT, Stencil, komprimierte S3TC-Texturen,
+      3D-Texturen, sechs eigene Clip-Ebenen, alle 16 logischen
+      Verknüpfungen, das Flächenmuster, glRasterPos, glDrawPixels,
+      glBitmap, glPixelZoom, der Akkumulationspuffer, Vertex-Blending und
+      die Matrixpalette
+    * Texturen mit Farbpalette: Eine Textur kann eine eigene Palette
+      haben, und die gemeinsame Palette gilt, solange
+      GL_SHARED_TEXTURE_PALETTE_EXT an ist; eine geänderte Palette
+      erreicht die Texturen, die sie zeigen
+    * Ein gesperrter Array-Bereich, größer als die 512 KB, die der
+      Befehlsstrom der Karte fasst, wurde Ecke für Ecke gezeichnet; jetzt
+      geht er in Stücken an die Karte (ein Modell mit 14.586 Ecken unter
+      einem Vertex-Programm: 3,2 -> 19,2 Bilder pro Sekunde)
+    * Behoben: Eine Textur, die gezeichnet, dann mit glTexSubImage2D oder
+      glCopyTexSubImage2D geändert und wieder gezeichnet wurde, konnte
+      ihre alten Texel zeigen (der Texel-Cache der R200 behielt sie)
+    * r200shaders.library: AutoDocs für jeden Aufruf (r200shaders.doc in
+      der Schublade Source), wie Nebel unter einem Vertex-Programm geht,
+      und r200shaders.h nennt GL_PRIMARY_COLOR_ARB und die
+      Textureinheiten 4 und 5
+    * die Revision springt von 61 auf 70 und markiert die neue
+      Schnittstelle
+    * Programme, die keinen der neuen Aufrufe verwenden, laufen fast so
+      schnell wie mit 0.61 (GLQuakes demo1 0,3 % langsamer, GLBenchs Car
+      Showroom 1,5 %)
 
 0.61 (6.12.2026)
     * Behoben: Die R200 konnte hängen, wenn eine Textureinheit gleich

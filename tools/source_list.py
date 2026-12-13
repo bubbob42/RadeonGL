@@ -10,8 +10,9 @@ and the Installer:
     the Makefile, LICENSE, README.md, .vamosrc.in, lib/ src/ demos/
     install/ guide/ tools/ test/ glsmoke/ icons/ catalogs/ glquake-bench/
     shaders/ (the example vertex programs, 0.60), fsuae/*.in,
-    sdk/minigl-29.1 (the MiniGL SDK: Hyperion licence) and
-    sdk/radeon-firmware (AMD's microcode, MIT)
+    sdk/minigl-29.1 (the MiniGL SDK: Hyperion licence), sdk/minigl-31
+    (made from it by tools/make_sdk31.py, 0.70: the library builds against
+    it) and sdk/radeon-firmware (AMD's microcode, MIT)
 
 Left out: docs/ (design notes and measurements: in the repository), the
 editor and assistant settings, sdk/openpci (Thomas Richter's kit may only
@@ -37,7 +38,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FILES = ("Makefile", "LICENSE", "README.md", ".vamosrc.in")
 DIRS = ("lib/", "src/", "demos/", "install/", "guide/", "tools/", "test/", "glsmoke/",
         "icons/", "catalogs/", "glquake-bench/", "shaders/", "sdk/minigl-29.1/",
-        "sdk/radeon-firmware/")
+        "sdk/minigl-31/", "sdk/radeon-firmware/")
 
 
 def wanted(path):

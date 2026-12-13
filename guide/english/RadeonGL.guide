@@ -40,8 +40,8 @@ Picasso96, while the Workbench keeps running.
 
 Programs such as GLQuake draw through minigl.library, the Amiga's small
 OpenGL library. RadeonGL is a minigl.library of its own: the same
-library name, the same programming interface (minigl.library 29.1,
-dispatch ABI 5), but behind it the Radeon's 3D hardware instead of
+library name, the same programming interface (minigl.library 31.0
+since 0.70, 29.1 before; dispatch ABI 5), but behind it the Radeon's 3D hardware instead of
 Warp3D or a software renderer.
 
 @{b}What it does@{ub}
@@ -301,20 +301,52 @@ Glow 36, Landscape 64 frames a second.
 
 @{b}Which programs work@{ub}
 
-RadeonGL is a minigl.library 29.1 with the dispatch interface (ABI 5) of
-the current MiniGL SDK. Programs built with that SDK open it like any
-other minigl.library 29.
+RadeonGL is a minigl.library 31.0 (since 0.70; 29.1 before) with the
+dispatch interface (ABI 5) of the current MiniGL SDK. Programs built with
+the 31.0 SDK open it, and programs built with the 29.x SDK run on it as
+before.
 
     * @{b}GLQuake@{ub} built for the shared minigl.library runs, all three
       demos, in 320 x 240 up to 1280 x 720.
     * @{b}Programs for older MiniGL versions@{ub} (minigl.library 1.x or
       2.x, built against Warp3D) use a different interface and do not
       run with RadeonGL.
-    * @{b}Other programs@{ub} for minigl.library 29 may call functions
+    * @{b}Other programs@{ub} for minigl.library 29 or 31 may call functions
       RadeonGL does not have yet. Such a call draws nothing and sets the
       error GL_INVALID_OPERATION (glGetError); the @{" log file " link Log}
       lists them under "slots called but not implemented". Please report
       them.
+
+@{b}minigl.library 31.0's calls@{ub} (since 0.70)
+
+    * vertex buffer objects (glGenBuffers ... glMapBuffer): arrays and
+      element lists kept in fast RAM; an element-buffer draw locks the
+      vertices it uses by itself, so it goes the fast way
+    * framebuffer objects (EXT_framebuffer_object): drawing into a texture
+      (RGBA8, RGB565, RGB5_A1, RGBA4) with a 16-bit depth renderbuffer,
+      and glGenerateMipmapEXT, each level drawn by the card from the one
+      above; glReadPixels and the copies into textures read a bound
+      framebuffer object
+    * stencil: 8 bits beside a 24-bit depth buffer, made at a program's
+      first stencil call (a program that never calls it keeps its 16-bit
+      depth buffer)
+    * compressed textures (S3TC: DXT1, DXT3, DXT5), 3D textures (level
+      0), six user clip planes, all 16 logic operations, the 32 x 32
+      polygon stipple
+    * the pixel path: glRasterPos4f, glDrawPixels, glBitmap (a glyph
+      cache keeps GLUT text's characters on the card) and glPixelZoom
+    * the accumulation buffer (glAccum), 16 bits a channel in fast RAM
+    * vertex blending (ARB_vertex_blend, up to four matrices) through the
+      R200's TCL, and the matrix palette (ARB_matrix_palette, 64
+      matrices) blended on the CPU
+    * texture parameters as floats and vectors and their queries (the
+      border colour too), glDrawRangeElements, glColorSubTable and the
+      colour-table queries, and palettes of a texture's own (see
+      @{" Limits of this version " link Limits})
+
+Programs that use none of these run almost as fast as with 0.61
+(GLQuake's demo1 0.3 % slower, GLBench's Car Showroom 1.5 %): the new
+calls switch in at their first use.
 
 Several programs can draw through RadeonGL at the same time, each on a
 screen of its own, in a window or into a bitmap (see
@@ -336,8 +368,8 @@ programs draw again. No program needs to change for this.
 
 @{b}Shaders: r200shaders.library@{ub} (since 0.60)
 
-The R200 was made for two OpenGL extensions that minigl.library 29.1 has
-no calls for: vertex programs (ARB_vertex_program), which replace the
+The R200 was made for two OpenGL extensions that minigl.library has no
+calls for (29.1 and 31.0 alike): vertex programs (ARB_vertex_program), which replace the
 Radeon's fixed transformation and lighting with a small program of the
 game's own, and fragment shaders (ATI_fragment_shader), which combine up
 to six texture reads a pass, in two passes. RadeonGL gives programs both
@@ -789,11 +821,15 @@ To have no log at all:
 
 @{b}Not implemented yet@{ub}
 
-RadeonGL answers all 205 functions of minigl.library 29.1 (a few of
+RadeonGL answers all 275 functions of minigl.library 31.0 (a few of
 them accepted without effect, see below). Not there yet:
 
-    * Stencil and accumulation buffers, line and polygon stipple, logic operations,
-      reading the depth buffer.
+    * Reading the depth buffer; line stipple (not in MiniGL's interface).
+    * Framebuffer objects draw into a 2D texture level only: no colour
+      renderbuffers, depth textures, 24-bit or stencil renderbuffers, 1D,
+      3D or cube-map targets. 3D textures have level 0 only.
+    * Vertex blending and the matrix palette are slow (5,000 to 38,000
+      vertices a second); no Amiga program needs them yet.
 
 Accepted but without effect: edge flags and colour-index values,
 GL_POINT_SMOOTH and GL_POLYGON_SMOOTH (GL_LINE_SMOOTH works since 0.24),
@@ -803,11 +839,14 @@ mglProposeCloseDesktop. glTexCoord4f divides by q at each corner (the
 Radeon is not given q). mglLockBack hands out the frame being drawn
 since 0.20 (see the History).
 
-Paletted textures, as in MiniGL 29.1: glColorTable sets one palette for
-the context, and a GL_COLOR_INDEX upload is turned into colours through
-it when it is made, so a later palette does not change textures already
-there. A GL_RGBA palette is read as alpha, red, green, blue, MiniGL's
-order.
+Paletted textures: since 0.70 a texture can have a palette of its own
+(glColorTable(GL_TEXTURE_2D) while it is bound), and the shared palette
+serves while GL_SHARED_TEXTURE_PALETTE_EXT is on; when either changes,
+the textures showing it change too. A texture with neither keeps the
+colours of its upload, as in MiniGL 29.1: glColorTable sets one palette
+for the context, and a GL_COLOR_INDEX upload is turned into colours
+through it when it is made. A GL_RGBA palette is read as alpha, red,
+green, blue, MiniGL's order.
 
 Texture edges, as in every MiniGL: GL_CLAMP holds the texture's last
 texels, the same as GL_CLAMP_TO_EDGE (Warp3D, which the classic MiniGL
@@ -939,6 +978,33 @@ was tested on real hardware.
 @prev Licences
 
 @{b}History@{ub}
+
+0.70 (13.12.2026)
+    * minigl.library 31.0: the 275 functions of the current MiniGL
+      interface (dispatch ABI 5). Programs built with the 31.0 SDK open
+      RadeonGL now; programs built with the 29.x SDK run as before. See
+      @{" Which programs work " link Programs}
+    * vertex buffer objects, framebuffer objects (drawing into a texture)
+      with glGenerateMipmapEXT, stencil, S3TC compressed textures, 3D
+      textures, six user clip planes, all 16 logic operations, the
+      polygon stipple, glRasterPos, glDrawPixels, glBitmap, glPixelZoom,
+      the accumulation buffer, vertex blending and the matrix palette
+    * paletted textures: a texture can have a palette of its own, and the
+      shared palette serves while GL_SHARED_TEXTURE_PALETTE_EXT is on; a
+      changed palette reaches the textures that show it
+    * a locked array range bigger than the 512 KB the card's command
+      stream holds was drawn vertex by vertex; it now goes to the card in
+      pieces (a 14,586-vertex model under a vertex program: 3.2 -> 19.2
+      frames a second)
+    * fixed: a texture drawn, then changed with glTexSubImage2D or
+      glCopyTexSubImage2D and drawn again, could show its old texels (the
+      R200's texel cache kept them)
+    * r200shaders.library: AutoDocs for every call (r200shaders.doc in the
+      Source drawer), how fog works under a vertex program, and
+      r200shaders.h names GL_PRIMARY_COLOR_ARB and texture units 4 and 5
+    * the revision jumps from 61 to 70 to mark the new interface
+    * programs that use none of the new calls run almost as fast as with
+      0.61 (GLQuake's demo1 0.3 % slower, GLBench's Car Showroom 1.5 %)
 
 0.61 (6.12.2026)
     * fixed: the R200 could hang when a texture unit was switched on

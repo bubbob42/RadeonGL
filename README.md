@@ -6,9 +6,10 @@ second build, on a 68020 or 68030 with a 68881 or 68882.
 
 RadeonGL draws with the Radeon's own 3D engine. It needs no Warp3D: it
 programs the card's command processor through Picasso96, one lock a frame,
-while the Workbench keeps running. It is a `minigl.library` 29.1 with the
-dispatch interface (ABI 5) of the current MiniGL SDK, so programs built
-with that SDK open it like any other `minigl.library` 29.
+while the Workbench keeps running. Since 0.70 it is a `minigl.library`
+31.0: the 275 functions of the current MiniGL interface (dispatch ABI 5),
+so programs built with the 31.0 SDK open it, and programs built with the
+29.x SDK run on it as before.
 
 ## Contents
 
@@ -45,6 +46,9 @@ needs.
   before, vertex by vertex); an upload cache keeps what a program sends again
   unchanged in the card's memory. Since 0.18 it gives that memory to
   textures that find no room, half at a time down to 1 MB, then all of it.
+  Since 0.70 a locked range bigger than the 512 KB the card's stream holds
+  goes to the card in pieces; before, it was drawn vertex by vertex (a
+  14,586-vertex model under a vertex program: 3.2 -> 19.2 fps).
 - **Static arrays (`GL_RGL_static_arrays`, RadeonGL's own extension):** a
   program whose arrays never change says so with
   `glHint(GL_RGL_STATIC_ARRAYS_HINT, GL_NICEST)` (`0x52474C01`); the upload
@@ -108,6 +112,35 @@ needs.
   texture uploads in every GL 1.1 layout and type (`glPixelStorei`) and
   `glReadPixels` in every type, the `glGet` queries 29.1 answers, and
   MiniGL's own main loop with its key, mouse and idle callbacks.
+- **MiniGL 31.0's calls (since 0.70):**
+  - vertex buffer objects (`glGenBuffers` ... `glMapBuffer`): arrays and
+    element lists kept in fast RAM; an element-buffer draw locks the
+    vertices it uses by itself, so it goes the fast way;
+  - framebuffer objects (`GL_EXT_framebuffer_object`): drawing into a
+    texture (RGBA8, RGB565, RGB5_A1, RGBA4) with a 16-bit depth
+    renderbuffer, and `glGenerateMipmapEXT`, each level drawn by the card
+    from the one above; `glReadPixels` and the copies into textures read a
+    bound framebuffer object;
+  - stencil: 8 bits beside a 24-bit depth buffer, made at a program's
+    first stencil call (a program that never calls it keeps its 16-bit
+    depth buffer);
+  - compressed textures (S3TC: DXT1, DXT3, DXT5) stored as they come, 3D
+    textures (level 0), six user clip planes, all 16 logic operations, the
+    32 x 32 polygon stipple;
+  - the pixel path: `glRasterPos4f`, `glDrawPixels`, `glBitmap` (a glyph
+    cache keeps GLUT text's characters on the card) and `glPixelZoom`;
+  - the accumulation buffer (`glAccum`), 16 bits a channel in fast RAM;
+  - vertex blending (`GL_ARB_vertex_blend`, up to four matrices) through
+    the R200's TCL, and the matrix palette (`GL_ARB_matrix_palette`, 64
+    matrices) blended on the CPU;
+  - texture parameters as floats and vectors and their queries (the border
+    colour too), `glDrawRangeElements`, `glColorSubTable` and the colour
+    table queries; palettes of a texture's own and the shared palette
+    (`GL_EXT_paletted_texture`'s rules), looked up again when they change.
+
+  Programs that use none of them run almost as fast as with 0.61 (GLQuake's
+  demo1 0.3 % slower, GLBench's Car Showroom 1.5 %): the new calls live
+  behind the old ones and switch in at their first use.
 - **Fragments:** blending, alpha test, depth test with every function,
   depth mask, polygon offset and `mglSetZOffset`, back-face culling,
   scissor, colour mask, flat and smooth shading, point size, antialiased
@@ -256,7 +289,8 @@ needs.
 ## Contexts
 
 How a program gets a context, draws with it, and ends it. This is MiniGL
-29.1's interface; RadeonGL's own additions are named as such.
+29.1's interface (31.0 keeps it); RadeonGL's own additions are named as
+such.
 
 ### The four kinds
 
@@ -349,11 +383,15 @@ when a context is created or deleted, not at each frame.
 
 ## Not implemented yet
 
-RadeonGL answers all 205 functions of `minigl.library` 29.1 (a few
+RadeonGL answers all 275 functions of `minigl.library` 31.0 (a few
 accepted without effect). Not there yet:
 
-- Stencil and accumulation buffers, line and polygon stipple, logic operations,
-  reading the depth buffer.
+- Reading the depth buffer; line stipple (not in MiniGL's interface).
+- Framebuffer objects draw into a 2D texture level only: no colour
+  renderbuffers, depth textures, 24-bit or stencil renderbuffers, 1D, 3D
+  or cube-map targets. 3D textures have level 0 only. Vertex blending and
+  the matrix palette are slow (5,000 to 38,000 vertices a second): no
+  Amiga program needs them yet.
 - Generic 32-bit textures (`GL_RGBA`, 4) are stored with 16 bits -- ask
   for `GL_RGBA8` or `GL_RGB8` to keep 8 bits.
 - Contexts on a 24-bit or 8-bit screen (the Radeon draws 15, 16 and 32
@@ -362,9 +400,13 @@ accepted without effect). Not there yet:
   `GL_POINT_SMOOTH` and `GL_POLYGON_SMOOTH`,
   `glDrawBuffer` and `glReadBuffer`, texture priorities. `glTexCoord4f`
   divides by q at each corner.
-- Paletted textures as in MiniGL 29.1: one palette a context, applied when
-  a `GL_COLOR_INDEX` image is uploaded; a `GL_RGBA` palette is read as
-  A, R, G, B (MiniGL's order).
+- Paletted textures: since 0.70 a texture can have its own palette
+  (`glColorTable(GL_TEXTURE_2D)` while it is bound), and the shared one
+  serves while `GL_SHARED_TEXTURE_PALETTE_EXT` is on; when either changes,
+  the textures showing it change too. A texture with neither keeps the
+  colours of its upload, as in MiniGL 29.1 (one palette a context, applied
+  when a `GL_COLOR_INDEX` image is uploaded). A `GL_RGBA` palette is read
+  as A, R, G, B (MiniGL's order).
 - Texture edges as in every MiniGL: `GL_CLAMP` holds the last texels, the
   same as `GL_CLAMP_TO_EDGE` (Warp3D, which the classic MiniGL draws
   through, has no border mode). GL 1.1 would blend a filtered texture with
@@ -555,7 +597,7 @@ the game data (never committed).
 | `guide/` | the manuals (English, German) and the Aminet readme |
 | `test/` | host tests and FS-UAE tests |
 | `tools/` | build, packaging and analysis tools |
-| `sdk/` | the MiniGL 29.1 SDK, the R200 microcode and other headers |
+| `sdk/` | the MiniGL 29.1 SDK, the 31.0 SDK made from it (`tools/make_sdk31.py`: the library builds against it), the R200 microcode and other headers |
 
 ## Licence
 
