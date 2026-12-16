@@ -905,6 +905,11 @@ void Core_TexViewMoved(struct Core *c, ULONG handle, ULONG gpu);
 /* --- Frame (frame.c) --------------------------------------------------------------- */
 
 void Core_Clear(struct Core *c, ULONG mask);
+/* A target 2048 rows high (clrfinal.c, r2emit.h R2E_COORD_MAX): the
+ * viewport squeezed below the R200's 2048 rows; Core_CoordFit squeezes the
+ * y scale and offset (s[0], s[1]) for a target of fb rows */
+void Core_ViewportFit(struct Core *c);
+void Core_CoordFit(float *s, ULONG fb);
 
 /* The screen a frame is presented to: a P96 bitmap's VRAM. */
 struct CoreScreen

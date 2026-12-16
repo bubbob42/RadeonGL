@@ -3871,6 +3871,97 @@ static void test_ucache_signs(void)
 }
 
 /* An empty scissor box: draws and clears touch nothing. */
+/* A target 2048 rows high (supersampling's 1x2 at 1024 rows, a 2048 FBO):
+ * the viewport and the clear stay above the R200's row 2048 (clrfinal.c,
+ * r2emit.h R2E_COORD_MAX; MEASURED 2026-12-16 -- at 2048 the clear cleared
+ * nothing and edge triangles wrapped); 2048 columns are drawn as before */
+static float RegF(ULONG reg)
+{
+    ULONG v;
+    float f;
+
+    v = LastReg(reg);
+    memcpy(&f, &v, 4);
+    return f;
+}
+
+/* dwords from n0 to the end equal to the float f's bits */
+static ULONG CountF(ULONG n0, float f)
+{
+    ULONG i, n, b, k;
+
+    b = R2Cs_FloatBits(f);
+    n = (ULONG) (cs.ptr - stream);
+    k = 0;
+    for (i = n0; i < n; i++)
+        if (V(i) == b)
+            k++;
+    return k;
+}
+
+static void test_coord_2048(void)
+{
+    ULONG w0, h0, n0;
+    float xs, xo, ys, yo;
+
+    Fresh(1);
+    w0 = core.target.width;
+    h0 = core.target.height;
+    /* below 2048: R2E_Viewport's values, as before */
+    Core_Viewport(&core, 0, 0, (LONG) w0, (LONG) h0);
+    Draw1();
+    CHECK(RegF(R_SE_VPORT_XSCALE) == (float) w0 * 0.5f);
+    CHECK(RegF(R_SE_VPORT_YSCALE) == -(float) h0 * 0.5f);
+    CHECK(RegF(R_SE_VPORT_YOFFSET) == (float) h0 * 0.5f);
+    n0 = (ULONG) (cs.ptr - stream);
+    Core_Clear(&core, GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    CHECK(CountF(n0, (float) h0) >= 2);                 /* the clear's corner at the target's edge */
+
+    /* 1280 x 2048 (1x2 of 1280 x 1024): y squeezed, x as before */
+    core.target.width = 1280;
+    core.target.height = 2048;
+    core.dirty |= D_TARGET | D_VIEWPORT | D_SCISSOR;
+    Core_Viewport(&core, 0, 0, 1280, 2048);
+    Draw1();
+    xs = RegF(R_SE_VPORT_XSCALE);
+    xo = RegF(R_SE_VPORT_XOFFSET);
+    ys = RegF(R_SE_VPORT_YSCALE);
+    yo = RegF(R_SE_VPORT_YOFFSET);
+    CHECK(xs == 640.0f && xo == 640.0f);
+    CHECK(yo - ys <= R2E_COORD_MAX && yo - ys > R2E_COORD_MAX - 0.01f);  /* the bottom edge */
+    CHECK(yo + ys == 0.0f);                                             /* the top edge at 0 */
+    CHECK_HEX(LastReg(R_RE_WIDTH_HEIGHT), 1279UL | (2047UL << 16));    /* every row in the box */
+    /* half the target: the same mapping (no seam where two viewports meet) */
+    Core_Viewport(&core, 0, 1024, 1280, 1024);
+    Draw1();
+    CHECK(RegF(R_SE_VPORT_YOFFSET) + RegF(R_SE_VPORT_YSCALE) == 0.0f);
+    CHECK(RegF(R_SE_VPORT_YOFFSET) - RegF(R_SE_VPORT_YSCALE) < 1024.0f);
+    Core_Viewport(&core, 0, 0, 1280, 2048);
+    n0 = (ULONG) (cs.ptr - stream);
+    Core_Clear(&core, GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    CHECK_INT(CountF(n0, 2048.0f), 0);
+    CHECK(CountF(n0, R2E_COORD_MAX) >= 2);
+    CHECK(CountF(n0, 1280.0f) >= 2);
+
+    /* 2048 x 1536 (2x2 of 1024 x 768): as before (x has no such limit) */
+    core.target.width = 2048;
+    core.target.height = 1536;
+    core.dirty |= D_TARGET | D_VIEWPORT | D_SCISSOR;
+    Core_Viewport(&core, 0, 0, 2048, 1536);
+    Draw1();
+    CHECK(RegF(R_SE_VPORT_XSCALE) == 1024.0f && RegF(R_SE_VPORT_XOFFSET) == 1024.0f);
+    CHECK(RegF(R_SE_VPORT_YSCALE) == -768.0f && RegF(R_SE_VPORT_YOFFSET) == 768.0f);
+    n0 = (ULONG) (cs.ptr - stream);
+    Core_Clear(&core, GL_COLOR_BUFFER_BIT);
+    CHECK(CountF(n0, 2048.0f) >= 2);
+    CHECK(CountF(n0, 1536.0f) >= 2);
+    CHECK_INT(Core_GetError(&core), GL_NO_ERROR);
+
+    core.target.width = w0;
+    core.target.height = h0;
+    core.dirty |= D_TARGET | D_VIEWPORT | D_SCISSOR;
+}
+
 static void test_scissor_empty(void)
 {
     ULONG n;
@@ -7629,6 +7720,7 @@ int main(void)
     test_drop_mid_draw();
     test_hazard_restamp();
     test_scissor_empty();
+    test_coord_2048();
     test_ucache_staged();
     test_ucache_staged_tails();
     test_ucache_grow();

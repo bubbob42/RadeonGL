@@ -1089,6 +1089,7 @@ static void FboRegs(struct Core *c, struct Core31X *x, ULONG vp)
     f[3] = (float) c->vp_y + (float) c->vp_h * 0.5f;
     f[4] = (c->depth_far - c->depth_near) * 0.5f;
     f[5] = (c->depth_far + c->depth_near) * 0.5f;
+    Core_CoordFit(f + 2, c->target.height);     /* a 2048-row FBO (clrfinal.c) */
     for (i = 0; i < 6; i++)
         v[i] = R2Cs_FloatBits(f[i]);
     (void) R2E_Regs(cs, R_SE_VPORT_XSCALE, 6, v);

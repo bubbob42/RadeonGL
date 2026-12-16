@@ -16,6 +16,13 @@
  * depth test and masks set to what the clear needs. The scissor box applies
  * as GL wants. Every block the clear changed is marked dirty, so the next
  * draw restores the client's state.
+ *
+ * A target 2048 rows high (supersampling at 1024 rows, a 2048 framebuffer
+ * object) is drawn above the R200's row 2048 (r2emit.h R2E_COORD_MAX,
+ * MEASURED 2026-12-16; x has no such limit): the clear's corner held at
+ * R2E_COORD_MAX, and the viewport's rows squeezed by Core_ViewportFit,
+ * which hwvalid.h calls instead of R2E_Viewport for such a target only --
+ * here, behind everything, so that no hot code moves.
  */
 
 #include "core.h"
@@ -123,6 +130,8 @@ void Core_Clear(struct Core *c, ULONG mask)
     /* three corners of the target; the rect list's fourth is implied */
     x1 = (float) c->target.width;
     y1 = (float) c->target.height;
+    if (y1 > R2E_COORD_MAX)             /* 2048 rows (above) */
+        y1 = R2E_COORD_MAX;
     z = c->clear_depth;
     color = (Core_Unit255(c->clear_color[3]) << 24) | (Core_Unit255(c->clear_color[2]) << 16)
           | (Core_Unit255(c->clear_color[1]) << 8) | Core_Unit255(c->clear_color[0]);
@@ -143,4 +152,39 @@ void Core_Clear(struct Core *c, ULONG mask)
     c->dirty |= D_VAP | D_VTXFMT | D_PPCNTL | D_COMBINE | D_RB3D | D_PLANEMASK
               | D_ZSTENCIL | D_SECNTL;
     Hw_Forget(c);
+}
+
+/* The viewport's y scale and offset (s[0], s[1]) for a target of fb rows:
+ * squeezed about row 0, so that fb lands on R2E_COORD_MAX -- the same
+ * mapping for every viewport into that target, no seams between them */
+void Core_CoordFit(float *s, ULONG fb)
+{
+    float k;
+
+    if ((float) fb <= R2E_COORD_MAX)
+        return;
+    k = R2E_COORD_MAX / (float) fb;
+    s[0] *= k;
+    s[1] *= k;
+}
+
+/* R2E_Viewport's registers (Mesa r200UpdateWindow, y flipped) for a target
+ * 2048 rows high, the rows squeezed. Float locals: SAS/C evaluates float
+ * expressions as double. */
+void Core_ViewportFit(struct Core *c)
+{
+    ULONG v[6];
+    float f[6];
+    ULONG i;
+
+    f[0] = (float) c->vp_w * 0.5f;
+    f[1] = (float) c->vp_x + (float) c->vp_w * 0.5f;
+    f[2] = -(float) c->vp_h * 0.5f;
+    f[3] = (float) c->target.height - ((float) c->vp_y + (float) c->vp_h * 0.5f);
+    f[4] = (c->depth_far - c->depth_near) * 0.5f;
+    f[5] = (c->depth_far + c->depth_near) * 0.5f;
+    Core_CoordFit(f + 2, c->target.height);
+    for (i = 0; i < 6; i++)
+        v[i] = R2Cs_FloatBits(f[i]);
+    (void) R2E_Regs(c->cs, R_SE_VPORT_XSCALE, 6, v);
 }

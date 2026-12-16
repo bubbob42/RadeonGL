@@ -371,8 +371,13 @@ static LONG HWV(ValidateOnce)(struct Core *c)
         R2E_DepthTarget(cs, c->target.depth_gpu, c->target.depth_pitch);
     }
     if (d & D_VIEWPORT)
-        R2E_Viewport(cs, (float) c->vp_x, (float) c->vp_y, (float) c->vp_w, (float) c->vp_h,
-                     c->depth_near, c->depth_far, c->target.height);
+    {
+        if (c->target.height & ~2047UL)
+            Core_ViewportFit(c);        /* 2048 rows (clrfinal.c) */
+        else
+            R2E_Viewport(cs, (float) c->vp_x, (float) c->vp_y, (float) c->vp_w, (float) c->vp_h,
+                         c->depth_near, c->depth_far, c->target.height);
+    }
     if (d & D_SCISSOR)
         HWV(EmitScissor)(c);
     if (d & D_RB3D)

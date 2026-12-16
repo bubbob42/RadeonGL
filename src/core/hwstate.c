@@ -252,5 +252,7 @@ LONG Core_Validate(struct Core *c)
  * 2048 bytes, a whole period of the 68060's cache sets (8 KB, 4 ways,
  * 16-byte lines; the branch cache's period is shorter), so every function
  * behind keeps the sets it had. Resize it with every change in here:
- * hwstate.o's .text = 0.70's + 2048 (build/rgl/minigl.map). */
-const unsigned char Hw_Pad71[1992] = { 0x52 };
+ * hwstate.o's .text = 0.70's + 2048 (build/rgl/minigl.map).
+ * 2026-12-16: the 2048-row branch to Core_ViewportFit (hwvalid.h, 16
+ * bytes in each copy): 1992 -> 1960. */
+const unsigned char Hw_Pad71[1960] = { 0x52 };

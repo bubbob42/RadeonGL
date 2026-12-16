@@ -156,8 +156,21 @@ LONG R2E_VapCntl(struct R2Cs *cs, ULONG val);
  * are the state layer's. */
 LONG R2E_RasterDefaults(struct R2Cs *cs);
 
+/* The R200's setup engine takes window y coordinates below 2048 only
+ * (MEASURED 2026-12-16, A4000D, Radeon 9200: in a 1280 x 2048 target -- the
+ * 1x2 supersampling of a 1280 x 1024 screen -- the clear, a rectangle to
+ * y = 2048, cleared nothing, and triangles that reached the bottom edge
+ * wrapped into long slivers; with the corner at 2047.75 the clear works).
+ * x is not limited there: a 2048 x 1536 target (2x2 of 1024 x 768) drew
+ * right to its last column with x = 2048, clear included. A target 2048
+ * rows high -- supersampling at 1024 rows, a 2048 framebuffer object -- is
+ * drawn squeezed into rows 0 .. R2E_COORD_MAX: a quarter pixel at the
+ * bottom edge, no pixel centre lost. */
+#define R2E_COORD_MAX   2047.75f
+
 /* GL viewport x, y, w, h (lower-left origin) and depth range zn..zf, for
- * a target fb_height pixels high (the R200 counts rows from the top). */
+ * a target fb_height pixels high (the R200 counts rows from the top). A
+ * target 2048 rows high goes through Core_ViewportFit (clrfinal.c). */
 LONG R2E_Viewport(struct R2Cs *cs, float x, float y, float w, float h,
                   float zn, float zf, ULONG fb_height);
 
