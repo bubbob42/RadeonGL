@@ -979,6 +979,18 @@ was tested on real hardware.
 
 @{b}History@{ub}
 
+0.72 (16.12.2026)
+    * fixed: supersampling on a screen of 1024 rows (1x2, what RadeonGL
+      takes for 1280 x 1024) drew garbage: the scene as scattered dots
+      over old video memory, with long streaks, on the screen and in
+      mglWriteShotPPM. The Radeon's 3D engine draws no further than row
+      2047; a picture 2048 rows high is now drawn a quarter pixel short
+      of row 2048, which no pixel shows. 1024 x 768 (2x2, 2048 columns)
+      was not affected
+    * a framebuffer object 2048 rows high is drawn the same way
+    * programs run as fast as with 0.71 (GLQuake's demo1: 27.58 s
+      against 27.62 s)
+
 0.71 (13.12.2026)
     * fixed: after a program's first stencil call, display lists and
       GLU's spheres, cylinders and disks drew with the wrong depth

@@ -1060,6 +1060,18 @@ Hardware getestet.
 
 @{b}Versionen@{ub}
 
+0.72 (16.12.2026)
+    * Behoben: Supersampling auf einem Bildschirm mit 1024 Zeilen (1x2,
+      was RadeonGL für 1280 x 1024 nimmt) zeichnete Unsinn: die Szene als
+      verstreute Punkte über altem Grafikspeicher, mit langen Streifen,
+      auf dem Bildschirm und in mglWriteShotPPM. Die 3D-Einheit der Radeon
+      zeichnet nur bis Zeile 2047; ein Bild mit 2048 Zeilen wird jetzt
+      eine Viertelzeile vor Zeile 2048 beendet, was kein Pixel zeigt.
+      1024 x 768 (2x2, 2048 Spalten) war nicht betroffen
+    * Ein Framebuffer-Objekt mit 2048 Zeilen wird ebenso gezeichnet
+    * Programme laufen so schnell wie mit 0.71 (GLQuakes demo1: 27,58 s
+      gegen 27,62 s)
+
 0.71 (13.12.2026)
     * Behoben: Nach dem ersten Stencil-Aufruf eines Programms zeichneten
       Display-Listen und die Kugeln, Zylinder und Scheiben von GLU mit

@@ -2,14 +2,14 @@ Short:        minigl.library for R200 Radeons on P96
 Uploader:     marcus.gerards@googlemail.com (Marcus Gerards)
 Author:       marcus.gerards@googlemail.com (Marcus Gerards)
 Type:         driver/video
-Version:      0.71
+Version:      0.72
 Architecture: m68k-amigaos >= 3.1
 Distribution: Aminet
 Replaces:     driver/video/RadeonGL.lha
 Requires:     R200 Radeon 8500-9250, Picasso96 3.6+, 68020+ with FPU
 Kurz:         minigl.library fuer R200-Radeons an P96
 
-RadeonGL 0.71  --  13.12.2026
+RadeonGL 0.72  --  16.12.2026
 
 
 WHAT IT IS
@@ -173,6 +173,12 @@ the package (the installed drawer's Licences, and Source/LICENSE).
 
 
 HISTORY
+
+0.72 (16.12.2026)
+  - fixed: supersampling at 1280 x 1024 (1x2: 2048 rows) drew garbage;
+    the Radeon draws no further than row 2047, so a 2048-row picture is
+    now drawn a quarter pixel short of it (no pixel shows it)
+  - programs run as fast as with 0.71
 
 0.71 (13.12.2026)
   - fixed: after a program's first stencil call, display lists and GLU's
