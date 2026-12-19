@@ -6,7 +6,7 @@ Version:      0.72
 Architecture: m68k-amigaos >= 3.1
 Distribution: Aminet
 Replaces:     driver/video/RadeonGL.lha
-Requires:     R200 Radeon 8500-9250, Picasso96 3.6+, 68020+ with FPU
+Requires:     R200 Radeon, Picasso96 3.6+, 68020+ FPU
 Kurz:         minigl.library fuer R200-Radeons an P96
 
 RadeonGL 0.72  --  16.12.2026
