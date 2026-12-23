@@ -7518,6 +7518,17 @@ static void test_v31_m9(void)
     CHECK(v[0] == 0.125f && v[1] == 0.875f && v[2] == 0.0f);
     Core31_Weights(&core, 4, w);
     CHECK_INT(Core_GetError(&core), GL_INVALID_VALUE);  /* all four with SUM_UNITY */
+    /* four matrix indices are fine with it (2026-12-23), five never */
+    ix[0] = 3;
+    ix[1] = 1;
+    ix[2] = 0;
+    ix[3] = 2;
+    Core31_MatrixIndices(&core, 4, ix);
+    CHECK_INT(Core_GetError(&core), 0);
+    CHECK_INT(Core31_VbQuery(&core, GL_CURRENT_MATRIX_INDEX_ARB, v), 4);
+    CHECK(v[0] == 3.0f && v[1] == 1.0f && v[2] == 0.0f && v[3] == 2.0f);
+    Core31_MatrixIndices(&core, 5, ix);
+    CHECK_INT(Core_GetError(&core), GL_INVALID_VALUE);
     CHECK_INT(Core31_Enable(&core, GL_WEIGHT_SUM_UNITY_ARB, 0), 1);
 
     /* MODELVIEW1: its own stack, swapped through the core's */

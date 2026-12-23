@@ -2750,7 +2750,9 @@ void Core31_Weights(struct Core *c, LONG size, const float *w)
         vb->w[i] = 0.0f;
 }
 
-/* glMatrixIndex*vARB: the first size indices (the rest as they were) */
+/* glMatrixIndex*vARB: the first size indices (the rest as they were). All
+ * four with GL_WEIGHT_SUM_UNITY_ARB too: that limit is glWeight's alone
+ * (ARB_matrix_palette; refused until 2026-12-23) */
 void Core31_MatrixIndices(struct Core *c, LONG size, const ULONG *ix)
 {
     struct Core31Vb *vb;
@@ -2758,7 +2760,7 @@ void Core31_MatrixIndices(struct Core *c, LONG size, const ULONG *ix)
 
     if ((vb = Vb(c, 1)) == NULL)
         return;
-    if (size < 0 || size > VB_UNITS || (vb->unity && size == VB_UNITS))
+    if (size < 0 || size > VB_UNITS)
     {
         Core_Error(c, GL_INVALID_VALUE);
         return;
