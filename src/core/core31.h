@@ -156,6 +156,11 @@ ULONG Core31_VbOn(struct Core *c);
  * does not pay for their lookups (the Car Showroom). The test sits in
  * rgl31.c, linked last: rgltable.c keeps its size (cardflip.o's place). */
 extern ULONG core31_tab_used;
+/* The library's answer to glEnable or glDisable of GL_TEXTURE_CUBE_MAP and
+ * GL_TEXTURE_3D (tex13.c calls Core31_TexR): from now on r matters, so
+ * glTexCoord2f must set it to 0 (lib/rgl31.c) */
+extern void (*core31_tex_r)(struct Core *c);
+void Core31_TexR(struct Core *c);
 ULONG Core31_VbQuery(struct Core *c, ULONG pname, float *v);
 void  Core31_VbProbe(struct Core *c, ULONG bits);
 void  Core31_VbBegin(struct Core *c, ULONG mode);

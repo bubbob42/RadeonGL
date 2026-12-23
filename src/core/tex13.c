@@ -182,9 +182,11 @@ ULONG Tex13_Enable(struct Core *c, ULONG cap, ULONG on)
     {
         case GL_TEXTURE_CUBE_MAP:
             TargetEnable(c, &c->cube_on, on);
+            Core31_TexR(c);
             return 1;
         case GL_TEXTURE_3D:
             TargetEnable(c, &c->vol_on, on);
+            Core31_TexR(c);
             return 1;
         case GL_TEXTURE_GEN_R:
         case GL_TEXTURE_GEN_Q:
@@ -209,8 +211,9 @@ ULONG Tex13_Enable(struct Core *c, ULONG cap, ULONG on)
  * sets as at M5's + 0x400. MEASURED, GLQuake A/B 12 + 12 against main: M5
  * (+ 0x400) -0.06 %, + 0x800 +0.10 % and +0.18 % (B 28.000 s twice against
  * 27.950), + 0xC00 -0.21 % (B 27.958 s), 2026-12-12. Keep it there
- * (build/rgl/minigl.map: cardflip.o at 0x35e30). */
-const unsigned char Tex13_Pad31[1116] = { 0x52 };
+ * (build/rgl/minigl.map: cardflip.o at 0x35e30). 2026-12-23: 312 less for
+ * Tex13_Enable (28) and rgldlist.o (284); cardflip.o stays at 0.72's 0x36630. */
+const unsigned char Tex13_Pad31[804] = { 0x52 };
 
 ULONG Tex13_IsEnabled(struct Core *c, ULONG cap, ULONG *on)
 {

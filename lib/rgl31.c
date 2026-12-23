@@ -458,9 +458,11 @@ struct V31Ctx
      * glMatrixIndexPointerARB), the table armed */
     struct V31Arr vb_wa, vb_ma;
     ULONG vb_armed;
+    ULONG tex_r;                /* TAB_R: cube maps or 3D textures were on */
 };
 
 #define TAB_VB  64UL                /* rgltable.c's groups: blending on (V31_Want, V31_Aim) */
+#define TAB_R   128UL               /* ... glTexCoord2f and glMultiTexCoord2f set r to 0 */
 #define TAB_VB_VP 4UL               /* ... and its TAB_VP: a vertex program runs */
 
 static struct V31Ctx *v31_list = NULL;
@@ -1007,7 +1009,8 @@ ULONG V31_Want(struct Rgl *r)
     v = V31Of(r, FALSE);
     return ((v != NULL && v->bind_element != 0) ? 16UL : 0UL)
          | (Core31_Active(&r->core) ? 32UL : 0UL)     /* (palettes: the glEnable watch, 2026-12-13) */
-         | (Core31_VbOn(&r->core) ? TAB_VB : 0UL);         /* M9 */
+         | (Core31_VbOn(&r->core) ? TAB_VB : 0UL)          /* M9 */
+         | ((v != NULL && v->tex_r) ? TAB_R : 0UL);
 }
 
 static void PalPrep(struct Rgl *r);     /* M1b, below */
@@ -4037,12 +4040,218 @@ static void Vb_GLDrawElements(GLcontext context, GLenum mode, GLsizei count, GLe
     V31_Post(r);
 }
 
+/* --- r and the two-coordinate calls, 2026-12-23 --------------------------------
+ * GL: glTexCoord2f and glMultiTexCoord2f set r to 0. rgl.c's hooks (GLQuake's
+ * every vertex) leave it, so an earlier glTexCoord3f's r went on into a cube
+ * map's or 3D texture's lookup (GLBench tnl.blend.4.cube4). Nothing else
+ * reads r: from the first glEnable of such a target on, the task's table
+ * has these. */
+
+static void R_GLTexCoord2f(GLcontext context, GLfloat s, GLfloat t)
+{
+    MiniGLDispatchTable.GLTexCoord2f(context, s, t);
+    if (context != NULL)
+        ((struct Core *) context)->cur_r[0] = 0.0f;
+}
+
+static void R_GLTexCoord2fv(GLcontext context, GLfloat *v)
+{
+    MiniGLDispatchTable.GLTexCoord2fv(context, v);
+    if (context != NULL)
+        ((struct Core *) context)->cur_r[0] = 0.0f;
+}
+
+static void R_GLMultiTexCoord2fARB(GLcontext context, GLenum unit, GLfloat s, GLfloat t)
+{
+    MiniGLDispatchTable.GLMultiTexCoord2fARB(context, unit, s, t);
+    if (context != NULL && unit - GL_TEXTURE0_ARB < CORE_UNITS)
+        ((struct Core *) context)->cur_r[unit - GL_TEXTURE0_ARB] = 0.0f;
+}
+
+static void R_GLMultiTexCoord2fvARB(GLcontext context, GLenum unit, GLfloat *v)
+{
+    MiniGLDispatchTable.GLMultiTexCoord2fvARB(context, unit, v);
+    if (context != NULL && unit - GL_TEXTURE0_ARB < CORE_UNITS)
+        ((struct Core *) context)->cur_r[unit - GL_TEXTURE0_ARB] = 0.0f;
+}
+
+void V31_TexR(struct Core *c)
+{
+    struct V31Ctx *v;
+
+    v = V31Of((struct Rgl *) c, TRUE);
+    if (v == NULL || v->tex_r)
+        return;
+    v->tex_r = 1;
+    core31_tab_used = 1;                /* rgltable.c asks V31_Want from now on */
+    if (((struct Rgl *) c)->tab_armed)
+        Rgltab_TableReset((struct Rgl *) c);
+    else
+        Rgltab_Arm(c);
+}
+
+static void AimR(MGLDispatchTable *t, ULONG want)
+{
+    if (want & TAB_R)
+    {
+        t->GLTexCoord2f = R_GLTexCoord2f;
+        t->GLTexCoord2fv = R_GLTexCoord2fv;
+        t->GLMultiTexCoord2fARB = R_GLMultiTexCoord2fARB;
+        t->GLMultiTexCoord2fvARB = R_GLMultiTexCoord2fvARB;
+    }
+    else if (t->GLTexCoord2f == R_GLTexCoord2f)
+    {
+        t->GLTexCoord2f = MiniGLDispatchTable.GLTexCoord2f;
+        t->GLTexCoord2fv = MiniGLDispatchTable.GLTexCoord2fv;
+        t->GLMultiTexCoord2fARB = MiniGLDispatchTable.GLMultiTexCoord2fARB;
+        t->GLMultiTexCoord2fvARB = MiniGLDispatchTable.GLMultiTexCoord2fvARB;
+    }
+}
+
+/* --- M9 in display lists, 2026-12-23 --------------------------------------------
+ * rgldlist.c's recorders know the 29.1 calls. The weights, the matrix
+ * indices, glVertexBlendARB and glCurrentPaletteMatrixARB went past them
+ * and ran once, at the compile (GLBench tnl.blend.2.list): recorded here,
+ * weights and indices as floats, and the replay sends a blended glBegin,
+ * its vertices and glEnd through the collector (V31_Replay). */
+
+/* the indices as recorded (exact: 0..GL_MAX_PALETTE_MATRICES_ARB - 1) */
+static void VbIndicesF(GLcontext context, GLenum size, GLfloat *v)
+{
+    ULONG ix[CORE31_VB_UNITS];
+    ULONG k;
+
+    for (k = 0; k < CORE31_VB_UNITS; k++)
+        ix[k] = (k < (ULONG) size) ? (ULONG) v[k] : 0UL;
+    VbIndices(context, (GLint) size, GL_UNSIGNED_INT, ix);
+}
+
+static ULONG VbCount(GLint size)
+{
+    return (size > 0 && size <= CORE31_VB_UNITS) ? (ULONG) size : 0UL;    /* else the error, at replay */
+}
+
+static void RecWeights(GLcontext x, GLint size, ULONG type, const void *p)
+{
+    GLfloat w[CORE31_VB_UNITS];
+    ULONG k, n;
+
+    if (x == NULL)
+        return;
+    n = (p != NULL) ? VbCount(size) : 0UL;
+    for (k = 0; k < CORE31_VB_UNITS; k++)
+        w[k] = (k < n) ? VbComp(type, (const UBYTE *) p, k) : 0.0f;
+    if (Rgldl_RecFv(x, (APTR) MiniGLDispatchTable.GLWeightfvARB, (ULONG) size, w, CORE31_VB_UNITS))
+        VbWeights(x, size, GL_FLOAT, w);
+}
+
+static void RecIndices(GLcontext x, GLint size, ULONG type, const void *p)
+{
+    GLfloat w[CORE31_VB_UNITS];
+    ULONG k, n;
+
+    if (x == NULL)
+        return;
+    n = (p != NULL) ? VbCount(size) : 0UL;
+    for (k = 0; k < CORE31_VB_UNITS; k++)
+        w[k] = (k >= n) ? 0.0f
+             : (type == GL_UNSIGNED_BYTE) ? (float) ((const UBYTE *) p)[k]
+             : (type == GL_UNSIGNED_SHORT) ? (float) ((const UWORD *) p)[k] : (float) ((const ULONG *) p)[k];
+    if (Rgldl_RecFv(x, (APTR) VbIndicesF, (ULONG) size, w, CORE31_VB_UNITS))
+        VbIndicesF(x, (GLenum) size, w);
+}
+
+static void Rec31_GLWeightbvARB(GLcontext x, GLint n, const GLbyte *w)    { RecWeights(x, n, GL_BYTE, w); }
+static void Rec31_GLWeightsvARB(GLcontext x, GLint n, const GLshort *w)   { RecWeights(x, n, GL_SHORT, w); }
+static void Rec31_GLWeightivARB(GLcontext x, GLint n, const GLint *w)     { RecWeights(x, n, GL_INT, w); }
+static void Rec31_GLWeightfvARB(GLcontext x, GLint n, const GLfloat *w)   { RecWeights(x, n, GL_FLOAT, w); }
+static void Rec31_GLWeightdvARB(GLcontext x, GLint n, const GLdouble *w)  { RecWeights(x, n, GL_DOUBLE, w); }
+static void Rec31_GLWeightubvARB(GLcontext x, GLint n, const GLubyte *w)  { RecWeights(x, n, GL_UNSIGNED_BYTE, w); }
+static void Rec31_GLWeightusvARB(GLcontext x, GLint n, const GLushort *w) { RecWeights(x, n, GL_UNSIGNED_SHORT, w); }
+static void Rec31_GLWeightuivARB(GLcontext x, GLint n, const GLuint *w)   { RecWeights(x, n, GL_UNSIGNED_INT, w); }
+static void Rec31_GLMatrixIndexubvARB(GLcontext x, GLint n, const GLubyte *i)  { RecIndices(x, n, GL_UNSIGNED_BYTE, i); }
+static void Rec31_GLMatrixIndexusvARB(GLcontext x, GLint n, const GLushort *i) { RecIndices(x, n, GL_UNSIGNED_SHORT, i); }
+static void Rec31_GLMatrixIndexuivARB(GLcontext x, GLint n, const GLuint *i)   { RecIndices(x, n, GL_UNSIGNED_INT, i); }
+
+static void Rec31_GLVertexBlendARB(GLcontext x, GLint count)
+{
+    if (x != NULL && Rgldl_RecU(x, (APTR) MiniGLDispatchTable.GLVertexBlendARB, (ULONG) count))
+        MiniGLDispatchTable.GLVertexBlendARB(x, count);
+}
+
+static void Rec31_GLCurrentPaletteMatrixARB(GLcontext x, GLint index)
+{
+    if (x != NULL && Rgldl_RecU(x, (APTR) MiniGLDispatchTable.GLCurrentPaletteMatrixARB, (ULONG) index))
+        MiniGLDispatchTable.GLCurrentPaletteMatrixARB(x, index);
+}
+
+/* the recorders into the task's table, or the library's own back */
+static void Swap31(MGLDispatchTable *t, BOOL in)
+{
+#define SW31(name) t->name = in ? Rec31_##name : MiniGLDispatchTable.name
+    SW31(GLWeightbvARB);
+    SW31(GLWeightsvARB);
+    SW31(GLWeightivARB);
+    SW31(GLWeightfvARB);
+    SW31(GLWeightdvARB);
+    SW31(GLWeightubvARB);
+    SW31(GLWeightusvARB);
+    SW31(GLWeightuivARB);
+    SW31(GLMatrixIndexubvARB);
+    SW31(GLMatrixIndexusvARB);
+    SW31(GLMatrixIndexuivARB);
+    SW31(GLVertexBlendARB);
+    SW31(GLCurrentPaletteMatrixARB);
+#undef SW31
+}
+
+void FixHook_GLNewList(GLcontext context, GLuint list, GLenum mode);    /* rgldlfix.c */
+void RglHook_GLEndList(GLcontext context);                              /* rgldlist.c */
+
+void Hook_GLNewList(GLcontext context, GLuint list, GLenum mode)
+{
+    MGLDispatchTable *t;
+
+    FixHook_GLNewList(context, list, mode);
+    if (context != NULL && Rgldl_Recording((struct Rgl *) context) && (t = Shell_TaskTable()) != NULL)
+        Swap31(t, TRUE);
+}
+
+/* (a recorder left in a table -- the context gone while it made a list --
+ * records nothing and runs the call) */
+void Hook_GLEndList(GLcontext context)
+{
+    MGLDispatchTable *t;
+
+    if (context != NULL && Rgldl_Recording((struct Rgl *) context) && (t = Shell_TaskTable()) != NULL)
+        Swap31(t, FALSE);
+    RglHook_GLEndList(context);
+}
+
+APTR V31_Replay(GLcontext x, APTR fn)
+{
+    struct Core *c;
+
+    c = (struct Core *) x;
+    if (fn == (APTR) MiniGLDispatchTable.GLTexCoord2f)
+        return (APTR) R_GLTexCoord2f;
+    if (fn == (APTR) MiniGLDispatchTable.GLMultiTexCoord2fARB)
+        return (APTR) R_GLMultiTexCoord2fARB;
+    if (fn != (APTR) MiniGLDispatchTable.GLVertex4f && fn != (APTR) Rgltab_GLBegin && fn != (APTR) Rgltab_GLEnd)
+        return fn;
+    if (c == NULL || !Core31_VbOn(c) || VProg_Enabled(c))
+        return fn;                      /* (a vertex program replaces the blend) */
+    return (fn == (APTR) Rgltab_GLBegin) ? (APTR) Vb_GLBegin
+         : (fn == (APTR) Rgltab_GLEnd) ? (APTR) Vb_GLEnd : (APTR) Vb_GLVertex4f;
+}
+
 /* rgltable.c's Aim, at its end: while blending is on (TAB_VB) the draws are
  * the collector's -- after whatever else the table chose for them */
 void V31_Aim(MGLDispatchTable *t, ULONG want)
 {
     if (!core31_tab_used)
         return;                         /* 2026-12-13: blending never on, no slot of ours */
+    AimR(t, want);
     /* a vertex program replaces the TCL's blend: its own draws (TAB_VP) */
     if (!(want & TAB_VB) || (want & TAB_VB_VP))
     {

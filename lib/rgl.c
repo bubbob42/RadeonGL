@@ -90,6 +90,7 @@ const char Back_IdString[] =
 
 #include "rglint.h"
 #include "rgltable.h"
+#include "core31.h"
 
 GLcontext Rgl_CurrentContext = 0;
 struct Rgl *rgl_list = NULL;            /* every context, newest first (W3; rglcompat.c reads it) */
@@ -282,6 +283,7 @@ void Back_Init(void)
 {
     Card_Init();                    /* the card semaphore (W3) */
     Port_Add();                     /* the public port "RadeonGL" (rglport.c) */
+    core31_tex_r = V31_TexR;        /* glTexCoord2f's r (rgl31.c) */
 }
 
 void Back_Expunge(void)
@@ -1015,8 +1017,8 @@ void Hook_MGLSetPointer(GLcontext context)
 }
 
 /* 2026-12-23: the empty sprite's calls above took 24 bytes less than their
- * AllocMem and FreeMem; the hooks below keep their places (tools/hot_layout.py) */
-const unsigned char Rgl_PadPtr[22] = { 0x52 };
+ * AllocMem and FreeMem, Back_Init 12 more (core31_tex_r); the hooks below keep their places (tools/hot_layout.py) */
+const unsigned char Rgl_PadPtr[10] = { 0x52 };
 
 /* mglChooseNumberOfBuffers lives in cardflip.c (triple buffering,
  * 2026-11-12) */

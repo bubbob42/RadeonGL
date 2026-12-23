@@ -511,6 +511,13 @@ struct Core31X
 
 static struct Core31X *x31_list = NULL;
 ULONG core31_tab_used = 0;                 /* (core31.h) */
+void (*core31_tex_r)(struct Core *c) = NULL;    /* (core31.h) */
+
+void Core31_TexR(struct Core *c)
+{
+    if (core31_tex_r != NULL)
+        core31_tex_r(c);
+}
 
 /* M9 (at the end) */
 struct Core31Vb;

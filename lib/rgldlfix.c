@@ -45,7 +45,8 @@ GLuint RglHook_GLGenLists(GLcontext context, GLsizei range);
 void RglHook_GLUDeleteQuadric(GLUquadricObj *q);
 void Rgldl_FreeBase(struct Rgl *r);
 
-void Hook_GLNewList(GLcontext context, GLuint list, GLenum mode)
+/* (2026-12-23: rgl31.c's Hook_GLNewList calls it, then puts its own recorders in) */
+void FixHook_GLNewList(GLcontext context, GLuint list, GLenum mode)
 {
     if (context != NULL && list >= DL_NAMES)
     {

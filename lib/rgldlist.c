@@ -43,6 +43,7 @@
 #include "rgl.h"
 #include "rglint.h"
 #include "rgltable.h"
+#include "core31.h"
 #include "core.h"
 #include "coreint.h"
 
@@ -365,9 +366,14 @@ static BOOL RDoubles(GLcontext x, ULONG shape, APTR fn, const GLdouble *d, ULONG
 
 #define FN(name) ((APTR) LIB.name)
 
+/* 2026-12-23: a call as it runs now, made or replayed: once a call of
+ * minigl 31's is in use, rgl31.c names the function (blending on: its
+ * collector's glBegin, glVertex, glEnd) */
+#define AIM(x, fn) (core31_tab_used ? V31_Replay((x), (APTR) (fn)) : (APTR) (fn))
+
 /* glBegin/glEnd: rgltable.c's, which honour glPolygonMode (made and replayed) */
-static void Rec_GLBegin(GLcontext x, GLenum m)          { if (R1(x, S_U, (APTR) Rgltab_GLBegin, m)) Rgltab_GLBegin(x, m); }
-static void Rec_GLEnd(GLcontext x)                      { if (R0(x, S_V, (APTR) Rgltab_GLEnd)) Rgltab_GLEnd(x); }
+static void Rec_GLBegin(GLcontext x, GLenum m)          { if (R1(x, S_U, (APTR) Rgltab_GLBegin, m)) ((FnU) AIM(x, Rgltab_GLBegin))(x, m); }
+static void Rec_GLEnd(GLcontext x)                      { if (R0(x, S_V, (APTR) Rgltab_GLEnd)) ((FnV) AIM(x, Rgltab_GLEnd))(x); }
 static void Rec_GLLoadIdentity(GLcontext x)             { if (R0(x, S_V, FN(GLLoadIdentity))) LIB.GLLoadIdentity(x); }
 static void Rec_GLPushMatrix(GLcontext x)               { if (R0(x, S_V, FN(GLPushMatrix))) LIB.GLPushMatrix(x); }
 static void Rec_GLPopMatrix(GLcontext x)                { if (R0(x, S_V, FN(GLPopMatrix))) LIB.GLPopMatrix(x); }
@@ -396,7 +402,7 @@ static void Rec_GLColorMask(GLcontext x, GLboolean r, GLboolean g, GLboolean b, 
 static void Rec_GLPointSize(GLcontext x, GLfloat s)     { if (R1(x, S_F, FN(GLPointSize), UF(s))) LIB.GLPointSize(x, s); }
 static void Rec_GLLineWidth(GLcontext x, GLfloat w)     { if (R1(x, S_F, FN(GLLineWidth), UF(w))) LIB.GLLineWidth(x, w); }
 static void Rec_GLPolygonOffset(GLcontext x, GLfloat f, GLfloat u) { if (R2(x, S_FF, FN(GLPolygonOffset), UF(f), UF(u))) LIB.GLPolygonOffset(x, f, u); }
-static void Rec_GLTexCoord2f(GLcontext x, GLfloat s, GLfloat t) { if (R2(x, S_FF, FN(GLTexCoord2f), UF(s), UF(t))) LIB.GLTexCoord2f(x, s, t); }
+static void Rec_GLTexCoord2f(GLcontext x, GLfloat s, GLfloat t) { if (R2(x, S_FF, FN(GLTexCoord2f), UF(s), UF(t))) ((FnFF) AIM(x, LIB.GLTexCoord2f))(x, s, t); }
 static void Rec_GLTexCoord2fv(GLcontext x, GLfloat *v)  { Rec_GLTexCoord2f(x, v[0], v[1]); }
 static void Rec_GLNormal3f(GLcontext x, GLfloat a, GLfloat b, GLfloat c) { if (R3(x, S_FFF, FN(GLNormal3f), UF(a), UF(b), UF(c))) LIB.GLNormal3f(x, a, b, c); }
 static void Rec_GLNormal3fv(GLcontext x, GLfloat *n)    { Rec_GLNormal3f(x, n[0], n[1], n[2]); }
@@ -404,7 +410,7 @@ static void Rec_GLScalef(GLcontext x, GLfloat a, GLfloat b, GLfloat c) { if (R3(
 static void Rec_GLScaled(GLcontext x, GLdouble a, GLdouble b, GLdouble c) { Rec_GLScalef(x, (GLfloat) a, (GLfloat) b, (GLfloat) c); }
 static void Rec_GLTranslatef(GLcontext x, GLfloat a, GLfloat b, GLfloat c) { if (R3(x, S_FFF, FN(GLTranslatef), UF(a), UF(b), UF(c))) LIB.GLTranslatef(x, a, b, c); }
 static void Rec_GLTranslated(GLcontext x, GLdouble a, GLdouble b, GLdouble c) { Rec_GLTranslatef(x, (GLfloat) a, (GLfloat) b, (GLfloat) c); }
-static void Rec_GLVertex4f(GLcontext x, GLfloat a, GLfloat b, GLfloat c, GLfloat d) { if (R4(x, S_FFFF, FN(GLVertex4f), UF(a), UF(b), UF(c), UF(d))) LIB.GLVertex4f(x, a, b, c, d); }
+static void Rec_GLVertex4f(GLcontext x, GLfloat a, GLfloat b, GLfloat c, GLfloat d) { if (R4(x, S_FFFF, FN(GLVertex4f), UF(a), UF(b), UF(c), UF(d))) ((FnFFFF) AIM(x, LIB.GLVertex4f))(x, a, b, c, d); }
 static void Rec_GLVertex2fv(GLcontext x, GLfloat *v)    { Rec_GLVertex4f(x, v[0], v[1], 0.0f, 1.0f); }
 static void Rec_GLVertex3fv(GLcontext x, GLfloat *v)    { Rec_GLVertex4f(x, v[0], v[1], v[2], 1.0f); }
 static void Rec_GLVertex4fv(GLcontext x, GLfloat *v)    { Rec_GLVertex4f(x, v[0], v[1], v[2], v[3]); }
@@ -428,7 +434,7 @@ static void Rec_GLClearColor(GLcontext x, GLclampf r, GLclampf g, GLclampf b, GL
 static void Rec_GLAlphaFunc(GLcontext x, GLenum f, GLclampf r) { if (R2(x, S_UF, FN(GLAlphaFunc), f, UF(r))) LIB.GLAlphaFunc(x, f, r); }
 static void Rec_GLFogf(GLcontext x, GLenum p, GLfloat v) { if (R2(x, S_UF, FN(GLFogf), p, UF(v))) LIB.GLFogf(x, p, v); }
 static void Rec_GLLightModelf(GLcontext x, GLenum p, GLfloat v) { if (R2(x, S_UF, FN(GLLightModelf), p, UF(v))) LIB.GLLightModelf(x, p, v); }
-static void Rec_GLMultiTexCoord2fARB(GLcontext x, GLenum u, GLfloat s, GLfloat t) { if (R3(x, S_UFF, FN(GLMultiTexCoord2fARB), u, UF(s), UF(t))) LIB.GLMultiTexCoord2fARB(x, u, s, t); }
+static void Rec_GLMultiTexCoord2fARB(GLcontext x, GLenum u, GLfloat s, GLfloat t) { if (R3(x, S_UFF, FN(GLMultiTexCoord2fARB), u, UF(s), UF(t))) ((FnUFF) AIM(x, LIB.GLMultiTexCoord2fARB))(x, u, s, t); }
 static void Rec_GLMultiTexCoord2fvARB(GLcontext x, GLenum u, GLfloat *v) { Rec_GLMultiTexCoord2fARB(x, u, v[0], v[1]); }
 static void Rec_GLLightf(GLcontext x, GLenum l, GLenum p, GLfloat v) { if (R3(x, S_UUF, FN(GLLightf), l, p, UF(v))) LIB.GLLightf(x, l, p, v); }
 static void Rec_GLMaterialf(GLcontext x, GLenum f, GLenum p, GLfloat v) { if (R3(x, S_UUF, FN(GLMaterialf), f, p, UF(v))) LIB.GLMaterialf(x, f, p, v); }
@@ -1124,7 +1130,8 @@ static void Compile(struct Core *c, struct RglDL *dl, struct DList *L)
  * run's, then back (client state is not the list's) */
 static BOOL RunUsable(struct Core *c)
 {
-    return (BOOL) (!IN_BEGIN(c) && c->lock_count == 0 && c->pm_mask == 0);
+    return (BOOL) (!IN_BEGIN(c) && c->lock_count == 0 && c->pm_mask == 0
+                   && (!core31_tab_used || !Core31_VbOn(c)));     /* blended: vertex by vertex */
 }
 
 static void SetA(struct CoreArray *a, ULONG size, const float *p)
@@ -1214,7 +1221,7 @@ static void Run(GLcontext x, struct RglDL *dl, ULONG name)
         }
         p = L->op + at;
         n = p[0] & 0xffff;
-        fn = (APTR) p[1];
+        fn = AIM(x, p[1]);
         a = p + 2;
         switch (p[0] >> 16)
         {
@@ -1403,7 +1410,8 @@ void RglHook_GLNewList(GLcontext context, GLuint list, GLenum mode)
     Rgltab_TableReset((struct Rgl *) context);     /* the recorders replaced its hooks */
 }
 
-void Hook_GLEndList(GLcontext context)
+/* 2026-12-23: the body of rgl31.c's Hook_GLEndList (which takes minigl 31's recorders out) */
+void RglHook_GLEndList(GLcontext context)
 {
     struct RglDL *dl;
     ULONG name;
@@ -1433,6 +1441,18 @@ void Hook_GLCallList(GLcontext context, GLuint list)
     if (context == NULL || (dl = State(context, 0)) == NULL)
         return;                     /* no lists at all: an undefined name, ignored */
     Run(context, dl, list);
+}
+
+/* rgl31.c's recorders: a call fn(x, u), and fn(x, e, v) with n floats (at most 16).
+ * TRUE: it is to run now as well */
+BOOL Rgldl_RecU(GLcontext x, APTR fn, ULONG u)
+{
+    return R1(x, S_U, fn, u);
+}
+
+BOOL Rgldl_RecFv(GLcontext x, APTR fn, ULONG e, const GLfloat *v, ULONG n)
+{
+    return RVec(x, S_UP, fn, e, 0, 1, v, n);
 }
 
 /* A list being made: its recorders hold the task table's slots (rgltable.c

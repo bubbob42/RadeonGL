@@ -139,6 +139,12 @@ GLboolean Rgl_ResizeContext(GLcontext context, GLsizei width, GLsizei height);
  * made (its recorders hold the task table's slots) */
 void Rgldl_Free(struct Rgl *r);
 BOOL Rgldl_Recording(struct Rgl *r);
+BOOL Rgldl_RecU(GLcontext x, APTR fn, ULONG u);
+BOOL Rgldl_RecFv(GLcontext x, APTR fn, ULONG e, const GLfloat *v, ULONG n);
+/* rgl31.c: the function a list's call fn runs as now */
+APTR V31_Replay(GLcontext x, APTR fn);
+/* rgl31.c: cube maps or 3D textures came on (core31.c's core31_tex_r) */
+void V31_TexR(struct Core *c);
 /* rglglut.c: a task's GLUT state, when the task leaves */
 void Rglg_ClientGone(struct Task *task);
 /* rglcompat.c: the GLU quadric object (opaque to programs); its settings first */

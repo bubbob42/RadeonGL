@@ -34,6 +34,11 @@
 
 static const char ver[] = "$VER: GLV31 0.11 (12.12.2026)";
 
+#ifndef GL_TEXTURE_CUBE_MAP
+#define GL_TEXTURE_CUBE_MAP             0x8513
+#define GL_TEXTURE_CUBE_MAP_POSITIVE_X  0x8515
+#endif
+
 #define W 640
 #define H 480
 
@@ -951,6 +956,204 @@ static void CaseM9(void)
     glMatrixMode(GL_MODELVIEW);
 }
 
+/* 2026-12-23: M9 in display lists, in polygon modes, and r after
+ * glTexCoord2f. A list records the weights and the indices (compiled only:
+ * the current ones stay), its replay blends -- the plain list too, whose
+ * geometry is kept as arrays; four indices with GL_WEIGHT_SUM_UNITY_ARB;
+ * MODELVIEW1 = the mirror x' = 640 - x for the culling by blended corners;
+ * a cube map's r from an earlier glTexCoord3f gone after glTexCoord2f. */
+static int Weight0Is(float want)
+{
+    GLfloat w[32];
+    int i;
+
+    for (i = 0; i < 32; i++)
+        w[i] = -1.0f;
+    glGetFloatv(GL_CURRENT_WEIGHT_ARB, w);
+    return w[0] > want - 0.01f && w[0] < want + 0.01f;
+}
+
+static void CaseLists(void)
+{
+    static GLubyte face[4 * 4 * 3];
+    GLubyte ub[4];
+    GLfloat w[4];
+    GLubyte px[4];
+    GLubyte ix[4];
+    GLuint l, tex;
+    int seen, f, i;
+
+    PutStr("GLV31 lists, polygon modes, r (2026-12-23)\n");
+    glGetError();
+    glMatrixMode(GL_PROJECTION);
+    glLoadIdentity();
+    glOrtho(0.0, (GLdouble) W, 0.0, (GLdouble) H, -1.0, 1.0);
+    glMatrixMode(GL_MODELVIEW1_ARB);
+    glLoadIdentity();
+    glTranslatef(100.0f, 0.0f, 0.0f);
+    glMatrixMode(GL_MATRIX_PALETTE_ARB);
+    glCurrentPaletteMatrixARB(1);
+    glLoadIdentity();
+    glTranslatef(0.0f, 100.0f, 0.0f);
+    glCurrentPaletteMatrixARB(0);
+    glLoadIdentity();
+    glMatrixMode(GL_MODELVIEW);
+    glLoadIdentity();
+    glDisable(GL_TEXTURE_2D);
+    glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glEnable(GL_VERTEX_BLEND_ARB);
+    glVertexBlendARB(2);
+    w[0] = 1.0f;
+    w[1] = 0.0f;
+    glWeightfvARB(2, w);
+    l = glGenLists(4);
+    /* weights as bytes inside the block */
+    ub[0] = 0;
+    ub[1] = 255;
+    glNewList(l, GL_COMPILE);
+    glColor3f(1.0f, 0.0f, 0.0f);
+    glBegin(GL_QUADS);
+    glWeightubvARB(2, ub);
+    glVertex2f(100.0f, 100.0f);
+    glVertex2f(120.0f, 100.0f);
+    glVertex2f(120.0f, 120.0f);
+    glVertex2f(100.0f, 120.0f);
+    glEnd();
+    glEndList();
+    Check("GL_COMPILE leaves the current weights", Weight0Is(1.0f));
+    /* no weight call inside: a plain list, kept as arrays */
+    glNewList(l + 1, GL_COMPILE);
+    glColor3f(0.0f, 1.0f, 0.0f);
+    Quad9(100.0f, 160.0f);
+    glEndList();
+    /* made and run at once */
+    w[0] = 0.5f;
+    w[1] = 0.5f;
+    glNewList(l + 2, GL_COMPILE_AND_EXECUTE);
+    glWeightfvARB(2, w);
+    glColor3f(0.0f, 0.0f, 1.0f);
+    Quad9(100.0f, 220.0f);
+    glEndList();
+    Check("GL_COMPILE_AND_EXECUTE sets the weights", Weight0Is(0.5f));
+    glCallList(l);
+    Check("glCallList sets the weights", Weight0Is(0.0f));
+    glCallList(l + 1);
+    ErrCheck("blended lists", GL_NO_ERROR);
+    /* the palette: indices in a list, four of them with SUM_UNITY */
+    glEnable(GL_MATRIX_PALETTE_ARB);
+    glEnable(GL_WEIGHT_SUM_UNITY_ARB);
+    glVertexBlendARB(4);
+    ix[0] = 0;
+    ix[1] = 1;
+    ix[2] = ix[3] = 0;
+    w[0] = w[2] = 0.0f;
+    w[1] = 1.0f;
+    glNewList(l + 3, GL_COMPILE);
+    glWeightfvARB(3, w);
+    glMatrixIndexubvARB(4, ix);
+    glColor3f(1.0f, 1.0f, 0.0f);
+    Quad9(100.0f, 280.0f);
+    glEndList();
+    glCallList(l + 3);
+    ErrCheck("a palette list, four indices with SUM_UNITY", GL_NO_ERROR);
+    glDisable(GL_MATRIX_PALETTE_ARB);
+    glDisable(GL_WEIGHT_SUM_UNITY_ARB);
+
+    /* polygon mode GL_LINE: the turned quad culled, the other's edge drawn, its middle not */
+    glVertexBlendARB(2);
+    glMatrixMode(GL_MODELVIEW1_ARB);
+    glLoadIdentity();
+    glTranslatef(640.0f, 0.0f, 0.0f);
+    glScalef(-1.0f, 1.0f, 1.0f);
+    glMatrixMode(GL_MODELVIEW);
+    glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
+    glEnable(GL_CULL_FACE);
+    glCullFace(GL_BACK);
+    glFrontFace(GL_CCW);
+    glColor3f(1.0f, 1.0f, 1.0f);
+    w[0] = 1.0f;
+    w[1] = 0.0f;
+    glWeightfvARB(2, w);
+    Quad9(400.5f, 100.5f);
+    w[0] = 0.0f;
+    w[1] = 1.0f;
+    glWeightfvARB(2, w);
+    Quad9(400.5f, 160.5f);              /* at 219.5 .. 239.5, clockwise */
+    glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
+    glDisable(GL_CULL_FACE);
+    glDisable(GL_VERTEX_BLEND_ARB);
+    ErrCheck("blended quads as lines", GL_NO_ERROR);
+
+    /* r: +X red, the other faces blue */
+    glGenTextures(1, &tex);
+    glBindTexture(GL_TEXTURE_CUBE_MAP, tex);
+    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    for (f = 0; f < 6; f++)
+    {
+        for (i = 0; i < 16; i++)
+        {
+            face[i * 3] = (f == 0) ? 255 : 0;
+            face[i * 3 + 1] = 0;
+            face[i * 3 + 2] = (f == 0) ? 0 : 255;
+        }
+        glTexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + f, 0, GL_RGB, 4, 4, 0, GL_RGB, GL_UNSIGNED_BYTE, face);
+    }
+    glNewList(l + 1, GL_COMPILE);
+    glTexCoord2f(1.0f, 0.0f);
+    Quad9(400.0f, 280.0f);
+    glEndList();
+    glEnable(GL_TEXTURE_CUBE_MAP);
+    glTexCoord3f(0.0f, 0.0f, 5.0f);
+    Quad9(400.0f, 220.0f);              /* +Z: blue */
+    glTexCoord2f(1.0f, 0.0f);
+    Quad9(440.0f, 220.0f);              /* +X: red */
+    glTexCoord3f(0.0f, 0.0f, 5.0f);
+    glMultiTexCoord2fARB(GL_TEXTURE0_ARB, 1.0f, 0.0f);
+    Quad9(480.0f, 220.0f);
+    glTexCoord3f(0.0f, 0.0f, 5.0f);
+    glCallList(l + 1);
+    glDisable(GL_TEXTURE_CUBE_MAP);
+    glDeleteTextures(1, &tex);
+    glDeleteLists(l, 4);
+    ErrCheck("cube map quads", GL_NO_ERROR);
+    glFinish();
+    Px(410, 230, px);
+    seen = px[0] | px[1] | px[2];
+    if (!seen)
+        PutStr("  (no pixels read back: the null card -- GL errors and state only)\n");
+    Blend9("a list with weights inside", 100, 100, 100, 0, 1, 0, 0, seen);
+    Blend9("a plain list, blended", 100, 160, 100, 0, 0, 1, 0, seen);
+    Blend9("GL_COMPILE_AND_EXECUTE", 100, 220, 50, 0, 0, 0, 1, seen);
+    Blend9("a palette list", 100, 280, 0, 100, 1, 1, 0, seen);
+    if (seen)
+    {
+        Px(410, 100, px);
+        Check("lines: the bottom edge drawn", Is(px, 1, 1, 1));
+        Px(410, 110, px);
+        Check("lines: the middle not", Is(px, 0, 0, 0));
+        Px(229, 160, px);
+        Check("lines: the turned quad culled", Is(px, 0, 0, 0));
+        Px(410, 170, px);
+        Check("lines: nothing at its own place", Is(px, 0, 0, 0));
+        Px(410, 230, px);
+        Check("glTexCoord3f(0, 0, 5): +Z", Is(px, 0, 0, 1));
+        Px(450, 230, px);
+        Check("glTexCoord2f after it: +X", Is(px, 1, 0, 0));
+        Px(490, 230, px);
+        Check("glMultiTexCoord2f after it: +X", Is(px, 1, 0, 0));
+        Px(410, 290, px);
+        Check("glTexCoord2f in a list after it: +X", Is(px, 1, 0, 0));
+    }
+    mglSwitchDisplay();
+    glMatrixMode(GL_MODELVIEW1_ARB);
+    glLoadIdentity();
+    glMatrixMode(GL_PROJECTION);
+    glLoadIdentity();
+    glMatrixMode(GL_MODELVIEW);
+}
+
 /* M10: the accumulation buffer -- cleared to red 0.25, a red frame x 0.5,
  * a green one x 0.25, all x 0.5, 0.25 added: (0.625, 0.375, 0.25); returned
  * x 1 into the left half and x 2 into the right (red clamped), each half by
@@ -1260,6 +1463,7 @@ int main(void)
     CaseM7();
     CaseM8();
     CaseM9();
+    CaseLists();
     CaseM10();
 
     Printf("GLV31: GL error 0x%04lx at the end; %ld failed\n", (LONG) glGetError(), (LONG) fails);
