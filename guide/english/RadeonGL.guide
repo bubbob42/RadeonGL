@@ -386,9 +386,10 @@ Installer puts it into LIBS:.
     * @{b}Limits@{ub} of this first version: vertex programs of up to 64
       instructions, 96 parameters and 12 temporaries, compiled on the
       host (tools/vpcompile.py) and checked again by the library before
-      it takes them; no relative addressing. Fragment shaders: two passes
-      of up to 8 instructions, 2D textures and cube maps, constants of 8
-      bits a component.
+      it takes them. One address register (ARL, array[a.x + n]): one draw
+      can hold many parts that move by themselves, shaders/vp/palette.vp
+      shows how. Fragment shaders: two passes of up to 8 instructions, 2D
+      textures and cube maps, constants of 8 bits a component.
     * @{b}Speed@{ub}: draw models from locked arrays (glLockArraysEXT),
       and when their arrays never change, say so with
       GL_RGL_STATIC_ARRAYS_HINT. A model with normals stays in the card's

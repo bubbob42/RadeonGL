@@ -413,10 +413,11 @@ r200shaders.library. Das Installationsprogramm legt sie nach LIBS:.
     * @{b}Grenzen@{ub} dieser ersten Version: Vertex-Programme mit bis zu
       64 Befehlen, 96 Parametern und 12 Zwischenregistern, auf dem
       Entwicklungsrechner übersetzt (tools/vpcompile.py) und von der
-      Bibliothek noch einmal geprüft, bevor sie sie annimmt; keine
-      relative Adressierung. Fragment-Shader: zwei Durchgänge mit bis zu
-      8 Befehlen, 2D-Texturen und Cube-Maps, Konstanten mit 8 Bit je
-      Komponente.
+      Bibliothek noch einmal geprüft, bevor sie sie annimmt. Ein
+      Adressregister (ARL, array[a.x + n]): Ein Zeichenaufruf kann viele
+      Teile enthalten, die sich einzeln bewegen; shaders/vp/palette.vp
+      zeigt, wie. Fragment-Shader: zwei Durchgänge mit bis zu 8 Befehlen,
+      2D-Texturen und Cube-Maps, Konstanten mit 8 Bit je Komponente.
     * @{b}Geschwindigkeit@{ub}: Zeichnen Sie Modelle aus gesperrten Arrays
       (glLockArraysEXT), und wenn sich ihre Arrays nie ändern, sagen Sie
       es mit GL_RGL_STATIC_ARRAYS_HINT. Ein Modell mit Normalen bleibt nur

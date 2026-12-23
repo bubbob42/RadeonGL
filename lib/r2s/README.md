@@ -121,6 +121,7 @@ Examples are in `shaders/vp/`:
 - `transform.vp`
 - `light1.vp`, one directional light
 - `keyblend.vp`, GLQuake's keyframe blend done on the card
+- `palette.vp`, 28 parts with a matrix each in one draw (needs 0.74)
 
 ### Fragment shaders
 

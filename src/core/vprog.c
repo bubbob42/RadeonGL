@@ -126,7 +126,7 @@ static ULONG SrcOk(ULONG src, ULONG inputs, ULONG nparams, ULONG arl)
         case R2PVS_IN_CLASS_PARAM:
             return idx < nparams;
         case R2PVS_IN_CLASS_PARAM | R2PVS_IN_REL:
-            return arl && idx < nparams;
+            return (arl != 0 && idx < nparams) ? 1 : 0;
         case R2PVS_IN_CLASS_ATTR:
             if (idx == R2PVS_IN_POS)
                 return (inputs & RVP_IN_POS) != 0;
