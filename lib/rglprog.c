@@ -546,9 +546,11 @@ static void I_GetProgramiv(ULONG target, ULONG pname, LONG *params)
         break;
     case RGLP_MAX_PROGRAM_ADDRESS_REGISTERS_ARB:
     case RGLP_MAX_PROGRAM_NATIVE_ADDRESS_REGISTERS_ARB:
+        *params = 1;                /* ARL and relative addressing since 0.74 */
+        break;
     case RGLP_PROGRAM_ADDRESS_REGISTERS_ARB:
     case RGLP_PROGRAM_NATIVE_ADDRESS_REGISTERS_ARB:
-        *params = 0;                /* v1: no relative addressing (vpcompile refuses ARL) */
+        *params = (n != NULL && n->p != NULL && n->p->loaded) ? (LONG) n->p->naddr : 0;
         break;
     /* the bound program's own counts: 0 while none was loaded */
     case RGLP_PROGRAM_INSTRUCTIONS_ARB:

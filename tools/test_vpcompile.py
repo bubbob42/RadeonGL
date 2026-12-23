@@ -424,6 +424,7 @@ class ArbReference(object):
         """-> {output key: [4 values or None (not written)]}"""
         temps = {}
         outs = {}
+        addr = [None]
 
         def load(s):
             if s.kind == 'attr':
@@ -431,7 +432,13 @@ class ArbReference(object):
             elif s.kind == 'temp':
                 reg = temps.get(s.ref, [NAN] * 4)
             else:
-                reg = self.parameter(s.ref, st)
+                key = s.ref
+                if key[0] == 'rel':
+                    arr = self.prog.arrays[key[1]]
+                    n = addr[0] + key[2]
+                    # outside the array ARB leaves the value undefined
+                    key = arr[n] if 0 <= n < len(arr) else None
+                reg = self.parameter(key, st) if key else [NAN] * 4
             v = []
             for c in range(4):
                 sel = s.swz[c]
@@ -446,6 +453,9 @@ class ArbReference(object):
             outs[('position',)] = mat_vec(st.base('mvp', 0), pos)
         for ins in self.prog.instrs:
             ops = [load(s) for s in ins.srcs]
+            if ins.op == 'ARL':
+                addr[0] = int(ffloor(ops[0][0]))
+                continue
             r = self.execute(ins.op, ops)
             if ins.dst.kind == 'temp':
                 reg = temps.setdefault(ins.dst.ref, [NAN] * 4)
@@ -592,8 +602,9 @@ OPS = {H['R2PVS_OP_DOT']: ('DOT', 2), H['R2PVS_OP_MUL']: ('MUL', 2),
        H['R2PVS_OP_EXP_E']: ('EXP_E', 1), H['R2PVS_OP_LIT']: ('LIT', 1),
        H['R2PVS_OP_POW']: ('POW', 1), H['R2PVS_OP_RCP']: ('RCP', 1),
        H['R2PVS_OP_RSQ']: ('RSQ', 1), H['R2PVS_OP_EX2']: ('EX2', 1),
-       H['R2PVS_OP_LG2']: ('LG2', 1), H['R2PVS_OP_MAD_2']: ('MAD_2', 3)}
-SCALAR_OPS = ('EXP', 'LOG', 'EXP_E', 'RCP', 'RSQ', 'EX2', 'LG2')
+       H['R2PVS_OP_LG2']: ('LG2', 1), H['R2PVS_OP_MAD_2']: ('MAD_2', 3),
+       H['R2PVS_OP_ARL']: ('ARL', 1)}
+SCALAR_OPS = ('ARL', 'EXP', 'LOG', 'EXP_E', 'RCP', 'RSQ', 'EX2', 'LG2')
 FULL_APPROX = ('EX2', 'LG2', 'POW', 'RCP', 'RSQ', 'EXP_E')
 
 OUT_POS = H['R2PVS_OUT_CLASS_POS'] >> 8
@@ -602,6 +613,7 @@ OUT_TEXC = H['R2PVS_OUT_CLASS_TEXC'] >> 8
 OUT_FOGC = H['R2PVS_OUT_CLASS_FOGC'] >> 8
 OUT_PSIZE = H['R2PVS_OUT_CLASS_POINTSIZE'] >> 8
 OUT_TMP = H['R2PVS_OUT_CLASS_TMP'] >> 8
+OUT_ADDR = H['R2PVS_OUT_CLASS_ADDR'] >> 8
 
 
 def out_bit(cls, idx):
@@ -761,6 +773,8 @@ class PvsMachine(object):
         temps = [[NAN] * 4 for _ in range(H['R2PVS_MAX_TEMPS'])]
         outs = {}
         last_pos = None
+        a0 = None
+        REL = H['R2PVS_IN_REL']
         C_TMP = H['R2PVS_IN_CLASS_TMP']
         C_ATTR = H['R2PVS_IN_CLASS_ATTR']
         C_PARAM = H['R2PVS_IN_CLASS_PARAM']
@@ -792,7 +806,10 @@ class PvsMachine(object):
                                            'not R2PVS_UNUSED of an earlier '
                                            'one' % (where, k, raw[k]))
                     continue
-                if cls not in (C_TMP, C_ATTR, C_PARAM):
+                if cls == C_PARAM | REL:
+                    if a0 is None:
+                        raise HardwareRule('%s: A0 read before an ARL' % where)
+                elif cls not in (C_TMP, C_ATTR, C_PARAM):
                     raise HardwareRule('%s: source %d has class %d'
                                        % (where, k, cls))
                 if any(x > 5 for x in sel):
@@ -800,7 +817,8 @@ class PvsMachine(object):
                 srcs.append((cls, idx, sel, neg))
             # read ports
             for c, what in ((C_PARAM, 'parameter'), (C_ATTR, 'attribute')):
-                distinct = set(idx for cls, idx, _, _ in srcs if cls == c)
+                distinct = set((cls, idx) for cls, idx, _, _ in srcs
+                               if cls & ~REL == c)
                 if len(distinct) > 1:
                     raise HardwareRule('%s (%s): reads %d different %s '
                                        'vectors' % (where, name, len(distinct),
@@ -822,6 +840,12 @@ class PvsMachine(object):
                     if idx >= H['R2PVS_MAX_TEMPS']:
                         raise HardwareRule('%s: temporary %d' % (where, idx))
                     reg = temps[idx]
+                elif cls == C_PARAM | REL:
+                    if idx >= b.nparams:
+                        raise HardwareRule('%s: relative base %d of %d'
+                                           % (where, idx, b.nparams))
+                    n = idx + a0
+                    reg = params[n] if 0 <= n < b.nparams else [NAN] * 4
                 elif cls == C_PARAM:
                     if idx >= b.nparams:
                         raise HardwareRule('%s: parameter %d of %d'
@@ -843,6 +867,13 @@ class PvsMachine(object):
                         x = -x
                     v.append(x)
                 vals.append(v)
+            if (name == 'ARL') != (dcls == OUT_ADDR):
+                raise HardwareRule('%s: ARL and A0 go together' % where)
+            if name == 'ARL':
+                if didx != 0 or mask != 1:
+                    raise HardwareRule('%s: ARL writes A0.x' % where)
+                a0 = int(ffloor(vals[0][0]))
+                continue
             r = self.execute(name, vals, hw)
             if dcls == OUT_TMP:
                 if didx >= H['R2PVS_MAX_TEMPS']:
@@ -1083,6 +1114,17 @@ class TestContract(unittest.TestCase):
         self.assertEqual(op & 0xff, H['R2PVS_OP_ADD'])
         self.assertEqual(s1, header_macro('R2PVS_ZERO', s0))
         self.assertEqual(s2, header_macro('R2PVS_UNUSED', s1))
+
+    def test_relative(self):
+        c = vpc.compile_program(
+            '!!ARBvp1.0\nADDRESS a;\nPARAM m[] = { program.local[4..6] };\n'
+            'ARL a.x, vertex.texcoord[0].x;\n'
+            'DP4 result.position.x, m[a.x + 1], vertex.position;\n'
+            'MOV result.position.yzw, vertex.position;\nEND\n').code
+        self.assertEqual(c[0][0], H['R2PVS_OP_ARL'] |
+                         H['R2PVS_OUT_CLASS_ADDR'] | H['R2PVS_OUT_WRITE_X'])
+        self.assertEqual(c[1][1] & 0x1fff, 1 << 5 | H['R2PVS_IN_REL'] |
+                         H['R2PVS_IN_CLASS_PARAM'])
 
     def test_pos_end_is_last_position_write(self):
         c = vpc.compile_program(
@@ -1473,6 +1515,45 @@ class TestTricky(Base):
         self.assertError(prog(129), 131, 'more than 128 hardware',
                          full_banks=True)
 
+    def test_relative_addressing(self):
+        # the palette program: three rows a part, the part from the vertex;
+        # entries shared with other operands; two reads of different
+        # vectors in one instruction; relative and direct at one index
+        text = ('!!ARBvp1.0\nADDRESS a;\nTEMP t, n;\n'
+                'PARAM k = program.local[7];\n'
+                'PARAM m[] = { program.local[0..11], program.local[7], '
+                '{1, 2, 3, 4}, program.env[5] };\n'
+                'PARAM q[2] = { program.env[0..1] };\n'
+                'ADD t, vertex.texcoord[2].x, 0.5;\n'
+                'ARL a.x, t.x;\n'
+                'DP4 result.position.x, m[a.x], vertex.position;\n'
+                'DP4 result.position.y, m[a.x + 1], vertex.position;\n'
+                'DP4 result.position.z, m[a.x+2], vertex.position;\n'
+                'MOV result.position.w, {0, 0, 0, 1};\n'
+                'MAD result.color, m[a.x], m[a.x + 1], m[0];\n'
+                'MOV result.texcoord[0], -m[a.x + 3].wzyx;\n'
+                'ARL a.x, -t.x;\n'
+                'ADD result.texcoord[1], m[a.x + 14], k;\n'
+                'ADD result.texcoord[2], q[1], {1, 2, 3, 4};\nEND\n')
+
+        def setup(st, vx, i):
+            vx.texcoord[2][0] = float(i % 12)
+        b = self.check(text, n=48, setup=setup, min_ratio=0.9)
+        # the array first and whole, its double included; the constant and
+        # local 7 are not bound again; env 1 is (of q only what is used)
+        self.assertEqual([x[2] for x in b.bindings[:13]],
+                         list(range(12)) + [7])
+        self.assertEqual(b.nparams, 15 + 3)
+
+    def test_relative_negative(self):
+        # ARL rounds down, not towards zero
+        text = ('!!ARBvp1.0\nADDRESS a;\n'
+                'PARAM m[] = { program.local[0..7] };\n'
+                'MOV result.position, vertex.position;\n'
+                'ARL a.x, vertex.texcoord[0].x;\n'
+                'MOV result.color, m[a.x + 4];\nEND\n')
+        self.check(text, n=64, min_ratio=0.9)
+
     def test_parameter_limit(self):
         def prog(n):
             # n distinct literals: one parameter vector and one hardware
@@ -1677,6 +1758,27 @@ class TestExamples(Base):
                     ('texcoord', 0): vx.texcoord[0] + [0.0, 1.0]}
         self.closed_form(text, want, TOL_HW_PLAIN)
 
+    def test_palette(self):
+        # every part a byte alpha can name, 3 * part / 255 as GL makes it
+        text = _read_example('palette.vp')
+
+        def setup(st, vx, i):
+            vx.color[3] = f32(3 * (i % 28) / 255.0)
+        self.check(text, n=56, setup=setup, min_ratio=0.9)
+        rng = random.Random(3)
+        for part in range(28):
+            st = GLState(rng)
+            vx = Vertex(rng)
+            vx.color[3] = f32(3 * part / 255.0)
+            p = vx.position + [1.0]
+            q = [sum(a * b for a, b in zip(st.local[3 * part + r], p))
+                 for r in range(3)] + [1.0]
+            want = mat_vec(st.base('mvp', 0), q)
+            got = pvs_outputs(text, vx, st)[(OUT_POS, 0)]
+            for c in range(4):
+                self.assertLessEqual(abs(got[c] - want[c]),
+                                     1e-6 * max(1, abs(want[c])))
+
     def test_sizes_report(self):
         rows = []
         for name in sorted(os.listdir(SHADER_DIR)):
@@ -1688,8 +1790,9 @@ class TestExamples(Base):
                                len(c.blob())))
         # transform, light1, keyblend; cel and outline (GLCel, 2026-12-04);
         # long (GLBench's, for test_vprog test_toggle64, 2026-12-05);
-        # outlinefog (Archipel's cel renderer, 2026-12-04)
-        self.assertEqual(len(rows), 7)
+        # outlinefog (Archipel's cel renderer, 2026-12-04); palette (ARL,
+        # 2026-12-23)
+        self.assertEqual(len(rows), 8)
         if '-v' in sys.argv:
             sys.stderr.write('\n' + '\n'.join(rows) + '\n')
 
@@ -1945,13 +2048,27 @@ class TestErrors(Base):
                          2, 'missing END')
 
     def test_arl_and_address(self):
-        self.assertError('!!ARBvp1.0\n\nADDRESS a0;\n' + OK_TAIL, 3,
-                         'ADDRESS registers')
+        self.assertError('!!ARBvp1.0\n\nADDRESS a0, a1;\n' + OK_TAIL, 3,
+                         'one address register')
         self.assertError('!!ARBvp1.0\nARL a0.x, vertex.position.x;\n' +
-                         OK_TAIL, 2, 'ARL')
+                         OK_TAIL, 2, 'not declared')
+        arr = 'PARAM p[] = { program.local[0..3] };\nTEMP t;\n'
+        for body, frag in (
+                ('ARL a.y, vertex.position.x;', 'only .x'),
+                ('ARL t.x, vertex.position.x;', 'ARL writes an address'),
+                ('MOV a.x, vertex.position;', 'ARL writes an address'),
+                ('MOV t, p[a.x];', 'before any ARL'),
+                ('ARL a.x, vertex.position;', 'component suffix'),
+                ('ARL a.x, vertex.position.x; MOV t, p[a.y];', 'only .x'),
+                ('ARL a.x, vertex.position.x; MOV t, p[a.x + 64];', '-64..63'),
+                ('ARL a.x, vertex.position.x; MOV t, p[a.x - 1];',
+                 'leads outside'),
+                ('ARL a.x, vertex.position.x; MOV t, a;', 'cannot be read')):
+            self.assertError('!!ARBvp1.0\nADDRESS a;\n' + arr + body + '\n' +
+                             OK_TAIL, 5, frag)
         self.assertError('!!ARBvp1.0\nPARAM p[] = { program.local[0..3] };\n'
                          'TEMP t;\nMOV t, p[t.x];\n' + OK_TAIL, 4,
-                         'relative addressing')
+                         'needs an ADDRESS')
 
     def test_inputs_refused(self):
         for item, frag in (('vertex.color.secondary', 'secondary'),

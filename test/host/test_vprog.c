@@ -34,6 +34,7 @@
 #include "r2check.h"
 #include "fshader.h"
 #include "r200sim.h"
+#include "vp_palette.h"
 #include "vp_long.h"            /* build/host: GLBench's long.vp (tools/vpcompile.py) */
 
 /* --- assembling (test_pvs.c's macros) ------------------------------------------ */
@@ -654,6 +655,97 @@ static void test_toggle64(void)
     CHECK_INT(lit_off, 1152);
 }
 
+/* shaders/vp/palette.vp: 28 parts of one draw, each vertex naming its part,
+ * each part moved to a cell of its own; then one part moved off, which sends
+ * its row alone */
+static void PartAt(ULONG p, float x, float y)
+{
+    float v[4] = { 1.0f, 0.0f, 0.0f, 0.0f };
+
+    v[3] = x;
+    VProg_Local(&prog_a, 3 * p, v);
+    v[0] = 0.0f; v[1] = 1.0f; v[3] = y;
+    VProg_Local(&prog_a, 3 * p + 1, v);
+    v[1] = 0.0f; v[2] = 1.0f; v[3] = 0.0f;
+    VProg_Local(&prog_a, 3 * p + 2, v);
+}
+
+static void Parts(void)
+{
+    static const float q[4][2] = { { 0.0f, 0.0f }, { 6.0f, 0.0f }, { 6.0f, 6.0f }, { 0.0f, 6.0f } };
+    ULONG p, k;
+
+    CHECK_INT(VProg_Prepare(&core), 0);
+    Core_Begin(&core, GL_QUADS);
+    for (p = 0; p < 28; p++)
+        for (k = 0; k < 4; k++)
+        {
+            Core_Color4ub(&core, 255, 80 + 6 * p, 40, 3 * p);
+            Core_Vertex3f(&core, q[k][0], q[k][1], 0.0f);
+        }
+    Core_End(&core);
+}
+
+static void test_palette(void)
+{
+    ULONG n, p, x, y, r, g, b, good, stray, pass, vec;
+    const char *why;
+
+    for (pass = 0; pass < 2; pass++)
+    {
+        Fresh();
+        Core_Viewport(&core, 0, 0, 64, 64);
+        Core_ClearColor(&core, 0.0f, 0.0f, 0.0f, 0.0f);
+        Core_Clear(&core, GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        Core_MatrixMode(&core, GL_PROJECTION);
+        Core_LoadIdentity(&core);
+        Core_Ortho(&core, 0.0, 64.0, 0.0, 64.0, -1.0, 1.0);
+        Core_MatrixMode(&core, GL_MODELVIEW);
+        Core_LoadIdentity(&core);
+        memset(&prog_a, 0, sizeof(prog_a));
+        CHECK_INT(VProg_Load(&prog_a, vp_palette, sizeof(vp_palette), &why), 0);
+        CHECK_INT(prog_a.naddr, 1);
+        VProg_Bind(&core, &prog_a);
+        VProg_Enable(&core, 1);
+        for (p = 0; p < 28; p++)
+            PartAt(p, 1.0f + (float) (p % 8) * 8.0f, 1.0f + (float) (p / 8) * 8.0f);
+        Parts();
+        if (pass == 1)
+        {
+            vec = core.vp->stat_param_vecs;
+            PartAt(5, 1.0f + 7.0f * 8.0f, 1.0f + 7.0f * 8.0f);     /* to the last cell */
+            Core_ClearDepth(&core, 1.0);
+            Core_Clear(&core, GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+            Parts();
+            CHECK_INT(core.vp->stat_param_vecs, vec + 89);          /* a clear: all */
+            PartAt(5, 1.0f + 6.0f * 8.0f, 1.0f + 7.0f * 8.0f);     /* and beside it */
+            Parts();
+            CHECK_INT(core.vp->stat_param_vecs, vec + 90);          /* one row */
+        }
+        n = Streamed();
+        Render(n, pass ? "palette-moved" : "palette");
+        Checked(n, "palette");
+        good = stray = 0;
+        for (y = 0; y < 64; y++)
+            for (x = 0; x < 64; x++)
+            {
+                Px((LONG) x, (LONG) y, &r, &g, &b);
+                p = (y / 8) * 8 + x / 8;
+                if (pass == 1 && (p == 62 || p == 63))
+                    p = 5;
+                else if (pass == 1 && p == 5)
+                    p = 28;
+                if (p < 28 && (x & 7) - 1 < 6 && (y & 7) - 1 < 6)
+                    good += (r > 240 && g + 10 > 80 + 6 * p && g < 80 + 6 * p + 10);
+                else
+                    stray += (r | g | b) != 0;
+            }
+        CHECK_INT(good, (pass ? 29 : 28) * 36);
+        CHECK_INT(stray, 0);
+    }
+    VProg_Free(&core);
+}
+
 /* For a look (2026-12-05): the stream up to an off grid's first strip, in
  * two histories -- the program never enabled, and on (one grid) then off --
  * written to build/host/vp-state-{never,after}.bin; a script diffs the
@@ -823,9 +915,9 @@ static void test_blob(void)
     /* a relative-address source (Mesa's bit 4) */
     npg = 0;
     PosMvp();
-    pg[0 * 4 + 1] |= 0x10UL;
+    pg[0 * 4 + 1] |= R2PVS_IN_REL;
     MakeBlob(RVP_IN_POS, RVP_OUT_POS, 4, 3, bind_mvp, 4, NULL, 0);
-    CHECK_INT(LoadWhy("source"), -1);
+    CHECK_INT(LoadWhy("source"), -1);               /* before any ARL */
     /* a parameter past the program's */
     npg = 0;
     PosMvp();
@@ -838,12 +930,30 @@ static void test_blob(void)
     pg[1 * 4 + 0] = (pg[1 * 4 + 0] & ~0xffUL) | 11;
     MakeBlob(RVP_IN_POS, RVP_OUT_POS, 4, 3, bind_mvp, 4, NULL, 0);
     CHECK_INT(LoadWhy("instruction"), -1);
-    /* ARL (relative addressing is not in v1) */
-    npg = 0;
-    PosMvp();
-    Put(DST(ADDR, 0, WX) | R2PVS_OP_ARL, C(0), UNUSED(C(0)), UNUSED(C(0)));
-    MakeBlob(RVP_IN_POS, RVP_OUT_POS, 4, 3, bind_mvp, 4, NULL, 0);
-    CHECK_INT(LoadWhy("instruction"), -1);
+    /* ARL, then a relative source: taken; its base past the program's
+     * parameters, an attribute read relatively, ARL into a temporary, A0
+     * written by another opcode, A0.y: refused */
+    {
+        static const struct { ULONG op, dst, rel; const char *why; } arl[6] = {
+            { R2PVS_OP_ARL, DST(ADDR, 0, WX), C(3) | R2PVS_IN_REL, NULL },
+            { R2PVS_OP_ARL, DST(ADDR, 0, WX), C(4) | R2PVS_IN_REL, "source" },
+            { R2PVS_OP_ARL, DST(ADDR, 0, WX), V(R2PVS_IN_POS) | R2PVS_IN_REL, "source" },
+            { R2PVS_OP_ARL, DST(TMP, 0, WX), C(3), "address" },
+            { R2PVS_OP_FRC, DST(ADDR, 0, WX), C(3), "address" },
+            { R2PVS_OP_ARL, DST(ADDR, 0, WY), C(3), "address" }
+        };
+        ULONG k;
+
+        for (k = 0; k < 6; k++)
+        {
+            npg = 0;
+            Put(arl[k].dst | arl[k].op, C(0), UNUSED(C(0)), UNUSED(C(0)));
+            PosMvp();
+            pg[4 * 4 + 1] = arl[k].rel;
+            MakeBlob(RVP_IN_POS, RVP_OUT_POS, 4, 4, bind_mvp, 4, NULL, 0);
+            CHECK_INT(LoadWhy(arl[k].why), arl[k].why ? -1 : 0);
+        }
+    }
     /* an output the header does not name */
     npg = 0;
     PosMvp();
@@ -970,6 +1080,12 @@ static ULONG TexProg(int how)
         Mov(DST(TMP, 0, WALL), V(R2PVS_IN_TEX0 + 1));      /* via a temporary ... */
         Mov(DST(COLOR, 0, WX), T(0));                       /* ... into the colour: used */
     }
+    else if (how == 4)
+    {
+        Put(DST(ADDR, 0, WX) | R2PVS_OP_ARL, V(R2PVS_IN_TEX0 + 1), UNUSED(V(R2PVS_IN_TEX0 + 1)),
+            UNUSED(V(R2PVS_IN_TEX0 + 1)));
+        Mov(DST(COLOR, 0, WALL), C(0) | R2PVS_IN_REL);      /* through A0: used */
+    }
     else
     {
         Mov(DST(TMP, 0, WALL), V(R2PVS_IN_TEX0 + 1));
@@ -998,6 +1114,7 @@ static void test_texinput(void)
     CHECK_INT(TexProg(1), 0);
     CHECK_INT(TexProg(2), 1);
     CHECK_INT(TexProg(3), 0);
+    CHECK_INT(TexProg(4), 1);
 }
 
 /* RadeonGLVProgBank0=1: a fixed-function draw after the program, in the
@@ -1253,6 +1370,58 @@ static void test_params(void)
     VProg_Free(&core);
 }
 
+/* state.matrix.modelview.inverse and .invtrans, for an affine matrix (the
+ * short way), one with a perspective row (the long way) and a singular one
+ * (the identity): the rows sent, times the matrix, are the identity */
+static void test_inverse(void)
+{
+    static const float mats[3][16] = {
+        { 1.5f, 0.2f, -0.3f, 0.0f, -0.4f, 0.8f, 0.6f, 0.0f, 0.5f, -0.1f, 2.0f, 0.0f, 3.0f, -4.0f, 5.0f, 1.0f },
+        { 1.5f, 0.2f, -0.3f, 0.1f, -0.4f, 0.8f, 0.6f, 0.2f, 0.5f, -0.1f, 2.0f, -0.3f, 3.0f, -4.0f, 5.0f, 2.0f },
+        { 1.0f, 2.0f, 3.0f, 0.0f, 2.0f, 4.0f, 6.0f, 0.0f, 1.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f }
+    };
+    ULONG bind[2 * 12];
+    ULONG i, j, k, size, bits;
+    float row[4], sum, want, f;
+
+    for (i = 0; i < 4; i++)
+    {
+        bind[2 * i] = (i << 16) | RVP_BIND_MATRIX;
+        bind[2 * i + 1] = ((ULONG) RVP_MTX_MVP << 16) | i;
+        bind[2 * (4 + i)] = ((4 + i) << 16) | RVP_BIND_MATRIX;
+        bind[2 * (4 + i) + 1] = ((ULONG) RVP_MTX_MODELVIEW << 16) | i | RVP_MTXF_INVERSE;
+        bind[2 * (8 + i)] = ((8 + i) << 16) | RVP_BIND_MATRIX;
+        bind[2 * (8 + i) + 1] = ((ULONG) RVP_MTX_MODELVIEW << 16) | i | RVP_MTXF_INVERSE | RVP_MTXF_TRANSPOSE;
+    }
+    Fresh();
+    SceneState();
+    memset(&prog_a, 0, sizeof(prog_a));
+    npg = 0;
+    PosMvp();
+    size = MakeBlob(RVP_IN_POS, RVP_OUT_POS, 12, 3, bind, 12, NULL, 0);
+    Use(&prog_a, size);
+    for (k = 0; k < 3; k++)
+    {
+        Core_LoadMatrixf(&core, mats[k]);
+        CHECK_INT(VProg_Prepare(&core), 0);
+        for (i = 0; i < 4; i++)
+        {
+            memcpy(row, &core.vp->pbuf[4 * (4 + i)], 16);
+            for (j = 0; j < 4; j++)
+            {
+                sum = (k == 2) ? row[j] : row[0] * mats[k][4 * j] + row[1] * mats[k][4 * j + 1]
+                    + row[2] * mats[k][4 * j + 2] + row[3] * mats[k][4 * j + 3];
+                want = (i == j) ? 1.0f : 0.0f;
+                CHECK(sum - want < 1e-4f && want - sum < 1e-4f);
+                bits = core.vp->pbuf[4 * (8 + j) + i];
+                memcpy(&f, &bits, 4);
+                CHECK(f == row[j]);
+            }
+        }
+    }
+    VProg_Free(&core);
+}
+
 /* A program switched off with no matrix change in between: the fixed
  * function's next draw sends its MVP again all the same, once (the
  * card spoils what the fixed function keeps in vector memory while a
@@ -1420,6 +1589,8 @@ int main(void)
     test_holdfixed();
     test_forgetvec();
     test_params();
+    test_inverse();
+    test_palette();
     test_stq();
     test_fsbind();
     test_cube();

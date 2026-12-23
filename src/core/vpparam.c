@@ -32,6 +32,33 @@ static void Inverse4(float *out, const float *m)
     float det;
     ULONG i;
 
+    /* a modelview matrix as nearly all are, last row 0 0 0 1: the 3 x 3
+     * part's cofactors, a fifth of the work (every object's normal matrix) */
+    if (m[3] == 0.0f && m[7] == 0.0f && m[11] == 0.0f && m[15] == 1.0f)
+    {
+        inv[0] = m[5] * m[10] - m[9] * m[6];
+        inv[1] = m[9] * m[2] - m[1] * m[10];
+        inv[2] = m[1] * m[6] - m[5] * m[2];
+        det = m[0] * inv[0] + m[4] * inv[1] + m[8] * inv[2];
+        if (det != 0.0f)
+        {
+            det = 1.0f / det;
+            out[0] = inv[0] * det;
+            out[1] = inv[1] * det;
+            out[2] = inv[2] * det;
+            out[4] = (m[8] * m[6] - m[4] * m[10]) * det;
+            out[5] = (m[0] * m[10] - m[8] * m[2]) * det;
+            out[6] = (m[4] * m[2] - m[0] * m[6]) * det;
+            out[8] = (m[4] * m[9] - m[8] * m[5]) * det;
+            out[9] = (m[8] * m[1] - m[0] * m[9]) * det;
+            out[10] = (m[0] * m[5] - m[4] * m[1]) * det;
+            for (i = 0; i < 3; i++)
+                out[12 + i] = -(out[i] * m[12] + out[4 + i] * m[13] + out[8 + i] * m[14]);
+            out[3] = out[7] = out[11] = 0.0f;
+            out[15] = 1.0f;
+            return;
+        }
+    }
     inv[0] = m[5] * m[10] * m[15] - m[5] * m[11] * m[14] - m[9] * m[6] * m[15]
            + m[9] * m[7] * m[14] + m[13] * m[6] * m[11] - m[13] * m[7] * m[10];
     inv[4] = -m[4] * m[10] * m[15] + m[4] * m[11] * m[14] + m[8] * m[6] * m[15]

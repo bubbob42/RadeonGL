@@ -75,14 +75,14 @@ static ULONG MoveParam(ULONG src, ULONG add)
 {
     ULONG idx;
 
-    if ((src & R2PVS_IN_CLASS_MASK) != R2PVS_IN_CLASS_PARAM)
+    if ((src & R2PVS_IN_CLASS_MASK & ~R2PVS_IN_REL) != R2PVS_IN_CLASS_PARAM)
         return src;
     idx = (src & R2PVS_IN_INDEX_MASK) >> R2PVS_IN_INDEX_SHIFT;
     return (src & ~R2PVS_IN_INDEX_MASK) | (((idx + add) << R2PVS_IN_INDEX_SHIFT) & R2PVS_IN_INDEX_MASK);
 }
 
 /* How many sources an opcode reads, 0 for one v1 never emits (r200sim.c's
- * PvsOperands; ARL is refused: no relative addressing in v1) */
+ * PvsOperands) */
 static ULONG Operands(ULONG op)
 {
     switch (op)
@@ -94,16 +94,19 @@ static ULONG Operands(ULONG op)
             return 3;
         case R2PVS_OP_FRC: case R2PVS_OP_EXP: case R2PVS_OP_LOG: case R2PVS_OP_EXP_E:
         case R2PVS_OP_LIT: case R2PVS_OP_POW: case R2PVS_OP_RCP: case R2PVS_OP_RSQ:
-        case R2PVS_OP_EX2: case R2PVS_OP_LG2:
+        case R2PVS_OP_EX2: case R2PVS_OP_LG2: case R2PVS_OP_ARL:
             return 1;
     }
     return 0;
 }
 
 /* One source an operation reads: TMP 0..11, a fetched input the header
- * names, a parameter of the program's own, no relative address (bit 4),
- * every selector X..ONE (audit vcore-7, test-5, vpc-4) */
-static ULONG SrcOk(ULONG src, ULONG inputs, ULONG nparams)
+ * names, a parameter of the program's own, every selector X..ONE (audit
+ * vcore-7, test-5, vpc-4). A relative parameter (2026-12-23): after an ARL
+ * (arl), its base one of the program's own; where A0.x leads from there is
+ * the vertices' affair, as in ARB_vertex_program: another vector of the
+ * chip's memory is read, nothing written */
+static ULONG SrcOk(ULONG src, ULONG inputs, ULONG nparams, ULONG arl)
 {
     ULONG idx, k, sel;
 
@@ -122,6 +125,8 @@ static ULONG SrcOk(ULONG src, ULONG inputs, ULONG nparams)
             return idx < R2PVS_MAX_TEMPS;
         case R2PVS_IN_CLASS_PARAM:
             return idx < nparams;
+        case R2PVS_IN_CLASS_PARAM | R2PVS_IN_REL:
+            return arl && idx < nparams;
         case R2PVS_IN_CLASS_ATTR:
             if (idx == R2PVS_IN_POS)
                 return (inputs & RVP_IN_POS) != 0;
@@ -141,9 +146,10 @@ static ULONG SrcOk(ULONG src, ULONG inputs, ULONG nparams)
 static const char *CheckCode(const UBYTE *b, ULONG off, ULONG ninstr, ULONG pos_end,
                              ULONG inputs, ULONG outputs, ULONG nparams)
 {
-    ULONG i, k, w, op, n, cls, idx, out, pos_at;
+    ULONG i, k, w, op, n, cls, idx, out, pos_at, arl;
 
     pos_at = 0xffffffffUL;
+    arl = 0;
     for (i = 0; i < ninstr; i++)
     {
         w = RVP_GET32(b, off + i * 4);
@@ -154,7 +160,14 @@ static const char *CheckCode(const UBYTE *b, ULONG off, ULONG ninstr, ULONG pos_
         cls = w & R2PVS_OUT_CLASS_MASK;
         idx = (w & R2PVS_OUT_INDEX_MASK) >> R2PVS_OUT_INDEX_SHIFT;
         out = 0;
-        if (cls == R2PVS_OUT_CLASS_TMP)
+        if ((op == R2PVS_OP_ARL) != (cls == R2PVS_OUT_CLASS_ADDR))
+            return "ARL without the address register";
+        if (op == R2PVS_OP_ARL)
+        {
+            if (idx != 0 || (w & R2PVS_OUT_WRITE_ALL) != R2PVS_OUT_WRITE_X)
+                return "an address register the R200 does not have";
+        }
+        else if (cls == R2PVS_OUT_CLASS_TMP)
         {
             if (idx >= R2PVS_MAX_TEMPS)
                 return "a temporary past the twelve";
@@ -179,8 +192,10 @@ static const char *CheckCode(const UBYTE *b, ULONG off, ULONG ninstr, ULONG pos_
         if (out != 0 && !(outputs & out))
             return "an output the header does not name";
         for (k = 0; k < n; k++)
-            if (!SrcOk(RVP_GET32(b, off + i * 4 + 1 + k), inputs, nparams))
+            if (!SrcOk(RVP_GET32(b, off + i * 4 + 1 + k), inputs, nparams, arl))
                 return "a source register out of range";
+        if (op == R2PVS_OP_ARL)
+            arl = 1;
     }
     if (pos_at == 0xffffffffUL)
         return "the program must read and write the position";
@@ -197,12 +212,13 @@ static const char *CheckCode(const UBYTE *b, ULONG off, ULONG ninstr, ULONG pos_
 static void Reach(struct CoreVProg *p, const UBYTE *b, ULONG off, ULONG ninstr)
 {
     ULONG taint[R2PVS_MAX_TEMPS];
-    ULONG i, k, n, w, src, t, idx, cls, out;
+    ULONG i, k, n, w, src, t, idx, cls, out, addr;
 
     for (k = 0; k < R2PVS_MAX_TEMPS; k++)
         taint[k] = 0;
     for (k = 0; k < 6; k++)
         p->tex_reach[k] = 0;
+    addr = 0;                       /* what A0.x was made of */
     for (i = 0; i < ninstr; i++)
     {
         w = RVP_GET32(b, off + i * 4);
@@ -217,6 +233,8 @@ static void Reach(struct CoreVProg *p, const UBYTE *b, ULONG off, ULONG ninstr)
                 t |= 1UL << (idx - R2PVS_IN_TEX0);
             else if ((src & R2PVS_IN_CLASS_MASK) == R2PVS_IN_CLASS_TMP && idx < R2PVS_MAX_TEMPS)
                 t |= taint[idx];
+            else if (src & R2PVS_IN_REL)
+                t |= addr;
         }
         cls = w & R2PVS_OUT_CLASS_MASK;
         idx = (w & R2PVS_OUT_INDEX_MASK) >> R2PVS_OUT_INDEX_SHIFT;
@@ -224,6 +242,11 @@ static void Reach(struct CoreVProg *p, const UBYTE *b, ULONG off, ULONG ninstr)
         {
             if (idx < R2PVS_MAX_TEMPS)
                 taint[idx] = ((w & R2PVS_OUT_WRITE_ALL) == R2PVS_OUT_WRITE_ALL) ? t : (taint[idx] | t);
+            continue;
+        }
+        if (cls == R2PVS_OUT_CLASS_ADDR)
+        {
+            addr = t;
             continue;
         }
         out = (cls == R2PVS_OUT_CLASS_POS) ? RVP_OUT_POS
@@ -352,6 +375,10 @@ LONG VProg_Load(struct CoreVProg *p, const UBYTE *b, ULONG len, const char **why
     for (i = 0; i < nconst; i++)
         for (k = 0; k < 4; k++)
             p->konst[i][k] = BitsF(RVP_GET32(b, off + i * 4 + k));
+    p->naddr = 0;
+    for (i = 0; i < ninstr; i++)
+        if ((p->instr[i * 4] & 0xffUL) == R2PVS_OP_ARL)
+            p->naddr = 1;
     /* the temporaries it uses (GL_PROGRAM_TEMPORARIES_ARB) */
     p->ntemps = 0;
     for (i = 0; i < ninstr * 4; i++)
@@ -1034,4 +1061,4 @@ void VProg_FsChanged(struct Core *c)
 
 /* vprog.o at 10,896 bytes, 0.73's size (see VProg_Update above; the
  * parameters went to vpparam.c 2026-12-23): nothing reads it */
-const char VProg_LayoutPad[3644] = "layout pad (vprog.c)";
+const char VProg_LayoutPad[3280] = "layout pad (vprog.c)";

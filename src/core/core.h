@@ -291,6 +291,7 @@ struct CoreVProg                    /* a program object (lib/rglprog.c owns it) 
     float konst[VP_MAX_PARAM][4];
     float local[VP_MAX_PARAM][4];   /* program.local[n] */
     ULONG nlive;                    /* the first nlive bindings are no constants */
+    ULONG naddr;                    /* 1: it uses the address register (ARL) */
 };
 
 struct CoreVPState                  /* per context: Core.vp */

@@ -127,7 +127,9 @@
 *         96 parameter vectors and 12 temporaries. Each parameter source
 *         after the first in one instruction costs a copy, so the
 *         instructions run out first.
-*       - No ARL, no ADDRESS variables, no relative addressing.
+*       - One ADDRESS register; ARL and relative addressing of PARAM
+*         arrays, array[a.x + n], since RadeonGL 0.74 (minigl.library
+*         before that refuses the program).
 *       - Inputs: vertex.position (it must be read), vertex.normal,
 *         vertex.color (primary) and vertex.texcoord[0..5] (x and y only)
 *         -- what MiniGL's vertices carry. The vertices carry a unit's
@@ -613,8 +615,8 @@ static void L_BindProgram(register ULONG target __asm("d0"), register ULONG id _
 *
 *       What a blob may hold (v1):
 *
-*       - 1 to 64 instructions, with opcodes vpcompile.py emits; no ARL,
-*         no relative addressing.
+*       - 1 to 64 instructions, with opcodes vpcompile.py emits; ARL and
+*         relative addressing since RadeonGL 0.74.
 *       - Up to 96 parameter vectors, 96 bindings and 96 literal
 *         constants; temporaries 0 to 11.
 *       - Inputs: position (required), normal, primary colour, texture
@@ -1067,7 +1069,8 @@ static ULONG L_IsProgram(register ULONG id __asm("d0"))
 *       know it. GL_PROGRAM_INSTRUCTIONS_ARB and the other counts are the
 *       R200's after translation, not the counts of the ARB text. The
 *       limits are below the extension's minimums: 64 instructions (128),
-*       12 attributes (16), 0 address registers (1).
+*       12 attributes (16). One address register since RadeonGL 0.74,
+*       0 before.
 *       GL_MAX_PROGRAM_ATTRIBS_ARB says 12, although a v1 program can read
 *       9 inputs (position, normal, colour, texture coordinates 0 to 5).
 *

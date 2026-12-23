@@ -23,8 +23,10 @@ POW with both operands in one register); see the comments at each.
 The v1 subset (anything else is refused with a line number):
 
   * "!!ARBvp1.0", OPTION ARB_position_invariant;
-  * ATTRIB, PARAM (single and arrays), TEMP, OUTPUT, ALIAS; no ADDRESS;
-  * every instruction except ARL; no relative addressing;
+  * ATTRIB, PARAM (single and arrays), TEMP, OUTPUT, ALIAS, ADDRESS (one);
+  * every instruction; relative addressing array[a.x + n], n -64..63: the
+    whole array then lies in consecutive parameter vectors. An index that
+    leads outside the array reads whatever lies there (undefined in ARB);
   * inputs: vertex.position, vertex.normal, vertex.color(.primary),
     vertex.texcoord[0..5] (only .x/.y -- the v1 vertex fetch carries two
     texture coordinate components); no secondary colour, fog coordinate,
@@ -102,6 +104,7 @@ R2PVS_IN_CLASS_ATTR = 1
 R2PVS_IN_CLASS_PARAM = 2
 R2PVS_IN_CLASS_NONE = 9
 R2PVS_IN_CLASS_MASK = 31
+R2PVS_IN_REL = 0x10
 R2PVS_IN_INDEX_SHIFT = 5
 R2PVS_IN_INDEX_MASK = 255 << 5
 R2PVS_SEL_X = 0
@@ -193,11 +196,14 @@ class CompileError(Exception):
 #                       ('matrix', name, unit, modifier, row) with name one
 #                       of modelview/projection/mvp/texture and modifier
 #                       None/'inverse'/'transpose'/'invtrans'
+#                       ('rel', array, n): entry a.x + n of a PARAM array
+#                       (Program.arrays[array] = its binding keys)
 #   swz   four selectors, SEL_X..SEL_W, and SEL_ZERO/SEL_ONE (SWZ only)
 #   neg   negate mask, bit 0 = x .. bit 3 = w (all or none except for SWZ)
 # A destination (Dst) has kind 'temp' (ref = name) or 'output' (ref = an
 # output key: ('position',) ('color', 0|1) ('texcoord', n) ('fogcoord',)
-# ('pointsize',)) and a write mask (bit 0 = x .. bit 3 = w).
+# ('pointsize',)) and a write mask (bit 0 = x .. bit 3 = w); ARL's has kind
+# 'addr'.
 # ---------------------------------------------------------------------------
 
 
@@ -248,14 +254,15 @@ class Program(object):
         self.instrs = []
         self.position_invariant = False
         self.option_line = 0
+        self.arrays = {}        # the arrays read relatively: name -> keys
 
 
 # Operand shapes: 'v' vector (<swizzleSrcReg>), 's' scalar (<scalarSrcReg>).
-# SWZ is parsed separately; ARL is refused.
+# SWZ is parsed separately; ARL writes an address register.
 OPCODES = {
     'ABS': 'v', 'FLR': 'v', 'FRC': 'v', 'LIT': 'v', 'MOV': 'v',
     'EX2': 's', 'EXP': 's', 'LG2': 's', 'LOG': 's', 'RCP': 's', 'RSQ': 's',
-    'POW': 'ss',
+    'POW': 'ss', 'ARL': 's',
     'ADD': 'vv', 'DP3': 'vv', 'DP4': 'vv', 'DPH': 'vv', 'DST': 'vv',
     'MAX': 'vv', 'MIN': 'vv', 'MUL': 'vv', 'SGE': 'vv', 'SLT': 'vv',
     'SUB': 'vv', 'XPD': 'vv',
@@ -340,6 +347,7 @@ class _Parser(object):
         self.toks = _tokenize(text)
         self.i = 0
         self.syms = {}
+        self.arl_seen = False
         self.prog = Program()
 
     # -- token helpers -----------------------------------------------------
@@ -411,12 +419,7 @@ class _Parser(object):
             elif w == 'ALIAS':
                 self.parse_alias()
             elif w == 'ADDRESS':
-                raise CompileError(t.line, 'ADDRESS registers (ARL and '
-                                   'relative addressing) are not supported '
-                                   'in v1')
-            elif w == 'ARL':
-                raise CompileError(t.line, 'ARL (relative addressing) is not '
-                                   'supported in v1')
+                self.parse_address()
             elif w in OPCODES:
                 self.parse_instruction()
             else:
@@ -461,6 +464,18 @@ class _Parser(object):
         while True:
             name = self.new_name()
             self.syms[name.text] = _Sym('temp', name.text, None, name.line)
+            if not self.at(','):
+                break
+            self.next()
+
+    def parse_address(self):
+        self.expect('ADDRESS')
+        while True:
+            name = self.new_name()
+            if any(s.kind == 'address' for s in self.syms.values()):
+                raise CompileError(name.line, 'the R200 has one address '
+                                   'register')
+            self.syms[name.text] = _Sym('address', name.text, None, name.line)
             if not self.at(','):
                 break
             self.next()
@@ -735,6 +750,11 @@ class _Parser(object):
         op = t.text
         shape = OPCODES[op]
         dst = self.parse_dst()
+        if (op == 'ARL') != (dst.kind == 'addr'):
+            raise CompileError(t.line, 'ARL writes an address register, and '
+                               'nothing else does')
+        if op == 'ARL':
+            self.arl_seen = True
         srcs = []
         if op == 'SWZ':
             self.expect(',')
@@ -756,6 +776,14 @@ class _Parser(object):
                 dst = Dst('temp', sym.name, 15, t.line)
             elif sym.kind == 'output':
                 dst = Dst('output', sym.data, 15, t.line)
+            elif sym.kind == 'address':
+                # <maskedAddrReg>: the mask is written, and only .x exists
+                self.expect('.')
+                m = self.expect_id("the address register's component")
+                if m.text != 'x':
+                    raise CompileError(m.line, 'an address register has only '
+                                       '.x')
+                return Dst('addr', None, 1, t.line)
             else:
                 raise CompileError(t.line, '%r is a%s %s and cannot be '
                                    'written' % (t.text,
@@ -810,9 +838,7 @@ class _Parser(object):
             self.next()
             it = self.peek()
             if it.kind == 'id':
-                raise CompileError(it.line, 'relative addressing (%s[%s...]) '
-                                   'is not supported in v1'
-                                   % (t.text, it.text))
+                return 'param', self.parse_relative(sym)
             idx, iline = self.expect_int('an array index')
             if idx >= len(sym.data):
                 raise CompileError(iline, 'index %d is outside array %r '
@@ -822,6 +848,31 @@ class _Parser(object):
             return 'param', sym.data[idx]
         raise CompileError(t.line, '%r is an output and cannot be read'
                            % t.text)
+
+    def parse_relative(self, array):
+        """a.x, a.x + n or a.x - n, and the "]" -> ('rel', array, n)"""
+        t = self.next()
+        if self.lookup(t).kind != 'address':
+            raise CompileError(t.line, 'relative addressing needs an ADDRESS '
+                               'register, %r is none' % t.text)
+        if not self.arl_seen:
+            raise CompileError(t.line, 'the address register %r is read '
+                               'before any ARL' % t.text)
+        self.expect('.')
+        c = self.expect_id("the address register's component")
+        if c.text != 'x':
+            raise CompileError(c.line, 'an address register has only .x')
+        n = 0
+        if self.at('+') or self.at('-'):
+            neg = self.next().text == '-'
+            n, line = self.expect_int('an offset')
+            if neg:
+                n = -n
+            if not -64 <= n <= 63:
+                raise CompileError(line, 'a relative offset is -64..63')
+        self.expect(']')
+        self.prog.arrays[array.name] = array.data
+        return ('rel', array.name, n)
 
     def parse_src(self, scalar):
         first = self.peek()
@@ -884,7 +935,7 @@ class _Parser(object):
 
 _KINDNAME = {'attrib': 'attribute', 'param': 'parameter',
              'paramarray': 'parameter array', 'temp': 'temporary',
-             'output': 'output'}
+             'output': 'output', 'address': 'address register'}
 
 
 def _describe(t):
@@ -936,7 +987,7 @@ def parse(text):
 # v1 vertex fetch: which attribute components exist
 # ---------------------------------------------------------------------------
 
-_SCALAR_OPS = ('EX2', 'EXP', 'LG2', 'LOG', 'RCP', 'RSQ', 'POW')
+_SCALAR_OPS = ('ARL', 'EX2', 'EXP', 'LG2', 'LOG', 'RCP', 'RSQ', 'POW')
 _COMPONENTWISE = ('ABS', 'ADD', 'FLR', 'FRC', 'MAD', 'MAX', 'MIN', 'MOV',
                   'MUL', 'SGE', 'SLT', 'SUB', 'SWZ')
 
@@ -1132,8 +1183,10 @@ def tmp_dst(index):
 def _conflict(a, b):
     """Mesa's CMP_SRCS: one instruction reads at most one parameter vector
     and at most one attribute vector (one read port each)."""
-    return a.index != b.index and a.cls == b.cls and \
-        a.cls in (R2PVS_IN_CLASS_PARAM, R2PVS_IN_CLASS_ATTR)
+    base = a.cls & ~R2PVS_IN_REL
+    return base == b.cls & ~R2PVS_IN_REL and \
+        (a.index != b.index or a.cls != b.cls) and \
+        base in (R2PVS_IN_CLASS_PARAM, R2PVS_IN_CLASS_ATTR)
 
 
 # The opcodes that go through Mesa's generic path (t_opcode)
@@ -1143,10 +1196,10 @@ _T_OPCODE = {
     'LG2': R2PVS_OP_LG2, 'LIT': R2PVS_OP_LIT, 'LOG': R2PVS_OP_LOG,
     'MAX': R2PVS_OP_MAX, 'MIN': R2PVS_OP_MIN, 'MUL': R2PVS_OP_MUL,
     'RCP': R2PVS_OP_RCP, 'RSQ': R2PVS_OP_RSQ, 'SGE': R2PVS_OP_SGE,
-    'SLT': R2PVS_OP_SLT,
+    'SLT': R2PVS_OP_SLT, 'ARL': R2PVS_OP_ARL,
 }
 # Mesa's SCALAR_FLAG ops among them: t_src_scalar replicates the component
-_T_SCALAR = ('EX2', 'EXP', 'LG2', 'LOG', 'RCP', 'RSQ')
+_T_SCALAR = ('ARL', 'EX2', 'EXP', 'LG2', 'LOG', 'RCP', 'RSQ')
 
 
 def _translate_one(op, dst, src, code):
@@ -1370,7 +1423,7 @@ def compile_program(text, full_banks=False):
             ident = key
         if ident in params:
             return params[ident]
-        p = len(params)
+        p = len(bindings)
         if p >= max_param:
             raise CompileError(line, 'more than %d parameter vectors%s'
                                % (max_param, '' if full_banks else
@@ -1392,6 +1445,20 @@ def compile_program(text, full_banks=False):
                              row | _MTX_FLAGS[mod]))
         return p
 
+    # arrays read relatively come first, whole and in one piece; an entry
+    # that is another entry's binding too still has its own vector
+    bases = {}
+    for name in sorted(prog.arrays):
+        keys = prog.arrays[name]
+        bases[name] = len(bindings)
+        for key in keys:
+            ident = key if key[0] != 'const' else \
+                ('const', struct.pack('>4f', *[_f32(v, 0) for v in key[1]]))
+            first = params.pop(ident, None)
+            param_index(key, 0)
+            if first is not None:
+                params[ident] = first
+
     def temp_index(name, line):
         if name not in temps:
             if len(temps) >= R2PVS_MAX_TEMPS:
@@ -1409,6 +1476,14 @@ def compile_program(text, full_banks=False):
             if s.kind == 'temp':
                 h = _HSrc(R2PVS_IN_CLASS_TMP, temp_index(s.ref, s.line),
                           s.swz, s.neg)
+            elif s.kind == 'param' and s.ref[0] == 'rel':
+                index = bases[s.ref[1]] + s.ref[2]
+                if not 0 <= index < len(bindings):
+                    raise CompileError(s.line, 'offset %d leads outside the '
+                                       'parameters without the address '
+                                       'register' % s.ref[2])
+                h = _HSrc(R2PVS_IN_CLASS_PARAM | R2PVS_IN_REL, index, s.swz,
+                          s.neg)
             elif s.kind == 'param':
                 h = _HSrc(R2PVS_IN_CLASS_PARAM, param_index(s.ref, s.line),
                           s.swz, s.neg)
@@ -1427,6 +1502,8 @@ def compile_program(text, full_banks=False):
         d = ins.dst
         if d.kind == 'temp':
             dbits = tmp_dst(temp_index(d.ref, d.line))
+        elif d.kind == 'addr':
+            dbits = R2PVS_OUT_CLASS_ADDR
         else:
             dbits, bit = _out_key(d.ref)
             out.outputs |= bit
@@ -1466,7 +1543,7 @@ def compile_program(text, full_banks=False):
                       if ins[0] & R2PVS_OUT_CLASS_MASK == R2PVS_OUT_CLASS_POS)
     out.bindings = sorted(bindings)
     out.consts = consts
-    out.nparams = len(params)
+    out.nparams = len(bindings)
     out.ntemps = ntemps
     return out
 
@@ -1545,14 +1622,16 @@ def disassemble(c):
         dst = '%s[%d].%s' % (_OUTNAME.get(cls, '?%d' % (cls >> 8)), idx, mask)
         srcs = []
         for s in (a, b, d):
-            sc = s & R2PVS_IN_CLASS_MASK
+            sc = s & R2PVS_IN_CLASS_MASK & ~R2PVS_IN_REL
             si = (s & R2PVS_IN_INDEX_MASK) >> R2PVS_IN_INDEX_SHIFT
             sel = ''
             for k, sh in enumerate((R2PVS_IN_X_SHIFT, R2PVS_IN_Y_SHIFT,
                                     R2PVS_IN_Z_SHIFT, R2PVS_IN_W_SHIFT)):
                 ch = 'xyzw01??'[s >> sh & 7]
                 sel += ('-' + ch) if s >> (25 + k) & 1 else ch
-            srcs.append('%s[%d].%s' % (_INNAME.get(sc, '?%d' % sc), si, sel))
+            srcs.append('%s[%s%d].%s' % (_INNAME.get(sc, '?%d' % sc),
+                                         'a0.x+' if s & R2PVS_IN_REL else '',
+                                         si, sel))
         lines.append('%3d  %-6s %-14s %s' % (i, _OPNAME.get(op & 0xff, '?'),
                                              dst, ', '.join(srcs)))
     for p, kind, a, b in c.bindings:

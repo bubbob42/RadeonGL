@@ -1169,7 +1169,10 @@ build/host/test_afs: build/host/test_afs.o build/host/r200sim.o $(HOST_CORE_OBJS
 build/host/vp_long.h: shaders/vp/long.vp tools/vpcompile.py
 	@mkdir -p build/host
 	$(PYTHON) -I tools/vpcompile.py $< -o $@ --c-array vp_long
-build/host/test_vprog.o: test/host/test_vprog.c build/host/vp_long.h
+build/host/vp_palette.h: shaders/vp/palette.vp tools/vpcompile.py
+	@mkdir -p build/host
+	$(PYTHON) -I tools/vpcompile.py $< -o $@ --c-array vp_palette
+build/host/test_vprog.o: test/host/test_vprog.c build/host/vp_long.h build/host/vp_palette.h
 	@mkdir -p build/host
 	$(HOSTCC) $(HOST_TST_CFLAGS) $(HOST_INC) -Isrc/core -Isrc/probe -Ibuild/host -c $< -o $@
 build/host/test_vprog: build/host/test_vprog.o build/host/r200sim.o $(HOST_CORE_OBJS) $(HOST_R200_OBJS)
@@ -1521,6 +1524,7 @@ GLLISTFIX := dist/GLSmoke/GLListFix
 GLALPHAZ := dist/GLSmoke/GLAlphaZ
 GLVPROG := dist/GLSmoke/GLVProg
 GLVPEDGE := dist/GLSmoke/GLVPEdge
+GLVPAL := dist/GLSmoke/GLVPal
 GLV31    := dist/GLSmoke/GLV31
 GLPTRLATE := dist/GLSmoke/GLPtrLate
 GLFPROG := dist/GLSmoke/GLFProg
@@ -1609,6 +1613,12 @@ build/glsmoke/vpe_%.h: glsmoke/vp/%.vp tools/vpcompile.py src/r200/r2pvs.h
 
 # GLVPEdge (2026-12-04, for Archipel's water concept): FRC/SGE/ABS at their
 # edges, a pass-2 read of a pass-1 register, the alpha test with a shader
+$(GLVPAL): glsmoke/glvpal.c lib/r2s/r200shaders.h lib/r2s/include/proto/r200shaders.h \
+            build/glsmoke/vp_transform.h build/glsmoke/vp_palette.h
+	@mkdir -p dist/GLSmoke
+	$(GCC_CC) -std=gnu99 -noixemul -m68020 -m68881 -O2 -Wall -Wextra -Wno-pointer-sign \
+	    -I$(MGL_SDK_INC) -Ilib/r2s/include -Ilib/r2s -Ibuild/glsmoke -o $@ glsmoke/glvpal.c -Lsdk/minigl-29.1/lib -lminigl -lamiga
+
 $(GLVPEDGE): glsmoke/glvpedge.c lib/r2s/r200shaders.h lib/r2s/include/proto/r200shaders.h \
              build/glsmoke/vpe_edge.h
 	@mkdir -p dist/GLSmoke
@@ -1755,7 +1765,7 @@ $(GLGLUT): glsmoke/glglut.c
 	GCC_OBJDUMP=$(GCC_OBJDUMP) $(PYTHON) -I tools/check_fpu060.py $@
 
 .PHONY: glsmoke
-glsmoke: $(GLV31) $(GLPTRLATE) $(GLSMOKE) $(GLCOST) $(GLFILL) $(GLVIEW) $(GLGROW) $(GLSPLIT) $(GLMIX) $(GLFOG) $(GLLINES) $(GLCTXTASK) $(GLPRIO) $(GLVRAM) $(TOPAZSCR) $(GLLISTFIX) $(GLALPHAZ) $(GLVPROG) $(GLVPEDGE) $(GLFPROG) $(GLMODES) $(GLWINDOW) $(GLLIGHT) $(GLCOMPAT) $(GLFILT) $(GLGLUT) $(RGL_LIB) $(R2S_LIB)
+glsmoke: $(GLV31) $(GLPTRLATE) $(GLSMOKE) $(GLCOST) $(GLFILL) $(GLVIEW) $(GLGROW) $(GLSPLIT) $(GLMIX) $(GLFOG) $(GLLINES) $(GLCTXTASK) $(GLPRIO) $(GLVRAM) $(TOPAZSCR) $(GLLISTFIX) $(GLALPHAZ) $(GLVPROG) $(GLVPEDGE) $(GLVPAL) $(GLFPROG) $(GLMODES) $(GLWINDOW) $(GLLIGHT) $(GLCOMPAT) $(GLFILT) $(GLGLUT) $(RGL_LIB) $(R2S_LIB)
 	@mkdir -p dist/GLSmoke/Libs
 	@cp $(RGL_LIB) dist/GLSmoke/Libs/minigl.library
 	@cp $(R2S_LIB) dist/GLSmoke/Libs/r200shaders.library

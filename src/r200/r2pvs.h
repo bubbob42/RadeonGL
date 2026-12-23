@@ -133,6 +133,9 @@
 #define R2PVS_IN_CLASS_PARAM    2
 #define R2PVS_IN_CLASS_NONE     9
 #define R2PVS_IN_CLASS_MASK     31UL
+/* bit 4 (Mesa's RelAddr << 4): the parameter at index + A0.x, A0.x as the
+ * last ARL set it (floor of its source; class PARAM only) */
+#define R2PVS_IN_REL            0x10UL
 #define R2PVS_IN_INDEX_SHIFT    5
 #define R2PVS_IN_INDEX_MASK     (255UL << 5)
 #define R2PVS_SEL_X             0

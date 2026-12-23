@@ -1,0 +1,31 @@
+!!ARBvp1.0
+# palette.vp -- many rigid parts in one draw (RadeonGL 0.74: ARL). A model
+# whose parts move by themselves (a ship's turrets, a robot's limbs) is ONE
+# locked array: each vertex says which part it belongs to, and the program
+# takes that part's matrix. Before, each part was a draw of its own.
+#
+# The vertex: position; colour, its alpha the part's first row = 3 * part
+# (glColorPointer, GL_UNSIGNED_BYTE: exact up to part 84).
+# program.local[3 * p .. 3 * p + 2]: part p's matrix, three rows (m[0] m[4]
+# m[8] m[12], ... of the glMultMatrixf matrix), p 0..27. The modelview and
+# projection matrices apply to the whole model afterwards. A part's row that
+# stays as it was is not sent to the card again.
+ADDRESS a;
+TEMP pos, t;
+PARAM part[] = { program.local[0..83] };
+PARAM mvp[] = { state.matrix.mvp };
+PARAM k = { 255, 0.5, 0, 1 };
+# ARL rounds down: the half keeps 3 * p from becoming 3 * p - 1
+MAD t.x, vertex.color.w, k.x, k.y;
+ARL a.x, t.x;
+DP4 pos.x, part[a.x], vertex.position;
+DP4 pos.y, part[a.x + 1], vertex.position;
+DP4 pos.z, part[a.x + 2], vertex.position;
+MOV pos.w, k.w;
+DP4 result.position.x, mvp[0], pos;
+DP4 result.position.y, mvp[1], pos;
+DP4 result.position.z, mvp[2], pos;
+DP4 result.position.w, mvp[3], pos;
+MOV result.color.xyz, vertex.color;
+MOV result.color.w, k.w;
+END

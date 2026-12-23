@@ -84,7 +84,13 @@ v1 limits:
   `result.texcoord[n]` is harmless (nothing reads them), but a draw while
   the program carries them into the position, a colour, fog, the point
   size or an enabled unit's coordinates raises `GL_INVALID_OPERATION`.
-- No `ARL` or relative addressing.
+- One address register (since RadeonGL 0.74): `ADDRESS a; ARL a.x, t.x;`,
+  then `array[a.x + n]` with n -64..63, on a `PARAM` array. So one draw can
+  hold many rigid parts, each vertex naming its part's matrix:
+  `shaders/vp/palette.vp` is a worked example. An index that leads outside
+  the array reads some other vector of the chip's memory. Older RadeonGL
+  versions refuse such a program (`GL_INVALID_OPERATION`); ask
+  `GL_MAX_PROGRAM_NATIVE_ADDRESS_REGISTERS_ARB` first.
 - Parameters can be literals, `program.local`, `program.env`, and
   `state.matrix.{modelview, projection, mvp, texture[n]}` with `.inverse`,
   `.transpose` and `.invtrans`.
@@ -105,6 +111,11 @@ fog colour while fog is on. Measured on the card with RadeonGL 0.61
 number. (`--full-banks` lets it use the hardware's 128 instructions and 192
 parameters, for a later loader; v1 refuses such a program.) The library
 checks every blob again before it takes it, instruction by instruction.
+
+**What a draw costs.** Since 0.74 only the parameters whose value changed
+go to the card with a draw; all of them go after a clear, a buffer swap or
+a change of program. Setting a parameter to the value it has costs nothing
+on the bus.
 
 Examples are in `shaders/vp/`:
 - `transform.vp`
