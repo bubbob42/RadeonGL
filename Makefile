@@ -663,7 +663,7 @@ glquake glquake-data clean-glquake:
 
 # The GL core's modules (src/core): defined here, before the probe rules
 # that list them as prerequisites (those expand when the Makefile is read).
-CORE_MODULES    := core vram state matrix hwstate vertex texture get frame array light texgen fog arraylit compat polymode texview ucgrow tex13 arrayrun widelock extras ssaa vprog fshader arraysplit hangwait vpfinal clrfinal core31
+CORE_MODULES    := core vram state matrix hwstate vertex texture get frame array light texgen fog arraylit compat polymode texview ucgrow tex13 arrayrun widelock extras ssaa vprog fshader arraysplit hangwait vpfinal clrfinal core31 vpparam
 CORE_HDRS       := $(wildcard src/core/*.h)
 
 # --- Probes: the day-one tools for the real machine (docs/probes.md) --------
@@ -1287,7 +1287,7 @@ LIB_LAST   := rglsmooth rglss rglctx rgldlfix rglprog rglsplit
 # body stays there as Compat_HangWaitLayout)
 # 2026-12-06, likewise: glClear (clrfinal.c), which leaves those waits' in-flight
 # bits alone; frame.o keeps 0.60's bytes (Core_ClearLayout)
-CORE_FINAL := hangwait vpfinal clrfinal
+CORE_FINAL := hangwait vpfinal clrfinal vpparam
 # 2026-12-12, v31: minigl.library 31's slots 206-275 -- their hooks (rgl31.c)
 # and the stubs of the slots still without code (rgl_dispatch31.c, gen_dispatch
 # --late-from) -- linked behind everything, CORE_FINAL included: a new hook

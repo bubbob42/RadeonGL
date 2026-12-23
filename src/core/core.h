@@ -290,6 +290,7 @@ struct CoreVProg                    /* a program object (lib/rglprog.c owns it) 
     ULONG bind[VP_MAX_PARAM * 2];   /* RVP bindings */
     float konst[VP_MAX_PARAM][4];
     float local[VP_MAX_PARAM][4];   /* program.local[n] */
+    ULONG nlive;                    /* the first nlive bindings are no constants */
 };
 
 struct CoreVPState                  /* per context: Core.vp */
@@ -326,6 +327,7 @@ struct CoreVPState                  /* per context: Core.vp */
     ULONG out1_lost;                /* ... since overwritten by the core's */
     ULONG b0_used;                  /* RadeonGLVProgBank0=1: a program sat on bank 0 */
     ULONG p_texm[6][16];            /* the texture matrices' bits as sent (texm_mask) */
+    ULONG stat_param_vecs;          /* parameter vectors sent */
 };
 
 struct CoreMat
@@ -708,6 +710,7 @@ void  VProg_Bind(struct Core *c, struct CoreVProg *p);
 void  VProg_Enable(struct Core *c, ULONG on);
 void  VProg_Env(struct Core *c, ULONG i, const float *v);
 void  VProg_Local(struct CoreVProg *p, ULONG i, const float *v);
+void  VProg_SendParams(struct Core *c, struct CoreVPState *s, const struct CoreVProg *p); /* vpparam.c */
 ULONG VProg_Active(struct Core *c);                        /* a vertex program or a fragment shader runs */
 ULONG VProg_Enabled(struct Core *c);                       /* ... is enabled (runs, or its draws are refused) */
 void  VProg_FsBind(struct Core *c, const struct CoreFShader *f);  /* NULL: none */

@@ -60,72 +60,12 @@ typedef char VProg_LimitsMatch[(VP_MAX_INST == RVP_V1_MAX_INST && VP_MAX_PARAM =
 
 /* --- helpers -------------------------------------------------------------- */
 
-static ULONG FBits(float f)
-{
-    union { float f; ULONG u; } x;
-
-    x.f = f;
-    return x.u;
-}
-
 static float BitsF(ULONG u)
 {
     union { float f; ULONG u; } x;
 
     x.u = u;
     return x.f;
-}
-
-/* The inverse of a column-major 4 x 4 matrix (cofactors); a singular one
- * gives the identity */
-static void Inverse4(float *out, const float *m)
-{
-    float inv[16];
-    float det;
-    ULONG i;
-
-    inv[0] = m[5] * m[10] * m[15] - m[5] * m[11] * m[14] - m[9] * m[6] * m[15]
-           + m[9] * m[7] * m[14] + m[13] * m[6] * m[11] - m[13] * m[7] * m[10];
-    inv[4] = -m[4] * m[10] * m[15] + m[4] * m[11] * m[14] + m[8] * m[6] * m[15]
-           - m[8] * m[7] * m[14] - m[12] * m[6] * m[11] + m[12] * m[7] * m[10];
-    inv[8] = m[4] * m[9] * m[15] - m[4] * m[11] * m[13] - m[8] * m[5] * m[15]
-           + m[8] * m[7] * m[13] + m[12] * m[5] * m[11] - m[12] * m[7] * m[9];
-    inv[12] = -m[4] * m[9] * m[14] + m[4] * m[10] * m[13] + m[8] * m[5] * m[14]
-            - m[8] * m[6] * m[13] - m[12] * m[5] * m[10] + m[12] * m[6] * m[9];
-    inv[1] = -m[1] * m[10] * m[15] + m[1] * m[11] * m[14] + m[9] * m[2] * m[15]
-           - m[9] * m[3] * m[14] - m[13] * m[2] * m[11] + m[13] * m[3] * m[10];
-    inv[5] = m[0] * m[10] * m[15] - m[0] * m[11] * m[14] - m[8] * m[2] * m[15]
-           + m[8] * m[3] * m[14] + m[12] * m[2] * m[11] - m[12] * m[3] * m[10];
-    inv[9] = -m[0] * m[9] * m[15] + m[0] * m[11] * m[13] + m[8] * m[1] * m[15]
-           - m[8] * m[3] * m[13] - m[12] * m[1] * m[11] + m[12] * m[3] * m[9];
-    inv[13] = m[0] * m[9] * m[14] - m[0] * m[10] * m[13] - m[8] * m[1] * m[14]
-            + m[8] * m[2] * m[13] + m[12] * m[1] * m[10] - m[12] * m[2] * m[9];
-    inv[2] = m[1] * m[6] * m[15] - m[1] * m[7] * m[14] - m[5] * m[2] * m[15]
-           + m[5] * m[3] * m[14] + m[13] * m[2] * m[7] - m[13] * m[3] * m[6];
-    inv[6] = -m[0] * m[6] * m[15] + m[0] * m[7] * m[14] + m[4] * m[2] * m[15]
-           - m[4] * m[3] * m[14] - m[12] * m[2] * m[7] + m[12] * m[3] * m[6];
-    inv[10] = m[0] * m[5] * m[15] - m[0] * m[7] * m[13] - m[4] * m[1] * m[15]
-            + m[4] * m[3] * m[13] + m[12] * m[1] * m[7] - m[12] * m[3] * m[5];
-    inv[14] = -m[0] * m[5] * m[14] + m[0] * m[6] * m[13] + m[4] * m[1] * m[14]
-            - m[4] * m[2] * m[13] - m[12] * m[1] * m[6] + m[12] * m[2] * m[5];
-    inv[3] = -m[1] * m[6] * m[11] + m[1] * m[7] * m[10] + m[5] * m[2] * m[11]
-           - m[5] * m[3] * m[10] - m[9] * m[2] * m[7] + m[9] * m[3] * m[6];
-    inv[7] = m[0] * m[6] * m[11] - m[0] * m[7] * m[10] - m[4] * m[2] * m[11]
-           + m[4] * m[3] * m[10] + m[8] * m[2] * m[7] - m[8] * m[3] * m[6];
-    inv[11] = -m[0] * m[5] * m[11] + m[0] * m[7] * m[9] + m[4] * m[1] * m[11]
-            - m[4] * m[3] * m[9] - m[8] * m[1] * m[7] + m[8] * m[3] * m[5];
-    inv[15] = m[0] * m[5] * m[10] - m[0] * m[6] * m[9] - m[4] * m[1] * m[10]
-            + m[4] * m[2] * m[9] + m[8] * m[1] * m[6] - m[8] * m[2] * m[5];
-    det = m[0] * inv[0] + m[1] * inv[4] + m[2] * inv[8] + m[3] * inv[12];
-    if (det == 0.0f)
-    {
-        for (i = 0; i < 16; i++)
-            out[i] = (i % 5 == 0) ? 1.0f : 0.0f;
-        return;
-    }
-    det = 1.0f / det;
-    for (i = 0; i < 16; i++)
-        out[i] = inv[i] * det;
 }
 
 /* --- loading an RVP blob --------------------------------------------------- */
@@ -393,10 +333,20 @@ LONG VProg_Load(struct CoreVProg *p, const UBYTE *b, ULONG len, const char **why
         for (k = 1; k < 4; k++)
             p->instr[i * 4 + k] = MoveParam(RVP_GET32(b, off + i * 4 + k), add);
     }
-    for (i = 0; i < nbind; i++)
+    /* the constants behind the rest: they go out with the program alone
+     * (vpparam.c) */
+    a = 0;
+    for (k = 0; k < 2; k++)
     {
-        p->bind[i * 2] = RVP_GET32(b, boff + i * 2);
-        p->bind[i * 2 + 1] = RVP_GET32(b, boff + i * 2 + 1);
+        for (i = 0; i < nbind; i++)
+            if ((RVP_LO(RVP_GET32(b, boff + i * 2)) == RVP_BIND_CONST) == (k != 0))
+            {
+                p->bind[a * 2] = RVP_GET32(b, boff + i * 2);
+                p->bind[a * 2 + 1] = RVP_GET32(b, boff + i * 2 + 1);
+                a++;
+            }
+        if (k == 0)
+            p->nlive = a;
     }
     off = boff + nbind * 2;
     for (i = 0; i < nconst; i++)
@@ -494,31 +444,6 @@ void VProg_Enable(struct Core *c, ULONG on)
     VProg_Update(c, s, 0);
 }
 
-void VProg_Env(struct Core *c, ULONG i, const float *v)
-{
-    struct CoreVPState *s;
-
-    s = VProg_State(c);
-    if (s == NULL || i >= VP_MAX_PARAM)
-        return;
-    s->env[i][0] = v[0];
-    s->env[i][1] = v[1];
-    s->env[i][2] = v[2];
-    s->env[i][3] = v[3];
-    s->env_ver++;
-}
-
-void VProg_Local(struct CoreVProg *p, ULONG i, const float *v)
-{
-    if (i >= VP_MAX_PARAM)
-        return;
-    p->local[i][0] = v[0];
-    p->local[i][1] = v[1];
-    p->local[i][2] = v[2];
-    p->local[i][3] = v[3];
-    p->local_ver++;
-}
-
 ULONG VProg_Active(struct Core *c)
 {
     return (c->vp != NULL && (c->vp->active || c->vp->fs_active)) ? 1UL : 0UL;
@@ -529,118 +454,9 @@ ULONG VProg_Enabled(struct Core *c)
     return (c->vp != NULL && (c->vp->enabled || c->vp->fs_enabled)) ? 1UL : 0UL;
 }
 
+/* The parameters are gathered and sent by vpparam.c (2026-12-23) */
+
 /* --- sending it -------------------------------------------------------------- */
-
-static const float *MatrixOf(struct Core *c, ULONG which)
-{
-    float *mvp;
-
-    mvp = c->vp->mvp;               /* per context: two tasks may draw at once */
-    if (which == RVP_MTX_MODELVIEW)
-        return c->mv[c->mv_top].m;
-    if (which == RVP_MTX_PROJECTION)
-        return c->proj[c->proj_top].m;
-    if (which == RVP_MTX_MVP)
-    {
-        Mat_Mul(mvp, c->proj[c->proj_top].m, c->mv[c->mv_top].m);
-        return mvp;
-    }
-    which -= RVP_MTX_TEXTURE0;
-    if (which >= CORE_UNITS)
-        which = 0;
-    return c->texm[which][c->tex_top[which]].m;
-}
-
-/* One row of a bound matrix (GL keeps them column-major: m[col * 4 + row]) */
-static void MatrixRow(struct Core *c, ULONG which, ULONG rowflags, float *out)
-{
-    float inv[16];
-    const float *m;
-    ULONG row, k;
-
-    m = MatrixOf(c, which);
-    row = rowflags & 3;
-    if (rowflags & RVP_MTXF_INVERSE)
-    {
-        Inverse4(inv, m);
-        m = inv;
-    }
-    if (rowflags & RVP_MTXF_TRANSPOSE)
-        for (k = 0; k < 4; k++)
-            out[k] = m[row * 4 + k];        /* row r of the transpose = column r */
-    else
-        for (k = 0; k < 4; k++)
-            out[k] = m[k * 4 + row];
-}
-
-/* The parameters' sources changed since they were sent? The texture
- * matrices carry no version (matrix.c sets D_TEXGEN alone: GLQuake's hot
- * code stays as it is), so a program that binds one keeps a copy of it and
- * compares (audit vcore-3) */
-static ULONG ParamsStale(struct Core *c, struct CoreVPState *s, const struct CoreVProg *p)
-{
-    const ULONG *m;
-    ULONG u, k;
-
-    if (s->p_serial != p->serial || s->p_local != p->local_ver || s->p_env != s->env_ver
-        || s->p_mv != c->mv[c->mv_top].ver || s->p_proj != c->proj[c->proj_top].ver)
-        return 1;
-    for (u = 0; u < CORE_UNITS && u < 6; u++)
-        if (p->texm_mask & (1UL << u))
-        {
-            m = (const ULONG *) (const void *) c->texm[u][c->tex_top[u]].m;
-            for (k = 0; k < 16; k++)
-                if (m[k] != s->p_texm[u][k])
-                    return 1;
-        }
-    return 0;
-}
-
-static void SendParams(struct Core *c, struct CoreVPState *s, const struct CoreVProg *p)
-{
-    ULONG *v;
-    float f[4];
-    ULONG i, k, kind, a, b, w, prm;
-
-    if (p->nparams == 0)
-        return;
-    v = s->pbuf;                    /* not on the caller's stack: 1.5 KB */
-    for (i = 0; i < p->nparams * 4; i++)
-        v[i] = 0;
-    for (i = 0; i < p->nbind; i++)
-    {
-        w = p->bind[i * 2];
-        prm = RVP_HI(w);
-        kind = RVP_LO(w);
-        a = RVP_HI(p->bind[i * 2 + 1]);
-        b = RVP_LO(p->bind[i * 2 + 1]);
-        f[0] = f[1] = f[2] = f[3] = 0.0f;
-        if (kind == RVP_BIND_CONST)
-            for (k = 0; k < 4; k++)
-                f[k] = p->konst[a][k];
-        else if (kind == RVP_BIND_LOCAL)
-            for (k = 0; k < 4; k++)
-                f[k] = p->local[a][k];
-        else if (kind == RVP_BIND_ENV)
-            for (k = 0; k < 4; k++)
-                f[k] = s->env[a][k];
-        else if (kind == RVP_BIND_MATRIX)
-            MatrixRow(c, a, b, f);
-        for (k = 0; k < 4; k++)
-            v[prm * 4 + k] = FBits(f[k]);
-    }
-    R2E_Vectors(c->cs, VProg_Bank0 ? R2PVS_PARAM0 : R2PVS_PARAM1, p->nparams * 4, v);
-    s->p_serial = p->serial;
-    s->p_local = p->local_ver;
-    s->p_env = s->env_ver;
-    s->p_mv = c->mv[c->mv_top].ver;
-    s->p_proj = c->proj[c->proj_top].ver;
-    for (i = 0; i < CORE_UNITS && i < 6; i++)
-        if (p->texm_mask & (1UL << i))
-            for (k = 0; k < 16; k++)
-                s->p_texm[i][k] = ((const ULONG *) (const void *) c->texm[i][c->tex_top[i]].m)[k];
-    s->stat_param_uploads++;
-}
 
 static void SendCode(struct Core *c, struct CoreVPState *s, const struct CoreVProg *p)
 {
@@ -694,11 +510,11 @@ static LONG Send(struct Core *c, struct CoreVPState *s)
             R2E_VapCntl(c->cs, R_VAP_TCL_ENABLE | R2PVS_VAP_PROG_VTX_SHADER_ENABLE
                         | (9UL << R_VAP_VF_MAX_VTX_NUM_SHIFT));
             s->sent_vap = 1;
+            s->p_serial = 0;        /* the bit was off: all parameters again (vpparam.c) */
         }
         if (s->sent_serial != p->serial)
             SendCode(c, s, p);
-        if (ParamsStale(c, s, p))
-            SendParams(c, s, p);
+        VProg_SendParams(c, s, p);
         if (VProg_Bank0)
             s->b0_used = 1;         /* on the fixed function's memory (Update) */
         if (c->rebase_gen == gen)
@@ -807,6 +623,8 @@ ULONG VProg_Prepare(struct Core *c)
     d = c->dirty;
     if (d & (D_VAP | D_INIT))
         s->sent_vap = 0;
+    if (d & D_FOG)
+        s->p_serial = 0;        /* the fog vector 0x05d: vpparam.c */
     /* the R200 hang (hwvalid.h, compat.c): the core's block below may switch
      * a unit or routing the shader uses, which Compat_HangWait cannot see
      * (it counts the core's units): wait for blended pixels first (audit
@@ -1214,5 +1032,6 @@ void VProg_FsChanged(struct Core *c)
     FsUpdate(c, c->vp);
 }
 
-/* vprog.o at 0.60's 10,832 bytes (see VProg_Update above): nothing reads it */
-const char VProg_LayoutPad[216] = "layout pad (vprog.c)";
+/* vprog.o at 10,896 bytes, 0.73's size (see VProg_Update above; the
+ * parameters went to vpparam.c 2026-12-23): nothing reads it */
+const char VProg_LayoutPad[3644] = "layout pad (vprog.c)";

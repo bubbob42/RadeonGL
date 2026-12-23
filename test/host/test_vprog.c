@@ -1125,6 +1125,134 @@ static void test_holdfixed(void)
     VProg_Free(&core);
 }
 
+/* Parameters at 0..: the MVP, a constant, two locals, a constant, a local
+ * and an env: the colour is their sum, so each of them shows */
+static ULONG ProgPar(void)
+{
+    static const ULONG bind[] = {
+        BIND(0, RVP_BIND_MATRIX, RVP_MTX_MVP, 0),
+        BIND(1, RVP_BIND_MATRIX, RVP_MTX_MVP, 1),
+        BIND(2, RVP_BIND_MATRIX, RVP_MTX_MVP, 2),
+        BIND(3, RVP_BIND_MATRIX, RVP_MTX_MVP, 3),
+        BIND(4, RVP_BIND_CONST, 0, 0),
+        BIND(5, RVP_BIND_LOCAL, 0, 0),
+        BIND(6, RVP_BIND_LOCAL, 1, 0),
+        BIND(7, RVP_BIND_CONST, 1, 0),
+        BIND(8, RVP_BIND_LOCAL, 2, 0),
+        BIND(9, RVP_BIND_ENV, 3, 0)
+    };
+    static const float k[8] = { 0.1f, 0.0f, 0.0f, 1.0f, 0.0f, 0.1f, 0.0f, 0.0f };
+    ULONG i;
+
+    npg = 0;
+    PosMvp();
+    Mov(DST(TMP, 0, WALL), C(4));
+    for (i = 5; i < 10; i++)
+        I2(R2PVS_OP_ADD, DST(TMP, 0, WALL), T(0), C(i));
+    Mov(DST(COLOR, 0, WALL), T(0));
+    Mov(DST(TEXC, 0, WALL), V(R2PVS_IN_TEX0));
+    return MakeBlob(IN_PCT, OUT_PCT, 10, 3, bind, 10, k, 2);
+}
+
+static void ParSet(ULONG step)
+{
+    float v[4];
+
+    v[0] = v[1] = v[2] = v[3] = 0.0f;
+    v[0] = 0.1f * (float) (step % 5);
+    VProg_Local(&prog_a, 0, v);
+    v[0] = 0.0f;
+    v[1] = 0.1f * (float) (step % 3);
+    VProg_Local(&prog_a, 1, v);
+    v[1] = 0.0f;
+    v[2] = 0.3f;
+    VProg_Local(&prog_a, 2, v);                     /* always the same */
+    v[2] = 0.1f * (float) (step % 2);
+    VProg_Env(&core, 3, v);
+}
+
+/* Only what changed goes out (vpparam.c), and the pictures are those of a
+ * library that sends everything before every draw */
+static void test_params(void)
+{
+    static const float start = 3.0f;
+    ULONG size, vec, up, step, pass;
+    ULONG *mark;
+
+    for (pass = 0; pass < 2; pass++)
+    {
+        Fresh();
+        SceneState();
+        memset(&prog_a, 0, sizeof(prog_a));
+        size = ProgPar();
+        Use(&prog_a, size);
+        for (step = 0; step < 12; step++)
+        {
+            ParSet(step);
+            if (step == 7)
+                Core_Clear(&core, GL_DEPTH_BUFFER_BIT);
+            if (step % 4 == 3)
+                Core_Translatef(&core, 0.2f, 0.1f, 0.0f);
+            if (pass == 0)
+                core.vp->p_serial = 0;              /* everything */
+            Tri(1, 0.3f * (float) step - 1.5f);
+        }
+        Render(Streamed(), pass ? "params-changed" : "params-all");
+        Checked((ULONG) (cs.ptr - stream), "params");
+        if (pass == 0)
+        {
+            CHECK_INT(core.vp->stat_param_vecs, 12 * 10);
+            memcpy(ref, Fb(), sizeof(ref));
+            CHECK(Lit(Fb()) > 3000);
+        }
+        else
+            CHECK_INT(Diff(), 0);
+    }
+    /* the amounts */
+    vec = core.vp->stat_param_vecs;
+    up = core.vp->stat_param_uploads;
+    CHECK(vec < 80);
+    mark = cs.ptr;
+    ParSet(11);                                     /* the values it has */
+    Tri(1, 0.0f);
+    CHECK_INT(core.vp->stat_param_vecs, vec);       /* set again: nothing */
+    CHECK_INT(VecWrites(mark, cs.ptr, 0x100, 0x160), 0);
+    Core_Translatef(&core, 0.0f, 0.1f, 0.0f);
+    Tri(1, 0.0f);
+    CHECK(core.vp->stat_param_vecs <= vec + 4);     /* the matrix's rows at most */
+    CHECK(core.vp->stat_param_vecs > vec);
+    CHECK_INT(core.vp->stat_param_uploads, up + 1);
+    vec = core.vp->stat_param_vecs;
+    Core_Clear(&core, GL_DEPTH_BUFFER_BIT);
+    Tri(1, 0.0f);
+    CHECK_INT(core.vp->stat_param_vecs, vec + 10);  /* the bit was off: all */
+    Core_Fogfv(&core, GL_FOG_START, &start, 1);
+    Tri(1, 0.0f);
+    CHECK_INT(core.vp->stat_param_vecs, vec + 20);  /* the fog vector went out: all */
+    vec = core.vp->stat_param_vecs;
+    {
+        float v[4] = { 0.4f, 0.0f, 0.0f, 0.0f };
+
+        mark = cs.ptr;
+        VProg_Local(&prog_a, 0, v);                 /* parameter 5 */
+        VProg_Env(&core, 3, v);                     /* 9: a run of its own */
+        Tri(1, 0.0f);
+        CHECK_INT(core.vp->stat_param_vecs, vec + 2);
+        CHECK_INT(VecWrites(mark, cs.ptr, 0x105, 0x106), 1);
+        CHECK_INT(VecWrites(mark, cs.ptr, 0x109, 0x10a), 1);
+        v[0] = 0.0f;
+        mark = cs.ptr;
+        VProg_Local(&prog_a, 0, v);                 /* 5 and 8, two between: two runs */
+        VProg_Local(&prog_a, 2, v);
+        VProg_Env(&core, 3, v);                     /* 9 with 8 */
+        Tri(1, 0.0f);
+        CHECK_INT(VecWrites(mark, cs.ptr, 0x100, 0x160), 2);
+        CHECK_INT(core.vp->stat_param_vecs, vec + 5);
+    }
+    Checked((ULONG) (cs.ptr - stream), "params2");
+    VProg_Free(&core);
+}
+
 /* A program switched off with no matrix change in between: the fixed
  * function's next draw sends its MVP again all the same, once (the
  * card spoils what the fixed function keeps in vector memory while a
@@ -1291,6 +1419,7 @@ int main(void)
     test_reenable();
     test_holdfixed();
     test_forgetvec();
+    test_params();
     test_stq();
     test_fsbind();
     test_cube();
