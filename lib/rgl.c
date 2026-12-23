@@ -238,15 +238,15 @@ static struct Window *InputWindow(struct Rgl *r)
     return r->real ? r->rad.win : r->win;
 }
 
-/* MiniGL's vid_DeletePointer: the window's own pointer again, the empty
- * sprite freed (after ClearPointer: Intuition shows it until then) */
-static void PointerBack(struct Rgl *r)
+/* MiniGL's vid_DeletePointer: the window's own pointer again. The empty
+ * sprite is the library's (rgl31.c) and stays: Intuition may write the
+ * pointer's position into it after ClearPointer (2026-12-23). */
+static __attribute__((noinline)) void PointerBack(struct Rgl *r)
 {
     if (r->ptr_blank == NULL)
         return;
     if (InputWindow(r) != NULL)
         ClearPointer(InputWindow(r));
-    FreeMem(r->ptr_blank, 8);
     r->ptr_blank = NULL;
 }
 
@@ -287,6 +287,7 @@ void Back_Init(void)
 void Back_Expunge(void)
 {
     Port_Remove();
+    Rgl_BlankFree();
 }
 
 /* The null card's ring and heap in fast RAM, and its checker. FALSE when
@@ -1008,10 +1009,14 @@ void Hook_MGLSetPointer(GLcontext context)
 #endif
     if (rgl == NULL || rgl->ptr_blank != NULL || InputWindow(rgl) == NULL)
         return;
-    rgl->ptr_blank = (UWORD *) AllocMem(8, MEMF_CHIP | MEMF_CLEAR);
+    rgl->ptr_blank = Rgl_BlankImage();
     if (rgl->ptr_blank != NULL)
         SetPointer(InputWindow(rgl), rgl->ptr_blank, 0, 0, 0, 0);
 }
+
+/* 2026-12-23: the empty sprite's calls above took 24 bytes less than their
+ * AllocMem and FreeMem; the hooks below keep their places (tools/hot_layout.py) */
+const unsigned char Rgl_PadPtr[22] = { 0x52 };
 
 /* mglChooseNumberOfBuffers lives in cardflip.c (triple buffering,
  * 2026-11-12) */

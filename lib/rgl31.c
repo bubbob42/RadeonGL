@@ -4063,3 +4063,31 @@ void V31_Aim(MGLDispatchTable *t, ULONG want)
     t->GLMultiDrawArrays = Vb_GLMultiDrawArrays;
     t->GLDrawElements = Vb_GLDrawElements;
 }
+
+/* --- MGLSetPointer's empty sprite (rgl.c) ------------------------------------------- */
+
+/* One image for every context, from the first MGLSetPointer to the
+ * library's expunge. A context's own, freed right after ClearPointer, was
+ * freed too early: when the window has just lost the activation, Intuition
+ * still writes the pointer's position into it, over what exec keeps in a
+ * free block (seen in OMEGA TIDE, 2026-12-22: 40 of 40 times). NULL
+ * without chip memory: the pointer stays visible. Here, in the last
+ * object, so nothing moves. */
+static UWORD *blank_sprite;
+
+UWORD *Rgl_BlankImage(void)
+{
+    Forbid();
+    if (blank_sprite == NULL)
+        blank_sprite = (UWORD *) AllocMem(8, MEMF_CHIP | MEMF_CLEAR);
+    Permit();
+    return blank_sprite;
+}
+
+/* the expunge: no context, so no window of ours shows it */
+void Rgl_BlankFree(void)
+{
+    if (blank_sprite != NULL)
+        FreeMem(blank_sprite, 8);
+    blank_sprite = NULL;
+}
