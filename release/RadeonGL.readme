@@ -2,14 +2,14 @@ Short:        minigl.library for R200 Radeons on P96
 Uploader:     marcus.gerards@googlemail.com (Marcus Gerards)
 Author:       marcus.gerards@googlemail.com (Marcus Gerards)
 Type:         driver/video
-Version:      0.73
+Version:      0.74
 Architecture: m68k-amigaos >= 3.1
 Distribution: Aminet
 Replaces:     driver/video/RadeonGL.lha
 Requires:     R200 Radeon, Picasso96 3.6+, 68020+ FPU
 Kurz:         minigl.library fuer R200-Radeons an P96
 
-RadeonGL 0.73  --  23.12.2026
+RadeonGL 0.74  --  23.12.2026
 
 
 WHAT IT IS
@@ -173,6 +173,13 @@ the package (the installed drawer's Licences, and Source/LICENSE).
 
 
 HISTORY
+
+0.74 (23.12.2026)
+  - vertex programs: one address register (ARL), so that one draw holds
+    many parts that move by themselves; only changed parameters are sent
+    to the card; the normal matrix takes less work
+  - fixed: the German manual of 0.73 broke off in its last third
+  - programs without vertex programs run as fast as with 0.73
 
 0.73 (23.12.2026)
   - fixed: hiding the mouse pointer could damage memory (seen on a native
