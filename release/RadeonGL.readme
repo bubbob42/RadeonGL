@@ -2,14 +2,14 @@ Short:        minigl.library for R200 Radeons on P96
 Uploader:     marcus.gerards@googlemail.com (Marcus Gerards)
 Author:       marcus.gerards@googlemail.com (Marcus Gerards)
 Type:         driver/video
-Version:      0.72
+Version:      0.73
 Architecture: m68k-amigaos >= 3.1
 Distribution: Aminet
 Replaces:     driver/video/RadeonGL.lha
 Requires:     R200 Radeon, Picasso96 3.6+, 68020+ FPU
 Kurz:         minigl.library fuer R200-Radeons an P96
 
-RadeonGL 0.72  --  16.12.2026
+RadeonGL 0.73  --  23.12.2026
 
 
 WHAT IT IS
@@ -173,6 +173,15 @@ the package (the installed drawer's Licences, and Source/LICENSE).
 
 
 HISTORY
+
+0.73 (23.12.2026)
+  - fixed: hiding the mouse pointer could damage memory (seen on a native
+    Amiga screen, not on a Radeon screen)
+  - fixed: vertex blending and the matrix palette in display lists and in
+    wireframe and point modes; matrix indices with GL_WEIGHT_SUM_UNITY_ARB
+  - fixed: glTexCoord2f after glTexCoord3f took the wrong side of a cube map
+  - RadeonGL Preferences: long German choices are no longer cut off
+  - programs run as fast as with 0.72
 
 0.72 (16.12.2026)
   - fixed: supersampling at 1280 x 1024 (1x2: 2048 rows) drew garbage;
