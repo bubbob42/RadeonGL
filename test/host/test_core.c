@@ -7681,6 +7681,124 @@ static void test_v31_m9(void)
     CHECK_INT(Core31_VbOn(&core), 0);
 }
 
+static ULONG vb_at;
+
+/* glPolygonMode with blending (2026-12-23): unit 1 mirrors x, so a quad
+ * mostly on unit 1 turns clockwise -- culled by the blended corners, the
+ * edges or corners of the other drawn with their weights */
+static ULONG VbShape(ULONG prim, ULONG n, const float (*xy)[2], float w1, ULONG noedge, ULONG *vd, ULONG *hwprim)
+{
+    ULONG start, at, nv, fmt0, ctl, sel0, i;
+    float w[4];
+
+    w[0] = 1.0f - w1;
+    w[1] = w1;
+    w[2] = w[3] = 0.0f;
+    start = (ULONG) (cs.ptr - stream);
+    Core31_Weights(&core, 2, w);
+    Core31_VbBegin(&core, prim);
+    for (i = 0; i < n; i++)
+    {
+        Core_EdgeFlag(&core, (i == noedge) ? 0 : 1);
+        Core31_VbRoom(&core, NULL, NULL);
+        Core_Vertex3f(&core, xy[i][0], xy[i][1], 0.0f);
+    }
+    Core31_VbEnd(&core);
+    Core_EdgeFlag(&core, 1);
+    CHECK_INT(Core_GetError(&core), 0);
+    at = ImmdAt(start, &nv, vd, &fmt0, &ctl, &sel0);
+    *hwprim = at ? (V(at - 1) & R_VF_PRIM_MASK) : 0;
+    vb_at = at;
+    return nv;
+}
+
+static void test_v31_m9_modes(void)
+{
+    static const float quad[4][2] = { { 0.0f, 0.0f }, { 4.0f, 0.0f }, { 4.0f, 2.0f }, { 0.0f, 2.0f } };
+    static const float strip[5][2] = { { 0.0f, 0.0f }, { 4.0f, 0.0f }, { 0.0f, 2.0f }, { 4.0f, 2.0f }, { 0.0f, 4.0f } };
+    static const float qs[6][2] = { { 0.0f, 0.0f }, { 4.0f, 0.0f }, { 0.0f, 2.0f }, { 4.0f, 2.0f }, { 0.0f, 4.0f },
+                                    { 4.0f, 4.0f } };
+    struct R2ChkState st;
+    ULONG vd, hp;
+
+    Fresh(1);
+    Core31_Free(&core);
+    CHECK_INT(Core31_Enable(&core, GL_VERTEX_BLEND_ARB, 1), 1);
+    Core31_VertexBlend(&core, 2);
+    CHECK_INT(Core31_VbMatrixMode(&core, GL_MODELVIEW1_ARB), 1);
+    Core_LoadIdentity(&core);
+    Core_Scalef(&core, -1.0f, 1.0f, 1.0f);
+    CHECK_INT(Core31_VbMatrixMode(&core, GL_MODELVIEW), 0);
+    Core_MatrixMode(&core, GL_MODELVIEW);
+    Core_Enable(&core, GL_CULL_FACE, 1);
+    Core_CullFace(&core, GL_BACK);
+    Core_FrontFace(&core, GL_CCW);
+
+    Core_PolygonModeX(&core, GL_FRONT_AND_BACK, GL_LINE);
+    CHECK_INT(VbShape(GL_QUADS, 4, quad, 0.25f, 9, &vd, &hp), 8);       /* four edges */
+    CHECK_INT(vd, 6);
+    CHECK_HEX(hp, R_VF_PRIM_LINES);
+    CHECK(F(V(vb_at + 0)) == 0.0f && F(V(vb_at + 6)) == 4.0f && F(V(vb_at + 7)) == 0.0f);
+    CHECK(F(V(vb_at + 3)) == 0.75f && F(V(vb_at + 4)) == 0.25f);        /* the weights with them */
+    CHECK(F(V(vb_at + 42)) == 0.0f && F(V(vb_at + 43)) == 0.0f);        /* closed */
+    CHECK_INT(VbShape(GL_QUADS, 4, quad, 0.25f, 1, &vd, &hp), 6);       /* an edge flag off */
+    CHECK_INT(VbShape(GL_QUADS, 4, quad, 0.75f, 9, &vd, &hp), 0);       /* turned by the blend: culled */
+    Core_CullFace(&core, GL_FRONT);
+    CHECK_INT(VbShape(GL_QUADS, 4, quad, 0.75f, 9, &vd, &hp), 8);
+    CHECK_INT(VbShape(GL_QUADS, 4, quad, 0.25f, 9, &vd, &hp), 0);
+    Core_CullFace(&core, GL_BACK);
+    CHECK_INT(VbShape(GL_TRIANGLES, 3, quad, 0.0f, 9, &vd, &hp), 6);
+    CHECK_INT(VbShape(GL_TRIANGLE_FAN, 4, quad, 0.0f, 9, &vd, &hp), 12);
+    CHECK_INT(VbShape(GL_POLYGON, 4, quad, 0.0f, 9, &vd, &hp), 8);
+    CHECK_INT(VbShape(GL_TRIANGLE_STRIP, 5, strip, 0.0f, 9, &vd, &hp), 18);     /* every one faces us */
+    CHECK_INT(VbShape(GL_TRIANGLE_STRIP, 5, strip, 1.0f, 9, &vd, &hp), 0);
+    CHECK_INT(VbShape(GL_QUAD_STRIP, 6, qs, 0.0f, 9, &vd, &hp), 16);
+    CHECK_INT(VbShape(GL_QUAD_STRIP, 6, qs, 1.0f, 9, &vd, &hp), 0);
+
+    Core_PolygonModeX(&core, GL_FRONT_AND_BACK, GL_POINT);
+    CHECK_INT(VbShape(GL_QUADS, 4, quad, 0.25f, 9, &vd, &hp), 4);
+    CHECK_HEX(hp, R_VF_PRIM_POINT_SPRITES);
+    CHECK_INT(VbShape(GL_QUADS, 4, quad, 0.75f, 9, &vd, &hp), 0);
+
+    /* a mode a face: the turned one's back filled, no culling */
+    Core_Enable(&core, GL_CULL_FACE, 0);
+    Core_PolygonModeX(&core, GL_FRONT, GL_LINE);
+    Core_PolygonModeX(&core, GL_BACK, GL_FILL);
+    CHECK_INT(VbShape(GL_QUADS, 4, quad, 0.75f, 9, &vd, &hp), 6);
+    CHECK_HEX(hp, R_VF_PRIM_TRIANGLES);
+    CHECK_INT(VbShape(GL_QUADS, 4, quad, 0.25f, 9, &vd, &hp), 8);
+    CHECK_HEX(hp, R_VF_PRIM_LINES);
+
+    /* on the CPU too (the palette): matrix 1 the mirror */
+    CHECK_INT(Core31_Enable(&core, GL_MATRIX_PALETTE_ARB, 1), 1);
+    Core31_CurrentPalette(&core, 1);
+    CHECK_INT(Core31_VbMatrixMode(&core, GL_MATRIX_PALETTE_ARB), 1);
+    Core_LoadIdentity(&core);
+    Core_Scalef(&core, -1.0f, 1.0f, 1.0f);
+    CHECK_INT(Core31_VbMatrixMode(&core, GL_MODELVIEW), 0);
+    Core_MatrixMode(&core, GL_MODELVIEW);
+    {
+        ULONG ix[4];
+
+        ix[0] = 0;
+        ix[1] = 1;
+        ix[2] = ix[3] = 0;
+        Core31_MatrixIndices(&core, 4, ix);
+    }
+    Core_PolygonModeX(&core, GL_FRONT_AND_BACK, GL_LINE);
+    Core_Enable(&core, GL_CULL_FACE, 1);
+    CHECK_INT(VbShape(GL_QUADS, 4, quad, 0.25f, 1, &vd, &hp), 6);
+    CHECK(F(V(vb_at + 4)) == 2.0f);                     /* moved: 0.75 * 4 - 0.25 * 4 */
+    CHECK_INT(VbShape(GL_QUADS, 4, quad, 0.75f, 9, &vd, &hp), 0);
+    CHECK_INT(Core31_Enable(&core, GL_MATRIX_PALETTE_ARB, 0), 1);
+
+    memset(&st, 0, sizeof(st));
+    CHECK_INT(Checked(&st), R2CE_OK);
+    Core_PolygonModeX(&core, GL_FRONT_AND_BACK, GL_FILL);
+    Core_Enable(&core, GL_CULL_FACE, 0);
+    CHECK_INT(Core31_Enable(&core, GL_VERTEX_BLEND_ARB, 0), 1);
+}
+
 int main(void)
 {
     struct CoreTarget t;
@@ -7759,6 +7877,7 @@ int main(void)
     test_v31_texel();
     test_v31_fboread();
     test_v31_m9();
+    test_v31_m9_modes();
     (void) t;
     (void) e;
     return tk_done("test_core");

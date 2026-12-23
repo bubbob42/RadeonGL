@@ -2386,6 +2386,9 @@ static const UBYTE vb_mv_idx[VB_UNITS] = { 0, 11, 14, 17 };
 static const UBYTE vb_it_idx[VB_UNITS] = { 1, 10, 13, 16 };
 static const UBYTE vb_mvp_idx[VB_UNITS] = { 2, 9, 12, 15 };
 
+#define VB_NOEDGE           0x80000000UL    /* in ix[] of unit 3: the vertex's edge flag was off */
+#define VB_OUT              240UL           /* vertices a packet of edges, corners or triangles holds */
+
 struct Core31Vb
 {
     ULONG on, unity, pal_on;        /* GL_VERTEX_BLEND_ARB, GL_WEIGHT_SUM_UNITY_ARB, GL_MATRIX_PALETTE_ARB */
@@ -2979,8 +2982,10 @@ void Core31_VbRoom(struct Core *c, const float *w, const ULONG *ix)
     for (k = 0; k < VB_UNITS; k++)
     {
         vb->wt[n * VB_UNITS + k] = (w != NULL) ? w[k] : vb->w[k];
-        vb->ix[n * VB_UNITS + k] = (ix != NULL) ? ix[k] : vb->mi[k];
+        vb->ix[n * VB_UNITS + k] = ((ix != NULL) ? ix[k] : vb->mi[k]) & ~VB_NOEDGE;
     }
+    if (!c->cur_edge)
+        vb->ix[n * VB_UNITS + VB_UNITS - 1] |= VB_NOEDGE;   /* (VbModes) */
 }
 
 /* A float of the packed vertex (as the stream keeps it), from its IEEE
@@ -3059,7 +3064,7 @@ static void VbCpu(struct Core *c, struct Core31Vb *vb, ULONG nv)
             wj = vb->wt[i * VB_UNITS + j];
             if (vb->pal_on)
             {
-                mm = VbPal(c, vb, vb->ix[i * VB_UNITS + j]);
+                mm = VbPal(c, vb, vb->ix[i * VB_UNITS + j] & ~VB_NOEDGE);
                 if (lit)
                     NormalMatrix31(it[0], mm);
             }
@@ -3177,6 +3182,219 @@ static void VbPacket(struct Core *c, struct Core31Vb *vb, ULONG hw, ULONG hwprim
     c->stat_verts += n;
 }
 
+/* --- polygons not filled (glPolygonMode), 2026-12-23 ---------------------------
+ * As polymode.c: each polygon culled and given its face's mode by the sign
+ * of its area in clip space, drawn as its edges, corners or triangles. The
+ * corners are the blended ones, which polymode.c cannot know. */
+
+struct VbRun
+{
+    struct Core31X *x;
+    struct Core31Vb *vb;
+    float *clip;                    /* x, y, w a vertex; NULL: no facing needed */
+    ULONG *out;                     /* the packet being built (VB_OUT) */
+    ULONG hw, units, prim, n;
+};
+
+/* out[] as one packet, the state ahead of it as VbDraw sends it */
+static void VbFlush(struct Core *c, struct VbRun *r)
+{
+    struct Core31Vb *vb;
+    const ULONG *d;
+    ULONG *p;
+    ULONG n, i, j, k, u;
+
+    vb = r->vb;
+    n = r->n;
+    r->n = 0;
+    if (n == 0)
+        return;
+    u = r->hw ? vb->units : 0;
+    CORE_ROOM(c, 600 + (vb->vdw + VB_UNITS) * (n + 1));
+    (void) Core31_Prep(c);
+    if (!VProg_Enabled(c))
+        (void) Core_Validate(c);
+    Hw_VertexFormat(c, r->units);
+    Core_MarkTextures(c, r->units);
+    if (r->hw)
+        VbRegs(c, r->x, vb, 1);
+    p = R2E_ImmdOpen(c->cs, vb->vdw + u, n);
+    if (p != NULL)
+    {
+        for (i = 0; i < n; i++)
+        {
+            d = vb->buf + r->out[i] * vb->vdw;
+            for (k = 0; k < 3; k++)
+                *p++ = d[k];
+            for (j = 0; j < u; j++)
+                *p++ = VbB(c, vb->wt[r->out[i] * VB_UNITS + j]);
+            for (k = 3; k < vb->vdw; k++)
+                *p++ = d[k];
+        }
+        (void) R2E_ImmdCloseN(c->cs, n, Vtx_HwPrim(r->prim) | VB_CNTL);
+        c->stat_prims++;
+        c->stat_verts += n;
+    }
+    if (r->hw)
+        VbRegs(c, r->x, vb, 0);
+}
+
+/* room for need vertices of prim (whole primitives a packet) */
+static void VbKind(struct Core *c, struct VbRun *r, ULONG prim, ULONG need)
+{
+    if (r->prim != prim || r->n + need > VB_OUT)
+    {
+        VbFlush(c, r);
+        r->prim = prim;
+    }
+}
+
+/* corner i of polygon p of a primitive, in boundary order */
+static ULONG VbCorner(ULONG prim, ULONG p, ULONG i)
+{
+    switch (prim)
+    {
+        case GL_TRIANGLES:      return 3 * p + i;
+        case GL_TRIANGLE_STRIP: return (i == 2 || !(p & 1)) ? p + i : p + 1 - i;
+        case GL_TRIANGLE_FAN:   return (i == 0) ? 0 : p + i;
+        case GL_QUADS:          return 4 * p + i;
+        case GL_QUAD_STRIP:     return 2 * p + ((i < 2) ? i : 5 - i);
+    }
+    return i;                       /* GL_POLYGON */
+}
+
+/* each vertex's x, y, w in clip space: how 1 by its weighted matrices, else
+ * by the modelview (how 2: VbCpu's eye space, the modelview the identity) */
+static void VbClip(struct Core *c, struct Core31Vb *vb, ULONG how, ULONG nv, float *o)
+{
+    float m[VB_UNITS][16];
+    float x, y, z, w;
+    const float *a;
+    const ULONG *d;
+    ULONG i, j, u;
+
+    u = (how == 1) ? vb->units : 1;
+    for (j = 0; j < u; j++)
+        Mat_Mul(m[j], c->proj[c->proj_top].m, (how == 1) ? VbTop(c, vb, j) : c->mv[c->mv_top].m);
+    for (i = 0; i < nv; i++, o += 3)
+    {
+        d = vb->buf + i * vb->vdw;
+        x = VbF(c, d[0]);
+        y = VbF(c, d[1]);
+        z = VbF(c, d[2]);
+        o[0] = o[1] = o[2] = 0.0f;
+        for (j = 0; j < u; j++)
+        {
+            a = m[j];
+            w = (how == 1) ? vb->wt[i * VB_UNITS + j] : 1.0f;
+            o[0] += w * (a[0] * x + a[4] * y + a[8] * z + a[12]);
+            o[1] += w * (a[1] * x + a[5] * y + a[9] * z + a[13]);
+            o[2] += w * (a[3] * x + a[7] * y + a[11] * z + a[15]);
+        }
+    }
+}
+
+/* polygon p, k corners */
+static void VbPoly(struct Core *c, struct VbRun *r, ULONG prim, ULONG p, ULONG k)
+{
+    const float *a;
+    const float *b;
+    const float *d;
+    float area;
+    ULONG front, mode, flags, i, v;
+
+    mode = c->pm_front;
+    if (r->clip != NULL)
+    {
+        area = 0.0f;
+        a = r->clip + 3 * VbCorner(prim, p, 0);
+        for (i = 1; i + 1 < k; i++)
+        {
+            b = r->clip + 3 * VbCorner(prim, p, i);
+            d = r->clip + 3 * VbCorner(prim, p, i + 1);
+            area += a[0] * (b[1] * d[2] - b[2] * d[1]) - a[1] * (b[0] * d[2] - b[2] * d[0])
+                  + a[2] * (b[0] * d[1] - b[1] * d[0]);
+        }
+        front = (c->front_face == GL_CW) ? (area < 0.0f) : (area > 0.0f);
+        if (c->enables & EN_CULL_FACE)
+        {
+            if (c->cull_mode == GL_FRONT_AND_BACK)
+                return;
+            if ((c->cull_mode == GL_FRONT) ? front : !front)
+                return;
+        }
+        if (!front)
+            mode = c->pm_back;
+    }
+    flags = (prim == GL_TRIANGLES || prim == GL_QUADS || prim == GL_POLYGON) ? 1UL : 0UL;
+    if (mode == GL_FILL)
+    {
+        for (i = 1; i + 1 < k; i++)
+        {
+            VbKind(c, r, GL_TRIANGLES, 3);
+            r->out[r->n++] = VbCorner(prim, p, 0);
+            r->out[r->n++] = VbCorner(prim, p, i);
+            r->out[r->n++] = VbCorner(prim, p, i + 1);
+        }
+        return;
+    }
+    for (i = 0; i < k; i++)
+    {
+        v = VbCorner(prim, p, i);
+        if (flags && (r->vb->ix[v * VB_UNITS + VB_UNITS - 1] & VB_NOEDGE))
+            continue;
+        if (mode == GL_LINE)
+        {
+            VbKind(c, r, GL_LINES, 2);
+            r->out[r->n++] = v;
+            r->out[r->n++] = VbCorner(prim, p, (i + 1 < k) ? i + 1 : 0);
+        }
+        else
+        {
+            VbKind(c, r, GL_POINTS, 1);
+            r->out[r->n++] = v;
+        }
+    }
+}
+
+/* the nv collected vertices as the polygon mode says */
+static void VbModes(struct Core *c, struct Core31X *x, struct Core31Vb *vb, ULONG how, ULONG prim, ULONG nv)
+{
+    struct VbRun r;
+    ULONG size, npoly, k, p;
+    float *mem;
+
+    k = (prim == GL_POLYGON) ? nv : (prim == GL_QUADS || prim == GL_QUAD_STRIP) ? 4 : 3;
+    if (nv < 3 || nv < k)
+        return;
+    npoly = (prim == GL_POLYGON) ? 1 : (prim == GL_TRIANGLES) ? nv / 3 : (prim == GL_QUADS) ? nv / 4
+          : (prim == GL_QUAD_STRIP) ? nv / 2 - 1 : nv - 2;
+    size = VB_OUT * sizeof(ULONG) + nv * 3 * sizeof(float);
+    mem = (float *) c->env.alloc(c->env.env, size);
+    if (mem == NULL)
+    {
+        Core_Error(c, GL_OUT_OF_MEMORY);
+        return;
+    }
+    r.x = x;
+    r.vb = vb;
+    r.out = (ULONG *) (void *) (mem + nv * 3);
+    r.hw = (how == 1) ? 1UL : 0UL;
+    r.units = c->units_on;
+    r.prim = GL_LINES;
+    r.n = 0;
+    r.clip = NULL;
+    if ((c->enables & EN_CULL_FACE) || c->pm_front != c->pm_back)
+    {
+        r.clip = mem;
+        VbClip(c, vb, how, nv, mem);
+    }
+    for (p = 0; p < npoly; p++)
+        VbPoly(c, &r, prim, p, k);
+    VbFlush(c, &r);
+    c->env.free(c->env.env, mem, size);
+}
+
 /* The draw of nv collected vertices, in pieces a packet holds: whole
  * primitives for the lists, strips carried on by their last two (an even
  * start keeps the winding), fans and polygons by the first vertex again */
@@ -3218,6 +3436,11 @@ static void VbDraw(struct Core *c, struct Core31X *x, struct Core31Vb *vb, ULONG
     }
     units = c->units_on;
     s = first0 ? 1 : 0;
+    if ((c->pm_mask >> prim) & 1)
+    {
+        VbModes(c, x, vb, how, prim, nv);
+        s = nv;                         /* drawn */
+    }
     while (s < nv)
     {
         e = s + step + keep;

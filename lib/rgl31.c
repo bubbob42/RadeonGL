@@ -3915,6 +3915,9 @@ static void VbElement(struct Rgl *r, struct V31Ctx *v, ULONG i)
                   : ((const ULONG *) (const void *) p)[k];
         ip = ix;
     }
+    /* the edge flag before the vertex is noted (Core_ArrayElement's comes after) */
+    if (c->ea.enabled)
+        Core_EdgeFlag(c, c->ea.ptr[i * (c->ea.stride ? (ULONG) c->ea.stride : 1UL)]);
     Core31_VbRoom(c, wp, ip);
     Core_ArrayElement(c, (LONG) i);
 }
