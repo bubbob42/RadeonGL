@@ -1063,6 +1063,21 @@ Hardware getestet.
 
 @{b}Versionen@{ub}
 
+0.74 (23.12.2026)
+    * Vertex-Programme: ein Adressregister (ARL, array[a.x + n]). Ein
+      Zeichenaufruf kann viele Teile enthalten, die sich einzeln bewegen;
+      jeder Eckpunkt nennt sein Teil: 28 Teile in einem Aufruf brauchen
+      ein Drittel der Zeit von 28 Aufrufen (GLBench). Ein Beispiel ist
+      shaders/vp/palette.vp. Ältere Versionen lehnen ein solches Programm
+      ab
+    * Vertex-Programme: Nur die geänderten Parameter gehen mit einem
+      Zeichenaufruf zur Karte, nicht alle (Omega Tide: 1,6 % mehr Bilder)
+    * Die Normalenmatrix für Vertex-Programme braucht weniger Rechenzeit
+      (40 % mehr Aufrufe pro Sekunde in GLBenchs Test dafür)
+    * Behoben: Die deutsche Anleitung von 0.73 brach im letzten Drittel ab
+    * Programme ohne Vertex-Programme laufen so schnell wie mit 0.73
+      (GLQuakes demo1: 27,71 s gegen 27,65 s)
+
 0.73 (23.12.2026)
     * Behoben: Ein Programm, das den Mauszeiger versteckt
       (mglSetPointer), konnte Speicher beschädigen: RadeonGL gab das

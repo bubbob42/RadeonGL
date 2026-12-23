@@ -237,8 +237,9 @@ needs.
   `minigl.library`, gives programs the R200's two programmable stages under
   the calls of the extensions the chip was made for: vertex programs
   (`ARB_vertex_program`: up to 64 instructions, 96 parameters, 12
-  temporaries, compiled on the host by `tools/vpcompile.py` and checked
-  again by the library) and fragment shaders (`ATI_fragment_shader`: two
+  temporaries and, since 0.74, an address register, so that one draw can
+  hold many parts that move by themselves; compiled on the host by
+  `tools/vpcompile.py` and checked again by the library) and fragment shaders (`ATI_fragment_shader`: two
   passes of up to 8 instructions, 6 texture reads a pass, 2D textures and
   cube maps). A program opens it after its MiniGL context; on any other
   `minigl.library` the open fails and the program draws without. Programs

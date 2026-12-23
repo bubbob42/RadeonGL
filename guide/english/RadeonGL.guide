@@ -982,6 +982,20 @@ was tested on real hardware.
 
 @{b}History@{ub}
 
+0.74 (23.12.2026)
+    * vertex programs: one address register (ARL, array[a.x + n]). One
+      draw can hold many parts that move by themselves, each vertex
+      naming its part: 28 parts in one draw take a third of the time of
+      28 draws (GLBench). shaders/vp/palette.vp is a worked example.
+      Older versions refuse such a program
+    * vertex programs: only the parameters that changed go to the card
+      with a draw, not all of them (Omega Tide: 1.6 % more frames)
+    * the normal matrix for vertex programs takes less work (40 % more
+      draws a second in GLBench's test of it)
+    * fixed: the German manual of 0.73 broke off in its last third
+    * programs without vertex programs run as fast as with 0.73
+      (GLQuake's demo1: 27.71 s against 27.65 s)
+
 0.73 (23.12.2026)
     * fixed: a program that hides the mouse pointer (mglSetPointer) could
       damage memory: RadeonGL freed the empty pointer image while the
