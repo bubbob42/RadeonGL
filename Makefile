@@ -333,7 +333,7 @@ GUIDE_STAMP = sed -e 's/^@.VER: \([^ ]*\) [0-9.]* ([0-9.]*)/@$$VER: \1 $(word 1,
 guides:
 	@if [ -f guide/$(GUIDE_DEFAULT_LANG)/$(PROJECT_NAME).guide ]; then \
 		mkdir -p dist dist/Help; \
-		$(GUIDE_STAMP) guide/$(GUIDE_DEFAULT_LANG)/$(PROJECT_NAME).guide | iconv -f UTF-8 -t ISO-8859-1 > dist/$(PROJECT_NAME).guide; \
+		$(GUIDE_STAMP) guide/$(GUIDE_DEFAULT_LANG)/$(PROJECT_NAME).guide | iconv -f UTF-8 -t ISO-8859-1 > dist/$(PROJECT_NAME).guide || exit 1; \
 		cp dist/$(PROJECT_NAME).guide dist/Help/$(PROJECT_NAME).guide; \
 		if [ -f icons/guide.info ]; then \
 			cp icons/guide.info dist/$(PROJECT_NAME).guide.info; \
@@ -342,7 +342,7 @@ guides:
 		for lang in $(GUIDE_LANGS); do \
 			if [ -f guide/$$lang/$(PROJECT_NAME).guide ]; then \
 				mkdir -p dist/Help/$$lang; \
-				$(GUIDE_STAMP) guide/$$lang/$(PROJECT_NAME).guide | iconv -f UTF-8 -t ISO-8859-1 > dist/Help/$$lang/$(PROJECT_NAME).guide; \
+				$(GUIDE_STAMP) guide/$$lang/$(PROJECT_NAME).guide | iconv -f UTF-8 -t ISO-8859-1 > dist/Help/$$lang/$(PROJECT_NAME).guide || exit 1; \
 				if [ -f icons/guide.info ]; then \
 					cp icons/guide.info dist/Help/$$lang/$(PROJECT_NAME).guide.info; \
 				fi; \

@@ -1064,11 +1064,11 @@ Hardware getestet.
 
 0.73 (23.12.2026)
     * Behoben: Ein Programm, das den Mauszeiger versteckt
-      (mglSetPointer), konnte Speicher besch‰digen: RadeonGL gab das
-      leere Zeigerbild frei, w‰hrend das System noch die Position des
+      (mglSetPointer), konnte Speicher besch√§digen: RadeonGL gab das
+      leere Zeigerbild frei, w√§hrend das System noch die Position des
       Zeigers hineinschreiben konnte, nachdem ein anderes Fenster aktiv
       geworden war. Gesehen auf einem normalen Amiga-Bildschirm, nicht
-      auf einem der Radeon. Das Bild bleibt jetzt bis zum n‰chsten
+      auf einem der Radeon. Das Bild bleibt jetzt bis zum n√§chsten
       Neustart (einmal 72 Byte Chip-Speicher)
     * Behoben: Vertex-Blending und die Matrixpalette in Display-Listen:
       Eine Liste bewahrte weder die Gewichte noch die Matrixindizes auf
@@ -1077,12 +1077,12 @@ Hardware getestet.
       zeichnete die Form ohne Blending
     * Behoben: glMatrixIndex...ARB lehnte einen Index je Einheit ab,
       solange GL_WEIGHT_SUM_UNITY_ARB an war
-    * Behoben: glTexCoord2f und glMultiTexCoord2f lieﬂen die dritte
-      Texturkoordinate stehen, wie ein fr¸heres glTexCoord3f sie gesetzt
+    * Behoben: glTexCoord2f und glMultiTexCoord2f lie√üen die dritte
+      Texturkoordinate stehen, wie ein fr√ºheres glTexCoord3f sie gesetzt
       hatte; eine Cube-Map zeigte dann die falsche Seite
     * RadeonGL-Einstellungen: Lange Auswahltexte neben einem Zahlenfeld
-      werden nicht mehr abgeschnitten (die Anzeigepriorit‰t mit einer
-      groﬂen Schrift)
+      werden nicht mehr abgeschnitten (die Anzeigepriorit√§t mit einer
+      gro√üen Schrift)
     * Programme laufen so schnell wie mit 0.72 (GLQuakes demo1: 27,55 s
       gegen 27,64 s)
 
