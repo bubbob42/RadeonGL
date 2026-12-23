@@ -481,6 +481,17 @@ ULONG VProg_Enabled(struct Core *c)
     return (c->vp != NULL && (c->vp->enabled || c->vp->fs_enabled)) ? 1UL : 0UL;
 }
 
+/* Fillers: DrawDw to the file's end sit at 0.73's addresses. The parameters'
+ * code went to vpparam.c (2026-12-23) and all behind it slid 3 KB: GLBench's
+ * shader.fs.* lost 1 - 2.5 %, with not an instruction of theirs changed (the
+ * 68060's caches). A function of n bytes, never called. */
+#ifdef __GNUC__
+#define VPROG_FILL(name, n) \
+    static void __attribute__((used, noinline)) name(void) { __asm__ volatile (".skip " #n); }
+#else
+#define VPROG_FILL(name, n)
+#endif
+
 /* The parameters are gathered and sent by vpparam.c (2026-12-23) */
 
 /* --- sending it -------------------------------------------------------------- */
@@ -579,6 +590,8 @@ static void HoldFixed(struct Core *c, struct CoreVPState *s)
     if (s->active)
         c->dirty &= ~(D_MATRIX | D_LIGHT | D_TEXGEN);
 }
+
+VPROG_FILL(VProg_Fill1, 2966)
 
 /* An immediate draw's dwords at most (vertex.c Core_Begin's reserve) */
 static ULONG DrawDw(struct Core *c, ULONG units)
@@ -681,6 +694,8 @@ ULONG VProg_Prepare(struct Core *c)
     }
     return 0;
 }
+
+VPROG_FILL(VProg_Fill2, 94)
 
 /* From Hw_Rare (light.c), at the end of the core's state block: after a
  * rebase (D_ALL) or D_INIT the block has just written SE_VAP_CNTL without
@@ -1061,4 +1076,4 @@ void VProg_FsChanged(struct Core *c)
 
 /* vprog.o at 10,896 bytes, 0.73's size (see VProg_Update above; the
  * parameters went to vpparam.c 2026-12-23): nothing reads it */
-const char VProg_LayoutPad[3280] = "layout pad (vprog.c)";
+const char VProg_LayoutPad[216] = "layout pad (vprog.c)";
