@@ -94,9 +94,8 @@ extern struct Rgl *rgl_list;
 /* rglport.c (linked behind the hot code): the public port "RadeonGL" */
 void Port_Add(void);
 void Port_Remove(void);
-/* the empty sprite MGLSetPointer shows, one for all contexts (rgl31.c) */
+/* the empty sprite MGLSetPointer shows, one for all contexts, never freed (rgl31.c) */
 UWORD *Rgl_BlankImage(void);
-void Rgl_BlankFree(void);
 void Port_Count(void);
 void Port_Live(struct Rgl *r);     /* 2026-12-02: its heap use in the snapshot */
 void Port_Refused(struct Rgl *r, ULONG n);  /* n more texture allocations refused */

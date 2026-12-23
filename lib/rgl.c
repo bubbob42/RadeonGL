@@ -289,7 +289,6 @@ void Back_Init(void)
 void Back_Expunge(void)
 {
     Port_Remove();
-    Rgl_BlankFree();
 }
 
 /* The null card's ring and heap in fast RAM, and its checker. FALSE when
@@ -1017,8 +1016,9 @@ void Hook_MGLSetPointer(GLcontext context)
 }
 
 /* 2026-12-23: the empty sprite's calls above took 24 bytes less than their
- * AllocMem and FreeMem, Back_Init 12 more (core31_tex_r); the hooks below keep their places (tools/hot_layout.py) */
-const unsigned char Rgl_PadPtr[10] = { 0x52 };
+ * AllocMem and FreeMem, Back_Expunge 6 less, Back_Init 12 more
+ * (core31_tex_r); the hooks below keep their places (tools/hot_layout.py) */
+const unsigned char Rgl_PadPtr[16] = { 0x52 };
 
 /* mglChooseNumberOfBuffers lives in cardflip.c (triple buffering,
  * 2026-11-12) */

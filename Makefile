@@ -1522,6 +1522,7 @@ GLALPHAZ := dist/GLSmoke/GLAlphaZ
 GLVPROG := dist/GLSmoke/GLVProg
 GLVPEDGE := dist/GLSmoke/GLVPEdge
 GLV31    := dist/GLSmoke/GLV31
+GLPTRLATE := dist/GLSmoke/GLPtrLate
 GLFPROG := dist/GLSmoke/GLFProg
 
 # 2026-11-14: R4, GL_RGL_bitmap_view checked on the card (pixels back)
@@ -1621,6 +1622,12 @@ $(GLV31): glsmoke/glv31.c $(MGL31_SDK_INC)/libraries/minigl_dispatch.h $(MGL31_S
 	@mkdir -p dist/GLSmoke
 	$(GCC_CC) -std=gnu99 -noixemul -m68020 -m68881 -O2 -Wall -Wextra -Wno-pointer-sign \
 	    -I$(MGL31_SDK_INC) -o $@ glsmoke/glv31.c -Lsdk/minigl-31/lib -lminigl -lamiga
+
+# GLPtrLate (2026-12-23): is MGLSetPointer's sprite freed under Intuition?
+$(GLPTRLATE): glsmoke/glptrlate.c $(MGL31_SDK_INC)/libraries/minigl_dispatch.h
+	@mkdir -p dist/GLSmoke
+	$(GCC_CC) -std=gnu99 -noixemul -m68020 -m68881 -O2 -Wall -Wextra -Wno-pointer-sign \
+	    -I$(MGL31_SDK_INC) -o $@ glsmoke/glptrlate.c -Lsdk/minigl-31/lib -lminigl -lamiga
 
 build/glsmoke/vp_%.h: shaders/vp/%.vp tools/vpcompile.py src/r200/r2pvs.h
 	@mkdir -p build/glsmoke
@@ -1748,7 +1755,7 @@ $(GLGLUT): glsmoke/glglut.c
 	GCC_OBJDUMP=$(GCC_OBJDUMP) $(PYTHON) -I tools/check_fpu060.py $@
 
 .PHONY: glsmoke
-glsmoke: $(GLV31) $(GLSMOKE) $(GLCOST) $(GLFILL) $(GLVIEW) $(GLGROW) $(GLSPLIT) $(GLMIX) $(GLFOG) $(GLLINES) $(GLCTXTASK) $(GLPRIO) $(GLVRAM) $(TOPAZSCR) $(GLLISTFIX) $(GLALPHAZ) $(GLVPROG) $(GLVPEDGE) $(GLFPROG) $(GLMODES) $(GLWINDOW) $(GLLIGHT) $(GLCOMPAT) $(GLFILT) $(GLGLUT) $(RGL_LIB) $(R2S_LIB)
+glsmoke: $(GLV31) $(GLPTRLATE) $(GLSMOKE) $(GLCOST) $(GLFILL) $(GLVIEW) $(GLGROW) $(GLSPLIT) $(GLMIX) $(GLFOG) $(GLLINES) $(GLCTXTASK) $(GLPRIO) $(GLVRAM) $(TOPAZSCR) $(GLLISTFIX) $(GLALPHAZ) $(GLVPROG) $(GLVPEDGE) $(GLFPROG) $(GLMODES) $(GLWINDOW) $(GLLIGHT) $(GLCOMPAT) $(GLFILT) $(GLGLUT) $(RGL_LIB) $(R2S_LIB)
 	@mkdir -p dist/GLSmoke/Libs
 	@cp $(RGL_LIB) dist/GLSmoke/Libs/minigl.library
 	@cp $(R2S_LIB) dist/GLSmoke/Libs/r200shaders.library

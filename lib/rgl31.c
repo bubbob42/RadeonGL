@@ -4278,28 +4278,41 @@ void V31_Aim(MGLDispatchTable *t, ULONG want)
 
 /* --- MGLSetPointer's empty sprite (rgl.c) ------------------------------------------- */
 
-/* One image for every context, from the first MGLSetPointer to the
- * library's expunge. A context's own, freed right after ClearPointer, was
- * freed too early: when the window has just lost the activation, Intuition
- * still writes the pointer's position into it, over what exec keeps in a
- * free block (seen in OMEGA TIDE, 2026-12-22: 40 of 40 times). NULL
- * without chip memory: the pointer stays visible. Here, in the last
+/* One image for every context, and it is never freed: when the window has
+ * just lost the activation, Intuition still writes the pointer's position
+ * into it after ClearPointer, over what exec keeps in a free block (seen in
+ * OMEGA TIDE, 2026-12-22; GLPtrLate on a native screen, 2026-12-23: 19 of
+ * 30 times up to 17 frames later, and 6 of 6 after the library's expunge).
+ * It hangs on a public semaphore nobody obtains, so the next load of the
+ * library finds it again: 72 bytes of chip memory, once until the reboot.
+ * NULL without chip memory: the pointer stays visible. Here, in the last
  * object, so nothing moves. */
-static UWORD *blank_sprite;
+struct BlankKeep
+{
+    struct SignalSemaphore sem;
+    UWORD image[4];
+    char name[18];
+};
 
 UWORD *Rgl_BlankImage(void)
 {
-    Forbid();
-    if (blank_sprite == NULL)
-        blank_sprite = (UWORD *) AllocMem(8, MEMF_CHIP | MEMF_CLEAR);
-    Permit();
-    return blank_sprite;
-}
+    static const char name[18] = "RadeonGL.pointer";
+    struct BlankKeep *k;
+    int i;
 
-/* the expunge: no context, so no window of ours shows it */
-void Rgl_BlankFree(void)
-{
-    if (blank_sprite != NULL)
-        FreeMem(blank_sprite, 8);
-    blank_sprite = NULL;
+    Forbid();
+    k = (struct BlankKeep *) FindSemaphore((STRPTR) name);
+    if (k == NULL)
+    {
+        k = (struct BlankKeep *) AllocMem(sizeof(*k), MEMF_CHIP | MEMF_PUBLIC | MEMF_CLEAR);
+        if (k != NULL)
+        {
+            for (i = 0; i < 18; i++)
+                k->name[i] = name[i];
+            k->sem.ss_Link.ln_Name = k->name;
+            AddSemaphore(&k->sem);
+        }
+    }
+    Permit();
+    return (k != NULL) ? k->image : NULL;
 }
