@@ -132,7 +132,8 @@ needs.
   - the accumulation buffer (`glAccum`), 16 bits a channel in fast RAM;
   - vertex blending (`GL_ARB_vertex_blend`, up to four matrices) through
     the R200's TCL, and the matrix palette (`GL_ARB_matrix_palette`, 64
-    matrices) blended on the CPU;
+    matrices) blended on the CPU, both in display lists and with
+    `glPolygonMode` `GL_LINE` and `GL_POINT` too (since 0.73);
   - texture parameters as floats and vectors and their queries (the border
     colour too), `glDrawRangeElements`, `glColorSubTable` and the colour
     table queries; palettes of a texture's own and the shared palette

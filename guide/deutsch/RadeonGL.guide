@@ -900,6 +900,8 @@ RadeonGL beantwortet alle 275 Funktionen der minigl.library 31.0
       3D-Texturen haben nur Stufe 0.
     * Vertex-Blending und die Matrixpalette sind langsam (5.000 bis
       38.000 Ecken pro Sekunde); noch braucht sie kein Amiga-Programm.
+      Seit 0.73 wirken sie auch in Display-Listen und mit glPolygonMode
+      GL_LINE und GL_POINT.
 
 Angenommen, aber ohne Wirkung: Kantenmarken und Farbindex-Werte,
 GL_POINT_SMOOTH und GL_POLYGON_SMOOTH (GL_LINE_SMOOTH wirkt seit 0.24),
@@ -1059,6 +1061,30 @@ Hardware getestet.
 @prev Licences
 
 @{b}Versionen@{ub}
+
+0.73 (23.12.2026)
+    * Behoben: Ein Programm, das den Mauszeiger versteckt
+      (mglSetPointer), konnte Speicher beschädigen: RadeonGL gab das
+      leere Zeigerbild frei, während das System noch die Position des
+      Zeigers hineinschreiben konnte, nachdem ein anderes Fenster aktiv
+      geworden war. Gesehen auf einem normalen Amiga-Bildschirm, nicht
+      auf einem der Radeon. Das Bild bleibt jetzt bis zum nächsten
+      Neustart (einmal 72 Byte Chip-Speicher)
+    * Behoben: Vertex-Blending und die Matrixpalette in Display-Listen:
+      Eine Liste bewahrte weder die Gewichte noch die Matrixindizes auf
+      und wurde ohne Blending gezeichnet
+    * Behoben: Vertex-Blending mit glPolygonMode GL_LINE und GL_POINT
+      zeichnete die Form ohne Blending
+    * Behoben: glMatrixIndex...ARB lehnte einen Index je Einheit ab,
+      solange GL_WEIGHT_SUM_UNITY_ARB an war
+    * Behoben: glTexCoord2f und glMultiTexCoord2f ließen die dritte
+      Texturkoordinate stehen, wie ein früheres glTexCoord3f sie gesetzt
+      hatte; eine Cube-Map zeigte dann die falsche Seite
+    * RadeonGL-Einstellungen: Lange Auswahltexte neben einem Zahlenfeld
+      werden nicht mehr abgeschnitten (die Anzeigepriorität mit einer
+      großen Schrift)
+    * Programme laufen so schnell wie mit 0.72 (GLQuakes demo1: 27,55 s
+      gegen 27,64 s)
 
 0.72 (16.12.2026)
     * Behoben: Supersampling auf einem Bildschirm mit 1024 Zeilen (1x2,

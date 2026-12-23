@@ -829,7 +829,9 @@ them accepted without effect, see below). Not there yet:
       renderbuffers, depth textures, 24-bit or stencil renderbuffers, 1D,
       3D or cube-map targets. 3D textures have level 0 only.
     * Vertex blending and the matrix palette are slow (5,000 to 38,000
-      vertices a second); no Amiga program needs them yet.
+      vertices a second); no Amiga program needs them yet. Since 0.73
+      they work in display lists and with glPolygonMode GL_LINE and
+      GL_POINT too.
 
 Accepted but without effect: edge flags and colour-index values,
 GL_POINT_SMOOTH and GL_POLYGON_SMOOTH (GL_LINE_SMOOTH works since 0.24),
@@ -978,6 +980,28 @@ was tested on real hardware.
 @prev Licences
 
 @{b}History@{ub}
+
+0.73 (23.12.2026)
+    * fixed: a program that hides the mouse pointer (mglSetPointer) could
+      damage memory: RadeonGL freed the empty pointer image while the
+      system could still write the pointer's position into it, after
+      another window had become the active one. Seen on a native Amiga
+      screen, not on a Radeon screen. The image now stays until the next
+      reboot (72 bytes of chip memory, once)
+    * fixed: vertex blending and the matrix palette in display lists: a
+      list kept neither the weights nor the matrix indices and was drawn
+      without blending
+    * fixed: vertex blending with glPolygonMode GL_LINE and GL_POINT drew
+      the unblended shape
+    * fixed: glMatrixIndex...ARB refused one index for each unit while
+      GL_WEIGHT_SUM_UNITY_ARB was on
+    * fixed: glTexCoord2f and glMultiTexCoord2f left the third texture
+      coordinate as an earlier glTexCoord3f had set it, which picked the
+      wrong side of a cube map
+    * RadeonGL Preferences: long choices beside a number field are no
+      longer cut off (the German display priority with a large font)
+    * programs run as fast as with 0.72 (GLQuake's demo1: 27.55 s
+      against 27.64 s)
 
 0.72 (16.12.2026)
     * fixed: supersampling on a screen of 1024 rows (1x2, what RadeonGL
