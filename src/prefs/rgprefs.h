@@ -95,6 +95,12 @@ LONG PV_LoadPreset(const char *path);   /* a preset into the window: the setting
 BOOL PV_SavePreset(const char *path);   /* the window's settings as a preset */
 const char *PV_Label(LONG i, LONG c);   /* a cycle entry's label (the outside one too) */
 BOOL PV_NumberOn(LONG i);               /* the number or text beside the cycle is in use */
+/* a row of the window: the width it needs for a cycle entry text_w pixels
+ * wide, and the cycle's width in a row row_w wide; a PK_CYCNUM row holds
+ * its number gadget (num_w, gap before it) beside the cycle at every entry */
+#define PV_CYCLE_ROOM 30                /* the cycle's symbol and borders */
+LONG PV_RowWidth(LONG i, LONG text_w, LONG num_w, LONG gap);
+LONG PV_CycleWidth(LONG i, LONG row_w, LONG num_w, LONG gap);
 
 /* rgpdos.c (or a host test): the files */
 LONG PD_Read(const char *path, char *buf, LONG max);   /* the length, -1 when there is none */

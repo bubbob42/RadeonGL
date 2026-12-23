@@ -405,6 +405,19 @@ BOOL PV_NumberOn(LONG i)
                    && PV_State[i].choice == Entries(i) - 1);
 }
 
+LONG PV_RowWidth(LONG i, LONG text_w, LONG num_w, LONG gap)
+{
+    text_w += PV_CYCLE_ROOM;
+    if (PV_Table[i].kind == PK_CYCNUM)
+        text_w += num_w + gap;
+    return text_w;
+}
+
+LONG PV_CycleWidth(LONG i, LONG row_w, LONG num_w, LONG gap)
+{
+    return (PV_Table[i].kind == PK_CYCNUM) ? row_w - num_w - gap : row_w;
+}
+
 void PV_SetChoice(LONG i, LONG c)
 {
     PV_State[i].choice = c;

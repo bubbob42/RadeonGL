@@ -214,7 +214,6 @@ static void Measure(void)
 {
     LONG i;
     LONG c;
-    LONG w;
 
     fh = font->tf_YSize;
     row = fh + 6;
@@ -225,20 +224,15 @@ static void Measure(void)
         lv_w = Max(lv_w, TextW(PS_Str(cat_names[i])));
     lv_w += 26;
     lab_w = TextW(PS_Str(MSG_LBL_OTHERS));
+    num_w = TextW("000000") + 12;
     gad_w = 0;
     for (i = 0; i < PV_COUNT; i++)
     {
         lab_w = Max(lab_w, TextW(PS_Str(PV_Table[i].label)));
         for (c = 0; c < PV_State[i].nchoices; c++)
-        {
-            w = TextW(PV_Label(i, c)) + 30;
-            if (PV_Table[i].kind == PK_CYCNUM && c == PV_State[i].nchoices - 1)
-                w += TextW("00000") + 12 + gap;
-            gad_w = Max(gad_w, w);
-        }
+            gad_w = Max(gad_w, PV_RowWidth(i, TextW(PV_Label(i, c)), num_w, gap));
     }
     lab_w += 12;
-    num_w = TextW("000000") + 12;
     cho_w = TextW(PS_Str(MSG_GAD_CHOOSE)) + 16;
     rem_w = TextW(PS_Str(MSG_GAD_REMOVE)) + 16;
     gad_w = Max(gad_w, num_w + gap + cho_w + 60);
@@ -412,9 +406,7 @@ static BOOL MakeGads(void)
                 break;
             default:            /* the cycles */
                 Labels(i);
-                cw = gad_w;
-                if (v->kind == PK_CYCNUM)
-                    cw = gad_w - num_w - gap;
+                cw = PV_CycleWidth(i, gad_w, num_w, gap);
                 ng.ng_Width = cw;
                 g = g_main[i] = Make(CYCLE_KIND, g, &ng, ox, oy, GTCY_Labels, (ULONG) cy_labels[i],
                                              GTCY_Active, (ULONG) st->choice, GT_Underscore, '_', TAG_DONE);

@@ -429,8 +429,35 @@ static void TestSaveShown(void)
     CHECK_STR(Get("ENVARC:RadeonGLSupersample"), "2x2");
 }
 
+/* the window's rows: every cycle holds every one of its entries, also where
+ * a number gadget stands beside it (2026-12-23: only the last entry's row
+ * was measured with the number, longer entries were cut) */
+static void TestWidths(void)
+{
+    LONG i, c, row, num, cw, tw, fw;
+
+    Reset(0);
+    PV_Load();                                  /* the entries */
+    CHECK(PV_State[0].nchoices > 0);
+    for (fw = 8; fw <= 11; fw += 3)             /* Topaz 8; a large CG font */
+    {
+        num = 6 * fw + 12;
+        for (i = 0; i < PV_COUNT; i++)
+            for (c = 0; c < PV_State[i].nchoices; c++)
+            {
+                /* the entry the widest of all: its own row's width must do */
+                tw = (LONG) PS_Len(PV_Label(i, c)) * fw;
+                row = PV_RowWidth(i, tw, num, 4);
+                cw = PV_CycleWidth(i, row, num, 4);
+                CHECK(cw >= tw + PV_CYCLE_ROOM);
+                CHECK(cw + ((PV_Table[i].kind == PK_CYCNUM) ? num + 4 : 0) <= row);
+            }
+    }
+}
+
 int main(void)
 {
+    TestWidths();
     TestSaveShown();
     TestPresets();
     TestParse();
