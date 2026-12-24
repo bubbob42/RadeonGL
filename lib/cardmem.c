@@ -390,9 +390,13 @@ static BOOL HeapLost(struct Card *k)
     LONG lock;
     BOOL copy;
 
-    if (k->heap_nomem != CARD_HEAPMEM_NONE || k->lost != 0 || Here(k->b[CARD_HEAP].bm)
-        || !Another(k, CARD_HEAP, HEAP_ROW, &k->heap_failed, &copy))
+    if (k->heap_nomem != CARD_HEAPMEM_NONE || k->lost != 0 || Here(k->b[CARD_HEAP].bm))
         return FALSE;
+    if (!Another(k, CARD_HEAP, HEAP_ROW, &k->heap_failed, &copy))
+    {
+        Rgl_HeapLoss(k->core, FALSE);
+        return FALSE;
+    }
     k->heap_nomem = copy ? CARD_HEAPMEM_LOST : CARD_HEAPMEM_NONE;
     k->heap_losses++;
     bm = k->b[CARD_HEAP].bm;
@@ -420,6 +424,7 @@ static BOOL HeapLost(struct Card *k)
     }
     p96UnlockBitMap(bm, lock);
     k->drop_next = 1;               /* the commands and the stream belong to the lost one */
+    Rgl_HeapLoss(k->core, TRUE);
     Core_Error(k->core, GL_OUT_OF_MEMORY);
     return TRUE;
 }

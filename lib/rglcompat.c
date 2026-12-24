@@ -366,7 +366,7 @@ void Hook_GLTexEnvfv(GLcontext context, GLenum target, GLenum pname, const GLflo
     Core_TexEnvfv(c, target, pname, params);
 }
 
-GLboolean Hook_GLAreTexturesResident(GLcontext context, GLsizei n, const GLuint *textures,
+GLboolean RglHook_GLAreTexturesResident(GLcontext context, GLsizei n, const GLuint *textures,
                                      GLboolean *residences)
 {
     struct Core *c;
@@ -439,7 +439,7 @@ void Hook_GLInterleavedArrays(GLcontext context, GLenum format, GLsizei stride, 
     Core_InterleavedArrays(c, format, stride, pointer);
 }
 
-GLint Hook_GLUBuild2DMipmaps(GLcontext context, GLenum target, GLint internalFormat, GLsizei width,
+GLint RglHook_GLUBuild2DMipmaps(GLcontext context, GLenum target, GLint internalFormat, GLsizei width,
                              GLsizei height, GLenum format, GLenum type, const GLvoid *data)
 {
     struct Core *c;

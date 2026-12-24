@@ -663,7 +663,7 @@ glquake glquake-data clean-glquake:
 
 # The GL core's modules (src/core): defined here, before the probe rules
 # that list them as prerequisites (those expand when the Makefile is read).
-CORE_MODULES    := core vram state matrix hwstate vertex texture get frame array light texgen fog arraylit compat polymode texview ucgrow tex13 arrayrun widelock extras ssaa vprog fshader arraysplit hangwait vpfinal clrfinal core31 vpparam
+CORE_MODULES    := core vram state matrix hwstate vertex texture get frame array light texgen fog arraylit compat polymode texview ucgrow tex13 arrayrun widelock extras ssaa vprog fshader arraysplit hangwait vpfinal clrfinal core31 vpparam texlost
 CORE_HDRS       := $(wildcard src/core/*.h)
 
 # --- Probes: the day-one tools for the real machine (docs/probes.md) --------
@@ -1310,10 +1310,10 @@ CORE_FINAL := hangwait vpfinal clrfinal vpparam
 # --late-from) -- linked behind everything, CORE_FINAL included: a new hook
 # there moves none of GLQuake's code
 # core31.o (src/core/core31.c, the core's part of the 31 slots) comes first
-CORE_V31   := core31
+CORE_V31   := core31 texlost
 # 2026-12-24: cardmem.o behind all of them -- bitmaps without P96's copy in
 # fast RAM (lib/cardmem.c)
-RGL31_LAST := core_core31 rgl31 rgl_dispatch31 cardmem
+RGL31_LAST := core_core31 rgl31 rgl_dispatch31 cardmem core_texlost
 # 2026-12-03, r200shaders: vertex-program objects and r200shaders.library's door (rglprog.c)
 # The dispatch object shrinks by a stub for every slot that becomes a hook
 # (the 29.1 calls of 2026-11-08: 708 bytes less), and the core in front of

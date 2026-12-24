@@ -1280,7 +1280,7 @@ void Hook_GLClearColor(GLcontext context, GLclampf red, GLclampf green, GLclampf
 void Hook_GLClearDepth(GLcontext context, GLclampd depth) { (void) context; GUARD; Core_ClearDepth(C, depth); }
 void Hook_GLClear(GLcontext context, GLbitfield mask) { (void) context; GUARD; Core_Clear(C, mask); NOTE("glClear", mask); }
 
-void Hook_GLTexImage2D(GLcontext context, GLenum target, GLint level, GLint internalformat,
+void RglHook_GLTexImage2D(GLcontext context, GLenum target, GLint level, GLint internalformat,
                        GLsizei width, GLsizei height, GLint border, GLenum format, GLenum type,
                        const GLvoid *pixels)
 {

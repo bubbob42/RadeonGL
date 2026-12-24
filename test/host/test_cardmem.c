@@ -39,6 +39,7 @@ static ULONG clock50;               /* 1/50 s */
 static int alloc_fails;             /* p96AllocBitMap calls that gave nothing: 0.2 s each */
 static struct BitMap *thief;        /* on the board, with a copy: P96 takes it off for another */
 static char linetext[512];
+static int tex_gone, tex_lost;      /* Rgl_HeapLoss calls: no other heap, another one */
 static int lines;
 static int scr_fails;               /* the next n screens do not open */
 static BOOL scr_nomem_tag, flags_seen;
@@ -79,6 +80,11 @@ struct Screen *LockPubScreen(STRPTR name) { (void) name; return &wb; }
 void UnlockPubScreen(STRPTR name, struct Screen *s) { (void) name; CHECK(s == &wb); }
 void InitRastPort(struct RastPort *rp) { rp->BitMap = NULL; }
 void WaitBlit(void) { }
+void Rgl_HeapLoss(struct Core *c, BOOL another)
+{
+    CHECK(c == &core);
+    if (another) tex_lost++; else tex_gone++;
+}
 void Core_Error(struct Core *c, ULONG err) { CHECK(c == &core); glerr = err; }
 void CardView_Log(struct LogOut *f, struct Card *k) { (void) f; (void) k; }
 void Rgl_LogPut(struct LogOut *f, const char *s) { (void) f; strcat(logtext, s); }
@@ -245,7 +251,7 @@ static void Start(ULONG megabytes, const char *nomem)
     fast_piece = 200 * MB;
     fast_lies = FALSE;
     clock50 = 0;
-    alloc_fails = lines = 0;
+    alloc_fails = lines = tex_gone = tex_lost = 0;
     thief = NULL;
     lib.lib_Revision = 10;
     scr_fails = live = held = delays = blits = 0;
@@ -545,6 +551,7 @@ static void TestPieces(void)
     CHECK_INT(Flushes(2), 0);
     CHECK(card.b[CARD_HEAP].bm->board && !card.b[CARD_HEAP].bm->nomem && card.heap_nomem == CARD_HEAPMEM_LOST);
     CHECK_INT(card.heap_losses, 3); CHECK_INT(live, 3); CHECK_INT(alloc_fails, 0);
+    CHECK_INT(tex_lost, 3); CHECK_INT(tex_gone, 0);
     logtext[0] = 0;
     Card_MemLog(NULL, &card);
     CHECK(strstr(logtext, "texture heaps among them: 3 --") != NULL && strstr(logtext, "NO ROOM") == NULL);
@@ -637,6 +644,7 @@ static void TestUpload(void)
         CHECK_HEX(glerr, 0x0505);
     }
     CHECK_INT(alloc_fails, 0); CHECK_INT(lines, 1); CHECK_INT(delays, 0);
+    CHECK_INT(tex_gone, 3); CHECK_INT(tex_lost, 0);
     CHECK(card.b[CARD_HEAP].bm->lost && live == 3);
     /* the GL screen comes back: the next upload has a heap at once */
     CHECK(ToBoard(&scr_bm));

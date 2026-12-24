@@ -86,6 +86,9 @@ struct Rgl
     /* minigl 31 M4 (rgl31.c): the Z24S8 buffer's KB from the first stencil
      * call on (0: Z16 all along), for the log; at the end */
     ULONG z24_kb;
+    /* 2026-12-24 (rgl31.c Rgl_HeapLoss, texlost.c): the program's textures
+     * that went with a texture heap, and those it loaded again; at the end */
+    ULONG tex_lost, tex_back;
 };
 
 /* rgl.c: every context, newest first (W3) */
@@ -181,6 +184,14 @@ const GLubyte *SsHook_GLGetString(GLcontext context, GLenum name);              
 void RglHook_GLColorTable(GLcontext context, GLenum target, GLenum internalformat, GLint width,
                           GLenum format, GLenum type, GLvoid *data);                       /* rglcompat.c */
 void RglHook_MGLDeleteContext(GLcontext context);                                                                /* rglread.c */
+/* 2026-12-24, a lost texture heap (texlost.c): renamed alone, rgl31.c's hooks go around them */
+void RglHook_GLTexImage2D(GLcontext context, GLenum target, GLint level, GLint internalformat, GLsizei width,
+                          GLsizei height, GLint border, GLenum format, GLenum type,
+                          const GLvoid *pixels);                                          /* rgl.c */
+GLint RglHook_GLUBuild2DMipmaps(GLcontext context, GLenum target, GLint internalFormat, GLsizei width,
+                                GLsizei height, GLenum format, GLenum type, const GLvoid *data); /* rglcompat.c */
+GLboolean RglHook_GLAreTexturesResident(GLcontext context, GLsizei n, const GLuint *textures,
+                                        GLboolean *residences);                           /* rglcompat.c */
 /* v31: the sub-images, renamed alone; rgl31.c's hooks call them, then drop the texel cache */
 void RglHook_GLTexSubImage2D(GLcontext context, GLenum target, GLint level, GLint xoffset, GLint yoffset,
                              GLsizei width, GLsizei height, GLenum format, GLenum type,

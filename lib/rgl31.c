@@ -17,6 +17,7 @@
 #include "core.h"
 #include "coreint.h"
 #include "core31.h"
+#include "texlost.h"
 #include "rgltable.h"
 
 extern const MGLDispatchTable MiniGLDispatchTable;     /* rgl_dispatch.c */
@@ -1733,15 +1734,104 @@ static void PalPrep(struct Rgl *r)
         PalExpandAll(v);
 }
 
+/* --- A lost texture heap (2026-12-24: texlost.c, cardmem.c) ------------------------ *
+ * The hooks that load texels go around the call: Core_TexLoadBegin, the
+ * call, LoadEnd. Nothing lost: a test or two an upload. */
+#define LEVEL(l) (((ULONG) (l) < CORE_MAX_LEVELS) ? 1UL << (l) : 0UL)
+
+static void LoadEnd(struct Rgl *r, const struct CoreTexLoad *s, GLenum target, ULONG levels, ULONG several)
+{
+    if (r->core.tex_loss != 0)
+        r->tex_back += Core_TexLoadEnd(&r->core, s, target, levels, several);
+}
+
+/* the level a sub-image loads whole, as a mask; 0: a part, or nothing */
+static ULONG SubLevels(struct Rgl *r, GLenum target, GLint level, GLint x, GLint y, GLint z, GLsizei w,
+                       GLsizei h, GLsizei d, const GLvoid *pixels)
+{
+    return (pixels != NULL && Core_TexWhole(&r->core, target, level, x, y, z, w, h, d)) ? LEVEL(level) : 0UL;
+}
+
+/* cardmem.c: the texture heap is gone; another: a grey one is in its place.
+ * The glyphs glBitmap keeps as textures are drawn anew from their bits. */
+void Rgl_HeapLoss(struct Core *c, BOOL another)
+{
+    struct Rgl *r;
+    struct V31Ctx *v;
+    ULONG k;
+
+    r = (struct Rgl *) c;                   /* the core is its first field */
+    r->tex_lost += another ? Core_TexLose(c) : Core_TexGone(c);
+    if ((v = V31Of(r, FALSE)) != NULL)
+        for (k = 0; k < V31_GLYPHS; k++)
+            v->glyph[k].tw = 0;
+}
+
 /* --- The texel cache after a 2D sub-image (core31.c's Core31_SubImaged) ----------- *
  * rgl.c's and rglread.c's hooks renamed alone: their objects keep their bytes and
  * GLQuake's hot code its place; the slots point here, linked behind everything. */
 void Hook_GLTexSubImage2D(GLcontext context, GLenum target, GLint level, GLint xoffset, GLint yoffset,
                           GLsizei width, GLsizei height, GLenum format, GLenum type, const GLvoid *pixels)
 {
+    struct Rgl *r;
+    struct CoreTexLoad s;
+
+    if ((r = (struct Rgl *) context) == NULL)
+    {
+        RglHook_GLTexSubImage2D(context, target, level, xoffset, yoffset, width, height, format, type, pixels);
+        return;
+    }
+    Core_TexLoadBegin(&r->core, &s);
     RglHook_GLTexSubImage2D(context, target, level, xoffset, yoffset, width, height, format, type, pixels);
-    if (context != NULL)
-        Core31_SubImaged(&((struct Rgl *) context)->core);
+    Core31_SubImaged(&r->core);
+    LoadEnd(r, &s, target, SubLevels(r, target, level, xoffset, yoffset, 0, width, height, 1, pixels), 0);
+}
+
+/* The same for the calls that load a whole image, and the question about it */
+void Hook_GLTexImage2D(GLcontext context, GLenum target, GLint level, GLint internalformat, GLsizei width,
+                       GLsizei height, GLint border, GLenum format, GLenum type, const GLvoid *pixels)
+{
+    struct Rgl *r;
+    struct CoreTexLoad s;
+
+    if ((r = (struct Rgl *) context) == NULL)
+    {
+        RglHook_GLTexImage2D(context, target, level, internalformat, width, height, border, format, type, pixels);
+        return;
+    }
+    Core_TexLoadBegin(&r->core, &s);
+    RglHook_GLTexImage2D(context, target, level, internalformat, width, height, border, format, type, pixels);
+    LoadEnd(r, &s, target, LEVEL(level), 0);
+}
+
+GLint Hook_GLUBuild2DMipmaps(GLcontext context, GLenum target, GLint internalFormat, GLsizei width,
+                             GLsizei height, GLenum format, GLenum type, const GLvoid *data)
+{
+    struct Rgl *r;
+    struct CoreTexLoad s;
+    GLint e;
+
+    if ((r = (struct Rgl *) context) == NULL)
+        return RglHook_GLUBuild2DMipmaps(context, target, internalFormat, width, height, format, type, data);
+    Core_TexLoadBegin(&r->core, &s);
+    e = RglHook_GLUBuild2DMipmaps(context, target, internalFormat, width, height, format, type, data);
+    LoadEnd(r, &s, target, (e == 0) ? 0xffffffffUL : 0UL, 1);
+    return e;
+}
+
+/* Every texture is resident (rglcompat.c), but for those whose texels went
+ * with the texture heap: GL_FALSE until the program has loaded them again */
+GLboolean Hook_GLAreTexturesResident(GLcontext context, GLsizei n, const GLuint *textures,
+                                     GLboolean *residences)
+{
+    GLboolean all;
+
+    all = RglHook_GLAreTexturesResident(context, n, textures, residences);
+    if (all == GL_FALSE)
+        return all;                     /* an error, or no context */
+    /* GLuint is an unsigned int: 32 bits, as ULONG */
+    return Core_TexResident(&((struct Rgl *) context)->core, n, (const ULONG *) textures,
+                            (UBYTE *) residences) ? GL_TRUE : GL_FALSE;
 }
 
 /* --- M8: reading a bound framebuffer object (2026-12-12) --------------------------
@@ -2042,8 +2132,8 @@ static UBYTE *FboRect(struct Rgl *r, LONG x, LONG y, LONG w, LONG h)
     return buf;
 }
 
-void Hook_GLCopyTexImage2D(GLcontext context, GLenum target, GLint level, GLenum internalformat,
-                           GLint x, GLint y, GLsizei width, GLsizei height, GLint border)
+static void CopyTexImage(GLcontext context, GLenum target, GLint level, GLenum internalformat,
+                         GLint x, GLint y, GLsizei width, GLsizei height, GLint border)
 {
     struct Rgl *r;
     UBYTE *buf;
@@ -2068,15 +2158,30 @@ void Hook_GLCopyTexImage2D(GLcontext context, GLenum target, GLint level, GLenum
     FreeVec(buf);
 }
 
+void Hook_GLCopyTexImage2D(GLcontext context, GLenum target, GLint level, GLenum internalformat,
+                           GLint x, GLint y, GLsizei width, GLsizei height, GLint border)
+{
+    struct Rgl *r;
+    struct CoreTexLoad s;
+
+    if ((r = (struct Rgl *) context) != NULL)
+        Core_TexLoadBegin(&r->core, &s);
+    CopyTexImage(context, target, level, internalformat, x, y, width, height, border);
+    if (r != NULL)
+        LoadEnd(r, &s, target, LEVEL(level), 1);
+}
+
 void Hook_GLCopyTexSubImage2D(GLcontext context, GLenum target, GLint level, GLint xoffset,
                               GLint yoffset, GLint x, GLint y, GLsizei width, GLsizei height)
 {
     struct Rgl *r;
+    struct CoreTexLoad s;
     UBYTE *buf;
 
     r = (struct Rgl *) context;
     if (r == NULL)
         return;
+    Core_TexLoadBegin(&r->core, &s);
     if (Core31_FboBound(&r->core) == 0)
         RglHook_GLCopyTexSubImage2D(context, target, level, xoffset, yoffset, x, y, width, height);
     else if (FboCopyArgs(r, target, width, height) && (buf = FboRect(r, x, y, width, height)) != NULL)
@@ -2086,6 +2191,7 @@ void Hook_GLCopyTexSubImage2D(GLcontext context, GLenum target, GLint level, GLi
         FreeVec(buf);
     }
     Core31_SubImaged(&r->core);
+    LoadEnd(r, &s, target, SubLevels(r, target, level, xoffset, yoffset, 0, width, height, 1, r), 1);
 }
 
 /* --- M5: S3TC compressed textures (core31.c) ------------------------------------- */
@@ -2094,11 +2200,14 @@ void Hook_GLCompressedTexImage2D(GLcontext context, GLenum target, GLint level, 
                                  const GLvoid *data)
 {
     struct Rgl *r;
+    struct CoreTexLoad s;
 
     if ((r = (struct Rgl *) context) == NULL)
         return;
+    Core_TexLoadBegin(&r->core, &s);
     Core31_CompressedTexImage2D(&r->core, target, level, internalformat, width, height, border,
                                 imageSize, data);
+    LoadEnd(r, &s, target, LEVEL(level), 0);
     NOTE31(r, "glCompressedTexImage2D", internalformat);
 }
 
@@ -2107,11 +2216,14 @@ void Hook_GLCompressedTexSubImage2D(GLcontext context, GLenum target, GLint leve
                                     GLsizei imageSize, const GLvoid *data)
 {
     struct Rgl *r;
+    struct CoreTexLoad s;
 
     if ((r = (struct Rgl *) context) == NULL)
         return;
+    Core_TexLoadBegin(&r->core, &s);
     Core31_CompressedTexSubImage2D(&r->core, target, level, xoffset, yoffset, width, height, format,
                                    imageSize, data);
+    LoadEnd(r, &s, target, SubLevels(r, target, level, xoffset, yoffset, 0, width, height, 1, data), 0);
     NOTE31(r, "glCompressedTexSubImage2D", format);
 }
 
@@ -2184,11 +2296,14 @@ void Hook_GLTexImage3D(GLcontext context, GLenum target, GLint level, GLint inte
                        const GLvoid *pixels)
 {
     struct Rgl *r;
+    struct CoreTexLoad s;
 
     if ((r = (struct Rgl *) context) == NULL)
         return;
+    Core_TexLoadBegin(&r->core, &s);
     Core31_TexImage3D(&r->core, target, level, internalformat, width, height, depth, border, format, type,
                       pixels);
+    LoadEnd(r, &s, target, LEVEL(level), 0);
     NOTE31(r, "glTexImage3D", target);
 }
 
@@ -2197,11 +2312,15 @@ void Hook_GLTexSubImage3D(GLcontext context, GLenum target, GLint level, GLint x
                           GLenum type, const GLvoid *pixels)
 {
     struct Rgl *r;
+    struct CoreTexLoad s;
 
     if ((r = (struct Rgl *) context) == NULL)
         return;
+    Core_TexLoadBegin(&r->core, &s);
     Core31_TexSubImage3D(&r->core, target, level, xoffset, yoffset, zoffset, width, height, depth, format,
                          type, pixels);
+    LoadEnd(r, &s, target, SubLevels(r, target, level, xoffset, yoffset, zoffset, width, height, depth, pixels),
+            1);
     NOTE31(r, "glTexSubImage3D", target);
 }
 
@@ -3267,6 +3386,7 @@ void Hook_GLGenerateMipmap(GLcontext context, GLenum target)
     GLboolean on[GM_CAPS];
     GLint vp[4], base, minf, magf, fbtex;
     ULONG name, l, w, h, lw, lh, i, cmask, fbo_level;
+    struct CoreTexLoad tl;
 
     if ((v = Ctx31(context)) == NULL)
         return;
@@ -3290,6 +3410,7 @@ void Hook_GLGenerateMipmap(GLcontext context, GLenum target)
     }
     if (w == 1 && h == 1)
         return;
+    Core_TexLoadBegin(c, &tl);
     /* the state it needs, and back afterwards */
     fbtex = (GLint) Core31_FboBound(c);
     fbo_level = 0;
@@ -3349,6 +3470,7 @@ void Hook_GLGenerateMipmap(GLcontext context, GLenum target)
         if (on[i])
             MiniGLDispatchTable.MGLSetState(context, gm_caps[i], GL_TRUE);
     (void) fbo_level;
+    v->r->tex_back += Core_TexMipsEnd(c, &tl);
     NOTE31(v->r, "glGenerateMipmapEXT", name);
 }
 

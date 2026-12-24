@@ -20,6 +20,7 @@
 #include "r2check.h"
 #include "r200sim.h"
 #include "core31.h"
+#include "texlost.h"
 
 #define W_          320
 #define H_          240
@@ -1376,6 +1377,229 @@ static void test_argb1555_paths(void)
     CHECK(SameTexels(ta, tb, 16, 4));
 }
 
+/* --- a lost texture heap (texlost.c, 2026-12-24) ---------------------------- */
+
+enum { HEAP_OK, HEAP_GONE, HEAP_REPLACED, HEAP_TAKEN };
+static int heap_is;                 /* what the next upload finds (Card_VramBegin) */
+static ULONG lost_n, back_n;
+
+static ULONG *LostBegin(APTR env)
+{
+    (void) env;
+    if (heap_is == HEAP_GONE)
+    {
+        lost_n += Core_TexGone(&core);
+        Core_Error(&core, GL_OUT_OF_MEMORY);
+        return NULL;
+    }
+    if (heap_is == HEAP_REPLACED || heap_is == HEAP_TAKEN)
+    {
+        lost_n += Core_TexLose(&core);
+        Core_Error(&core, GL_OUT_OF_MEMORY);
+        if (heap_is == HEAP_TAKEN)
+            return NULL;            /* the new one gone before it could be locked */
+        heap_is = HEAP_OK;
+    }
+    return vram + TEX_GPU / 4;
+}
+static void LostEnd(APTR env) { (void) env; }
+
+static ULONG texels[64 * 64];
+
+/* as the hooks of lib/rgl31.c go around the core's calls */
+static void Img(ULONG target, LONG level, LONG w, const void *pixels)
+{
+    struct CoreTexLoad s;
+
+    Core_TexLoadBegin(&core, &s);
+    Core_TexImage2D(&core, target, level, GL_RGBA, w, w, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+    back_n += Core_TexLoadEnd(&core, &s, target, 1UL << level, 0);
+}
+static void Sub(ULONG target, LONG level, LONG x, LONG y, LONG w, LONG h)
+{
+    struct CoreTexLoad s;
+
+    Core_TexLoadBegin(&core, &s);
+    Core_TexSubImage2D(&core, target, level, x, y, w, h, GL_RGBA, GL_UNSIGNED_BYTE, texels);
+    back_n += Core_TexLoadEnd(&core, &s, target,
+                              Core_TexWhole(&core, target, level, x, y, 0, w, h, 1) ? 1UL << level : 0UL, 0);
+}
+static ULONG Res(ULONG name)
+{
+    UBYTE r[1];
+    ULONG all;
+
+    r[0] = 0x55;
+    all = Core_TexResident(&core, 1, &name, r);
+    CHECK_INT(r[0], all ? 0x55 : 0);        /* GL 1.1: left alone when all are */
+    return all;
+}
+static void Bind(ULONG name) { Core_BindTexture(&core, GL_TEXTURE_2D, name); }
+
+static void test_lost(void)
+{
+    ULONG n[8];
+    UBYTE r[8];
+    struct CoreTexLoad s;
+    ULONG i;
+
+    Fresh();
+    Core_SetVram(&core, LostBegin, LostEnd, NULL);
+    heap_is = HEAP_OK;
+    lost_n = back_n = 0;
+    Core_GenTextures(&core, 8, n);
+    Bind(n[0]); Img(GL_TEXTURE_2D, 0, 16, texels);                      /* one level */
+    Bind(n[1]); for (i = 0; i < 5; i++) Img(GL_TEXTURE_2D, i, 16 >> i, texels);
+    Bind(n[2]); Img(GL_TEXTURE_2D, 0, 16, texels);
+    Core_BindTexture(&core, GL_TEXTURE_CUBE_MAP, n[3]);
+    for (i = 0; i < 6; i++) Img(GL_TEXTURE_CUBE_MAP_POSITIVE_X + i, 0, 16, texels);
+    Core_BindTexture(&core, GL_TEXTURE_3D, n[4]);
+    Core31_TexImage3D(&core, GL_TEXTURE_3D, 0, GL_RGBA, 8, 8, 4, 0, GL_RGBA, GL_UNSIGNED_BYTE, texels);
+    CHECK_INT(Core_GetError(&core), GL_NO_ERROR);
+    /* nothing lost: every one resident, no mark, nothing counted */
+    for (i = 0; i < 6; i++) CHECK_INT(Res(n[i]), 1);
+    CHECK_INT(back_n, 0);
+
+    /* gone: every texture with texels; n[5] and n[6] have none */
+    lost_n += Core_TexLose(&core);
+    CHECK_INT(lost_n, 5);
+    for (i = 0; i < 5; i++) CHECK_INT(Res(n[i]), 0);
+    CHECK_INT(Res(n[5]), 1);
+    memset(r, 0x55, sizeof(r));
+    CHECK_INT(Core_TexResident(&core, 6, n, r), 0);
+    for (i = 0; i < 6; i++) CHECK_INT(r[i], i == 5);
+    CHECK_INT(r[6], 0x55);
+    CHECK_INT(Core_TexResident(&core, 6, n, NULL), 0);
+
+    /* a new one, and an image again: resident. An older error that waits for
+     * glGetError neither stops that nor goes away */
+    Bind(n[5]); Img(GL_TEXTURE_2D, 0, 16, texels);
+    CHECK_INT(Res(n[5]), 1); CHECK_INT(back_n, 0);
+    Core_Error(&core, GL_INVALID_ENUM);
+    Bind(n[0]); Img(GL_TEXTURE_2D, 0, 16, texels);
+    CHECK_INT(Res(n[0]), 1); CHECK_INT(back_n, 1);
+    CHECK_INT(Core_GetError(&core), GL_INVALID_ENUM);
+    CHECK_INT(Res(n[1]), 0);
+
+    /* a refused image changes nothing */
+    Bind(n[2]); Img(GL_TEXTURE_2D, 0, 4096, texels);
+    CHECK_INT(Core_GetError(&core), GL_INVALID_VALUE); CHECK_INT(Res(n[2]), 0);
+    /* a part of the level does not count, two halves do not, the whole does */
+    Sub(GL_TEXTURE_2D, 0, 0, 0, 16, 8); CHECK_INT(Res(n[2]), 0);
+    Sub(GL_TEXTURE_2D, 0, 0, 8, 16, 8); CHECK_INT(Res(n[2]), 0);
+    Sub(GL_TEXTURE_2D, 0, 0, 0, 16, 16); CHECK_INT(Res(n[2]), 1);
+    CHECK_INT(back_n, 2);
+
+    /* level by level: after the last one */
+    Bind(n[1]);
+    for (i = 0; i < 5; i++)
+    {
+        CHECK_INT(Res(n[1]), 0);
+        Img(GL_TEXTURE_2D, i, 16 >> i, texels);
+    }
+    CHECK_INT(Res(n[1]), 1); CHECK_INT(back_n, 3);
+
+    /* a cube map: after the sixth face, whatever the order */
+    for (i = 0; i < 6; i++)
+    {
+        CHECK_INT(Res(n[3]), 0);
+        Img(GL_TEXTURE_CUBE_MAP_POSITIVE_X + 5 - i, 0, 16, texels);
+    }
+    CHECK_INT(Res(n[3]), 1);
+
+    /* 3D: some slices, all of them */
+    CHECK_INT(Core_TexWhole(&core, GL_TEXTURE_3D, 0, 0, 0, 0, 8, 8, 3), 0);
+    CHECK_INT(Core_TexWhole(&core, GL_TEXTURE_3D, 0, 0, 0, 0, 8, 8, 4), 1);
+    Core_TexLoadBegin(&core, &s);
+    Core31_TexImage3D(&core, GL_TEXTURE_3D, 0, GL_RGBA, 8, 8, 4, 0, GL_RGBA, GL_UNSIGNED_BYTE, texels);
+    back_n += Core_TexLoadEnd(&core, &s, GL_TEXTURE_3D, 1, 0);
+    CHECK_INT(Res(n[4]), 1); CHECK_INT(back_n, 5);
+    CHECK_INT(Core_TexResident(&core, 8, n, r), 1);
+
+    /* level 0 of another size: the old levels are not missed. No pixels: an
+     * atlas about to be filled in parts */
+    (void) Core_TexLose(&core);
+    Bind(n[1]); Img(GL_TEXTURE_2D, 0, 8, NULL);
+    CHECK_INT(Res(n[1]), 1);
+
+    /* gluBuild2DMipmaps, glGenerateMipmapEXT */
+    Bind(n[0]);
+    Core_TexLoadBegin(&core, &s);
+    CHECK_INT(Core_Build2DMipmaps(&core, GL_TEXTURE_2D, GL_RGBA, 16, 16, GL_RGBA, GL_UNSIGNED_BYTE, texels), 0);
+    (void) Core_TexLoadEnd(&core, &s, GL_TEXTURE_2D, 0xffffffffUL, 1);
+    CHECK_INT(Res(n[0]), 1);
+    (void) Core_TexLose(&core);
+    Core_TexLoadBegin(&core, &s); (void) Core_TexMipsEnd(&core, &s);
+    CHECK_INT(Res(n[0]), 0);                    /* made from a lost level */
+    Img(GL_TEXTURE_2D, 0, 16, texels);
+    CHECK_INT(Res(n[0]), 0);
+    Core_TexLoadBegin(&core, &s); (void) Core_TexMipsEnd(&core, &s);
+    CHECK_INT(Res(n[0]), 1);
+    CHECK_INT(Core_GetError(&core), GL_NO_ERROR);
+
+    /* the upload itself finds the loss, another heap at once: this one is
+     * good, the others are not */
+    for (i = 0; i < 6; i++) { Bind(n[i == 3 || i == 4 ? 0 : i]); Img(GL_TEXTURE_2D, 0, 32, texels); }
+    heap_is = HEAP_REPLACED;
+    Bind(n[2]); Img(GL_TEXTURE_2D, 0, 32, texels);
+    CHECK_INT(Core_GetError(&core), GL_OUT_OF_MEMORY);
+    CHECK_INT(Res(n[2]), 1); CHECK_INT(Res(n[0]), 0); CHECK_INT(Res(n[1]), 0); CHECK_INT(Res(n[5]), 0);
+    /* ... on the way of gluBuild2DMipmaps: a part may be in the old one */
+    heap_is = HEAP_REPLACED;
+    Bind(n[0]);
+    Core_TexLoadBegin(&core, &s);
+    (void) Core_Build2DMipmaps(&core, GL_TEXTURE_2D, GL_RGBA, 32, 32, GL_RGBA, GL_UNSIGNED_BYTE, texels);
+    CHECK_INT(Core_TexLoadEnd(&core, &s, GL_TEXTURE_2D, 0xffffffffUL, 1), 0);
+    CHECK_INT(Res(n[0]), 0);
+    (void) Core_GetError(&core);
+
+    /* no other heap: GL_OUT_OF_MEMORY, not resident, new ones neither; then
+     * there is one, and all of that is lost; loaded again it is good */
+    heap_is = HEAP_GONE;
+    Bind(n[2]); Img(GL_TEXTURE_2D, 0, 32, texels);
+    CHECK_INT(Core_GetError(&core), GL_OUT_OF_MEMORY); CHECK_INT(Res(n[2]), 0);
+    Bind(n[6]); Img(GL_TEXTURE_2D, 0, 32, texels);
+    CHECK_INT(Core_GetError(&core), GL_OUT_OF_MEMORY); CHECK_INT(Res(n[6]), 0);
+    CHECK_INT(Res(n[7]), 1);                    /* never had any */
+    heap_is = HEAP_REPLACED;
+    Bind(n[2]); Img(GL_TEXTURE_2D, 0, 32, texels);
+    CHECK_INT(Res(n[2]), 1); CHECK_INT(Res(n[6]), 0);
+    (void) Core_GetError(&core);
+    Bind(n[6]); Img(GL_TEXTURE_2D, 0, 32, texels);
+    CHECK_INT(Res(n[6]), 1); CHECK_INT(Core_GetError(&core), GL_NO_ERROR);
+
+    /* another heap, but the upload did not get it either */
+    heap_is = HEAP_TAKEN;
+    Img(GL_TEXTURE_2D, 0, 32, texels);
+    CHECK_INT(Res(n[6]), 0); CHECK_INT(Core_GetError(&core), GL_OUT_OF_MEMORY);
+    heap_is = HEAP_OK;
+
+    /* no room in the heap for the new image: still lost */
+    Core_TexLose(&core);
+    for (i = 0; i < 64; i++)
+    {
+        Core_BindTexture(&core, GL_TEXTURE_2D, 100 + i);
+        Core_TexImage2D(&core, GL_TEXTURE_2D, 0, GL_RGBA, 256, 256, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+    }
+    CHECK_INT(Core_GetError(&core), GL_OUT_OF_MEMORY);
+    Bind(n[2]); Img(GL_TEXTURE_2D, 0, 512, NULL);
+    CHECK_INT(Core_GetError(&core), GL_OUT_OF_MEMORY); CHECK_INT(Res(n[2]), 0);
+
+    /* ... and the loss found by a flush on the way */
+    Core_TexLoadBegin(&core, &s);
+    (void) Core_TexLose(&core);
+    Core_TexImage2D(&core, GL_TEXTURE_2D, 0, GL_RGBA, 512, 512, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+    (void) Core_TexLoadEnd(&core, &s, GL_TEXTURE_2D, 1, 0);
+    CHECK_INT(Res(n[2]), 0);
+    (void) Core_GetError(&core);
+
+    /* deleted and made anew: a texture like any other */
+    Core_DeleteTextures(&core, 1, &n[2]);
+    Core_GenTextures(&core, 1, &n[2]);
+    CHECK_INT(Res(n[2]), 1);
+    Fresh();
+}
+
 int main(void)
 {
     vram = (ULONG *) calloc(1, VRAM_SIZE);
@@ -1396,6 +1620,7 @@ int main(void)
     test_light_and_queries();
     test_argb1555_paths();
     test_aniso_fast();
+    test_lost();
     pic_six_units();
     pic_combine();
     pic_crossbar();

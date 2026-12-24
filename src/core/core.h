@@ -43,6 +43,7 @@
  * GLQuake's two-unit paths keep their code. */
 #define CORE_NARROW       2
 #define CORE_MAX_TEX      4096    /* texture names 0..4095 */
+#define CORE_TEX_OWN      129     /* ... the last of them the library's own (rgl31.c: glDrawPixels, glBitmap) */
 #define CORE_MAX_LEVELS   12      /* 2048 x 2048 down to 1 x 1 */
 #define CORE_MAX_TEXSIZE  2048
 #define CORE_MV_DEPTH     32
@@ -179,6 +180,9 @@ struct CoreTex
     ULONG vol;              /* bound to GL_TEXTURE_3D: a 3D texture from then on */
     ULONG vol_ld;           /* log2 of its depth */
     ULONG wrap_r;
+    /* 2026-12-24 (texlost.c): the levels whose texels went with the texture
+     * heap and were not loaded again, a cube map's per face */
+    UWORD lost[6];
 };
 
 /* R4 (texview.c): the formats a back end's bitmap view may have */
@@ -673,7 +677,7 @@ struct Core
      * the core keep their place in the 68060's 16-byte lines. */
     ULONG vol_on;                           /* bit u: GL_TEXTURE_3D enabled on unit u */
     ULONG bound_3d[CORE_UNITS];             /* the 3D bindings (tex13.c, as bound_cube) */
-    ULONG vol_pad;
+    ULONG tex_loss;                         /* texlost.c: texture heaps lost, times 2; + 1: gone just now */
 };
 
 struct PmWork;
