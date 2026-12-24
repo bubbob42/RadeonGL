@@ -260,3 +260,13 @@ MSG_ASL_OPEN
 RadeonGL-Voreinstellung öffnen
 MSG_ASL_SAVE
 RadeonGL-Voreinstellung sichern
+;
+; Seite Geschwindigkeit, letzte Zeile: RadeonGLNoMemory (die Taste F ist dort frei)
+MSG_LBL_NOMEM
+_Fast-RAM sparen
+MSG_CHO_SAFE
+Sichere Teile
+MSG_CHO_TEXTURES_TOO
+Auch Texturen
+MSG_HELP_NOMEM
+Sichere Teile: Bildschirm und Puffer ohne Picasso96-Kopie. Auch Texturen: ebenso der Texturspeicher; Texturen können grau werden, wenn ein anderer Bildschirm die Karte braucht. Ab Picasso96 3.7.0.

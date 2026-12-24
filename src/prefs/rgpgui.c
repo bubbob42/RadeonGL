@@ -64,7 +64,7 @@ void PH_Close(void);
 #define GID_MAIN    100         /* + the variable */
 #define GID_EXTRA   200
 
-#define ROWS        6           /* a page's rows at most */
+#define ROWS        PV_ROWS     /* a page's rows at most */
 #define BOXLINES    3           /* the explanation's lines */
 #define TIPS        40
 

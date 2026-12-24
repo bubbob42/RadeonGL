@@ -128,5 +128,9 @@ const char *const PS_Builtin[MSG_COUNT] =
     "The preset could not be written.",   /* MSG_REQ_PRESET_WRITE */
     "The RadeonGL log file",   /* MSG_ASL_LOG */
     "Open RadeonGL preset",   /* MSG_ASL_OPEN */
-    "Save RadeonGL preset"   /* MSG_ASL_SAVE */
+    "Save RadeonGL preset",   /* MSG_ASL_SAVE */
+    "Save _fast RAM",   /* MSG_LBL_NOMEM */
+    "Safe parts",   /* MSG_CHO_SAFE */
+    "Textures too",   /* MSG_CHO_TEXTURES_TOO */
+    "Safe parts: no Picasso96 copy of the screen and buffers. Textures too: the heap as well, but textures can turn grey if another screen needs the card's memory. Needs Picasso96 3.7.0."   /* MSG_HELP_NOMEM */
 };

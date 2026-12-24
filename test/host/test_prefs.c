@@ -245,6 +245,133 @@ static void TestParse(void)
     CHECK_STR(PV_State[Index("RadeonGLLog")].str, "RAM:x.log");
     CHECK_INT(ChoiceOf("RadeonGLSerial", "2"), 2);
     CHECK_INT(ChoiceOf("RadeonGLMove16", "1"), 1);
+    /* RadeonGLNoMemory (cardmem.c Wanted): not set and no digits first = the safe parts (3);
+     * the leading digits' low three bits otherwise: 3 the default's entry, 7 textures too, 0
+     * off; a part of the three (1, 2, 4, 5, 6) an entry of its own, as for the other cycles */
+    CHECK_INT(ChoiceOf("RadeonGLNoMemory", ""), 0);
+    CHECK_INT(ChoiceOf("RadeonGLNoMemory", "default"), 0);
+    CHECK_INT(ChoiceOf("RadeonGLNoMemory", "3"), 0);            /* the same as the default */
+    CHECK_INT(PV_State[Index("RadeonGLNoMemory")].nchoices, 3);
+    CHECK_INT(ChoiceOf("RadeonGLNoMemory", "7"), 1);
+    CHECK_INT(ChoiceOf("RadeonGLNoMemory", "0"), 2);
+    CHECK_INT(ChoiceOf("RadeonGLNoMemory", "15"), 1);           /* masked to 7 */
+    CHECK_INT(ChoiceOf("RadeonGLNoMemory", "8"), 2);            /* masked to 0 */
+    CHECK_INT(ChoiceOf("RadeonGLNoMemory", "11"), 0);           /* masked to 3 */
+    CHECK_INT(ChoiceOf("RadeonGLNoMemory", "7 "), 1);           /* digits, then anything */
+    CHECK_INT(ChoiceOf("RadeonGLNoMemory", " 7"), 0);           /* a blank first: no digits */
+    CHECK_INT(ChoiceOf("RadeonGLNoMemory", "-1"), 0);
+    CHECK_INT(ChoiceOf("RadeonGLNoMemory", "x"), 0);
+    CHECK_INT(ChoiceOf("RadeonGLNoMemory", "1"), 3);            /* outside */
+    CHECK_STR(PV_Label(Index("RadeonGLNoMemory"), 3), "1 (set outside)");
+    CHECK_INT(PV_State[Index("RadeonGLNoMemory")].nchoices, 4);
+    CHECK_INT(ChoiceOf("RadeonGLNoMemory", "2"), 3);
+    CHECK_INT(ChoiceOf("RadeonGLNoMemory", "4"), 3);
+    CHECK_INT(ChoiceOf("RadeonGLNoMemory", "5"), 3);
+    CHECK_INT(ChoiceOf("RadeonGLNoMemory", "6"), 3);
+    CHECK_INT(ChoiceOf("RadeonGLNoMemory", "99999999999"), 1);  /* the library's ULONG wraps: low bits 7 */
+}
+
+/* RadeonGLNoMemory on the Speed page, last; what the window writes for its entries */
+static void TestNoMemory(void)
+{
+    LONG nm;
+    LONG i;
+    LONG last;
+
+    nm = Index("RadeonGLNoMemory");
+    CHECK(nm >= 0);
+    CHECK_INT(nm, PV_COUNT - 1);
+    CHECK_INT(PV_Table[nm].page, PG_SPEED);
+    CHECK_INT(PV_Table[nm].kind, PK_CYCLE);
+    CHECK_INT(PV_Table[nm].label, MSG_LBL_NOMEM);
+    CHECK_INT(PV_Table[nm].help, MSG_HELP_NOMEM);
+    /* the window is PV_ROWS rows tall (rgpgui.c: ROWS): every page's rows fit, the Speed page's all */
+    for (i = 0; i < PAGES; i++)
+    {
+        LONG r = 0;
+        LONG j;
+
+        for (j = 0; j < PV_COUNT; j++)
+            if (PV_Table[j].page == i)
+                r += (PV_Table[j].kind == PK_CYCSTR) ? 2 : 1;       /* a path takes a row of its own */
+        if (i == PG_TESTING)
+            r++;                                                    /* the leftover list's row */
+        CHECK(r <= PV_ROWS);
+        if (i == PG_SPEED)
+            CHECK_INT(r, PV_ROWS);
+    }
+    /* the page's last row: no variable of the Speed page after it */
+    last = -1;
+    for (i = 0; i < PV_COUNT; i++)
+        if (PV_Table[i].page == PG_SPEED)
+            last = i;
+    CHECK_INT(last, nm);
+    /* the entries: Safe parts, Textures too, Off (the shared word) */
+    CHECK_INT(PV_Table[nm].choices[0], MSG_CHO_SAFE);
+    CHECK_INT(PV_Table[nm].choices[1], MSG_CHO_TEXTURES_TOO);
+    CHECK_INT(PV_Table[nm].choices[2], MSG_CHO_OFF);
+    CHECK_STR(PS_Str(MSG_CHO_SAFE), "Safe parts");
+    CHECK_STR(PS_Str(MSG_CHO_TEXTURES_TOO), "Textures too");
+    CHECK_STR(PS_Str(MSG_CHO_OFF), "Off");
+    CHECK_STR(PS_Str(MSG_LBL_NOMEM), "Save _fast RAM");
+    /* what each entry writes: nothing, 7, 0 */
+    PV_FromText(nm, "");
+    PV_SetChoice(nm, 0);
+    CHECK_STR(PV_State[nm].text, "");
+    PV_SetChoice(nm, 1);
+    CHECK_STR(PV_State[nm].text, "7");
+    PV_SetChoice(nm, 2);
+    CHECK_STR(PV_State[nm].text, "0");
+    /* an outside value stays as it was found */
+    PV_FromText(nm, "5");
+    PV_State[nm].touched = FALSE;
+    CHECK_STR(PV_State[nm].otext, "5");
+    PV_ToText(nm);
+    CHECK_STR(PV_State[nm].text, "5");
+    /* the old ids did not move (a catalog of 0.75 still fits): the last of 0.75 and the first new one */
+    CHECK_INT(MSG_ASL_SAVE, 122);
+    CHECK_INT(MSG_LBL_NOMEM, 123);
+}
+
+/* Use and Save of the new row: a default is deleted, 7 and 0 are written, a saved value does not show
+ * through a default that was Used */
+static void TestNoMemoryFiles(int link)
+{
+    LONG nm;
+
+    Reset(link);
+    nm = Index("RadeonGLNoMemory");
+    Put("ENVARC:RadeonGLNoMemory", "7");
+    Put("ENV:RadeonGLNoMemory", "7");
+    PV_Load();
+    CHECK_INT(PV_State[nm].choice, 1);
+    CHECK_INT(PV_Write(TRUE), 0);                       /* untouched: nothing written */
+    /* Use of the default over the saved 7: the word "default", not a delete */
+    PV_SetChoice(nm, 0);
+    CHECK_INT(PV_Write(FALSE), 1);
+    CHECK_STR(Get("ENV:RadeonGLNoMemory"), "default");
+    CHECK_STR(Get("ENVARC:RadeonGLNoMemory"), "7");
+    PV_FromText(nm, "default");
+    CHECK_INT(PV_State[nm].choice, 0);
+    /* Save of the default: both files gone */
+    PV_SetChoice(nm, 0);
+    CHECK_INT(PV_Write(TRUE), 1);
+    CHECK_STR(Get("ENVARC:RadeonGLNoMemory"), NULL);
+    CHECK_STR(Get("ENV:RadeonGLNoMemory"), NULL);
+    /* Off, saved */
+    PV_SetChoice(nm, 2);
+    CHECK_INT(PV_Write(TRUE), 1);
+    CHECK_STR(Get("ENVARC:RadeonGLNoMemory"), "0");
+    CHECK_STR(Get("ENV:RadeonGLNoMemory"), "0");
+    /* a 3 set by hand, untouched: it stays 3 on disk and shows the default */
+    Reset(link);
+    Put("ENV:RadeonGLNoMemory", "3");
+    Put("ENVARC:RadeonGLNoMemory", "3");
+    PV_Load();
+    CHECK_INT(PV_State[nm].choice, 0);
+    CHECK_INT(PV_Write(TRUE), 0);
+    CHECK_STR(Get("ENV:RadeonGLNoMemory"), "3");
+    CHECK_STR(Get("ENVARC:RadeonGLNoMemory"), "3");
 }
 
 /* every entry's text reads back as that entry */
@@ -389,10 +516,11 @@ static void TestPresets(void)
     CHECK_INT(PV_Write(FALSE), 2);
     CHECK_STR(Get("ENV:RadeonGLSupersample"), "2x2");
     CHECK_STR(Get("ENV:RadeonGLWatchdog"), NULL);
-    /* Save As: all 20, and the RadeonGL line it did not know kept */
+    /* Save As: all 21, and the RadeonGL line it did not know kept */
     CHECK(PV_SavePreset("RAM:out.prefs"));
     CHECK(strstr(Get("RAM:out.prefs"), "RadeonGLSupersample=2x2\n") != NULL);
     CHECK(strstr(Get("RAM:out.prefs"), "RadeonGLBuffers=\n") != NULL);
+    CHECK(strstr(Get("RAM:out.prefs"), "RadeonGLNoMemory=\n") != NULL);
     CHECK(strstr(Get("RAM:out.prefs"), "RadeonGLTc4=1\n") != NULL);
     CHECK(strstr(Get("RAM:out.prefs"), "Other=1") == NULL);
     /* and back */
@@ -455,15 +583,48 @@ static void TestWidths(void)
     }
 }
 
+/* the keys (the underscores of the labels, English): unique on a page together with the three
+ * buttons' S, U and C, and never N or M (the German catalog's own rule is checked at its edit:
+ * its buttons are S, B and A) */
+static void TestKeys(void)
+{
+    LONG p, i, j;
+    char key[PV_COUNT];
+    const char *s;
+
+    for (i = 0; i < PV_COUNT; i++)
+    {
+        key[i] = 0;
+        for (s = PS_Str(PV_Table[i].label); *s != 0; s++)
+            if (*s == '_' && s[1] != 0)
+            {
+                key[i] = (char) ((s[1] >= 'A' && s[1] <= 'Z') ? s[1] - 'A' + 'a' : s[1]);
+                break;
+            }
+        CHECK(key[i] != 0);
+        CHECK(key[i] != 'n' && key[i] != 'm');
+        CHECK(key[i] != 's' && key[i] != 'u' && key[i] != 'c');
+    }
+    for (p = 0; p < PAGES; p++)
+        for (i = 0; i < PV_COUNT; i++)
+            for (j = i + 1; j < PV_COUNT; j++)
+                if (PV_Table[i].page == p && PV_Table[j].page == p)
+                    CHECK(key[i] != key[j]);
+}
+
 int main(void)
 {
+    TestKeys();
     TestWidths();
     TestSaveShown();
     TestPresets();
     TestParse();
+    TestNoMemory();
     TestRoundTrip();
     TestUseSave(0);
     TestUseSave(1);
+    TestNoMemoryFiles(0);
+    TestNoMemoryFiles(1);
     TestEditMenu();
     return tk_done("test_prefs");
 }
