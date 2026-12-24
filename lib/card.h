@@ -363,6 +363,7 @@ void CardView_Log(struct LogOut *f, struct Card *k);
 #define CARD_NOMEM_TARGET   2UL
 #define CARD_NOMEM_HEAP     4UL
 #define CARD_NOMEM_ALL      (CARD_NOMEM_SCREEN | CARD_NOMEM_TARGET | CARD_NOMEM_HEAP)
+#define CARD_NOMEM_DEFAULT  (CARD_NOMEM_SCREEN | CARD_NOMEM_TARGET)     /* RadeonGLNoMemory not set */
 #define CARD_HEAPMEM_COPY   0UL     /* heap_nomem: with a copy, as up to 0.75 */
 #define CARD_HEAPMEM_NONE   1UL     /* without */
 #define CARD_HEAPMEM_TIGHT  2UL     /* with one: too little room on the board */

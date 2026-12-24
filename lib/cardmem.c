@@ -16,7 +16,11 @@
  *       Picasso96API.library 3.10 or newer, P96 3.7.0)
  *   4   the texture heap of a GL screen, likewise -- if the board has room
  *       to spare (below)
- * Not set: all of them.
+ * Not set: 3, the screen and the back buffer -- what they lose the next
+ * frame draws again. The texture heap is for whoever asks for it (7): what
+ * it loses only the program can give back. A program that knows how sets
+ * the variable for itself (SetVar, a local one: GetVar looks there before
+ * ENV:) before mglCreateContext.
  *
  * What such a screen loses: behind another screen it is off the board with
  * nothing kept, and comes back with undefined contents. With triple
@@ -77,7 +81,7 @@
 #define BMF_LOADBITMAP  0x20000UL   /* on the board at once */
 #endif
 
-/* RadeonGLNoMemory, or all */
+/* RadeonGLNoMemory, or the parts whose loss nobody sees */
 static ULONG Wanted(void)
 {
     char v[12];
@@ -85,11 +89,11 @@ static ULONG Wanted(void)
     ULONG i;
 
     if (GetVar((STRPTR) "RadeonGLNoMemory", (STRPTR) v, sizeof(v), 0) <= 0)
-        return CARD_NOMEM_ALL;
+        return CARD_NOMEM_DEFAULT;
     n = 0;
     for (i = 0; v[i] >= '0' && v[i] <= '9'; i++)
         n = n * 10 + (ULONG) (v[i] - '0');
-    return i > 0 ? (n & CARD_NOMEM_ALL) : CARD_NOMEM_ALL;
+    return i > 0 ? (n & CARD_NOMEM_ALL) : CARD_NOMEM_DEFAULT;
 }
 
 /* p96OpenScreenTagList for the GL screen, without P96's copy unless that is

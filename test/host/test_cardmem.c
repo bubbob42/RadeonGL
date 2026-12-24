@@ -249,8 +249,23 @@ static void Finish(void)            /* as Card_Close */
 static void TestOpen(void)
 {
     static const char *off[] = { "0", "2", "" };
+    static const char *def[] = { "", "3", "yes" };
+    ULONG i;
 
-    Start(128, "");
+    /* not set, or not a number: the screen and the back buffer, the heap
+     * keeps its copy (the old way opens it: FALSE) */
+    for (i = 0; i < 3; i++)
+    {
+        Start(128, def[i]);
+        CHECK(card.scr == &scr && scr_nomem_tag && card.scr_nomem);
+        CHECK(Card_AllocTarget(&card, TARGET) && card.b[CARD_TARGET].bm->nomem && card.tgt_nomem);
+        CHECK(!Card_HeapNoMem(&card) && card.b[CARD_HEAP].bm == NULL && card.heap_nomem == CARD_HEAPMEM_COPY);
+        Card_MemLog(NULL, &card);
+        CHECK(strstr(logtext, "GL screen none, back buffer none, texture heap kept\n") != NULL);
+        Finish();
+    }
+
+    Start(128, "7");
     CHECK(card.scr == &scr && scr_nomem_tag && card.scr_nomem);
     CHECK(Card_AllocTarget(&card, TARGET) && card.b[CARD_TARGET].bm->nomem && card.tgt_nomem);
     CHECK(Card_HeapNoMem(&card) && card.heap_nomem == CARD_HEAPMEM_NONE);
@@ -263,7 +278,7 @@ static void TestOpen(void)
     Finish();
 
     /* 32 MB asked: P96 takes 30 */
-    Start(128, "");
+    Start(128, "7");
     card.heap_top = 32 * MB;
     CHECK(Card_HeapNoMem(&card));
     CHECK_INT(card.heap_size, 30 * MB);
@@ -296,13 +311,13 @@ static void TestOpen(void)
     }
 
     /* an older Picasso96: never the new flags (the mock checks, too) */
-    Start(128, "");
+    Start(128, "7");
     lib.lib_Revision = 9;
     CHECK(Card_AllocTarget(&card, TARGET) && !card.tgt_nomem && !Card_HeapNoMem(&card) && !flags_seen);
     Finish();
 
     /* window and bitmap contexts keep the copy */
-    Start(128, "");
+    Start(128, "7");
     card.kind = CARD_KIND_WINDOW;
     CHECK(Card_AllocTarget(&card, TARGET) && !card.tgt_nomem && !Card_HeapNoMem(&card) && !flags_seen);
     Finish();
@@ -313,7 +328,7 @@ static void TestTight(void)
     ULONG off;
 
     /* 64 MB: 64 - 8 - 5 - 2 leaves 48, less 30 is 18, under two Workbenches and 4 MB */
-    Start(64, "");
+    Start(64, "7");
     CHECK(Card_AllocTarget(&card, TARGET) && card.tgt_nomem);
     off = next_off;
     CHECK(!Card_HeapNoMem(&card) && card.heap_nomem == CARD_HEAPMEM_TIGHT);
@@ -325,7 +340,7 @@ static void TestTight(void)
     Finish();
 
     /* room enough, but in pieces: allocated, looked at, freed */
-    Start(128, "");
+    Start(128, "7");
     frag = 40 * MB;
     CHECK(Card_AllocTarget(&card, TARGET));
     CHECK(Card_HeapNoMem(&card));
@@ -337,7 +352,7 @@ static void TestTight(void)
     Finish();
 
     /* the heap's old ways pushed the back buffer off during the open */
-    Start(128, "");
+    Start(128, "7");
     CHECK(Card_AllocTarget(&card, TARGET));
     Card_TargetAgain(&card);
     CHECK(card.tgt_nomem);                      /* it is there: untouched */
@@ -350,7 +365,7 @@ static void TestTight(void)
 
 static void Open(void)
 {
-    Start(128, "");
+    Start(128, "7");
     CHECK(Card_AllocTarget(&card, TARGET) && Card_HeapNoMem(&card));
     card.b[CARD_RING].bm = p96AllocBitMap(2048, 65, 16, BMF_MINPLANES, &scr_bm, 0);
     card.b[CARD_RING].bytes = 65 * 4096;
@@ -439,7 +454,7 @@ static void TestWhy(void)
 {
     char why[24];
 
-    Start(128, "");
+    Start(128, "7");
     Card_FormatWhy(why, sizeof(why), "the bitmap", &wb_bm);
     CHECK_INT(strlen(why), sizeof(why) - 1);
     CHECK(strncmp(why, "the bitmap is 24 bit (R", 23) == 0);
