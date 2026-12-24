@@ -324,7 +324,8 @@ struct Card
     ULONG nomem_lost;           /* bitmaps P96 threw away; from the first on, all with a copy */
     ULONG heap_nomem;           /* the texture heap has no copy: CARD_HEAPMEM_* */
     ULONG heap_room;            /* the board's largest free block beside it, KB (the log) */
-    ULONG layout_spare2[6];
+    ULONG pulled;               /* bitmaps with a copy asked back onto the board */
+    ULONG layout_spare2[5];
 };
 
 ULONG Card_WdCheck(struct Card *k);     /* the VERTB server's body (interrupt) */

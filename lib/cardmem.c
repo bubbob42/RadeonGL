@@ -329,6 +329,24 @@ void Card_TargetAgain(struct Card *k)
     }
 }
 
+/* Bitmap i has a copy and P96 took it off the board; the GL screen is in
+ * front again: a blit from the screen moves it back, as card.c's
+ * AllocHeapScreen does with a new one. One pixel, the bitmap's last: the
+ * target, the ring and the heap end before it (each has 4 KB or a row to
+ * spare for its alignment, Align4k). */
+static void PullBack(struct Card *k, ULONG i)
+{
+    struct BitMap *bm;
+
+    bm = k->b[i].bm;
+    if (bm == NULL || Here(bm))
+        return;
+    BltBitMap(k->friend, 0, 0, bm, (WORD) (p96GetBitMapAttr(bm, P96BMA_WIDTH) - 1),
+              (WORD) (p96GetBitMapAttr(bm, P96BMA_HEIGHT) - 1), 1, 1, 0xc0, 0xff, NULL);
+    WaitBlit();
+    k->pulled++;
+}
+
 /* A flush found a bitmap off the board (card.c CardFlush 1.; the frame is
  * dropped, nothing is locked). Behind another screen that is the way of a GL
  * screen without a copy: not drawn, and the program waits, as in 1c. */
@@ -347,6 +365,12 @@ void Card_OffBoard(struct Card *k)
     {
         Card_TargetAgain(k);
         (void) Card_HeapAgain(k);
+        if (!k->tgt_nomem)
+            PullBack(k, CARD_TARGET);
+        PullBack(k, CARD_RING);
+        if (k->heap_nomem != CARD_HEAPMEM_NONE)
+            PullBack(k, CARD_HEAP);
+        Delay(1);                   /* not back at once: no spinning */
     }
 }
 
@@ -366,6 +390,8 @@ void Card_MemLog(struct LogOut *f, struct Card *k)
                   : "kept");
     if (k->nomem_lost != 0)
         Rgl_LogPut(f, " (P96 threw one without a copy off the board; replaced)");
+    if (k->pulled != 0)
+        Rgl_LogPut(f, "; bitmaps with one asked back onto the board");
     Rgl_LogPut(f, "\n");
 }
 
