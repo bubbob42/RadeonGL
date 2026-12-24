@@ -1081,8 +1081,8 @@ was tested on real hardware.
       fast RAM. The buffers and the heap need Picasso96 3.7.0 (with an
       older one only the screen's copy goes; it works for GL screens, not
       for windows and bitmaps). After a loss the program goes on, and
-      RadeonStat and a requester at its end say which textures were lost
-      and how to prevent it. A program may set the variable for itself;
+      RadeonStat and a requester at its end say how many textures were
+      lost and how to prevent it. A program may set the variable for itself;
       after a loss glGetError gives GL_OUT_OF_MEMORY at each upload that
       finds no texture memory and at each flush after a second without a
       frame, and glAreTexturesResident GL_FALSE for the textures to load
@@ -1091,6 +1091,9 @@ was tested on real hardware.
       as for one it had taken off the card) was never unlocked, and the
       machine could freeze later, when the bitmap was freed. Every lock is
       now matched by its unlock
+    * fixed: on a full card Picasso96 can take a GL program's textures or
+      buffers off the card, and the program's picture could then stand
+      still for good. RadeonGL now asks for them back
 
 0.75 (24.12.2026)
     * fixed: glClear() or mglSwitchDisplay() right after a draw with a

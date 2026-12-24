@@ -179,6 +179,7 @@ HISTORY
     in GLQuake at 1280 x 720); a new setting in RadeonGL Preferences, which
     can also drop the texture heap's copy (30 MB more)
   - fixed: a bitmap Picasso96 could not lock could freeze the machine later
+  - fixed: on a full card a GL program's picture could stand still for good
 
 0.75 (24.12.2026)
   - fixed: clearing or showing the picture right after a draw with a long

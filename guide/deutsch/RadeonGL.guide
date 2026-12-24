@@ -712,8 +712,11 @@ durchscheinen lässt, setzt der Einsteller mit Use so eine Vorgabe
     anderen Bildschirm von der Karte nehmen muss. Ein GL-Programm braucht
     diese Kopien kaum (siehe @{" Grenzen " link Limits}); dieser Wert sagt,
     bei welchen RadeonGL Picasso96 bittet, keine zu machen. Die Summe aus
-    1 (der GL-Bildschirm), 2 (der Hintergrund- und der Tiefenpuffer) und
-    4 (der Texturspeicher):
+    1 (der GL-Bildschirm; braucht Picasso96 3.6.0), 2 (der Hintergrund-
+    und der Tiefenpuffer; braucht 3.7.0) und 4 (der Texturspeicher;
+    braucht 3.7.0). Sie wirkt für den GL-Bildschirm eines Programms mit
+    eigenem Bildschirm: Ein Fenster- oder Bitmap-Kontext behält seine
+    Kopien.
 
         3 oder nicht gesetzt   Sichere Teile. Bildschirm und Puffer
                                werden in jedem Bild neu gezeichnet; mit
@@ -724,21 +727,38 @@ durchscheinen lässt, setzt der Einsteller mit Use so eine Vorgabe
                                anderer Bildschirm den Speicher der Karte,
                                kann Picasso96 die Texturen endgültig
                                wegwerfen: Sie erscheinen hellgrau, bis
-                               das Programm sie neu lädt, und die
-                               Protokolldatei sagt, was geschah.
+                               das Programm sie neu lädt. Das Programm
+                               läuft weiter: Der neue Texturspeicher
+                               bekommt eine Kopie, wenn im Fast-RAM an
+                               einem Stück Platz dafür ist, sonst keine.
+                               Die Protokolldatei sagt, was geschah,
+                               ebenso RadeonStat und ein Requester am
+                               Ende des Programms (siehe
+                               @{" Wenn etwas nicht geht " link Trouble}).
         0                      Jede Kopie bleibt, wie bis 0.75.
 
-    Die Puffer und der Texturspeicher brauchen Picasso96 3.7.0; mit einer
-    älteren Version wirkt nur der Teil für den Bildschirm. Gelesen, wenn
-    das Programm seinen Bildschirm öffnet. Im Einsteller ist es die letzte
-    Zeile der Seite Geschwindigkeit, Fast-RAM sparen, mit den Stufen
-    Sichere Teile, Auch Texturen und Aus.
+    Gelesen, wenn das Programm seinen Bildschirm öffnet. Im Einsteller ist
+    es die letzte Zeile der Seite Geschwindigkeit, Fast-RAM sparen, mit
+    den Stufen Sichere Teile, Auch Texturen und Aus.
 
-    Für Programmierer: Ein Programm, das seine Texturen neu laden kann,
-    darf die Variable für sich selbst setzen, als lokale Variable, bevor
-    es seinen Kontext anlegt. Nach einem Verlust meldet glGetError einmal
-    GL_OUT_OF_MEMORY, und glAreTexturesResident liefert GL_FALSE für die
-    Texturen, die neu geladen werden müssen.
+    Für Programmierer: Ein Programm kann selbst wählen. In dem Prozess,
+    der mglCreateContext aufruft, und vor diesem Aufruf setzt es eine
+    lokale Variable: SetVar("RadeonGLNoMemory", "3", -1, GVF_LOCAL_ONLY).
+    Eine lokale Variable gilt vor ENV:. Ein aus der Shell gestartetes
+    Programm läuft im Prozess der Shell und sollte die Variable deshalb
+    am Ende mit DeleteVar löschen.
+
+    Nach einem Verlust meldet glGetError einmal GL_OUT_OF_MEMORY für den
+    neuen Texturspeicher, danach bei jedem Hochladen, das keinen
+    Texturspeicher findet (diese Textur ist verloren), und, wenn eine
+    Sekunde lang kein Bild kam, bei jedem Flush, bis wieder Speicher da
+    ist. glAreTexturesResident liefert GL_FALSE für die Texturen, die neu
+    geladen werden müssen. Eine Textur gilt Stufe für Stufe als neu
+    geladen nach glTexImage2D (auch 3D und komprimiert),
+    glCopyTexImage2D oder gluBuild2DMipmaps oder nach
+    glGenerateMipmapEXT aus einer guten Stufe 0. Ein glTexSubImage2D, das
+    nur einen Teil einer Stufe lädt, zählt nicht, nur eines, das die
+    ganze Stufe überdeckt.
 
         SetEnv SAVE RadeonGLNoMemory 7
 @endnode
@@ -1156,8 +1176,8 @@ Hardware getestet.
       älteren Version entfällt nur die Kopie des Bildschirms; es wirkt
       für GL-Bildschirme, nicht für Fenster und Bitmaps). Nach einem
       Verlust läuft das Programm weiter, und RadeonStat und ein
-      Requester an seinem Ende sagen, welche Texturen verloren gingen und
-      wie es sich verhindern lässt. Ein Programm darf die Variable für
+      Requester an seinem Ende sagen, wie viele Texturen verloren gingen
+      und wie es sich verhindern lässt. Ein Programm darf die Variable für
       sich setzen; nach einem Verlust meldet glGetError GL_OUT_OF_MEMORY
       bei jedem Hochladen, das keinen Texturspeicher findet, und, wenn
       eine Sekunde lang kein Bild kam, bei jedem Flush, und
@@ -1168,6 +1188,10 @@ Hardware getestet.
       genommen hatte), wurde nie entsperrt, und der Rechner konnte später
       einfrieren, wenn die Bitmap freigegeben wurde. Jede Sperre wird
       jetzt wieder aufgehoben, auch eine, die 0 geliefert hat
+    * Behoben: Auf einer vollen Karte kann Picasso96 die Texturen oder
+      Puffer eines GL-Programms von der Karte nehmen, und das Bild des
+      Programms konnte dann für immer stehen bleiben. RadeonGL holt sie
+      jetzt zurück
 
 0.75 (24.12.2026)
     * Behoben: glClear() oder mglSwitchDisplay() direkt nach einem
