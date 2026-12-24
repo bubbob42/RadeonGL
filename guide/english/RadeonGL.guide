@@ -649,6 +649,38 @@ editor's Use sets a default over a saved value.
     Supersampling and shows the answer.
 
         SetEnv SAVE RadeonGLSupersample 2x2
+
+@{b}RadeonGLNoMemory@{ub}  (default: not set, the same as 3: safe parts)
+    Picasso96 keeps a copy in fast RAM of what it may have to take off
+    the card for another screen. A GL program hardly needs these copies
+    (see @{" Limits " link Limits}); this says for which of them RadeonGL
+    asks Picasso96 to make none. The sum of 1 (the GL screen), 2 (the back
+    buffer and the depth buffer) and 4 (the texture heap):
+
+        3, or not set    Safe parts. The screen and the buffers are drawn
+                         anew in every frame, so nothing is lost with
+                         them.
+        7                Textures too. The texture heap goes without a
+                         copy as well, if the card has room to spare
+                         beside it. But if another screen needs the
+                         card's memory, Picasso96 can throw the textures
+                         away for good: they show light grey until the
+                         program loads them again, and the log says what
+                         happened.
+        0                Every copy is kept, as in 0.75 and before.
+
+    The buffers and the heap need Picasso96 3.7.0; with an older one only
+    the screen's part works. Read when the program opens its screen. In
+    the preferences editor it is the last row of the Speed page, Save fast
+    RAM, with the choices Safe parts, Textures too and Off.
+
+    For programmers: a program that can load its textures again may set
+    the variable for itself, as a local variable, before it creates its
+    context. After a loss glGetError gives GL_OUT_OF_MEMORY once, and
+    glAreTexturesResident gives GL_FALSE for the textures that have to be
+    loaded again.
+
+        SetEnv SAVE RadeonGLNoMemory 7
 @endnode
 
 @node Speed "Speed"
@@ -820,6 +852,28 @@ To have no log at all:
       r200shaders.library, with the limits listed under
       @{" Shaders " link Shaders}.
 
+@{b}Fast RAM@{ub}
+
+Picasso96 keeps a copy in fast RAM of whatever a program holds on the
+card that it may have to take off for another screen. A GL program holds
+much: its screen with three buffers (about 5 MB at 1280 x 720 in 16 bit),
+the back and depth buffers (about 2 MB) and the texture heap, in its whole
+size. RadeonGLNoMemory (Save fast RAM in the preferences editor) says
+which of these copies RadeonGL does without. Fast RAM free while GLQuake's
+demo1 runs at 1280 x 720 with three buffers and a 30 MB texture heap, on
+the test machine with Picasso96 3.7.0:
+
+    all copies kept (0, as 0.75 and before)    35 MB
+    Safe parts (3, the default)                42 MB
+    Textures too (7)                           72 MB
+
+The speed was the same, 35 frames a second. Safe parts costs nothing: the
+screen and the buffers are drawn anew in every frame. Textures too saves
+30 MB more, but the textures have no other copy: if the card is full and
+another screen needs its memory, Picasso96 can throw them away, and they
+show light grey until the program loads them again. RadeonGL leaves the
+heap without a copy only where the card has room to spare beside it.
+
 @{b}Not implemented yet@{ub}
 
 RadeonGL answers all 275 functions of minigl.library 31.0 (a few of
@@ -981,6 +1035,25 @@ was tested on real hardware.
 @prev Licences
 
 @{b}History@{ub}
+
+0.76 (24.12.2026)
+    * fast RAM saved: Picasso96 keeps a copy in fast RAM of a GL program's
+      screen, its buffers and its texture heap. RadeonGL now asks it to
+      make none for the screen and the buffers: 7 MB more fast RAM free
+      (GLQuake at 1280 x 720 with three buffers: 35 MB -> 42 MB), nothing
+      lost, the same speed. RadeonGLNoMemory 7 does without the heap's
+      copy as well (72 MB free), at the price that its textures can turn
+      grey if another screen needs the card's memory; 0 keeps every copy
+      as before. RadeonGL Preferences: the Speed page's last row, Save
+      fast RAM. The buffers and the heap need Picasso96 3.7.0 (with an
+      older one only the screen's copy goes). A program may set the
+      variable for itself; after a loss glGetError gives GL_OUT_OF_MEMORY
+      once and glAreTexturesResident GL_FALSE for the textures to load
+      again
+    * fixed: a bitmap that Picasso96 could not lock (a lock that gives 0,
+      as for one it had taken off the card) was never unlocked, and the
+      machine could freeze later, when the bitmap was freed. Every lock is
+      now matched by its unlock
 
 0.75 (24.12.2026)
     * fixed: glClear() or mglSwitchDisplay() right after a draw with a

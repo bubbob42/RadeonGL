@@ -703,6 +703,41 @@ durchscheinen lässt, setzt der Einsteller mit Use so eine Vorgabe
     Supersampling ein und zeigt die Antwort.
 
         SetEnv SAVE RadeonGLSupersample 2x2
+
+@{b}RadeonGLNoMemory@{ub}  (Vorgabe: nicht gesetzt, wie 3: sichere Teile)
+    Picasso96 hält im Fast-RAM eine Kopie von allem, was es für einen
+    anderen Bildschirm von der Karte nehmen muss. Ein GL-Programm braucht
+    diese Kopien kaum (siehe @{" Grenzen " link Limits}); dieser Wert sagt,
+    bei welchen RadeonGL Picasso96 bittet, keine zu machen. Die Summe aus
+    1 (der GL-Bildschirm), 2 (der Hintergrund- und der Tiefenpuffer) und
+    4 (der Texturspeicher):
+
+        3 oder nicht gesetzt   Sichere Teile. Bildschirm und Puffer
+                               werden in jedem Bild neu gezeichnet; mit
+                               ihnen geht nichts verloren.
+        7                      Auch Texturen. Auch der Texturspeicher
+                               bekommt keine Kopie, wenn die Karte neben
+                               ihm Platz übrig hat. Braucht aber ein
+                               anderer Bildschirm den Speicher der Karte,
+                               kann Picasso96 die Texturen endgültig
+                               wegwerfen: Sie erscheinen hellgrau, bis
+                               das Programm sie neu lädt, und die
+                               Protokolldatei sagt, was geschah.
+        0                      Jede Kopie bleibt, wie bis 0.75.
+
+    Die Puffer und der Texturspeicher brauchen Picasso96 3.7.0; mit einer
+    älteren Version wirkt nur der Teil für den Bildschirm. Gelesen, wenn
+    das Programm seinen Bildschirm öffnet. Im Einsteller ist es die letzte
+    Zeile der Seite Geschwindigkeit, Fast-RAM sparen, mit den Stufen
+    Sichere Teile, Auch Texturen und Aus.
+
+    Für Programmierer: Ein Programm, das seine Texturen neu laden kann,
+    darf die Variable für sich selbst setzen, als lokale Variable, bevor
+    es seinen Kontext anlegt. Nach einem Verlust meldet glGetError einmal
+    GL_OUT_OF_MEMORY, und glAreTexturesResident liefert GL_FALSE für die
+    Texturen, die neu geladen werden müssen.
+
+        SetEnv SAVE RadeonGLNoMemory 7
 @endnode
 
 @node Speed "Geschwindigkeit"
@@ -888,6 +923,30 @@ Für gar kein Protokoll:
       r200shaders.library, mit den Grenzen, die unter
       @{" Shader " link Shaders} stehen.
 
+@{b}Fast-RAM@{ub}
+
+Picasso96 hält im Fast-RAM eine Kopie von allem, was ein Programm auf der
+Karte belegt, weil es dies für einen anderen Bildschirm von der Karte
+nehmen können muss. Ein GL-Programm belegt viel: seinen Bildschirm mit
+drei Puffern (etwa 5 MB bei 1280 x 720 in 16 Bit), den Hintergrund- und
+den Tiefenpuffer (etwa 2 MB) und den Texturspeicher in voller Größe.
+RadeonGLNoMemory (Fast-RAM sparen im Einsteller) sagt, auf welche dieser
+Kopien RadeonGL verzichtet. Freies Fast-RAM, während GLQuakes demo1 bei
+1280 x 720 mit drei Puffern und einem 30-MB-Texturspeicher läuft, auf dem
+Testrechner mit Picasso96 3.7.0:
+
+    alle Kopien behalten (0, wie 0.75 und davor)    35 MB
+    Sichere Teile (3, die Vorgabe)                  42 MB
+    Auch Texturen (7)                               72 MB
+
+Die Geschwindigkeit war dieselbe, 35 Bilder pro Sekunde. Sichere Teile
+kostet nichts: Bildschirm und Puffer werden in jedem Bild neu gezeichnet.
+Auch Texturen spart 30 MB mehr, aber die Texturen haben keine andere
+Kopie: Ist die Karte voll und braucht ein anderer Bildschirm ihren
+Speicher, kann Picasso96 sie wegwerfen, und sie erscheinen hellgrau, bis
+das Programm sie neu lädt. RadeonGL lässt dem Texturspeicher die Kopie
+nur weg, wo die Karte neben ihm Platz übrig hat.
+
 @{b}Noch nicht umgesetzt@{ub}
 
 RadeonGL beantwortet alle 275 Funktionen der minigl.library 31.0
@@ -1062,6 +1121,28 @@ Hardware getestet.
 @prev Licences
 
 @{b}Versionen@{ub}
+
+0.76 (24.12.2026)
+    * Fast-RAM gespart: Picasso96 hält im Fast-RAM eine Kopie von
+      Bildschirm, Puffern und Texturspeicher eines GL-Programms.
+      RadeonGL bittet es jetzt, für Bildschirm und Puffer keine zu
+      machen: 7 MB mehr freies Fast-RAM (GLQuake bei 1280 x 720 mit drei
+      Puffern: 35 MB -> 42 MB), nichts geht verloren, dieselbe
+      Geschwindigkeit. RadeonGLNoMemory 7 verzichtet auch auf die Kopie
+      des Texturspeichers (72 MB frei), mit dem Preis, dass seine
+      Texturen grau werden können, wenn ein anderer Bildschirm den
+      Kartenspeicher braucht; 0 behält jede Kopie wie bisher. Einsteller:
+      die letzte Zeile der Seite Geschwindigkeit, Fast-RAM sparen. Die
+      Puffer und der Texturspeicher brauchen Picasso96 3.7.0 (mit einer
+      älteren Version entfällt nur die Kopie des Bildschirms). Ein
+      Programm darf die Variable für sich setzen; nach einem Verlust
+      meldet glGetError einmal GL_OUT_OF_MEMORY und glAreTexturesResident
+      GL_FALSE für die Texturen, die neu zu laden sind
+    * Behoben: Eine Bitmap, die Picasso96 nicht sperren konnte (eine
+      Sperre, die 0 liefert, etwa bei einer, die es von der Karte
+      genommen hatte), wurde nie entsperrt, und der Rechner konnte später
+      einfrieren, wenn die Bitmap freigegeben wurde. Jede Sperre wird
+      jetzt wieder aufgehoben, auch eine, die 0 geliefert hat
 
 0.75 (24.12.2026)
     * Behoben: glClear() oder mglSwitchDisplay() direkt nach einem
