@@ -66,6 +66,8 @@ void PH_Close(void);
 
 #define ROWS        PV_ROWS     /* a page's rows at most */
 #define BOXLINES    3           /* the explanation's lines */
+#define TIPLINES    6           /* the bubble's lines at most (36 characters each; the longest help
+                                 * texts, Save fast RAM's and Remove's in German, need five or six) */
 #define TIPS        40
 
 static const LONG cat_names[PAGES] = { MSG_CAT_DISPLAY, MSG_CAT_SPEED, MSG_CAT_WAITS, MSG_CAT_TESTING };
@@ -582,8 +584,8 @@ static void TipShow(LONG t)
 {
     struct RastPort rp0;
     struct RastPort *rp;
-    const char *st[4];
-    LONG len[4];
+    const char *st[TIPLINES];
+    LONG len[TIPLINES];
     LONG n;
     LONG k;
     LONG w;
@@ -599,7 +601,7 @@ static void TipShow(LONG t)
     InitRastPort(&rp0);
     SetFont(&rp0, font);
     maxw = 36 * font->tf_XSize;
-    n = Wrap(&rp0, tips[t].text, maxw, st, len, 4);
+    n = Wrap(&rp0, tips[t].text, maxw, st, len, TIPLINES);
     if (n == 0)
         return;
     w = 0;
