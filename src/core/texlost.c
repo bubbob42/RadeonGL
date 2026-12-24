@@ -210,8 +210,9 @@ ULONG Core_TexWhole(struct Core *c, ULONG target, LONG level, LONG x, LONG y, LO
 }
 
 /* glAreTexturesResident after its checks: 1 when every one is resident
- * (res left alone, GL 1.1 3.8.10), else 0 with each one's answer in res */
-ULONG Core_TexResident(struct Core *c, LONG n, const ULONG *names, UBYTE *res)
+ * (res left alone, GL 1.1 3.8.10), else 0 with each one's answer, 0 or 1, in
+ * res: longwords, as MiniGL's GLboolean is an unsigned int */
+ULONG Core_TexResident(struct Core *c, LONG n, const ULONG *names, ULONG *res)
 {
     const struct CoreTex *t;
     ULONG all;
@@ -232,7 +233,7 @@ ULONG Core_TexResident(struct Core *c, LONG n, const ULONG *names, UBYTE *res)
             if (!yes)
                 all = 0;
             if (pass != 0)
-                res[i] = (UBYTE) yes;
+                res[i] = yes;
         }
         if (all || res == NULL)
             break;

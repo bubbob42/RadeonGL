@@ -1921,6 +1921,12 @@ GLint Hook_GLUBuild2DMipmaps(GLcontext context, GLenum target, GLint internalFor
     return e;
 }
 
+/* Core_TexResident writes the program's array as longwords: MiniGL's
+ * GLboolean is an unsigned int, not GL's byte (GLBench on Hamiller,
+ * 2026-12-24: written as bytes, the answers never reached the program).
+ * Another width does not compile. */
+typedef char GLbooleanIsALongword[(sizeof(GLboolean) == sizeof(ULONG)) ? 1 : -1];
+
 /* Every texture is resident (rglcompat.c), but for those whose texels went
  * with the texture heap: GL_FALSE until the program has loaded them again */
 GLboolean Hook_GLAreTexturesResident(GLcontext context, GLsizei n, const GLuint *textures,
@@ -1933,7 +1939,7 @@ GLboolean Hook_GLAreTexturesResident(GLcontext context, GLsizei n, const GLuint 
         return all;                     /* an error, or no context */
     /* GLuint is an unsigned int: 32 bits, as ULONG */
     return Core_TexResident(&((struct Rgl *) context)->core, n, (const ULONG *) textures,
-                            (UBYTE *) residences) ? GL_TRUE : GL_FALSE;
+                            (ULONG *) residences) ? GL_TRUE : GL_FALSE;
 }
 
 /* --- M8: reading a bound framebuffer object (2026-12-12) --------------------------

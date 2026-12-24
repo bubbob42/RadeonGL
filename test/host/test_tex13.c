@@ -1424,14 +1424,33 @@ static void Sub(ULONG target, LONG level, LONG x, LONG y, LONG w, LONG h)
     back_n += Core_TexLoadEnd(&core, &s, target,
                               Core_TexWhole(&core, target, level, x, y, 0, w, h, 1) ? 1UL << level : 0UL, 0);
 }
+/* glAreTexturesResident's array is the program's, of longwords (MiniGL's
+ * GLboolean): the answers for n names, each one whole, nothing beside them */
+#define UNTOUCHED 0x55aa55aaUL
+static ULONG ResN(LONG n, const ULONG *names, const char *want)
+{
+    ULONG r[12];
+    ULONG all;
+    LONG i;
+
+    for (i = 0; i < 12; i++)
+        r[i] = UNTOUCHED;
+    all = Core_TexResident(&core, n, names, r + 2);
+    CHECK_INT(all, strchr(want, '0') == NULL);
+    for (i = 0; i < 12; i++)        /* GL 1.1: left alone when all are */
+        CHECK_HEX(r[i], (all || i < 2 || i >= 2 + n) ? UNTOUCHED : (ULONG) (want[i - 2] - '0'));
+    return all;
+}
 static ULONG Res(ULONG name)
 {
-    UBYTE r[1];
+    ULONG r[3];
     ULONG all;
 
-    r[0] = 0x55;
-    all = Core_TexResident(&core, 1, &name, r);
-    CHECK_INT(r[0], all ? 0x55 : 0);        /* GL 1.1: left alone when all are */
+    r[0] = r[1] = r[2] = UNTOUCHED;
+    all = Core_TexResident(&core, 1, &name, r + 1);
+    CHECK_HEX(r[0], UNTOUCHED);
+    CHECK_HEX(r[1], all ? UNTOUCHED : 0UL);
+    CHECK_HEX(r[2], UNTOUCHED);
     return all;
 }
 static void Bind(ULONG name) { Core_BindTexture(&core, GL_TEXTURE_2D, name); }
@@ -1439,7 +1458,7 @@ static void Bind(ULONG name) { Core_BindTexture(&core, GL_TEXTURE_2D, name); }
 static void test_lost(void)
 {
     ULONG n[8];
-    UBYTE r[8];
+    ULONG two[2];
     struct CoreTexLoad s;
     ULONG i;
 
@@ -1465,10 +1484,16 @@ static void test_lost(void)
     CHECK_INT(lost_n, 5);
     for (i = 0; i < 5; i++) CHECK_INT(Res(n[i]), 0);
     CHECK_INT(Res(n[5]), 1);
-    memset(r, 0x55, sizeof(r));
-    CHECK_INT(Core_TexResident(&core, 6, n, r), 0);
-    for (i = 0; i < 6; i++) CHECK_INT(r[i], i == 5);
-    CHECK_INT(r[6], 0x55);
+    ResN(0, n, "");
+    ResN(1, n, "0");
+    ResN(1, n + 5, "1");
+    ResN(2, n, "00");
+    ResN(2, n + 4, "01");
+    two[0] = n[5]; two[1] = n[0];
+    ResN(2, two, "10");
+    ResN(2, n + 5, "11");
+    ResN(6, n, "000001");
+    ResN(8, n, "00000111");
     CHECK_INT(Core_TexResident(&core, 6, n, NULL), 0);
 
     /* a new one, and an image again: resident. An older error that waits for
@@ -1514,7 +1539,7 @@ static void test_lost(void)
     Core31_TexImage3D(&core, GL_TEXTURE_3D, 0, GL_RGBA, 8, 8, 4, 0, GL_RGBA, GL_UNSIGNED_BYTE, texels);
     back_n += Core_TexLoadEnd(&core, &s, GL_TEXTURE_3D, 1, 0);
     CHECK_INT(Res(n[4]), 1); CHECK_INT(back_n, 5);
-    CHECK_INT(Core_TexResident(&core, 8, n, r), 1);
+    ResN(8, n, "11111111");
 
     /* level 0 of another size: the old levels are not missed. No pixels: an
      * atlas about to be filled in parts */

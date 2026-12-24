@@ -28,6 +28,6 @@ ULONG Core_TexLoadEnd(struct Core *c, const struct CoreTexLoad *s, ULONG target,
 ULONG Core_TexMipsEnd(struct Core *c, const struct CoreTexLoad *s);
 ULONG Core_TexWhole(struct Core *c, ULONG target, LONG level, LONG x, LONG y, LONG z, LONG w, LONG h,
                     LONG d);
-ULONG Core_TexResident(struct Core *c, LONG n, const ULONG *names, UBYTE *res);
+ULONG Core_TexResident(struct Core *c, LONG n, const ULONG *names, ULONG *res);
 
 #endif /* CORE_TEXLOST_H */
