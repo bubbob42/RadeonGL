@@ -1885,7 +1885,8 @@ void Hook_GLTexSubImage2D(GLcontext context, GLenum target, GLint level, GLint x
     Core_TexLoadBegin(&r->core, &s);
     RglHook_GLTexSubImage2D(context, target, level, xoffset, yoffset, width, height, format, type, pixels);
     Core31_SubImaged(&r->core);
-    LoadEnd(r, &s, target, SubLevels(r, target, level, xoffset, yoffset, 0, width, height, 1, pixels), 0);
+    if (r->core.tex_loss != 0)              /* (GLQuake's lightmaps: nothing more than this) */
+        LoadEnd(r, &s, target, SubLevels(r, target, level, xoffset, yoffset, 0, width, height, 1, pixels), 0);
 }
 
 /* The same for the calls that load a whole image, and the question about it */
