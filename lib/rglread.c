@@ -181,8 +181,7 @@ static BOOL ReadRows(struct Rgl *r, LONG x0, LONG x1, LONG y0, LONG y1,
     lock = p96LockBitMap(bm, (UBYTE *) &ri, sizeof(ri));
     if (lock == 0 || ri.Memory == NULL || !p96GetBitMapAttr(bm, P96BMA_ISONBOARD))
     {
-        if (lock != 0)
-            p96UnlockBitMap(bm, lock);
+        p96UnlockBitMap(bm, lock);          /* a lock of 0 too (card.c LockBm) */
         Card_Release();
         FreeVec(buf);
         return FALSE;
@@ -704,8 +703,7 @@ GLboolean Hook_MGLLockBack(GLcontext context, MGLLockInfo *info)
     lock = p96LockBitMap(b->bm, (UBYTE *) &ri, sizeof(ri));
     if (lock == 0 || ri.Memory == NULL || !p96GetBitMapAttr(b->bm, P96BMA_ISONBOARD))
     {
-        if (lock != 0)
-            p96UnlockBitMap(b->bm, lock);
+        p96UnlockBitMap(b->bm, lock);       /* a lock of 0 too (card.c LockBm) */
         Card_Release();
         return GL_FALSE;
     }
@@ -1135,3 +1133,7 @@ static void VramRequester(const char *msg)
     es.es_GadgetFormat = (UBYTE *) "OK";
     EasyRequest(NULL, &es, NULL, (ULONG) msg);
 }
+
+/* rglread.o at 8664 bytes, 0.75's size (as cardview.c's pad, 2026-12-24):
+ * nothing reads it */
+const char RglRead_LayoutPad[16] = "layout pad";

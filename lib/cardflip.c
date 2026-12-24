@@ -1503,6 +1503,7 @@ static void CsbOpen(struct Card *k, struct CardFlip *f)
         lock = p96LockBitMap(bm, (UBYTE *) &ri, sizeof(ri));
         if (lock == 0)
         {
+            p96UnlockBitMap(bm, lock);      /* every lock call matched (card.c LockBm) */
             FlipWhy(f, "a screen buffer could not be locked");
             break;
         }
@@ -1574,6 +1575,7 @@ void CardFlip_OpenBase(struct Card *k)
     lock = p96LockBitMap(bm, (UBYTE *) &ri, sizeof(ri));
     if (lock == 0)
     {
+        p96UnlockBitMap(bm, lock);          /* every lock call matched (card.c LockBm) */
         FlipWhy(f, "the GL screen's bitmap could not be locked");
         return;
     }
@@ -2092,8 +2094,8 @@ void CardFlip_Present(struct Card *k)
                 else
                     f->next_gpu = gpu;
             }
-            p96UnlockBitMap(bm, lock);
         }
+        p96UnlockBitMap(bm, lock);          /* a lock of 0 too (card.c LockBm) */
         /* no fit buffer now: this frame is drawn over (never shown) and the
          * next one goes into the same buffer -- the bookkeeping unchanged */
         f->presented = (f->next_gpu != 0) ? 1UL : 0UL;

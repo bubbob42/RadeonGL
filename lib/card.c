@@ -496,17 +496,20 @@ static BOOL LockBm(struct Card *k, ULONG i, BOOL any_place)
     if (k->lost != 0 && !EngineIdle(k))
         return FALSE;               /* a hung engine: a P96 lock would wait for ever */
     WHERE(50 + i, any_place);
+    ri.Memory = NULL;               /* (these 4 bytes also keep CardFlush in its place) */
     b->lock = p96LockBitMap(b->bm, (UBYTE *) &ri, sizeof(ri));
     WHERE(55 + i, b->lock);
-    if (b->lock == 0)
-        return FALSE;
     b->mem = (UBYTE *) ri.Memory;
     b->bpr = (ULONG) ri.BytesPerRow;
 #if defined(RGL_TRAPCATCH) && defined(RGL_CPU_040)
     rgl_bm[i] = (ULONG) b->mem;
 #endif
-    if (b->mem == NULL || (!any_place && !p96GetBitMapAttr(b->bm, P96BMA_ISONBOARD)))
+    if (b->lock == 0 || b->mem == NULL
+        || (!any_place && !p96GetBitMapAttr(b->bm, P96BMA_ISONBOARD)))
     {
+        /* a lock of 0 too: Picasso96API.doc wants every lock call matched.
+         * MEASURED 2026-12-24 (P96 3.7.0): without it the next
+         * p96FreeBitMap never returned and the machine froze */
         p96UnlockBitMap(b->bm, b->lock);
         b->lock = 0;
         b->mem = NULL;

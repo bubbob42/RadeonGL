@@ -70,7 +70,10 @@ LONG P96Board_LockBitMap(struct BitMap *bm, struct RenderInfo *ri)
     Log_Hold(TRUE);
     lock = p96LockBitMap(bm, (UBYTE *)ri, sizeof(*ri));
     if (lock == 0)
+    {
+        p96UnlockBitMap(bm, lock);  /* every lock call matched */
         Log_Hold(FALSE);
+    }
     return lock;
 }
 

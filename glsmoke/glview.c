@@ -10,10 +10,17 @@
  * no stale texture cache). Refusals must be refused: a view past the
  * bitmap's edge, a fifth view.
  *
- *   GLView DEPTH/N
+ *   GLView DEPTH/N,LOCK0/S
  *
  * DEPTH 16 (default) or 32. Prints PASS or FAIL per check, rc 0 when all
  * pass. GCC only (the MiniGL SDK's import library, as GLQuake).
+ *
+ * LOCK0 (2026-12-24): one more refusal, of a bitmap that Picasso96 locks
+ * with 0 (BMF_NOMEMORY without a friend, never on the board). Needs
+ * Picasso96API.library 3.10. WARNING: with RadeonGL 0.75 and older this
+ * check FREEZES THE WHOLE MACHINE: they return from such a lock without
+ * p96UnlockBitMap, and the p96FreeBitMap after it never comes back. That is
+ * why it must be asked for.
  */
 
 #include <exec/types.h>
@@ -32,9 +39,13 @@
 
 #include "../lib/rglview.h"
 
-static const char ver[] = "$VER: GLView 0.1 (14.11.2026)";
+static const char ver[] = "$VER: GLView 0.2 (24.12.2026)";
 
 struct Library *P96Base = NULL;
+
+#ifndef BMF_NOMEMORY
+#define BMF_NOMEMORY 0x10000UL      /* Picasso96API.library 3.10 */
+#endif
 
 #define BW 256
 #define BH 128
@@ -109,10 +120,53 @@ static int Near(LONG x, LONG y, LONG sh, ULONG c)
     return ok;
 }
 
+/* LOCK0: a bitmap P96 locks with 0 is refused as a view, and it can still
+ * be freed (the library matched its lock). Every line goes out at once: in
+ * a freeze the last one says where. */
+static void Lock0(struct BitMap *friend, GLuint tex)
+{
+    struct RglBitMapView v;
+    struct RenderInfo ri;
+    struct BitMap *bm;
+    LONG lock;
+
+    if (P96Base->lib_Version < 3 || (P96Base->lib_Version == 3 && P96Base->lib_Revision < 10))
+    {
+        Printf("SKIP a bitmap that locks with 0: needs Picasso96API.library 3.10\n");
+        return;
+    }
+    bm = p96AllocBitMap(BW, BH, GetBitMapAttr(friend, BMA_DEPTH), BMF_MINPLANES | BMF_NOMEMORY,
+                        NULL, p96GetBitMapAttr(friend, P96BMA_RGBFORMAT));
+    if (bm == NULL)
+    {
+        Printf("SKIP a bitmap that locks with 0: no bitmap\n");
+        return;
+    }
+    ri.Memory = NULL;
+    lock = p96LockBitMap(bm, (UBYTE *) &ri, sizeof(ri));
+    p96UnlockBitMap(bm, lock);
+    if (lock != 0)
+        Printf("SKIP a bitmap that locks with 0: this one locks\n");
+    else
+    {
+        Printf("a bitmap that locks with 0: as a view, then freed (RadeonGL 0.75 freezes here)\n");
+        Flush(Output());
+        v.bm = bm; v.x = 0; v.y = 0;
+        glBindTexture(GL_TEXTURE_2D, tex);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, BW, BH, 0, GL_RGL_BITMAP_VIEW, GL_UNSIGNED_BYTE, &v);
+        Check(glGetError() == GL_INVALID_OPERATION, "a bitmap that locks with 0 is refused");
+        Flush(Output());
+    }
+    p96FreeBitMap(bm);
+    if (lock == 0)
+        Check(1, "it was freed");
+    Flush(Output());
+}
+
 int main(int argc, char **argv)
 {
     struct RDArgs *rda;
-    LONG args[1];
+    LONG args[2];
     struct Window *win;
     struct BitMap *bm;
     struct RglBitMapView v;
@@ -124,8 +178,8 @@ int main(int argc, char **argv)
     (void) argv;
     if (argc == 0)
         return RETURN_FAIL;
-    args[0] = 0;
-    rda = ReadArgs((CONST_STRPTR) "DEPTH/N", args, NULL);
+    args[0] = args[1] = 0;
+    rda = ReadArgs((CONST_STRPTR) "DEPTH/N,LOCK0/S", args, NULL);
     if (rda == NULL)
     {
         PrintFault(IoErr(), "GLView");
@@ -203,6 +257,12 @@ int main(int argc, char **argv)
     glBindTexture(GL_TEXTURE_2D, tex[2]);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, BW + 32, BH, 0, GL_RGL_BITMAP_VIEW, GL_UNSIGNED_BYTE, &v);
     Check(glGetError() == GL_INVALID_OPERATION, "a view past the bitmap's edge is refused");
+    if (args[1])
+    {
+        Lock0(win->WScreen->RastPort.BitMap, tex[5]);
+        Frame(tex[0], BW, BH, sh);          /* the context draws on */
+        Check(Near(BW / 4, BH / 4, sh, colours[1]), "a frame after it");
+    }
     for (i = 2; i < 5; i++)
     {
         glBindTexture(GL_TEXTURE_2D, tex[i]);

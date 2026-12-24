@@ -107,15 +107,11 @@ LONG CardView_Open(struct Card *k, const void *view, ULONG w, ULONG h, ULONG rgb
         Why(k, "a bitmap view outside its bitmap");
         return 1;
     }
+    ri.Memory = NULL;
     lock = p96LockBitMap(bm, (UBYTE *) &ri, sizeof(ri));
-    if (lock == 0)
+    if (lock == 0 || ri.Memory == NULL || !p96GetBitMapAttr(bm, P96BMA_ISONBOARD))
     {
-        Why(k, "a bitmap view that could not be locked");
-        return 1;
-    }
-    if (ri.Memory == NULL || !p96GetBitMapAttr(bm, P96BMA_ISONBOARD))
-    {
-        p96UnlockBitMap(bm, lock);
+        p96UnlockBitMap(bm, lock);          /* a lock of 0 too (card.c LockBm) */
         Why(k, "a bitmap view not on the Radeon's board");
         return 1;
     }
@@ -192,7 +188,10 @@ BOOL CardView_Lock(struct Card *k)
             continue;
         cv->lock = p96LockBitMap(cv->bm, (UBYTE *) &ri, sizeof(ri));
         if (cv->lock == 0)
+        {
+            p96UnlockBitMap(cv->bm, cv->lock);      /* matched (card.c LockBm) */
             goto off;
+        }
         cv->mem = (UBYTE *) ri.Memory;
         if (cv->mem == NULL || !p96GetBitMapAttr(cv->bm, P96BMA_ISONBOARD))
             goto off;
@@ -331,3 +330,8 @@ void Rgl_ViewsAttachBase(struct Rgl *r)
     r->core.view_open = r->real ? RealOpen : NullOpen;
     r->core.view_close = r->real ? RealClose : NullClose;
 }
+
+/* cardview.o at 2164 bytes, 0.75's size: the wide draws (widelock.c) and
+ * everything else linked behind it keep their places (2026-12-24, as
+ * vprog.c's pad): nothing reads it */
+const char CardView_LayoutPad[40] = "layout pad (cardview.c)";

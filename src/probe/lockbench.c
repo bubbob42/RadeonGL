@@ -338,7 +338,10 @@ static ULONG LockCost(struct BitMap *bm, ULONG pairs, ULONG *moved, LONG *pri)
     {
         lock = p96LockBitMap(bm, (UBYTE *)&ri, sizeof(ri));
         if (lock == 0)
+        {
+            p96UnlockBitMap(bm, lock);  /* every lock call matched */
             break;
+        }
         if (i == 0)
             *pri = FindTask(NULL)->tc_Node.ln_Pri;  /* inside the first lock */
         else if (ri.Memory != last)

@@ -85,8 +85,7 @@ static const char *Where(struct BitMap *bm)
     ri.Memory = NULL;
     lock = p96LockBitMap(bm, (UBYTE *) &ri, sizeof(ri));
     on = (lock != 0) ? p96GetBitMapAttr(bm, P96BMA_ISONBOARD) : 0;
-    if (lock != 0)
-        p96UnlockBitMap(bm, lock);
+    p96UnlockBitMap(bm, lock);      /* a lock of 0 too: every lock call matched */
     return on ? "ON " : "off";
 }
 
