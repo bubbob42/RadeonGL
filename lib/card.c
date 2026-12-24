@@ -1854,9 +1854,10 @@ static struct Screen *OpenIntuiScreen(struct Card *k, ULONG id, ULONG w, ULONG h
     return scr;
 }
 
-/* 2026-12-24: OpenGLScreen is two bytes shorter than 0.75's; CardFlush, which
- * GCC emits behind this, keeps its place (tools/hot_layout.py) */
-const UBYTE Card_LayoutPad[2] = { 0, 0 };
+/* 2026-12-24: OpenGLScreen and AllocTarget are six bytes shorter than 0.75's
+ * (cardmem.c); CardFlush, which GCC emits behind this, keeps its place
+ * (tools/hot_layout.py) */
+const UBYTE Card_LayoutPad[6] = { 0 };
 
 /* The GL screen closed the way it was opened; FALSE while a visitor window
  * holds it */
@@ -1984,7 +1985,7 @@ static BOOL AllocTarget(struct Card *k, char *why, ULONG whylen)
         k->color_bytes = k->pitch * k->height * k->bpp;
         colour = Align4k(k->color_bytes);
     }
-    if (!AllocData(k, CARD_TARGET, colour + k->depth_bytes + 8192))
+    if (!Card_AllocTarget(k, colour + k->depth_bytes + 8192))      /* cardmem.c */
     {
         Why(why, whylen, "not enough memory for the back buffer (colour and depth)");
         return FALSE;

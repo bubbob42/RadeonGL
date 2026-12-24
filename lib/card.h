@@ -320,7 +320,9 @@ struct Card
      * one by one; see layout_spare) keep 0.20's code. Adding fields: take
      * them from here. */
     ULONG scr_nomem;            /* 2026-12-24 (cardmem.c): the GL screen has no copy in fast RAM */
-    ULONG layout_spare2[10];
+    ULONG tgt_nomem;            /* ... nor the back buffer (colour and depth) */
+    ULONG nomem_lost;           /* bitmaps P96 threw away; from the first on, all with a copy */
+    ULONG layout_spare2[8];
 };
 
 ULONG Card_WdCheck(struct Card *k);     /* the VERTB server's body (interrupt) */
@@ -355,9 +357,11 @@ void CardView_Log(struct LogOut *f, struct Card *k);
  * fast RAM, a flush that found a bitmap off the board, the log's lines (the
  * views' first) */
 #define CARD_NOMEM_SCREEN   1UL
-#define CARD_NOMEM_ALL      CARD_NOMEM_SCREEN
+#define CARD_NOMEM_TARGET   2UL
+#define CARD_NOMEM_ALL      (CARD_NOMEM_SCREEN | CARD_NOMEM_TARGET)
 struct TagItem;
 struct Screen *Card_OpenScreen(struct Card *k, struct TagItem *tags);
+BOOL Card_AllocTarget(struct Card *k, ULONG bytes);
 void Card_OffBoard(struct Card *k);
 void Card_MemLog(struct LogOut *f, struct Card *k);
 
