@@ -95,7 +95,7 @@ struct Library *UtilityBase = NULL;
 #define V_GRAPH     11
 #define V_PROGS     12     /* 2026-12-02: RadeonGL's programs on the card (its port, v2) */
 #define V_OTHER     13     /* ... the rest of the board's use */
-#define V_VWARN     14     /* ... textures that did not fit, in bold */
+#define V_VWARN     14     /* ... textures that did not fit, or were lost, in bold */
 #define V_N         15
 
 #define VALUE_CHARS 27     /* the right column's values, one width (2026-12-02) */
@@ -636,6 +636,14 @@ static void ShowPrograms(struct Gui *g, ULONG used)
     RSView_SetText(g->view[V_PROGS], g->w, (CONST_STRPTR) (pr.n == 0 ? "none" : t), NULL);
     PutS(PutMB(t, used > pr.ours ? used - pr.ours : 0), (CONST_STRPTR) " MB");
     RSView_SetText(g->view[V_OTHER], g->w, (CONST_STRPTR) t, NULL);
+    /* 2026-12-24: "textures lost, GLQuake" first: their heap went (RadeonGLNoMemory) */
+    for (i = 0; i < pr.n; i++)
+        if (pr.lost[i] != 0)
+        {
+            PutName(PutS(t, (CONST_STRPTR) "textures lost, "), pr.name[i]);
+            RSView_SetText(g->view[V_VWARN], g->w, (CONST_STRPTR) "", (CONST_STRPTR) t);
+            return;
+        }
     if (worst == RSTAT_PROGS)
     {
         RSView_SetText(g->view[V_VWARN], g->w, (CONST_STRPTR) "none", NULL);

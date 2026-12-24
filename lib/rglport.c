@@ -51,7 +51,7 @@ void Port_Add(void)
     mp->mp_MsgList.lh_TailPred = (struct Node *) &mp->mp_MsgList.lh_Head;
     mp->mp_MsgList.lh_Type = NT_MESSAGE;
     rgl_port.rp_Version = RGLPORT_VERSION;
-    rgl_port.rp_Reserved = 0;
+    rgl_port.rp_Lost = 0;
     rgl_port.rp_Size = sizeof(rgl_port);
     rgl_port.rp_IdString = Back_IdString;
     rgl_port.rp_Contexts = 0;

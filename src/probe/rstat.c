@@ -290,6 +290,7 @@ void RStat_Programs(struct RStat *s, struct RStatProgs *p)
         p->name[0][j] = 0;
         p->bytes[0] = 27UL << 20;
         p->refused[0] = 0;
+        p->lost[0] = 0;
         p->ours = p->bytes[0];
         return;
     }
@@ -316,6 +317,7 @@ void RStat_Programs(struct RStat *s, struct RStatProgs *p)
             p->name[p->n][j] = 0;
             p->bytes[p->n] = rp->rp_Ctx[i].rc_Bytes;
             p->refused[p->n] = rp->rp_Ctx[i].rc_Refused;
+            p->lost[p->n] = (rp->rp_Lost >> i) & 1UL;
             p->n++;
         }
     }

@@ -92,6 +92,7 @@ struct RStatProgs
     char name[RSTAT_PROGS][24];
     ULONG bytes[RSTAT_PROGS];
     ULONG refused[RSTAT_PROGS];
+    ULONG lost[RSTAT_PROGS];    /* 1: textures lost with the heap, not loaded again (rp_Lost) */
     ULONG ours;             /* all of RadeonGL's on the board */
     ULONG refused_all;      /* texture allocations refused since the library loaded */
     char refused_by[24];

@@ -85,6 +85,7 @@ void Rgl_HeapLoss(struct Core *c, BOOL another)
     CHECK(c == &core);
     if (another) tex_lost++; else tex_gone++;
 }
+ULONG Rgl_TexLost(struct Core *c, ULONG *back) { CHECK(c == &core); *back = 7; return 35; }
 void Core_Error(struct Core *c, ULONG err) { CHECK(c == &core); glerr = err; }
 void CardView_Log(struct LogOut *f, struct Card *k) { (void) f; (void) k; }
 void Rgl_LogPut(struct LogOut *f, const char *s) { (void) f; strcat(logtext, s); }
@@ -481,7 +482,7 @@ static void TestLoss(void)
     CHECK_HEX(glerr, 0x0505);
     Card_MemLog(NULL, &card);
     CHECK(strstr(logtext, "texture heap kept; bitmaps without one that P96 threw away, replaced: 2, texture "
-                 "heaps among them: 1 -- THE TEXTURES IN THEM ARE LOST\n") != NULL);
+                 "heaps among them: 1 -- THE TEXTURES IN THEM ARE LOST (35, loaded again by the program: 7)\n") != NULL);
     /* everything has a copy from now on */
     glerr = 0;
     p96FreeBitMap(card.b[CARD_TARGET].bm);

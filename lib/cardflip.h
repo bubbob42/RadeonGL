@@ -232,6 +232,7 @@ struct LogOut;
 void Rgl_LogPut(struct LogOut *f, const char *s);
 struct Core;
 void Rgl_LineNow(struct Core *c, const char *s);        /* rgl31.c: into the program's log at once */
+ULONG Rgl_TexLost(struct Core *c, ULONG *back);         /* rgl31.c: textures lost so far; loaded again */
 void Rgl_HeapLoss(struct Core *c, BOOL another);        /* rgl31.c: the texture heap is gone; another: replaced */
 void CardFlip_Log(struct LogOut *f, struct Card *k);         /* rglss.c, then: */
 void CardFlip_LogBase(struct LogOut *f, struct Card *k);

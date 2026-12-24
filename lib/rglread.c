@@ -796,7 +796,8 @@ void RglHook_MGLDeleteContext(GLcontext context)
          * has gone (2026-12-02, docs/concept-vram-2026-12.md) */
         if (p->core.heap.fails != p->vram_seen)
             VramRefused(p);     /* the last frame's, before it goes */
-        if (p->kind == CARD_KIND_SCREEN && p->real && p->vram_tex != 0 && VramAsk())
+        if (p->kind == CARD_KIND_SCREEN && p->real && p->vram_tex != 0
+            && p->tex_lost == p->tex_back      /* else rgl31.c says what went wrong */ && VramAsk())
             tell = VramText(p, msg, sizeof(msg));
     }
     Rgl_DeleteContext(context);
@@ -1136,4 +1137,4 @@ static void VramRequester(const char *msg)
 
 /* rglread.o at 8664 bytes, 0.75's size (as cardview.c's pad, 2026-12-24):
  * nothing reads it */
-const char RglRead_LayoutPad[16] = "layout pad";
+const char RglRead_LayoutPad[8] = "pad";

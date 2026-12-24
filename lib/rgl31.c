@@ -18,6 +18,10 @@
 #include "coreint.h"
 #include "core31.h"
 #include "texlost.h"
+#include "cardflip.h"
+#include "backend.h"
+#include "rglport.h"
+#include <proto/intuition.h>
 #include "rgltable.h"
 
 extern const MGLDispatchTable MiniGLDispatchTable;     /* rgl_dispatch.c */
@@ -1123,14 +1127,94 @@ static void PalFree(struct V31Ctx *v);  /* M1b, below */
 
 /* --- the context's end ----------------------------------------------------------- */
 
+extern struct IntuitionBase *IntuitionBase;
+static ULONG VbEnvNum(const char *name, ULONG def);      /* (M9, below) */
+
+/* --- Textures lost with their heap: tell the user (2026-12-24) --------------------
+ * As rglread.c's requester for textures that did not fit, in its place: for
+ * a program that did not load all of them again (texlost.c). */
+
+ULONG Rgl_TexLost(struct Core *c, ULONG *back)
+{
+    *back = ((struct Rgl *) c)->tex_back;   /* the core is its first field */
+    return ((struct Rgl *) c)->tex_lost;
+}
+
+/* The public port's word for RadeonStat: a bit for each context of the
+ * port's list with textures lost and not loaded again. The list is
+ * rglport.c's (Snapshot), which keeps its bytes: rgl_list's newest ones,
+ * oldest first. */
+static void PortLost(void)
+{
+    struct RglPort *p;
+    struct Rgl *r;
+    ULONG n;
+    ULONG lost;
+
+    Forbid();
+    p = (struct RglPort *) FindPort((STRPTR) RGLPORT_NAME);
+    if (p != NULL && p->rp_IdString == Back_IdString)       /* ours, not a second copy's */
+    {
+        n = 0;
+        for (r = rgl_list; r != NULL && n < RGLPORT_MAXCTX; r = r->next)
+            n++;
+        lost = 0;
+        for (r = rgl_list; r != NULL && n > 0; r = r->next)
+        {
+            n--;
+            if (r->tex_lost != r->tex_back)
+                lost |= 1UL << n;
+        }
+        p->rp_Lost = (UWORD) lost;
+    }
+    Permit();
+}
+
+/* The requester's text, before the context goes; FALSE: nothing to say */
+static BOOL LostText(struct Rgl *context, char *msg, ULONG len)
+{
+    struct Rgl *r;
+    char d[12];
+    ULONG n;
+    ULONG k;
+
+    Forbid();                               /* only a context of the list */
+    for (r = rgl_list; r != NULL && r != context; r = r->next)
+        ;
+    Permit();
+    if (r == NULL || r->tex_lost == r->tex_back || VbEnvNum("RadeonGLVramRequester", 1) == 0)
+        return FALSE;
+    n = r->tex_lost - r->tex_back;
+    k = sizeof(d) - 1;
+    d[k] = 0;
+    do
+    {
+        d[--k] = (char) ('0' + n % 10);
+        n /= 10;
+    } while (n != 0);
+    msg[0] = 0;
+    Cat(msg, len, r->prio_name[0] != 0 ? r->prio_name : "A program");
+    Cat(msg, len, " lost textures: another screen or program\nneeded the card's memory, and ");
+    Cat(msg, len, &d[k]);
+    Cat(msg, len, r->tex_lost - r->tex_back == 1 ? " texture had\nno copy in fast RAM. It was"
+                                                 : " textures had\nno copy in fast RAM. They were");
+    Cat(msg, len, " grey from then on.\n\nTo prevent this, set Save fast RAM to Safe parts\n"
+                  "in RadeonGL Preferences (RadeonGLNoMemory 3).");
+    return TRUE;
+}
+
 void Hook_MGLDeleteContext(GLcontext context)
 {
     struct V31Ctx *v;
+    struct EasyStruct es;
+    char msg[320];
+    BOOL tell;
     struct V31Ctx **pp;
     struct V31Ctx *o;
     struct V31Buf *b;
     BOOL other;
 
+    tell = LostText((struct Rgl *) context, msg, sizeof(msg));
     if (context != NULL)
     {
         FboFreeAll((struct Rgl *) context);             /* M8's renderbuffers, the window target back */
@@ -1172,6 +1256,16 @@ void Hook_MGLDeleteContext(GLcontext context)
         FreeVec(v);
     }
     RglHook_MGLDeleteContext(context);
+    PortLost();                             /* the port's list has moved up */
+    if (tell)                               /* its screen has gone */
+    {
+        es.es_StructSize = sizeof(es);
+        es.es_Flags = 0;
+        es.es_Title = (UBYTE *) "RadeonGL";
+        es.es_TextFormat = (UBYTE *) "%s";
+        es.es_GadgetFormat = (UBYTE *) "OK";
+        (void) EasyRequest(NULL, &es, NULL, (ULONG) msg);
+    }
 }
 
 /* the buffer bindings, for glGet */
@@ -1741,8 +1835,12 @@ static void PalPrep(struct Rgl *r)
 
 static void LoadEnd(struct Rgl *r, const struct CoreTexLoad *s, GLenum target, ULONG levels, ULONG several)
 {
-    if (r->core.tex_loss != 0)
-        r->tex_back += Core_TexLoadEnd(&r->core, s, target, levels, several);
+    if (r->core.tex_loss != 0 && Core_TexLoadEnd(&r->core, s, target, levels, several))
+    {
+        r->tex_back++;
+        if (r->tex_back == r->tex_lost)
+            PortLost();
+    }
 }
 
 /* the level a sub-image loads whole, as a mask; 0: a part, or nothing */
@@ -1761,7 +1859,10 @@ void Rgl_HeapLoss(struct Core *c, BOOL another)
     ULONG k;
 
     r = (struct Rgl *) c;                   /* the core is its first field */
-    r->tex_lost += another ? Core_TexLose(c) : Core_TexGone(c);
+    k = another ? Core_TexLose(c) : Core_TexGone(c);
+    r->tex_lost += k;
+    if (k != 0)
+        PortLost();
     if ((v = V31Of(r, FALSE)) != NULL)
         for (k = 0; k < V31_GLYPHS; k++)
             v->glyph[k].tw = 0;
@@ -3470,7 +3571,11 @@ void Hook_GLGenerateMipmap(GLcontext context, GLenum target)
         if (on[i])
             MiniGLDispatchTable.MGLSetState(context, gm_caps[i], GL_TRUE);
     (void) fbo_level;
-    v->r->tex_back += Core_TexMipsEnd(c, &tl);
+    if (Core_TexMipsEnd(c, &tl))
+    {
+        v->r->tex_back++;
+        PortLost();
+    }
     NOTE31(v->r, "glGenerateMipmapEXT", name);
 }
 

@@ -558,7 +558,8 @@ void Card_OffBoard(struct Card *k)
 
 void Card_MemLog(struct LogOut *f, struct Card *k)
 {
-    char n[200];
+    char n[280];
+    ULONG back;
 
     CardView_Log(f, k);
     if (k->kind != CARD_KIND_SCREEN)
@@ -581,7 +582,11 @@ void Card_MemLog(struct LogOut *f, struct Card *k)
     {
         Add(n, sizeof(n), ", texture heaps among them: ");
         AddU(n, sizeof(n), k->heap_losses);
-        Add(n, sizeof(n), " -- THE TEXTURES IN THEM ARE LOST");
+        Add(n, sizeof(n), " -- THE TEXTURES IN THEM ARE LOST (");
+        AddU(n, sizeof(n), Rgl_TexLost(k->core, &back));
+        Add(n, sizeof(n), ", loaded again by the program: ");
+        AddU(n, sizeof(n), back);
+        Add(n, sizeof(n), ")");
     }
     if (k->heap_failed != 0)
         Add(n, sizeof(n), "; at the end the texture heap was off the board, WITH NO ROOM FOR IT");

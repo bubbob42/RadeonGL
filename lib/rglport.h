@@ -52,7 +52,9 @@ struct RglPort
 {
     struct MsgPort rp_Port;         /* ln_Name RGLPORT_NAME, PA_IGNORE */
     UWORD rp_Version;               /* RGLPORT_VERSION of the library */
-    UWORD rp_Reserved;
+    UWORD rp_Lost;                  /* 2026-12-24: bit i: rp_Ctx[i] lost textures with its texture heap
+                                     * (RadeonGLNoMemory) and has not loaded all of them again; 0 in
+                                     * an older library (rp_Reserved) */
     ULONG rp_Size;                  /* sizeof (struct RglPort) of the library */
     const char *rp_IdString;        /* the library's $VER line */
     ULONG rp_Contexts;              /* contexts on the Radeon now (every kind) */
