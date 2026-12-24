@@ -982,6 +982,15 @@ was tested on real hardware.
 
 @{b}History@{ub}
 
+0.75 (24.12.2026)
+    * fixed: glClear() or mglSwitchDisplay() right after a draw with a
+      long vertex program could stop the Radeon's 3D engine. Only
+      programs that use vertex programs were affected
+    * tested with Picasso96 3.7.0 as well: all of GLBench's feature
+      tests, GLQuake and Omega Tide run as with 3.6.3
+    * programs run as fast as with 0.74 (GLQuake's demo1 at 1280 x 720:
+      35.1 fps against 35.2; Omega Tide: 2350 frames against 2352)
+
 0.74 (23.12.2026)
     * vertex programs: one address register (ARL, array[a.x + n]). One
       draw can hold many parts that move by themselves, each vertex

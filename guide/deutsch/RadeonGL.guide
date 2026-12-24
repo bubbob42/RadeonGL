@@ -1063,6 +1063,17 @@ Hardware getestet.
 
 @{b}Versionen@{ub}
 
+0.75 (24.12.2026)
+    * Behoben: glClear() oder mglSwitchDisplay() direkt nach einem
+      Zeichenaufruf mit einem langen Vertex-Programm konnte die
+      3D-Einheit der Radeon anhalten. Betroffen waren nur Programme, die
+      Vertex-Programme nutzen
+    * Auch mit Picasso96 3.7.0 getestet: Alle Funktionstests von GLBench,
+      GLQuake und Omega Tide laufen wie mit 3.6.3
+    * Programme laufen so schnell wie mit 0.74 (GLQuakes demo1 bei
+      1280 x 720: 35,1 Bilder pro Sekunde gegen 35,2; Omega Tide: 2350
+      Bilder gegen 2352)
+
 0.74 (23.12.2026)
     * Vertex-Programme: ein Adressregister (ARL, array[a.x + n]). Ein
       Zeichenaufruf kann viele Teile enthalten, die sich einzeln bewegen;
