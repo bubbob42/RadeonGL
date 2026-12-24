@@ -8,6 +8,10 @@
  * matched by an unlock, one of 0 too -- a bitmap freed without that FROZE the
  * machine and fails here. A bitmap with a copy that is off the board comes
  * back only by a blit from one that is on it (the harder case for us).
+ *
+ * A copy wants its fast RAM in ONE PIECE (Hamiller, 2026-12-24: 72 MB free,
+ * 25 MB the largest piece, no 30 MB copy to be had), and an allocation that
+ * fails takes 0.2 s: the model has a clock, which Delay moves as well.
  */
 
 #include <string.h>
@@ -29,7 +33,13 @@ ULONG Card_HeapNarrow = 0;
 static char env[8];                 /* RadeonGLNoMemory, "" = not set */
 static ULONG board_total, board_used, next_off;
 static ULONG frag;                  /* the largest free block is this much less than all of it */
-static BOOL fast_full;              /* no memory for a copy */
+static ULONG fast_piece;            /* the largest piece of fast RAM: a copy must fit in */
+static BOOL fast_lies;              /* AvailMem says more than P96 gets */
+static ULONG clock50;               /* 1/50 s */
+static int alloc_fails;             /* p96AllocBitMap calls that gave nothing: 0.2 s each */
+static struct BitMap *thief;        /* on the board, with a copy: P96 takes it off for another */
+static char linetext[512];
+static int lines;
 static int scr_fails;               /* the next n screens do not open */
 static BOOL scr_nomem_tag, flags_seen;
 static int live, held, delays, blits;
@@ -49,7 +59,22 @@ LONG GetVar(STRPTR name, STRPTR buf, LONG size, LONG flags)
     strncpy((char *) buf, env, (size_t) size);
     return (LONG) strlen(env);
 }
-void Delay(LONG ticks) { (void) ticks; CHECK_INT(held, 0); delays++; }
+void Delay(LONG ticks) { CHECK_INT(held, 0); delays++; clock50 += (ULONG) ticks; }
+struct DateStamp *DateStamp(struct DateStamp *d)
+{
+    d->ds_Days = 17000;             /* midnight comes at 50 * 60 ticks */
+    d->ds_Minute = 1439 + (LONG) (clock50 / 3000);
+    if (d->ds_Minute >= 1440) { d->ds_Days += d->ds_Minute / 1440; d->ds_Minute %= 1440; }
+    d->ds_Tick = (LONG) (clock50 % 3000);
+    return d;
+}
+ULONG AvailMem(ULONG flags) { CHECK_HEX(flags, 0x20004UL); return fast_lies ? 100 * MB : fast_piece; }
+void Rgl_LineNow(struct Core *c, const char *s)
+{
+    CHECK(c == &core && s[strlen(s) - 1] == '\n');
+    lines++;
+    strcpy(linetext, s);
+}
 struct Screen *LockPubScreen(STRPTR name) { (void) name; return &wb; }
 void UnlockPubScreen(STRPTR name, struct Screen *s) { (void) name; CHECK(s == &wb); }
 void InitRastPort(struct RastPort *rp) { rp->BitMap = NULL; }
@@ -60,8 +85,12 @@ void Rgl_LogPut(struct LogOut *f, const char *s) { (void) f; strcat(logtext, s);
 
 static ULONG Bytes(struct BitMap *bm) { return bm->w * bm->bpp * bm->h; }
 
+static void OffBoard(struct BitMap *bm);
+
 static BOOL ToBoard(struct BitMap *bm)
 {
+    if (board_used + Bytes(bm) > board_total && thief != NULL && thief->board && thief != bm)
+        OffBoard(thief);
     if (board_used + Bytes(bm) > board_total)
         return FALSE;
     board_used += Bytes(bm);
@@ -92,8 +121,13 @@ struct BitMap *p96AllocBitMap(ULONG w, ULONG h, ULONG depth, ULONG flags, struct
         flags_seen = TRUE;
         CHECK(lib.lib_Version > 3 || (lib.lib_Version == 3 && lib.lib_Revision >= 10));
     }
-    if (!(flags & 0x10000UL) && fast_full)
+    if ((!(flags & 0x10000UL) && w * h * (depth / 8) > fast_piece)
+        || ((flags & 0x10000UL) && (friend == NULL || !friend->board)))
+    {
+        alloc_fails++;
+        clock50 += 10;
         return NULL;
+    }
     bm = calloc(1, sizeof(*bm));
     bm->w = w; bm->h = h; bm->bpp = depth / 8;
     bm->nomem = (flags & 0x10000UL) != 0;
@@ -102,7 +136,11 @@ struct BitMap *p96AllocBitMap(ULONG w, ULONG h, ULONG depth, ULONG flags, struct
     if (friend != NULL && friend->board)
         (void) ToBoard(bm);
     if (!bm->board && bm->nomem)
-        bm->lost = 1;
+    {
+        alloc_fails++;
+        clock50 += 10;
+        bm->lost = 1;               /* (the harder way: a bitmap, but a lost one) */
+    }
     return bm;
 }
 void p96FreeBitMap(struct BitMap *bm)
@@ -204,7 +242,11 @@ static void Start(ULONG megabytes, const char *nomem)
     strcpy(env, nomem);
     board_total = megabytes * MB;
     board_used = next_off = frag = 0;
-    fast_full = FALSE;
+    fast_piece = 200 * MB;
+    fast_lies = FALSE;
+    clock50 = 0;
+    alloc_fails = lines = 0;
+    thief = NULL;
     lib.lib_Revision = 10;
     scr_fails = live = held = delays = blits = 0;
     flags_seen = FALSE;
@@ -371,6 +413,36 @@ static void Open(void)
     card.b[CARD_RING].bytes = 65 * 4096;
 }
 
+/* A flush as card.c's CardFlush: TRUE when it was dropped with a bitmap off
+ * the board */
+static BOOL Flush(void)
+{
+    ULONG i;
+
+    card.flushes++;
+    clock50++;                      /* the frame's own work */
+    for (i = 0; i < CARD_NBM; i++)
+        if (card.b[i].bm != NULL && !card.b[i].bm->board)
+        {
+            Card_OffBoard(&card);
+            return TRUE;
+        }
+    return FALSE;
+}
+
+/* n flushes, the first not counted when it finds a loss: how many were
+ * dropped after it */
+static ULONG Flushes(ULONG n)
+{
+    ULONG d;
+
+    d = 0;
+    Flush();
+    while (n-- > 0)
+        d += Flush();
+    return d;
+}
+
 static void TestLoss(void)
 {
     ULONG gpu;
@@ -402,11 +474,14 @@ static void TestLoss(void)
     CHECK_INT(card.drop_next, 1);               /* the stream's bytes were in the lost one */
     CHECK_HEX(glerr, 0x0505);
     Card_MemLog(NULL, &card);
-    CHECK(strstr(logtext, "ITS TEXTURES ARE LOST") != NULL);
+    CHECK(strstr(logtext, "texture heap kept; bitmaps without one that P96 threw away, replaced: 2, texture "
+                 "heaps among them: 1 -- THE TEXTURES IN THEM ARE LOST\n") != NULL);
     /* everything has a copy from now on */
     glerr = 0;
     p96FreeBitMap(card.b[CARD_TARGET].bm);
-    CHECK(Card_AllocTarget(&card, TARGET) && !card.tgt_nomem && !Card_HeapAgain(&card));
+    CHECK(Card_AllocTarget(&card, TARGET) && !card.tgt_nomem);
+    Flush();
+    CHECK_INT(card.nomem_lost, 2);
     CHECK_INT(glerr, 0);
     Finish();
 
@@ -419,7 +494,6 @@ static void TestLoss(void)
     CHECK(Card_HeapAgain(&card));
     CHECK(!card.b[CARD_HEAP].bm->board && !card.b[CARD_HEAP].bm->lost);
     CHECK_INT(card.heap_delta, 0); CHECK_INT(blits, 0);
-    CHECK(!Card_HeapAgain(&card));
     CHECK(ToBoard(&scr_bm));
     scr_bm.lost = 0;
     ibase.FirstScreen = &scr;
@@ -428,25 +502,148 @@ static void TestLoss(void)
     CHECK_INT(card.nomem_lost, 1);
     Finish();
 
-    /* no memory for a copy: the lost one stays in its slot, later it works */
-    Open();
-    OffBoard(card.b[CARD_HEAP].bm);
-    fast_full = TRUE;
-    Card_OffBoard(&card);
-    CHECK(card.b[CARD_HEAP].bm->lost && card.heap_nomem == CARD_HEAPMEM_NONE && live == 3);
-    CHECK_INT(blits, 0);
-    CHECK(delays > 0);
-    fast_full = FALSE;
-    Card_OffBoard(&card);
-    CHECK(card.b[CARD_HEAP].bm->board && card.heap_nomem == CARD_HEAPMEM_LOST && live == 3);
-    Finish();
-
     /* a context given up (a hung engine): no P96 call at all */
     Open();
     OffBoard(card.b[CARD_HEAP].bm);
     card.lost = CARD_LOST_FENCE;
     Card_OffBoard(&card);
     CHECK(!Card_HeapAgain(&card) && card.nomem_lost == 0);
+    CHECK_INT(alloc_fails, 0); CHECK_INT(lines, 0); CHECK_INT(glerr, 0);
+    Finish();
+}
+
+/* Hamiller, 2026-12-24: fast RAM has no piece of 30 MB */
+static void TestPieces(void)
+{
+    static struct BitMap other;
+    ULONG n;
+
+    /* the GL screen in front, the board has the room: another heap without a
+     * copy, at the first flush, and no try that takes 0.2 s */
+    Open();
+    fast_piece = 25 * MB;
+    OffBoard(card.b[CARD_TARGET].bm);
+    OffBoard(card.b[CARD_HEAP].bm);
+    n = Flushes(4);
+    CHECK_INT(n, 0);
+    CHECK_INT(alloc_fails, 0);
+    CHECK(card.b[CARD_HEAP].bm->board && card.b[CARD_HEAP].bm->nomem && card.heap_nomem == CARD_HEAPMEM_NONE);
+    CHECK_HEX(card.b[CARD_HEAP].bm->grey, 0xBFBFBFBFUL);
+    CHECK_HEX((0xc0000000UL + card.b[CARD_HEAP].bm->off + card.heap_delta) & 4095, 0);
+    CHECK(card.b[CARD_TARGET].bm->board && !card.b[CARD_TARGET].bm->nomem);     /* 2 MB: with one */
+    CHECK_INT(card.drop_next, 1);
+    CHECK_HEX(glerr, 0x0505);
+    CHECK_INT(live, 3); CHECK_INT(card.heap_losses, 1); CHECK_INT(lines, 0);
+    /* lost a second time, and a third, now with fast RAM */
+    glerr = 0;
+    OffBoard(card.b[CARD_HEAP].bm);
+    CHECK_INT(Flushes(2), 0);
+    CHECK(card.b[CARD_HEAP].bm->board && card.b[CARD_HEAP].bm->nomem);
+    CHECK_HEX(glerr, 0x0505);
+    fast_piece = 60 * MB;
+    OffBoard(card.b[CARD_HEAP].bm);
+    CHECK_INT(Flushes(2), 0);
+    CHECK(card.b[CARD_HEAP].bm->board && !card.b[CARD_HEAP].bm->nomem && card.heap_nomem == CARD_HEAPMEM_LOST);
+    CHECK_INT(card.heap_losses, 3); CHECK_INT(live, 3); CHECK_INT(alloc_fails, 0);
+    logtext[0] = 0;
+    Card_MemLog(NULL, &card);
+    CHECK(strstr(logtext, "texture heaps among them: 3 --") != NULL && strstr(logtext, "NO ROOM") == NULL);
+    Finish();
+
+    /* no fast RAM at all: the back buffer without a copy again, too */
+    Open();
+    fast_piece = 1 * MB;
+    OffBoard(card.b[CARD_TARGET].bm);
+    CHECK_INT(Flushes(2), 0);
+    CHECK(card.tgt_nomem && card.b[CARD_TARGET].bm->board && card.b[CARD_TARGET].bm->nomem);
+    CHECK_INT(alloc_fails, 0);
+    /* ... and at a resize after a loss */
+    p96FreeBitMap(card.b[CARD_TARGET].bm);
+    card.b[CARD_TARGET].bm = NULL;
+    CHECK(Card_AllocTarget(&card, TARGET) && card.tgt_nomem && card.b[CARD_TARGET].bm->board);
+    CHECK_INT(live, 3);
+    Finish();
+
+    /* another program's screen with a copy fills the board: P96 takes it off */
+    Open();
+    fast_piece = 25 * MB;
+    OffBoard(card.b[CARD_HEAP].bm);
+    memset(&other, 0, sizeof(other));
+    other.w = 1024; other.bpp = 4; other.live = 1;
+    other.h = (board_total - board_used) / 4096;
+    CHECK(ToBoard(&other));
+    thief = &other;
+    CHECK_INT(Flushes(2), 0);
+    CHECK(card.b[CARD_HEAP].bm->board && !other.board);
+    Finish();
+
+    /* the board full for good: said once in the log, in glGetError at each
+     * flush after a second, few tries; back soon after there is room */
+    Open();
+    fast_piece = 25 * MB;
+    OffBoard(card.b[CARD_HEAP].bm);
+    memset(&other, 0, sizeof(other));
+    other.w = 1024; other.bpp = 4; other.live = 1;
+    other.h = (board_total - board_used) / 4096;
+    CHECK(ToBoard(&other));
+    n = Flushes(5);
+    CHECK_INT(n, 5); CHECK_INT(glerr, 0); CHECK_INT(lines, 0); CHECK_INT(alloc_fails, 1);
+    while (clock50 < 500)                   /* 10 s */
+        Flush();
+    CHECK_INT(alloc_fails, 5);              /* at 0, 2, 4, 6 and 8 s */
+    CHECK_INT(lines, 1);
+    CHECK(strstr(linetext, "30728 KB in one piece wanted, fast RAM has 25600 KB, the board ") != NULL);
+    glerr = 0;
+    Flush();
+    CHECK_HEX(glerr, 0x0505);
+    CHECK(card.b[CARD_HEAP].bm->lost && live == 3);
+    logtext[0] = 0;
+    Card_MemLog(NULL, &card);
+    CHECK(strstr(logtext, "WITH NO ROOM FOR IT") != NULL);
+    n = clock50;
+    OffBoard(&other);
+    while (!card.b[CARD_HEAP].bm->board && clock50 < n + 1000)
+        Flush();
+    CHECK(card.b[CARD_HEAP].bm->board && clock50 - n <= 120);
+    CHECK_INT(lines, 1);
+    Finish();
+
+    /* AvailMem says yes, P96 no: without a copy at once */
+    Open();
+    fast_piece = 25 * MB;
+    fast_lies = TRUE;
+    OffBoard(card.b[CARD_HEAP].bm);
+    CHECK_INT(Flushes(2), 0);
+    CHECK(card.b[CARD_HEAP].bm->nomem && alloc_fails == 1);
+    Finish();
+}
+
+/* An upload that finds the heap gone (Card_VramBegin): never silent */
+static void TestUpload(void)
+{
+    ULONG i;
+
+    /* another screen in front, no piece of 30 MB: no try, but the error, at
+     * each one; one line */
+    Open();
+    fast_piece = 25 * MB;
+    ibase.FirstScreen = &wb;
+    OffBoard(&scr_bm);
+    OffBoard(card.b[CARD_HEAP].bm);
+    for (i = 0; i < 3; i++)
+    {
+        glerr = 0;
+        CHECK(!Card_HeapAgain(&card));
+        CHECK_HEX(glerr, 0x0505);
+    }
+    CHECK_INT(alloc_fails, 0); CHECK_INT(lines, 1); CHECK_INT(delays, 0);
+    CHECK(card.b[CARD_HEAP].bm->lost && live == 3);
+    /* the GL screen comes back: the next upload has a heap at once */
+    CHECK(ToBoard(&scr_bm));
+    scr_bm.lost = 0;
+    ibase.FirstScreen = &scr;
+    CHECK(Card_HeapAgain(&card) && card.b[CARD_HEAP].bm->board && card.b[CARD_HEAP].bm->nomem);
+    CHECK_INT(card.drop_next, 1);
     Finish();
 }
 
@@ -467,6 +664,8 @@ int main(void)
     TestOpen();
     TestTight();
     TestLoss();
+    TestPieces();
+    TestUpload();
     TestWhy();
     return tk_done("test_cardmem");
 }

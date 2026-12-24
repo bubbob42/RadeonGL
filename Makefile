@@ -1226,7 +1226,7 @@ build/host/test_flip: build/host/test_flip.o
 # bitmaps without Picasso96's copy (lib/cardmem.c) against a model of the
 # board; the Amiga's headers are test/host/p96mock.h under their names
 P96SHIM := build/host/p96shim
-P96SHIM_H := exec/interrupts exec/tasks dos/dos dos/dosextens intuition/intuition intuition/intuitionbase \
+P96SHIM_H := exec/interrupts exec/tasks exec/memory dos/dos dos/dosextens intuition/intuition intuition/intuitionbase \
              intuition/screens graphics/gfx utility/tagitem libraries/Picasso96 \
              proto/exec proto/dos proto/graphics proto/intuition proto/Picasso96
 $(P96SHIM)/made: Makefile

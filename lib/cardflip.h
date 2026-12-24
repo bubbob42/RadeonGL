@@ -230,6 +230,8 @@ void CardFlip_Quiet(struct Card *k);
 /* (rgl.c's delete log: a 4 KB buffer, one Write per 4 KB) */
 struct LogOut;
 void Rgl_LogPut(struct LogOut *f, const char *s);
+struct Core;
+void Rgl_LineNow(struct Core *c, const char *s);        /* rgl31.c: into the program's log at once */
 void CardFlip_Log(struct LogOut *f, struct Card *k);         /* rglss.c, then: */
 void CardFlip_LogBase(struct LogOut *f, struct Card *k);
 

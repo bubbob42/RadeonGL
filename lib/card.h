@@ -264,7 +264,7 @@ struct Card
     ULONG hang_status;          /* RBBM_STATUS when the last one was given up */
     ULONG reset_stage;          /* Reset3D: the last stage it ran (1-3) */
     ULONG reset_status;         /* ... and RBBM_STATUS after it */
-    ULONG layout_spare[1];
+    ULONG off_said;             /* 2026-12-24 (cardmem.c): the log heard that nothing can be drawn */
     /* 2026-11-24, branch hang-watchdog (GLMix 0.2 and Pelt froze the
      * machine after recovered hangs: another task met the hung engine in
      * Radeon.card's untimed wait before PreSettle ran). A vertical-blank
@@ -321,11 +321,15 @@ struct Card
      * them from here. */
     ULONG scr_nomem;            /* 2026-12-24 (cardmem.c): the GL screen has no copy in fast RAM */
     ULONG tgt_nomem;            /* ... nor the back buffer (colour and depth) */
-    ULONG nomem_lost;           /* bitmaps P96 threw away; from the first on, all with a copy */
+    ULONG nomem_lost;           /* bitmaps P96 threw away; from the first on, a copy is asked for first */
     ULONG heap_nomem;           /* the texture heap has no copy: CARD_HEAPMEM_* */
     ULONG heap_room;            /* the board's largest free block beside it, KB (the log) */
     ULONG pulled;               /* bitmaps with a copy asked back onto the board */
-    ULONG layout_spare2[5];
+    ULONG heap_losses;          /* texture heaps P96 threw away and another replaced */
+    ULONG tgt_failed;           /* when the last try for a back buffer failed (cardmem.c Now), 0: none */
+    ULONG heap_failed;          /* ... for a texture heap */
+    ULONG off_since;            /* flushes in a row off the board, the screen in front: the first one's time */
+    ULONG off_last;             /* ... flushes at the last one */
 };
 
 ULONG Card_WdCheck(struct Card *k);     /* the VERTB server's body (interrupt) */
@@ -367,7 +371,7 @@ void CardView_Log(struct LogOut *f, struct Card *k);
 #define CARD_HEAPMEM_COPY   0UL     /* heap_nomem: with a copy, as up to 0.75 */
 #define CARD_HEAPMEM_NONE   1UL     /* without */
 #define CARD_HEAPMEM_TIGHT  2UL     /* with one: too little room on the board */
-#define CARD_HEAPMEM_LOST   3UL     /* with one, after P96 threw the first away */
+#define CARD_HEAPMEM_LOST   3UL     /* with one, after P96 threw one without away */
 struct TagItem;
 struct Screen *Card_OpenScreen(struct Card *k, struct TagItem *tags);
 BOOL Card_AllocTarget(struct Card *k, ULONG bytes);

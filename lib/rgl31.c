@@ -6,6 +6,7 @@
  */
 #include <exec/types.h>
 #include <exec/memory.h>
+#include <dos/dosextens.h>
 #include <proto/exec.h>
 #include <proto/dos.h>
 #include <libraries/minigl_dispatch.h>
@@ -4315,4 +4316,29 @@ UWORD *Rgl_BlankImage(void)
     }
     Permit();
     return (k != NULL) ? k->image : NULL;
+}
+
+/* --- A line in the log at once (2026-12-24, cardmem.c) ----------------------------
+ * As rgllog.c's Rgl_VramLine: for a program that may never get to the log
+ * it writes at its end. s ends with a newline. */
+void Rgl_LineNow(struct Core *c, const char *s)
+{
+    struct Rgl *r;
+    struct FileHandle *h;
+    LONG args[2];
+    BPTR fh;
+
+    r = (struct Rgl *) c;                   /* the core is its first field */
+    fh = Open((STRPTR) r->log, MODE_READWRITE);
+    if (fh == 0)
+        return;
+    h = BADDR(fh);
+    if (h->fh_Type != NULL)                 /* (NIL:) */
+    {
+        (void) Seek(fh, 0, OFFSET_END);
+        args[0] = (LONG) r->frame;
+        args[1] = (LONG) s;
+        (void) VFPrintf(fh, (STRPTR) "RadeonGL: frame %ld: %s", args);
+    }
+    (void) Close(fh);
 }

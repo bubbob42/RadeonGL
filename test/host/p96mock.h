@@ -16,6 +16,9 @@ struct Window { int w; };
 struct Task;
 struct MsgPort;
 struct TagItem { ULONG ti_Tag; ULONG ti_Data; };
+struct DateStamp { LONG ds_Days, ds_Minute, ds_Tick; };
+#define MEMF_FAST       4UL
+#define MEMF_LARGEST    0x20000UL
 #define TAG_DONE    0UL
 #define TAG_IGNORE  1UL
 
@@ -50,6 +53,8 @@ enum { P96BMA_WIDTH = 1, P96BMA_HEIGHT, P96BMA_BYTESPERPIXEL, P96BMA_BYTESPERROW
 
 LONG GetVar(STRPTR name, STRPTR buf, LONG size, LONG flags);
 void Delay(LONG ticks);
+struct DateStamp *DateStamp(struct DateStamp *d);
+ULONG AvailMem(ULONG flags);
 struct Screen *LockPubScreen(STRPTR name);
 void UnlockPubScreen(STRPTR name, struct Screen *s);
 struct BitMap *AllocBitMap(ULONG w, ULONG h, ULONG depth, ULONG flags, struct BitMap *friend);
