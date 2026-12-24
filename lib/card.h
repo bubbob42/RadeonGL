@@ -322,7 +322,9 @@ struct Card
     ULONG scr_nomem;            /* 2026-12-24 (cardmem.c): the GL screen has no copy in fast RAM */
     ULONG tgt_nomem;            /* ... nor the back buffer (colour and depth) */
     ULONG nomem_lost;           /* bitmaps P96 threw away; from the first on, all with a copy */
-    ULONG layout_spare2[8];
+    ULONG heap_nomem;           /* the texture heap has no copy: CARD_HEAPMEM_* */
+    ULONG heap_room;            /* the board's largest free block beside it, KB (the log) */
+    ULONG layout_spare2[6];
 };
 
 ULONG Card_WdCheck(struct Card *k);     /* the VERTB server's body (interrupt) */
@@ -358,10 +360,19 @@ void CardView_Log(struct LogOut *f, struct Card *k);
  * views' first) */
 #define CARD_NOMEM_SCREEN   1UL
 #define CARD_NOMEM_TARGET   2UL
-#define CARD_NOMEM_ALL      (CARD_NOMEM_SCREEN | CARD_NOMEM_TARGET)
+#define CARD_NOMEM_HEAP     4UL
+#define CARD_NOMEM_ALL      (CARD_NOMEM_SCREEN | CARD_NOMEM_TARGET | CARD_NOMEM_HEAP)
+#define CARD_HEAPMEM_COPY   0UL     /* heap_nomem: with a copy, as up to 0.75 */
+#define CARD_HEAPMEM_NONE   1UL     /* without */
+#define CARD_HEAPMEM_TIGHT  2UL     /* with one: too little room on the board */
+#define CARD_HEAPMEM_LOST   3UL     /* with one, after P96 threw the first away */
 struct TagItem;
 struct Screen *Card_OpenScreen(struct Card *k, struct TagItem *tags);
 BOOL Card_AllocTarget(struct Card *k, ULONG bytes);
+BOOL Card_HeapNoMem(struct Card *k);
+BOOL Card_HeapAgain(struct Card *k);
+void Card_TargetAgain(struct Card *k);
+void Card_FormatWhy(char *why, ULONG len, const char *whose, struct BitMap *bm);
 void Card_OffBoard(struct Card *k);
 void Card_MemLog(struct LogOut *f, struct Card *k);
 

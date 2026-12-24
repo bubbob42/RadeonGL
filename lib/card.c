@@ -1552,7 +1552,7 @@ ULONG *Card_VramBegin(struct Card *k)
     SettleOthers(k);
     OvLock(k, CARD_OV_VRAM);
     WHERE(20, k->pending);
-    if (!LockBm(k, CARD_HEAP, TRUE))
+    if (!LockBm(k, CARD_HEAP, TRUE) && !(Card_HeapAgain(k) && LockBm(k, CARD_HEAP, TRUE)))
     {
         Card_Release();
         return NULL;
@@ -1854,10 +1854,10 @@ static struct Screen *OpenIntuiScreen(struct Card *k, ULONG id, ULONG w, ULONG h
     return scr;
 }
 
-/* 2026-12-24: OpenGLScreen and AllocTarget are six bytes shorter than 0.75's
- * (cardmem.c); CardFlush, which GCC emits behind this, keeps its place
- * (tools/hot_layout.py) */
-const UBYTE Card_LayoutPad[6] = { 0 };
+/* 2026-12-24: what went from here to cardmem.c (FormatWhy) less what was
+ * added since 0.75; CardFlush, which GCC emits behind this, keeps its place
+ * (tools/hot_layout.py). Code added in front of it: take it from here. */
+const UBYTE Card_LayoutPad[380] = { 0 };
 
 /* The GL screen closed the way it was opened; FALSE while a visitor window
  * holds it */
@@ -2330,7 +2330,7 @@ static ULONG OpenRest(struct Card *k, ULONG check, char *why, ULONG whylen)
      * the program's bitmap; the Workbench way is the screen kind's only. */
     top = k->heap_top;
     step = 2UL << 20;
-    ok = FALSE;
+    ok = Card_HeapNoMem(k);         /* 2026-12-24: without a copy in fast RAM (cardmem.c) */
     for (size = top; !ok && !Card_HeapNarrow && size >= k->heap_min;
          size = (size > step) ? size - step : (size >> 1))
     {
@@ -2374,6 +2374,7 @@ static ULONG OpenRest(struct Card *k, ULONG check, char *why, ULONG whylen)
     }
 
     /* the chip, inside one lock of the three */
+    Card_TargetAgain(k);            /* the heap may have pushed it off (cardmem.c) */
     if (!LockBm(k, CARD_TARGET, FALSE) || !LockBm(k, CARD_RING, FALSE)
         || !LockBm(k, CARD_HEAP, FALSE))
     {
@@ -2552,32 +2553,6 @@ static ULONG ShowFormat(struct BitMap *bm, ULONG *bpp)
     return 0;
 }
 
-static ULONG StrLen(const char *s)
-{
-    ULONG n;
-
-    for (n = 0; s[n] != 0; n++)
-        ;
-    return n;
-}
-
-/* Why a bitmap's format cannot take GL: its format named (the A4000D's
- * 24-bit Workbench, 2026-11-07, was the first one refused). */
-static void FormatWhy(char *why, ULONG len, const char *whose, struct BitMap *bm)
-{
-    ULONG fmt;
-    const char *name;
-
-    fmt = p96GetBitMapAttr(bm, P96BMA_ISP96) ? p96GetBitMapAttr(bm, P96BMA_RGBFORMAT) : RGBFB_NONE;
-    name = (fmt == RGBFB_CLUT) ? " is 8 bit (CLUT)"
-         : (fmt == RGBFB_R8G8B8 || fmt == RGBFB_B8G8R8) ? " is 24 bit (R8G8B8 or B8G8R8)"
-         : (fmt == RGBFB_NONE) ? " is not a Picasso96 bitmap (planar)"
-         : " has a byte order the Radeon does not render";
-    Why(why, len, whose);
-    Why(why + StrLen(why), len - StrLen(why), name);
-    Why(why + StrLen(why), len - StrLen(why), ": the Radeon renders 15, 16 and 32 bit (R5G5B5PC, R5G6B5PC, B8G8R8A8)");
-}
-
 /* The window kind's show bitmap: a friend of the window's screen at the
  * context's size, where the present copies the frame and from where it is
  * blitted into the window. */
@@ -2675,7 +2650,7 @@ static ULONG OpenWindowKind(struct Card *k, struct Window *win, ULONG own, const
     k->show_format = ShowFormat(sbm, &bpp);
     if (k->show_format == 0)
     {
-        FormatWhy(why, whylen, "the window's screen", sbm);
+        Card_FormatWhy(why, whylen, "the window's screen", sbm);
         return CARD_FAILED;
     }
     Card_InnerSize(k, &w, &h);
@@ -2864,7 +2839,7 @@ static ULONG CardOpenBitMap(struct Card *k, struct BitMap *bm, const struct Card
     if (!p96GetBitMapAttr(bm, P96BMA_ISP96))
         Why(why, whylen, "the bitmap is not a Picasso96 bitmap");
     else if ((k->show_format = ShowFormat(bm, &bpp)) == 0)
-        FormatWhy(why, whylen, "the bitmap", bm);
+        Card_FormatWhy(why, whylen, "the bitmap", bm);
     else if (!BitMapOnRadeon(bm, &k->board))
     {
         if (AnyRadeon())
