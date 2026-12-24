@@ -204,6 +204,14 @@ static APTR HostAlloc(APTR env, ULONG size) { (void) env; return calloc(1, size)
 static void HostFree(APTR env, APTR mem, ULONG size) { (void) env; (void) size; free(mem); }
 static LONG HostIdle(APTR env) { (void) env; return 0; }
 
+/* glClear as the library does it (lib/rgltable.c Rgltab_GLClear) */
+static void Clear(ULONG mask)
+{
+    VProg_Quiet(&core, 1);
+    Core_Clear(&core, mask);
+    VProg_Quiet(&core, 0);
+}
+
 static void Fresh(void)
 {
     struct CoreTarget t;
@@ -294,6 +302,48 @@ static void Px(LONG x, LONG y, ULONG *r, ULONG *g, ULONG *b)
 
 /* The checker over the whole stream (src/r200/r2check.c): what the library
  * sends with RadeonGLCheck on */
+/* SE_VAP_CNTL written while a program's draw may still run: every such write
+ * needs SE_TCL_STATE_FLUSH behind that draw (as the DRM does it). MEASURED
+ * 2026-12-24 (GLBench shader.vp.held.program, Hamiller): a glClear right
+ * after a draw of a 64-instruction program stopped the CP without it. */
+static ULONG Unflushed(ULONG n)
+{
+    ULONG at, h, reg, cnt, k, v, prog, drawn, bad;
+
+    prog = drawn = bad = 0;
+    for (at = 0; at < n; )
+    {
+        h = cs.swap ? R2Cs_Swap32(stream[at]) : stream[at];
+        if ((h >> 30) == 0)
+        {
+            reg = (h & 0x7fffUL) << 2;
+            cnt = ((h >> 16) & 0x3fffUL) + 1;
+            for (k = 0; k < cnt && (h & 0x8000UL) == 0; k++)
+            {
+                v = cs.swap ? R2Cs_Swap32(stream[at + 1 + k]) : stream[at + 1 + k];
+                if (reg + 4 * k == R_SE_TCL_STATE_FLUSH)
+                    drawn = 0;
+                else if (reg + 4 * k == R_SE_VAP_CNTL)
+                {
+                    bad += prog && drawn;
+                    prog = (v & R2PVS_VAP_PROG_VTX_SHADER_ENABLE) != 0;
+                    drawn = 0;
+                }
+            }
+            at += 1 + cnt;
+        }
+        else if ((h >> 30) == 3)
+        {
+            if (prog)
+                drawn = 1;          /* a draw (or its arrays) */
+            at += 2 + ((h >> 16) & 0x3fffUL);
+        }
+        else
+            at++;
+    }
+    return bad;
+}
+
 static void Checked(ULONG n, const char *name)
 {
     struct R2ChkCfg cfg;
@@ -312,6 +362,7 @@ static void Checked(ULONG n, const char *name)
         printf("  %s: checker %s at %lu what 0x%lx value 0x%lx\n", name, R2Chk_ErrorName(e),
                (unsigned long) err.at, (unsigned long) err.what, (unsigned long) err.value);
     CHECK_INT(e, R2CE_OK);
+    CHECK_INT(Unflushed(n), 0);
 }
 
 static void Checker(void)
@@ -339,7 +390,7 @@ static void Checker(void)
 static void SceneState(void)
 {
     Core_ClearColor(&core, 0.1f, 0.1f, 0.1f, 0.0f);
-    Core_Clear(&core, GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    Clear( GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     Core_MatrixMode(&core, GL_PROJECTION);
     Core_LoadIdentity(&core);
     Core_Frustum(&core, -1.0, 1.0, -0.75, 0.75, 1.0, 20.0);
@@ -520,7 +571,7 @@ static void test_toggle(void)
 
     Fresh();
     Core_ClearColor(&core, 0.0f, 0.0f, 0.0f, 0.0f);
-    Core_Clear(&core, GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    Clear( GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     Core_MatrixMode(&core, GL_PROJECTION);
     Core_LoadIdentity(&core);
     Core_MatrixMode(&core, GL_MODELVIEW);
@@ -611,7 +662,7 @@ static void test_toggle64(void)
     Fresh();
     Core_Viewport(&core, 0, 0, 64, 64);
     Core_ClearColor(&core, 0.0f, 0.0f, 0.0f, 0.0f);
-    Core_Clear(&core, GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    Clear( GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     Core_MatrixMode(&core, GL_PROJECTION);
     Core_LoadIdentity(&core);
     Core_Ortho(&core, 0.0, 64.0, 0.0, 64.0, -1.0, 1.0);
@@ -696,7 +747,7 @@ static void test_palette(void)
         Fresh();
         Core_Viewport(&core, 0, 0, 64, 64);
         Core_ClearColor(&core, 0.0f, 0.0f, 0.0f, 0.0f);
-        Core_Clear(&core, GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        Clear( GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
         Core_MatrixMode(&core, GL_PROJECTION);
         Core_LoadIdentity(&core);
         Core_Ortho(&core, 0.0, 64.0, 0.0, 64.0, -1.0, 1.0);
@@ -715,7 +766,7 @@ static void test_palette(void)
             vec = core.vp->stat_param_vecs;
             PartAt(5, 1.0f + 7.0f * 8.0f, 1.0f + 7.0f * 8.0f);     /* to the last cell */
             Core_ClearDepth(&core, 1.0);
-            Core_Clear(&core, GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+            Clear( GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
             Parts();
             CHECK_INT(core.vp->stat_param_vecs, vec + 89);          /* a clear: all */
             PartAt(5, 1.0f + 6.0f * 8.0f, 1.0f + 7.0f * 8.0f);     /* and beside it */
@@ -759,7 +810,7 @@ static void StateDump(int after)
     Fresh();
     Core_Viewport(&core, 0, 0, 64, 64);
     Core_ClearColor(&core, 0.0f, 0.0f, 0.0f, 0.0f);
-    Core_Clear(&core, GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    Clear( GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     Core_MatrixMode(&core, GL_PROJECTION);
     Core_LoadIdentity(&core);
     Core_Ortho(&core, 0.0, 64.0, 0.0, 64.0, -1.0, 1.0);
@@ -1022,7 +1073,7 @@ static void test_clearvap(void)
     Use(&prog_a, size);
     Tri(1, 0.0f);
     VProg_Quiet(&core, 1);                          /* lib/rgltable.c's glClear */
-    Core_Clear(&core, GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    Clear( GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     VProg_Quiet(&core, 0);
     Core_Validate(&core);                           /* a draw that skipped the hooks */
     Tri(1, 0.0f);
@@ -1141,7 +1192,7 @@ static void test_bank0off(void)
     VProg_Enable(&core, 0);
     CHECK(core.dirty & D_INIT);
     VProg_Quiet(&core, 1);
-    Core_Clear(&core, GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    Clear( GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     VProg_Quiet(&core, 0);
     Tri(0, 0.0f);                                   /* the fixed function again */
     n = Streamed();
@@ -1307,7 +1358,7 @@ static void test_params(void)
         {
             ParSet(step);
             if (step == 7)
-                Core_Clear(&core, GL_DEPTH_BUFFER_BIT);
+                Clear( GL_DEPTH_BUFFER_BIT);
             if (step % 4 == 3)
                 Core_Translatef(&core, 0.2f, 0.1f, 0.0f);
             if (pass == 0)
@@ -1340,7 +1391,7 @@ static void test_params(void)
     CHECK(core.vp->stat_param_vecs > vec);
     CHECK_INT(core.vp->stat_param_uploads, up + 1);
     vec = core.vp->stat_param_vecs;
-    Core_Clear(&core, GL_DEPTH_BUFFER_BIT);
+    Clear( GL_DEPTH_BUFFER_BIT);
     Tri(1, 0.0f);
     CHECK_INT(core.vp->stat_param_vecs, vec + 10);  /* the bit was off: all */
     Core_Fogfv(&core, GL_FOG_START, &start, 1);

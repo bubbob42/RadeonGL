@@ -1046,6 +1046,13 @@ void VProg_Quiet(struct Core *c, ULONG on)
         return;
     if (on)
     {
+        /* the clear and the present turn the program off in SE_VAP_CNTL
+         * while its last draw may still run: flushed first, as in Send and
+         * VProg_Update. MEASURED 2026-12-24 (GLBench shader.vp.held.program,
+         * Hamiller): a clear right after a draw of a 64-instruction program
+         * stopped the CP in 17 runs of 17 without it, in none with it. */
+        if (s->active)
+            R2E_Reg(c->cs, R_SE_TCL_STATE_FLUSH, 0);
         HoldFixed(c, s);            /* the clear validates with the program bit still on */
         if (s->fs_active)
         {
@@ -1075,5 +1082,6 @@ void VProg_FsChanged(struct Core *c)
 }
 
 /* vprog.o at 10,896 bytes, 0.73's size (see VProg_Update above; the
- * parameters went to vpparam.c 2026-12-23): nothing reads it */
-const char VProg_LayoutPad[216] = "layout pad (vprog.c)";
+ * parameters went to vpparam.c 2026-12-23; 216 until VProg_Quiet's flush,
+ * 2026-12-24, +24): nothing reads it */
+const char VProg_LayoutPad[192] = "layout pad (vprog.c)";
