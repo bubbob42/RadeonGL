@@ -30,7 +30,8 @@ static struct Library lib = { 3, 10 };
 struct Library *P96Base = &lib;
 ULONG Card_HeapNarrow = 0;
 
-static char env[8];                 /* RadeonGLNoMemory, "" = not set */
+static char env[8];                 /* RadeonGLNoMemory in ENV:, "" = not set */
+static char local[8];               /* ... the process's own variable */
 static ULONG board_total, board_used, next_off;
 static ULONG frag;                  /* the largest free block is this much less than all of it */
 static ULONG fast_piece;            /* the largest piece of fast RAM: a copy must fit in */
@@ -53,12 +54,15 @@ static char logtext[2048];
 
 LONG GetVar(STRPTR name, STRPTR buf, LONG size, LONG flags)
 {
-    (void) flags;
+    const char *v;
+
     CHECK(strcmp((const char *) name, "RadeonGLNoMemory") == 0);
-    if (env[0] == 0)
+    /* dos.doc: 0x100 GVF_GLOBAL_ONLY, 0x200 GVF_LOCAL_ONLY, else the local one first */
+    v = (local[0] != 0 && !(flags & 0x100)) ? local : (flags & 0x200) ? "" : env;
+    if (v[0] == 0)
         return -1;
-    strncpy((char *) buf, env, (size_t) size);
-    return (LONG) strlen(env);
+    strncpy((char *) buf, v, (size_t) size);
+    return (LONG) strlen(v);
 }
 void Delay(LONG ticks) { CHECK_INT(held, 0); delays++; clock50 += (ULONG) ticks; }
 struct DateStamp *DateStamp(struct DateStamp *d)
@@ -358,6 +362,17 @@ static void TestOpen(void)
         scr_fails = 2;
         CHECK(Card_OpenScreen(&card, t) == NULL);
     }
+
+    /* a program's own variable wins over ENV:, either way */
+    strcpy(local, "7");
+    Start(128, "0");
+    CHECK(card.scr_nomem && Card_AllocTarget(&card, TARGET) && card.tgt_nomem && Card_HeapNoMem(&card));
+    Finish();
+    strcpy(local, "0");
+    Start(128, "7");
+    CHECK(!card.scr_nomem && Card_AllocTarget(&card, TARGET) && !card.tgt_nomem && !Card_HeapNoMem(&card));
+    Finish();
+    local[0] = 0;
 
     /* an older Picasso96: never the new flags (the mock checks, too) */
     Start(128, "7");
