@@ -1189,7 +1189,7 @@ build/host/r200view: build/host/r200view.o build/host/r200sim.o
 	$(HOSTCC) $^ -o $@ -lm
 
 .PHONY: test
-test: build/host/test_r200 build/host/test_core build/host/test_sim build/host/test_pvs build/host/test_tex13 build/host/test_fshader build/host/test_afs build/host/test_vprog build/host/test_split build/host/r200view build/host/test_flip build/host/test_prefs
+test: build/host/test_r200 build/host/test_core build/host/test_sim build/host/test_pvs build/host/test_tex13 build/host/test_fshader build/host/test_afs build/host/test_vprog build/host/test_split build/host/r200view build/host/test_flip build/host/test_cardmem build/host/test_prefs
 	./build/host/test_r200
 	./build/host/test_core
 	./build/host/test_sim
@@ -1201,6 +1201,7 @@ test: build/host/test_r200 build/host/test_core build/host/test_sim build/host/t
 	./build/host/test_vprog
 	./build/host/test_split
 	./build/host/test_flip
+	./build/host/test_cardmem
 	./build/host/test_prefs
 	$(PYTHON) -I tools/test_vpcompile.py
 
@@ -1221,6 +1222,19 @@ build/host/test_prefs: build/host/test_prefs.o build/host/rgpvars.o build/host/r
 build/host/test_flip.o: lib/cardflip_sm.h
 build/host/test_flip: build/host/test_flip.o
 	$(HOSTCC) $^ -o $@
+
+# bitmaps without Picasso96's copy (lib/cardmem.c) against a model of the
+# board; the Amiga's headers are test/host/p96mock.h under their names
+P96SHIM := build/host/p96shim
+P96SHIM_H := exec/interrupts exec/tasks dos/dos dos/dosextens intuition/intuition intuition/intuitionbase \
+             intuition/screens graphics/gfx utility/tagitem libraries/Picasso96 \
+             proto/exec proto/dos proto/graphics proto/intuition proto/Picasso96
+$(P96SHIM)/made: Makefile
+	@for h in $(P96SHIM_H); do mkdir -p $(P96SHIM)/$$(dirname $$h); \
+	    echo '#include "p96mock.h"' > $(P96SHIM)/$$h.h; done; touch $@
+build/host/test_cardmem: test/host/test_cardmem.c lib/cardmem.c lib/card.h lib/cardflip.h test/host/p96mock.h $(P96SHIM)/made
+	$(HOSTCC) $(HOST_TST_CFLAGS) -Wno-pointer-to-int-cast $(HOST_INC) -Isrc/core -Ilib -I$(P96SHIM) \
+	    test/host/test_cardmem.c lib/cardmem.c -o $@
 
 R200_GCC_CFLAGS := $(GCC_WARNINGS) -O2 -std=gnu99 -m68020 -noixemul -fomit-frame-pointer -fno-strict-aliasing -Isrc/r200
 R200_GCC_OBJS   := $(addprefix build/r200-gcc/,$(addsuffix .o,$(R200_MODULES)))
