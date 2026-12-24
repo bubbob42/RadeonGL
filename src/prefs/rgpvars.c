@@ -1,5 +1,5 @@
 /*
- * rgpvars.c -- the RadeonGL preferences editor's model: the 20 documented
+ * rgpvars.c -- the RadeonGL preferences editor's model: the 21 documented
  * variables, what the window shows for each, and Use / Save.
  *
  * Every value is read the way the library reads it (lib/rgl.c,
@@ -20,7 +20,9 @@
 
 #include "rgprefs.h"
 
-/* the table's order: these indices name variables with their own rules */
+/* the table's order: these indices name variables with their own rules (a
+ * page lists its rows in this order; V_NOMEM, a row of the Speed page, is
+ * last in the table so that rgpgui.c's indices of the others stay) */
 #define V_BUFFERS   0
 #define V_FLIP      1
 #define V_HELPER    2
@@ -41,6 +43,7 @@
 #define V_LOG       17
 #define V_SERIAL    18
 #define V_MOVE16    19
+#define V_NOMEM     20
 
 #define LOG_DEFAULT "PROGDIR:radeongl.log"
 
@@ -100,7 +103,12 @@ const struct PVar PV_Table[PV_COUNT] =
       { "", "1", "2", NULL }, 0, 0, 0, MSG_HELP_SERIAL },
     { "RadeonGLMove16", PG_TESTING, PK_CYCLE, MSG_LBL_MOVE16,
       3, { MSG_CHO_OFF, MSG_CHO_BURSTS_FLUSH, MSG_CHO_BURSTS },
-      { "", "1", "2", NULL }, 0, 0, 0, MSG_HELP_MOVE16 }
+      { "", "1", "2", NULL }, 0, 0, 0, MSG_HELP_MOVE16 },
+
+    /* the Speed page's last row (see V_NOMEM): safe parts is the default */
+    { "RadeonGLNoMemory", PG_SPEED, PK_CYCLE, MSG_LBL_NOMEM,
+      3, { MSG_CHO_SAFE, MSG_CHO_TEXTURES_TOO, MSG_CHO_OFF },
+      { "", "7", "0", NULL }, 0, 0, 0, MSG_HELP_NOMEM }
 };
 
 struct PState PV_State[PV_COUNT];
@@ -348,6 +356,27 @@ void PV_FromText(LONG i, const char *t)
         break;
     case V_MOVE16:              /* rgl.c: 1 or 2, else off */
         st->choice = (t[0] == '1') ? 1 : (t[0] == '2') ? 2 : 0;
+        break;
+    case V_NOMEM:               /* cardmem.c Wanted: the leading digits (no sign, no blank), their
+                                 * low three bits: 1 screen, 2 back buffer, 4 heap; none (not set,
+                                 * "default"): the safe parts, 3. 3, 7 and 0 are the entries; 1, 2,
+                                 * 4, 5 and 6 (some of the parts) get an entry of their own */
+        if (t[0] >= '0' && t[0] <= '9')
+        {
+            ULONG w;
+            LONG k;
+
+            w = 0;
+            for (k = 0; t[k] >= '0' && t[k] <= '9'; k++)
+                w = w * 10 + (ULONG) (t[k] - '0');
+            w &= 7;
+            if (w == 7)
+                st->choice = 1;
+            else if (w == 0)
+                st->choice = 2;
+            else if (w != 3)
+                st->choice = Outside(i, t);
+        }
         break;
     default:
         break;

@@ -126,8 +126,12 @@
 #define MSG_ASL_LOG              120
 #define MSG_ASL_OPEN             121
 #define MSG_ASL_SAVE             122
+#define MSG_LBL_NOMEM            123
+#define MSG_CHO_SAFE             124
+#define MSG_CHO_TEXTURES_TOO     125
+#define MSG_HELP_NOMEM           126
 
-#define MSG_COUNT 123
+#define MSG_COUNT 127
 
 extern const char *const PS_Builtin[MSG_COUNT];
 const char *PS_Str(LONG id);          /* the catalog's, else the built-in (rgplocale.c) */

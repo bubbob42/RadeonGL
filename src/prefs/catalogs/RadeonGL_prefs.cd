@@ -269,3 +269,14 @@ MSG_ASL_OPEN (//)
 Open RadeonGL preset
 MSG_ASL_SAVE (//)
 Save RadeonGL preset
+;
+; ---- added after 0.75 (appended: no older id moves) ----
+; the Speed page's last row, RadeonGLNoMemory
+MSG_LBL_NOMEM (//)
+Save _fast RAM
+MSG_CHO_SAFE (//)
+Safe parts
+MSG_CHO_TEXTURES_TOO (//)
+Textures too
+MSG_HELP_NOMEM (//)
+Safe parts: no Picasso96 copy of the screen and buffers. Textures too: the heap as well, but textures can turn grey if another screen needs the card's memory. Needs Picasso96 3.7.0.

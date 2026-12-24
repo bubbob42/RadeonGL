@@ -4,7 +4,7 @@
  *
  * The settings are RadeonGL's own environment variables, one file each in
  * ENV: (Use) and ENVARC: (Save) -- what SetEnv writes; there is no prefs
- * file. rgpvars.c holds the table of the 20 documented variables and the
+ * file. rgpvars.c holds the table of the 21 documented variables and the
  * model (what the window shows), rgpdos.c the file layer (a host test puts
  * its own under it), rgpgui.c the window, rgpmain.c the start.
  *
@@ -30,7 +30,8 @@
 #define PG_TESTING  3
 #define PAGES       4
 
-#define PV_COUNT    20      /* the documented variables */
+#define PV_COUNT    21      /* the documented variables */
+#define PV_ROWS     7       /* a page's rows at most: the window is as tall as that (Speed: 7) */
 #define PV_CHOICES  7       /* the most a cycle offers (an "outside" value included) */
 #define PV_TEXT     128     /* a value's text at most (RadeonGLLog's path) */
 #define PV_LEFTOVER 24      /* the leftover names listed at most */

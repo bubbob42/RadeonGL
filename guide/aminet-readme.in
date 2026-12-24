@@ -174,6 +174,12 @@ the package (the installed drawer's Licences, and Source/LICENSE).
 
 HISTORY
 
+0.76 (24.12.2026)
+  - saves fast RAM: no Picasso96 copy of the GL screen and its buffers (7 MB
+    in GLQuake at 1280 x 720); a new setting in RadeonGL Preferences, which
+    can also drop the texture heap's copy (30 MB more)
+  - fixed: a bitmap Picasso96 could not lock could freeze the machine later
+
 0.75 (24.12.2026)
   - fixed: clearing or showing the picture right after a draw with a long
     vertex program could stop the Radeon's 3D engine
