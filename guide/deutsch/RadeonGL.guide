@@ -206,7 +206,10 @@ weiter, während andere Programme zeichnen:
     was der Rest des Systems belegt (der Workbench-Bildschirm, andere
     Programme), und Did not fit zählt die Texturen, die keinen Platz
     fanden, mit dem Programm (fett: siehe
-    @{" Wenn etwas nicht geht " link Trouble}).
+    @{" Wenn etwas nicht geht " link Trouble}). Dort steht auch "textures
+    lost" mit dem Namen des Programms, wenn die Texturen eines Programms
+    mit ihrem Texturspeicher verloren gingen (Fast-RAM sparen auf Auch
+    Texturen: siehe @{" Einstellungen " link Settings}).
 
 @{b}Display@{ub}
     Der vordere Bildschirm, seine Größe und die Bildwiederholrate und der
@@ -876,6 +879,20 @@ Für gar kein Protokoll:
     RadeonStat (Did not fit) sagen dasselbe. SetEnv RadeonGLVramRequester
     0 schaltet den Requester ab.
 
+@{b}Texturen werden hellgrau, und ein Requester sagt "lost textures"@{ub}
+    Nur mit Fast-RAM sparen auf Auch Texturen (RadeonGLNoMemory 7): Der
+    Texturspeicher hatte keine Kopie im Fast-RAM, ein anderer Bildschirm
+    oder ein anderes Programm brauchte den Speicher der Karte, und
+    Picasso96 hat den Texturspeicher weggeworfen. Das Programm läuft mit
+    einem neuen weiter: Die Texturen, die es geladen hatte, erscheinen
+    hellgrau, bis es sie neu lädt; neue sind in Ordnung. Wenn das
+    Programm endet, sagt ein Requester, wie viele verloren gingen.
+    RadeonStat zeigt unter Did not fit "textures lost" und den Namen des
+    Programms (fett), und das Protokoll sagt es auch. Um es zu
+    verhindern, stellen Sie in RadeonGL Preferences Fast-RAM sparen auf
+    Sichere Teile (RadeonGLNoMemory 3), wie es der Requester sagt. SetEnv
+    RadeonGLVramRequester 0 schaltet den Requester ab.
+
 @{b}Ein Programm bekommt kein GL-Fenster, während ein Spiel läuft@{ub}
     So gewollt (seit 0.28): Solange der Bildschirm eines Spiels vorn ist,
     bekommen andere Programme keinen neuen GL-Kontext; ihr Protokoll sagt
@@ -944,8 +961,10 @@ kostet nichts: Bildschirm und Puffer werden in jedem Bild neu gezeichnet.
 Auch Texturen spart 30 MB mehr, aber die Texturen haben keine andere
 Kopie: Ist die Karte voll und braucht ein anderer Bildschirm ihren
 Speicher, kann Picasso96 sie wegwerfen, und sie erscheinen hellgrau, bis
-das Programm sie neu lädt. RadeonGL lässt dem Texturspeicher die Kopie
-nur weg, wo die Karte neben ihm Platz übrig hat.
+das Programm sie neu lädt; das Programm läuft weiter, und ein Requester
+an seinem Ende nennt Sichere Teile als Weg, das zu verhindern. RadeonGL
+lässt dem Texturspeicher die Kopie nur weg, wo die Karte neben ihm Platz
+übrig hat.
 
 @{b}Noch nicht umgesetzt@{ub}
 
@@ -1134,10 +1153,16 @@ Hardware getestet.
       Kartenspeicher braucht; 0 behält jede Kopie wie bisher. Einsteller:
       die letzte Zeile der Seite Geschwindigkeit, Fast-RAM sparen. Die
       Puffer und der Texturspeicher brauchen Picasso96 3.7.0 (mit einer
-      älteren Version entfällt nur die Kopie des Bildschirms). Ein
-      Programm darf die Variable für sich setzen; nach einem Verlust
-      meldet glGetError einmal GL_OUT_OF_MEMORY und glAreTexturesResident
-      GL_FALSE für die Texturen, die neu zu laden sind
+      älteren Version entfällt nur die Kopie des Bildschirms; es wirkt
+      für GL-Bildschirme, nicht für Fenster und Bitmaps). Nach einem
+      Verlust läuft das Programm weiter, und RadeonStat und ein
+      Requester an seinem Ende sagen, welche Texturen verloren gingen und
+      wie es sich verhindern lässt. Ein Programm darf die Variable für
+      sich setzen; nach einem Verlust meldet glGetError GL_OUT_OF_MEMORY
+      bei jedem Hochladen, das keinen Texturspeicher findet, und, wenn
+      eine Sekunde lang kein Bild kam, bei jedem Flush, und
+      glAreTexturesResident GL_FALSE für die Texturen, die neu zu laden
+      sind
     * Behoben: Eine Bitmap, die Picasso96 nicht sperren konnte (eine
       Sperre, die 0 liefert, etwa bei einer, die es von der Karte
       genommen hatte), wurde nie entsperrt, und der Rechner konnte später
