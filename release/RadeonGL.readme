@@ -2,14 +2,14 @@ Short:        minigl.library for R200 Radeons on P96
 Uploader:     marcus.gerards@googlemail.com (Marcus Gerards)
 Author:       marcus.gerards@googlemail.com (Marcus Gerards)
 Type:         driver/video
-Version:      0.75
+Version:      0.76
 Architecture: m68k-amigaos >= 3.1
 Distribution: Aminet
 Replaces:     driver/video/RadeonGL.lha
 Requires:     R200 Radeon, Picasso96 3.6+, 68020+ FPU
 Kurz:         minigl.library fuer R200-Radeons an P96
 
-RadeonGL 0.75  --  24.12.2026
+RadeonGL 0.76  --  24.12.2026
 
 
 WHAT IT IS
@@ -173,6 +173,13 @@ the package (the installed drawer's Licences, and Source/LICENSE).
 
 
 HISTORY
+
+0.76 (24.12.2026)
+  - saves fast RAM: no Picasso96 copy of the GL screen and its buffers (7 MB
+    in GLQuake at 1280 x 720); a new setting in RadeonGL Preferences, which
+    can also drop the texture heap's copy (30 MB more)
+  - fixed: a bitmap Picasso96 could not lock could freeze the machine later
+  - fixed: on a full card a GL program's picture could stand still for good
 
 0.75 (24.12.2026)
   - fixed: clearing or showing the picture right after a draw with a long
