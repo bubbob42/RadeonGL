@@ -1202,9 +1202,8 @@ static LONG CardFlush(struct Card *k, BOOL present, BOOL wait)
     {
         UnlockAll(k);
         SettleAlone(k, FALSE);
-        k->offboard++;
         Drop(k);
-        k->drop_next = 0;
+        Card_OffBoard(k);           /* counts it, waits behind another screen (cardmem.c) */
         k->in_flush = 0;
         return R2_OK;
     }
@@ -1855,6 +1854,10 @@ static struct Screen *OpenIntuiScreen(struct Card *k, ULONG id, ULONG w, ULONG h
     return scr;
 }
 
+/* 2026-12-24: OpenGLScreen is two bytes shorter than 0.75's; CardFlush, which
+ * GCC emits behind this, keeps its place (tools/hot_layout.py) */
+const UBYTE Card_LayoutPad[2] = { 0, 0 };
+
 /* The GL screen closed the way it was opened; FALSE while a visitor window
  * holds it */
 static BOOL CloseScr(struct Card *k)
@@ -1908,13 +1911,13 @@ static BOOL OpenGLScreen(struct Card *k, ULONG id, ULONG w, ULONG h, ULONG bpp, 
         k->scr_intui = (k->scr != NULL) ? 1UL : 0UL;
     }
     if (k->scr == NULL)
-        k->scr = p96OpenScreenTagList(t);
+        k->scr = Card_OpenScreen(k, t);     /* cardmem.c */
     if (k->scr == NULL && tall)
     {
         CardFlip_TallFailed(k);
         t[2].ti_Data = h;
         t[9].ti_Tag = TAG_IGNORE;
-        k->scr = p96OpenScreenTagList(t);
+        k->scr = Card_OpenScreen(k, t);     /* cardmem.c */
     }
     if (k->scr == NULL)
     {

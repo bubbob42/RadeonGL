@@ -272,7 +272,7 @@ static void WriteCardLog(struct Rgl *r, struct LogOut *f)
     }
     Put(f, ", with no CRTC running: "); PutU(f, k->vsync_off); Put(f, "\n");
     CardFlip_Log(f, k);                 /* triple buffering (cardflip.c) */
-    CardView_Log(f, k);                 /* R4: bitmap views (cardview.c) */
+    Card_MemLog(f, k);                  /* R4: bitmap views; the copies in fast RAM (cardmem.c) */
     Put(f, "frames dropped: "); PutU(f, k->dropped); Put(f, " (bitmaps moved "); PutU(f, k->moved);
     Put(f, ", off the board "); PutU(f, k->offboard); Put(f, ")\n");
     Put(f, "frames not drawn, the GL screen behind another: "); PutU(f, k->hidden); Put(f, "\n");

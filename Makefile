@@ -1297,7 +1297,9 @@ CORE_FINAL := hangwait vpfinal clrfinal vpparam
 # there moves none of GLQuake's code
 # core31.o (src/core/core31.c, the core's part of the 31 slots) comes first
 CORE_V31   := core31
-RGL31_LAST := core_core31 rgl31 rgl_dispatch31
+# 2026-12-24: cardmem.o behind all of them -- bitmaps without P96's copy in
+# fast RAM (lib/cardmem.c)
+RGL31_LAST := core_core31 rgl31 rgl_dispatch31 cardmem
 # 2026-12-03, r200shaders: vertex-program objects and r200shaders.library's door (rglprog.c)
 # The dispatch object shrinks by a stub for every slot that becomes a hook
 # (the 29.1 calls of 2026-11-08: 708 bytes less), and the core in front of

@@ -319,7 +319,8 @@ struct Card
      * copies of the four Card_Open* paths (16 dwords a loop pass, the rest
      * one by one; see layout_spare) keep 0.20's code. Adding fields: take
      * them from here. */
-    ULONG layout_spare2[11];
+    ULONG scr_nomem;            /* 2026-12-24 (cardmem.c): the GL screen has no copy in fast RAM */
+    ULONG layout_spare2[10];
 };
 
 ULONG Card_WdCheck(struct Card *k);     /* the VERTB server's body (interrupt) */
@@ -349,6 +350,16 @@ BOOL CardView_Moved(struct Card *k);
 void CardView_Unlock(struct Card *k);
 struct LogOut;
 void CardView_Log(struct LogOut *f, struct Card *k);
+
+/* cardmem.c, linked behind everything: the GL screen without P96's copy in
+ * fast RAM, a flush that found a bitmap off the board, the log's lines (the
+ * views' first) */
+#define CARD_NOMEM_SCREEN   1UL
+#define CARD_NOMEM_ALL      CARD_NOMEM_SCREEN
+struct TagItem;
+struct Screen *Card_OpenScreen(struct Card *k, struct TagItem *tags);
+void Card_OffBoard(struct Card *k);
+void Card_MemLog(struct LogOut *f, struct Card *k);
 
 #ifdef RGL_TESTHANG
 void Card_TestHangSetup(void);  /* the test build: RadeonGLTestHang="N M" (card.c PreSettle) */
