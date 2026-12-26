@@ -1791,8 +1791,9 @@ class TestExamples(Base):
         # transform, light1, keyblend; cel and outline (GLCel, 2026-12-04);
         # long (GLBench's, for test_vprog test_toggle64, 2026-12-05);
         # outlinefog (Archipel's cel renderer, 2026-12-04); palette (ARL,
-        # 2026-12-23)
-        self.assertEqual(len(rows), 8)
+        # 2026-12-23); sprite (GLSprite, a size of each point's own,
+        # 2026-12-26)
+        self.assertEqual(len(rows), 9)
         if '-v' in sys.argv:
             sys.stderr.write('\n' + '\n'.join(rows) + '\n')
 

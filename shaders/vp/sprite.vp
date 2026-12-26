@@ -1,0 +1,29 @@
+!!ARBvp1.0
+# sprite.vp -- a point's own size (2026-12-26, GLSprite and test_sprite):
+# the fixed-function transform without lighting, and result.pointsize.
+#
+#   result.position    = MVP * vertex.position
+#   result.pointsize   = vertex.color.a * program.local[0].x (window pixels)
+#   result.color       = (vertex.color.rgb, 1)
+#   result.texcoord[0] = (s, t, 0, 1) of vertex.texcoord[0]
+#
+# The size counts while GL_VERTEX_PROGRAM_POINT_SIZE_ARB is enabled,
+# otherwise glPointSize's does. program.local[0].x is the size of a point
+# whose alpha is 1: glColor4ub(r, g, b, n) with 255 there gives n pixels.
+# An alpha never says more than 1, so nothing above that size comes out.
+#
+# 7 hardware instructions, 5 parameter vectors.
+
+ATTRIB pos = vertex.position;
+PARAM  mvp[4] = { state.matrix.mvp };
+PARAM  k = program.local[0];
+
+DP4 result.position.x, mvp[0], pos;
+DP4 result.position.y, mvp[1], pos;
+DP4 result.position.z, mvp[2], pos;
+DP4 result.position.w, mvp[3], pos;
+
+MUL result.pointsize.x, vertex.color.w, k.x;
+SWZ result.color, vertex.color, x, y, z, 1;
+SWZ result.texcoord[0], vertex.texcoord[0], x, y, 0, 1;
+END

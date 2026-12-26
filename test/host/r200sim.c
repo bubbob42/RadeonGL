@@ -1731,6 +1731,8 @@ static void Raster(struct Sim *s, const struct V *v0, const struct V *v1, const 
     int ch, u;
     int flat = ((REG(s, R_SE_CNTL) >> 8) & 3) == 1;
     int sflat = ((REG(s, R_SE_CNTL) >> 12) & 3) == 1;       /* SPECULAR_SHADE_FLAT */
+    int persp = (REG(s, R_RE_CNTL) & R_PERSPECTIVE_ENABLE) != 0;
+    float q0 = persp ? v0->w : 1.0f, q1 = persp ? v1->w : 1.0f, q2 = persp ? v2->w : 1.0f;
 
     area = Edge(v0, v1, v2->x, v2->y);
     if (area == 0)
@@ -1758,7 +1760,7 @@ static void Raster(struct Sim *s, const struct V *v0, const struct V *v1, const 
                 || (w2 == 0 && !TopLeft(v0, v1, area)))
                 continue;               /* exactly on a right or bottom edge */
             z = w0 * v0->z + w1 * v1->z + w2 * v2->z;
-            iw = w0 * v0->w + w1 * v1->w + w2 * v2->w;
+            iw = w0 * q0 + w1 * q1 + w2 * q2;       /* affine without PERSPECTIVE_ENABLE */
             for (ch = 0; ch < 4; ch++)
                 col[ch] = flat ? provoke->col[ch]
                                : w0 * v0->col[ch] + w1 * v1->col[ch] + w2 * v2->col[ch];
@@ -1767,12 +1769,9 @@ static void Raster(struct Sim *s, const struct V *v0, const struct V *v1, const 
                                  : w0 * v0->col1[ch] + w1 * v1->col1[ch] + w2 * v2->col1[ch];
             for (u = 0; u < 6; u++)
             {
-                st[u][0] = (w0 * v0->st[u][0] * v0->w + w1 * v1->st[u][0] * v1->w
-                            + w2 * v2->st[u][0] * v2->w) / iw;
-                st[u][1] = (w0 * v0->st[u][1] * v0->w + w1 * v1->st[u][1] * v1->w
-                            + w2 * v2->st[u][1] * v2->w) / iw;
-                st[u][2] = (w0 * v0->st[u][2] * v0->w + w1 * v1->st[u][2] * v1->w
-                            + w2 * v2->st[u][2] * v2->w) / iw;
+                st[u][0] = (w0 * v0->st[u][0] * q0 + w1 * v1->st[u][0] * q1 + w2 * v2->st[u][0] * q2) / iw;
+                st[u][1] = (w0 * v0->st[u][1] * q0 + w1 * v1->st[u][1] * q1 + w2 * v2->st[u][1] * q2) / iw;
+                st[u][2] = (w0 * v0->st[u][2] * q0 + w1 * v1->st[u][2] * q1 + w2 * v2->st[u][2] * q2) / iw;
             }
             Frag(s, x, y, z, col, spec, st);
         }
@@ -1864,16 +1863,46 @@ static void Tri(struct Sim *s, struct V a, struct V b, struct V c)
  * whatever RE_POINTSIZE says; POINT_SPRITES RE_POINTSIZE / 16 pixels when
  * SE_TCL_POINT_SPRITE_CNTL takes the size from it (PS_SE_SEL_STATE) --
  * without, the TCL would compute one from vectors this does not model:
- * one pixel too, so that a test sees the register missing. */
+ * one pixel too, so that a test sees the register missing.
+ * 2026-12-26, from Mesa and ATI's driver, NOT measured on the card:
+ *   - without PS_SE_SEL_STATE, while a program runs whose size COMP_SEL
+ *     (OUTPUT_PT_SIZE) and the output format (VTX_POINT_SIZE) carry on, the
+ *     vertex's own size -- with PS_MULT_CONST (ATI) or ATTENCONST with
+ *     LIN_ATT_ZERO (Mesa); one pixel with anything else;
+ *   - no point is larger than RE_POINTSIZE's upper half;
+ *   - PS_GEN_TEX_n: set n is (0, 0) at the point's upper left corner,
+ *     (1, 1) at its lower right one. PERSPECTIVE_ENABLE multiplies it by w;
+ *   - a unit that samples a set the output format does not have: the chip
+ *     locks up (Mesa r200_tcl.c): unsupported. */
 static void Point(struct Sim *s, struct V p, int sprite)
 {
     ULONG tl = REG(s, R_RE_TOP_LEFT), br = REG(s, R_RE_WIDTH_HEIGHT);
+    ULONG ps = REG(s, R_SE_TCL_POINT_SPRITE_CNTL);
+    ULONG out0 = REG(s, R_SE_TCL_OUTPUT_VTX_FMT_0), out1 = REG(s, R_SE_TCL_OUTPUT_VTX_FMT_1);
+    ULONG sel = REG(s, R_SE_TCL_OUTPUT_VTX_COMP_SEL);
     float size = (float) (REG(s, R_RE_POINTSIZE) & 0xffff) / 16.0f;
-    float half;
-
-    if (!sprite || !(REG(s, R_SE_TCL_POINT_SPRITE_CNTL) & R_PS_SE_SEL_STATE))
-        size = 1.0f;
+    float maxsize = (float) (REG(s, R_RE_POINTSIZE) >> R_MAXPOINTSIZE_SHIFT) / 16.0f;
+    float half, wx, wy, q;
+    float st[6][3];
     LONG x, y, x0, y0, x1, y1;
+    ULONG u;
+    int tcl = (REG(s, R_SE_VAP_CNTL) & R_VAP_TCL_ENABLE) != 0;
+    int own;
+
+    own = tcl && PvsBound(s) && (sel & R_OUTPUT_PT_SIZE) && (out0 & R_VTX_POINT_SIZE)
+        && ((ps & 0xff) == R_PS_MULT_CONST || (ps & 0xff) == (2UL | 8UL));
+    if (tcl && (out0 & R_VTX_POINT_SIZE) && !(PvsBound(s) && (sel & R_OUTPUT_PT_SIZE)))
+        s->unsupported++;           /* a size in the output that nothing writes */
+    if (sprite && tcl)
+        for (u = 0; u < 6; u++)
+            if ((REG(s, R_PP_CNTL) & (R_TEX_0_ENABLE << u)) && ((out1 >> (3 * u)) & 7) == 0)
+                s->unsupported++;
+    if (!sprite)
+        size = 1.0f;
+    else if (!(ps & R_PS_SE_SEL_STATE))
+        size = own ? p.psize : 1.0f;
+    if (sprite && size > maxsize)
+        size = maxsize;
 
     s->points++;
 
@@ -1886,17 +1915,31 @@ static void Point(struct Sim *s, struct V p, int sprite)
     if (size < 1.0f)
         size = 1.0f;
     half = size * 0.5f;
-    x0 = (LONG) (p.x - half + 0.5f);
-    y0 = (LONG) (p.y - half + 0.5f);
-    x1 = x0 + (LONG) (size + 0.5f) - 1;
-    y1 = y0 + (LONG) (size + 0.5f) - 1;
+    /* the pixels whose centres are in [centre - half, centre + half) */
+    x0 = (LONG) ceil((double) (p.x - half - 0.5f));
+    y0 = (LONG) ceil((double) (p.y - half - 0.5f));
+    x1 = (LONG) ceil((double) (p.x + half - 0.5f)) - 1;
+    y1 = (LONG) ceil((double) (p.y + half - 0.5f)) - 1;
+    q = (tcl && (REG(s, R_RE_CNTL) & R_PERSPECTIVE_ENABLE)) ? 1.0f / p.w : 1.0f;
+    memcpy(st, p.st, sizeof(st));
     if (x0 < (LONG) (tl & 0xffff)) x0 = (LONG) (tl & 0xffff);
     if (y0 < (LONG) (tl >> 16)) y0 = (LONG) (tl >> 16);
     if (x1 > (LONG) (br & 0xffff)) x1 = (LONG) (br & 0xffff);
     if (y1 > (LONG) (br >> 16)) y1 = (LONG) (br >> 16);
     for (y = y0; y <= y1; y++)
         for (x = x0; x <= x1; x++)
-            Frag(s, x, y, p.z, p.col, p.col1, p.st);
+        {
+            wx = ((float) x + 0.5f - (p.x - half)) / size * q;
+            wy = ((float) y + 0.5f - (p.y - half)) / size * q;
+            for (u = 0; u < 6; u++)
+                if (sprite && (ps & (1UL << (R_PS_GEN_TEX_0_SHIFT + u))))
+                {
+                    st[u][0] = wx;
+                    st[u][1] = wy;
+                    st[u][2] = 0.0f;
+                }
+            Frag(s, x, y, p.z, p.col, p.col1, st);
+        }
 }
 
 /* A line one pixel wide (2026-11-11, for glPolygonMode's edges): one

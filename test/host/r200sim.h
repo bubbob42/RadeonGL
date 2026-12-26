@@ -17,8 +17,9 @@
  *
  * Simplifications, on purpose: nearest-texel sampling at level 0 (or the
  * level the triangle's size suggests), no mip filtering between levels,
- * no lines or points wider than one pixel, lines without the diamond rule
- * at their ends, no guard band. Pixels are
+ * no lines wider than one pixel, lines without the diamond rule
+ * at their ends, no guard band. Points as r200sim.c's Point describes them.
+ * Pixels are
  * centred (VTX_PIX_CENTER_OGL), the fill rule is top-left.
  *
  * Vertex programs (2026-12-03, src/r200/r2pvs.h): with SE_VAP_CNTL's
