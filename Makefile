@@ -1556,6 +1556,7 @@ GLVPEDGE := dist/GLSmoke/GLVPEdge
 GLVPAL := dist/GLSmoke/GLVPal
 GLV31    := dist/GLSmoke/GLV31
 GLPTRLATE := dist/GLSmoke/GLPtrLate
+GLSPRITE := dist/GLSmoke/GLSprite dist/GLSmoke/GLSprite29
 GLFPROG := dist/GLSmoke/GLFProg
 
 # 2026-11-14: R4, GL_RGL_bitmap_view checked on the card (pixels back)
@@ -1661,6 +1662,24 @@ $(GLV31): glsmoke/glv31.c $(MGL31_SDK_INC)/libraries/minigl_dispatch.h $(MGL31_S
 	@mkdir -p dist/GLSmoke
 	$(GCC_CC) -std=gnu99 -noixemul -m68020 -m68881 -O2 -Wall -Wextra -Wno-pointer-sign \
 	    -I$(MGL31_SDK_INC) -o $@ glsmoke/glv31.c -Lsdk/minigl-31/lib -lminigl -lamiga
+
+# GLSprite (2026-12-26): point sprites and a vertex program's point size
+# (src/core/sprite.c); GLSprite29 the same source against 29.1's SDK, the
+# shorter dispatch table old programs were built with
+.PHONY: glsprite
+glsprite: $(GLSPRITE)
+dist/GLSmoke/GLSprite: glsmoke/glsprite.c build/glsmoke/vp_sprite.h lib/r2s/r200shaders.h \
+                       lib/r2s/include/proto/r200shaders.h $(MGL31_SDK_INC)/libraries/minigl_dispatch.h
+	@mkdir -p dist/GLSmoke
+	$(GCC_CC) -std=gnu99 -noixemul -m68020 -m68881 -O2 -Wall -Wextra -Wno-pointer-sign \
+	    -I$(MGL31_SDK_INC) -Ilib/r2s/include -Ilib/r2s -Ibuild/glsmoke -o $@ glsmoke/glsprite.c \
+	    -Lsdk/minigl-31/lib -lminigl -lamiga
+dist/GLSmoke/GLSprite29: glsmoke/glsprite.c build/glsmoke/vp_sprite.h lib/r2s/r200shaders.h \
+                         lib/r2s/include/proto/r200shaders.h
+	@mkdir -p dist/GLSmoke
+	$(GCC_CC) -std=gnu99 -noixemul -m68020 -m68881 -O2 -Wall -Wextra -Wno-pointer-sign \
+	    -I$(MGL_SDK_INC) -Ilib/r2s/include -Ilib/r2s -Ibuild/glsmoke -o $@ glsmoke/glsprite.c \
+	    -Lsdk/minigl-29.1/lib -lminigl -lamiga
 
 # GLPtrLate (2026-12-23): is MGLSetPointer's sprite freed under Intuition?
 $(GLPTRLATE): glsmoke/glptrlate.c $(MGL31_SDK_INC)/libraries/minigl_dispatch.h
@@ -1794,7 +1813,7 @@ $(GLGLUT): glsmoke/glglut.c
 	GCC_OBJDUMP=$(GCC_OBJDUMP) $(PYTHON) -I tools/check_fpu060.py $@
 
 .PHONY: glsmoke
-glsmoke: $(GLV31) $(GLPTRLATE) $(GLSMOKE) $(GLCOST) $(GLFILL) $(GLVIEW) $(GLGROW) $(GLSPLIT) $(GLMIX) $(GLFOG) $(GLLINES) $(GLCTXTASK) $(GLPRIO) $(GLVRAM) $(TOPAZSCR) $(GLLISTFIX) $(GLALPHAZ) $(GLVPROG) $(GLVPEDGE) $(GLVPAL) $(GLFPROG) $(GLMODES) $(GLWINDOW) $(GLLIGHT) $(GLCOMPAT) $(GLFILT) $(GLGLUT) $(RGL_LIB) $(R2S_LIB)
+glsmoke: $(GLV31) $(GLSPRITE) $(GLPTRLATE) $(GLSMOKE) $(GLCOST) $(GLFILL) $(GLVIEW) $(GLGROW) $(GLSPLIT) $(GLMIX) $(GLFOG) $(GLLINES) $(GLCTXTASK) $(GLPRIO) $(GLVRAM) $(TOPAZSCR) $(GLLISTFIX) $(GLALPHAZ) $(GLVPROG) $(GLVPEDGE) $(GLVPAL) $(GLFPROG) $(GLMODES) $(GLWINDOW) $(GLLIGHT) $(GLCOMPAT) $(GLFILT) $(GLGLUT) $(RGL_LIB) $(R2S_LIB)
 	@mkdir -p dist/GLSmoke/Libs
 	@cp $(RGL_LIB) dist/GLSmoke/Libs/minigl.library
 	@cp $(R2S_LIB) dist/GLSmoke/Libs/r200shaders.library
