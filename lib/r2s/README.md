@@ -95,6 +95,28 @@ v1 limits:
   `state.matrix.{modelview, projection, mvp, texture[n]}` with `.inverse`,
   `.transpose` and `.invtrans`.
 - `result.fogcoord` is accepted but reaches no pixel in v1.
+- `result.pointsize` counts while `GL_VERTEX_PROGRAM_POINT_SIZE_ARB` is
+  enabled (next paragraph).
+
+**Point sizes and point sprites** (since RadeonGL 0.77). With
+`GL_VERTEX_PROGRAM_POINT_SIZE_ARB` enabled -- `r2sEnable` and `glEnable`
+set the same state, `glIsEnabled` reads it -- each point takes the size the
+program writes to `result.pointsize`, in window pixels; disabled, or with a
+program that does not write it, `glPointSize` counts. Point sprites
+themselves are MiniGL calls and need no program:
+
+```c
+glEnable(GL_POINT_SPRITE_ARB);
+glTexEnvi(GL_POINT_SPRITE_ARB, GL_COORD_REPLACE_ARB, GL_TRUE); /* per unit */
+glDrawArrays(GL_POINTS, 0, n);      /* the texture over every point */
+```
+
+s runs from left to right and t from top to bottom (in a framebuffer
+object from bottom to top). `glGetString(GL_EXTENSIONS)` lists
+`GL_ARB_point_sprite` where both features work. `shaders/vp/sprite.vp` is
+a worked example. Under 2 x 2 supersampling the driver appends an
+instruction that doubles the program's sizes; a program with no
+instruction or temporary to spare draws them at half their size there.
 
 **Fog under a program.** The fog factor comes from the TCL, and a program
 replaces the TCL. With `GL_FOG` on, the R200 still mixes each pixel as

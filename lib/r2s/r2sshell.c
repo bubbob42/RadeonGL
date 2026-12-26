@@ -142,7 +142,33 @@
 *         (front, primary and secondary), result.fogcoord,
 *         result.pointsize and result.texcoord[0..5]. In v1
 *         result.fogcoord reaches no pixel: nothing passes it on to the
-*         fog stage. For fog, see below.
+*         fog stage. For fog, see below. result.pointsize counts only
+*         while GL_VERTEX_PROGRAM_POINT_SIZE_ARB is enabled, see below.
+*
+*       POINT SIZES AND POINT SPRITES
+*
+*       Since RadeonGL 0.77. With GL_VERTEX_PROGRAM_POINT_SIZE_ARB
+*       enabled (r2sEnable() or glEnable()) a program that writes
+*       result.pointsize gives each point its own size, in window pixels,
+*       so particles of all sizes go out in one draw, one vertex each.
+*       Disabled, the default, or with a program that does not write it,
+*       glPointSize() counts. Keep the sizes between 1 and the second
+*       value of GL_ALIASED_POINT_SIZE_RANGE (glGetFloatv()); a size of 0
+*       or below was not tested on the card.
+*
+*       The sprites themselves are plain MiniGL, with or without a
+*       program: glEnable(GL_POINT_SPRITE_ARB), and for each texture unit
+*       glTexEnvi(GL_POINT_SPRITE_ARB, GL_COORD_REPLACE_ARB, GL_TRUE)
+*       stretches the unit's texture over the point, s from left to right
+*       and t from top to bottom. The replaced coordinates override what
+*       the program writes to result.texcoord[n]. glGetString(
+*       GL_EXTENSIONS) lists GL_ARB_point_sprite where both work.
+*
+*       With 2 x 2 supersampling the driver appends one instruction to
+*       such a program, which doubles its sizes, when it has an
+*       instruction and a temporary to spare (GL_PROGRAM_INSTRUCTIONS_ARB
+*       then counts it). A program without room for it draws its points
+*       at half their size there.
 *
 *       FOG UNDER A PROGRAM
 *
@@ -844,9 +870,13 @@ static void L_ProgramLocalParameter4fv(register ULONG target __asm("d0"), regist
 *           and lighting.
 *       GL_FRAGMENT_SHADER_ATI
 *           The bound fragment shader replaces the texture environments.
+*       GL_VERTEX_PROGRAM_POINT_SIZE_ARB (since RadeonGL 0.77)
+*           While a vertex program runs that writes result.pointsize, each
+*           point takes that size instead of glPointSize()'s (see
+*           --background--). On its own it changes nothing.
 *
-*       Either can run alone, with the fixed function doing the other
-*       half, or both together. From then on the calling task's draws send
+*       Either of the first two can run alone, with the fixed function
+*       doing the other half, or both together. From then on the calling task's draws send
 *       the program's or shader's state before they draw. Enabling what is
 *       enabled already changes nothing.
 *
@@ -860,13 +890,15 @@ static void L_ProgramLocalParameter4fv(register ULONG target __asm("d0"), regist
 *       the unit's own result.texcoord[n] is harmless).
 *
 *   INPUTS
-*       cap - GL_VERTEX_PROGRAM_ARB or GL_FRAGMENT_SHADER_ATI.
+*       cap - GL_VERTEX_PROGRAM_ARB, GL_FRAGMENT_SHADER_ATI or
+*           GL_VERTEX_PROGRAM_POINT_SIZE_ARB.
 *
 *   RESULT
 *       None. Errors go to glGetError():
 *
 *       GL_INVALID_ENUM
-*           cap is neither of the two.
+*           cap is none of the three; minigl.library before RadeonGL 0.77
+*           does not know the third.
 *       GL_INVALID_OPERATION
 *           The task draws through MiniGL's shared dispatch table
 *           (minigl.library has tables of their own for 32 tasks): the
@@ -880,8 +912,13 @@ static void L_ProgramLocalParameter4fv(register ULONG target __asm("d0"), regist
 *       Needs the calling task's current MiniGL context; without one the
 *       call does nothing and raises no error.
 *
-*       MiniGL's glEnable() and glIsEnabled() do not know the two caps.
-*       There is no call that reads the enables back.
+*       MiniGL's glEnable() and glIsEnabled() do not know the first two
+*       caps, and there is no call here that reads them back.
+*       GL_VERTEX_PROGRAM_POINT_SIZE_ARB is one state behind r2sEnable(),
+*       r2sDisable(), glEnable() and glDisable(): glIsEnabled() and
+*       glGetIntegerv() read it, whichever call set it. It needs no
+*       dispatch table of the task's own, and it stays as it is when
+*       programs go on and off.
 *
 *   SEE ALSO
 *       r2sDisable(), r2sBindProgramARB(), r2sBindFragmentShaderATI()
@@ -912,16 +949,19 @@ static void L_Enable(register ULONG cap __asm("d0"))
 *       parameters again, because a program's code overwrites them in the
 *       R200's vector memory (RadeonGL 0.61, see --background--). When the
 *       fragment shader goes off, the next draw sends the texture
-*       environments' registers again.
+*       environments' registers again. When
+*       GL_VERTEX_PROGRAM_POINT_SIZE_ARB goes off (since RadeonGL 0.77;
+*       glDisable() does the same), glPointSize() counts again.
 *
 *   INPUTS
-*       cap - GL_VERTEX_PROGRAM_ARB or GL_FRAGMENT_SHADER_ATI.
+*       cap - GL_VERTEX_PROGRAM_ARB, GL_FRAGMENT_SHADER_ATI or
+*           GL_VERTEX_PROGRAM_POINT_SIZE_ARB.
 *
 *   RESULT
 *       None. Errors go to glGetError():
 *
 *       GL_INVALID_ENUM
-*           cap is neither of the two.
+*           cap is none of the three.
 *       GL_OUT_OF_MEMORY
 *           No memory for the context's program state.
 *       GL_INVALID_OPERATION

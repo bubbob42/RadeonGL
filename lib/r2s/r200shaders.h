@@ -75,6 +75,23 @@
 #define GL_PROGRAM_ERROR_POSITION_ARB           0x864B
 #define GL_PROGRAM_ERROR_STRING_ARB             0x8874
 #endif
+/* each point its own size, from the program's result.pointsize (RadeonGL
+ * 0.77): r2sEnable/r2sDisable and MiniGL's glEnable/glDisable set the one
+ * state, glIsEnabled and glGetIntegerv read it */
+#ifndef GL_VERTEX_PROGRAM_POINT_SIZE_ARB
+#define GL_VERTEX_PROGRAM_POINT_SIZE_ARB        0x8642
+#endif
+/* GL_ARB_point_sprite, for MiniGL's glEnable and glTexEnvi, whose own
+ * headers do not name them; and the largest point (glGetFloatv, 2 values) */
+#ifndef GL_POINT_SPRITE_ARB
+#define GL_POINT_SPRITE_ARB                     0x8861
+#endif
+#ifndef GL_COORD_REPLACE_ARB
+#define GL_COORD_REPLACE_ARB                    0x8862
+#endif
+#ifndef GL_ALIASED_POINT_SIZE_RANGE
+#define GL_ALIASED_POINT_SIZE_RANGE             0x846D
+#endif
 /* the rest of r2sGetProgramivARB's names (2026-12-03) */
 #ifndef GL_PROGRAM_NATIVE_INSTRUCTIONS_ARB
 #define GL_PROGRAM_NATIVE_INSTRUCTIONS_ARB      0x88A2
