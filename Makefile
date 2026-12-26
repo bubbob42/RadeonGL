@@ -1178,6 +1178,12 @@ build/host/test_vprog.o: test/host/test_vprog.c build/host/vp_long.h build/host/
 build/host/test_vprog: build/host/test_vprog.o build/host/r200sim.o $(HOST_CORE_OBJS) $(HOST_R200_OBJS)
 	$(HOSTCC) $^ -o $@ -lm
 
+# Programs drawing into a framebuffer object (src/core/core31.c, 2026-12-27):
+# the first draw after a bind, a present, a rebase, upright in the reference
+# rasteriser, build/host/fboprog-*.ppm
+build/host/test_fboprog: build/host/test_fboprog.o build/host/r200sim.o $(HOST_CORE_OBJS) $(HOST_R200_OBJS)
+	$(HOSTCC) $^ -o $@ -lm
+
 # Big locked draws in pieces (src/core/arraysplit.c, 2026-12-04): every mode
 # drawn whole and in pieces, the same pixels in r200sim, build/host/split-*.ppm
 build/host/test_split: build/host/test_split.o build/host/r200sim.o $(HOST_CORE_OBJS) $(HOST_R200_OBJS)
@@ -1189,7 +1195,7 @@ build/host/r200view: build/host/r200view.o build/host/r200sim.o
 	$(HOSTCC) $^ -o $@ -lm
 
 .PHONY: test
-test: build/host/test_r200 build/host/test_core build/host/test_sim build/host/test_pvs build/host/test_tex13 build/host/test_fshader build/host/test_afs build/host/test_vprog build/host/test_split build/host/r200view build/host/test_flip build/host/test_cardmem build/host/test_prefs
+test: build/host/test_r200 build/host/test_core build/host/test_sim build/host/test_pvs build/host/test_tex13 build/host/test_fshader build/host/test_afs build/host/test_vprog build/host/test_fboprog build/host/test_split build/host/r200view build/host/test_flip build/host/test_cardmem build/host/test_prefs
 	./build/host/test_r200
 	./build/host/test_core
 	./build/host/test_sim
@@ -1199,6 +1205,7 @@ test: build/host/test_r200 build/host/test_core build/host/test_sim build/host/t
 
 	./build/host/test_afs
 	./build/host/test_vprog
+	./build/host/test_fboprog
 	./build/host/test_split
 	./build/host/test_flip
 	./build/host/test_cardmem
