@@ -1189,6 +1189,12 @@ build/host/test_sprite.o: test/host/test_sprite.c build/host/vp_sprite.h build/h
 build/host/test_sprite: build/host/test_sprite.o build/host/r200sim.o $(HOST_CORE_OBJS) $(HOST_R200_OBJS)
 	$(HOSTCC) $^ -o $@ -lm
 
+# Programs drawing into a framebuffer object (src/core/core31.c, 2026-12-27):
+# the first draw after a bind, a present, a rebase, upright in the reference
+# rasteriser, build/host/fboprog-*.ppm
+build/host/test_fboprog: build/host/test_fboprog.o build/host/r200sim.o $(HOST_CORE_OBJS) $(HOST_R200_OBJS)
+	$(HOSTCC) $^ -o $@ -lm
+
 # Big locked draws in pieces (src/core/arraysplit.c, 2026-12-04): every mode
 # drawn whole and in pieces, the same pixels in r200sim, build/host/split-*.ppm
 build/host/test_split: build/host/test_split.o build/host/r200sim.o $(HOST_CORE_OBJS) $(HOST_R200_OBJS)
@@ -1200,7 +1206,7 @@ build/host/r200view: build/host/r200view.o build/host/r200sim.o
 	$(HOSTCC) $^ -o $@ -lm
 
 .PHONY: test
-test: build/host/test_r200 build/host/test_core build/host/test_sim build/host/test_pvs build/host/test_tex13 build/host/test_fshader build/host/test_afs build/host/test_vprog build/host/test_sprite build/host/test_split build/host/r200view build/host/test_flip build/host/test_cardmem build/host/test_prefs
+test: build/host/test_r200 build/host/test_core build/host/test_sim build/host/test_pvs build/host/test_tex13 build/host/test_fshader build/host/test_afs build/host/test_vprog build/host/test_sprite build/host/test_fboprog build/host/test_split build/host/r200view build/host/test_flip build/host/test_cardmem build/host/test_prefs
 	./build/host/test_r200
 	./build/host/test_core
 	./build/host/test_sim
@@ -1211,6 +1217,7 @@ test: build/host/test_r200 build/host/test_core build/host/test_sim build/host/t
 	./build/host/test_afs
 	./build/host/test_vprog
 	./build/host/test_sprite
+	./build/host/test_fboprog
 	./build/host/test_split
 	./build/host/test_flip
 	./build/host/test_cardmem
@@ -1658,10 +1665,11 @@ $(GLVPEDGE): glsmoke/glvpedge.c lib/r2s/r200shaders.h lib/r2s/include/proto/r200
 
 # GLV31 (2026-12-12, docs/plan-v31-2026-12.md): minigl.library 31.0's slots
 # 206-275 -- built against the 31 SDK, refuses to call them on an older library
-$(GLV31): glsmoke/glv31.c $(MGL31_SDK_INC)/libraries/minigl_dispatch.h $(MGL31_SDK_INC)/mgl/gl31.h
+$(GLV31): glsmoke/glv31.c $(MGL31_SDK_INC)/libraries/minigl_dispatch.h $(MGL31_SDK_INC)/mgl/gl31.h \
+          lib/r2s/r200shaders.h lib/r2s/include/proto/r200shaders.h build/glsmoke/vp_transform.h
 	@mkdir -p dist/GLSmoke
 	$(GCC_CC) -std=gnu99 -noixemul -m68020 -m68881 -O2 -Wall -Wextra -Wno-pointer-sign \
-	    -I$(MGL31_SDK_INC) -o $@ glsmoke/glv31.c -Lsdk/minigl-31/lib -lminigl -lamiga
+	    -I$(MGL31_SDK_INC) -Ilib/r2s/include -Ilib/r2s -Ibuild/glsmoke -o $@ glsmoke/glv31.c -Lsdk/minigl-31/lib -lminigl -lamiga
 
 # GLSprite (2026-12-26): point sprites and a vertex program's point size
 # (src/core/sprite.c); GLSprite29 the same source against 29.1's SDK, the

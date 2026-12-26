@@ -1103,9 +1103,16 @@ static void FboScissor(struct Core *c)
     (void) R2E_Scissor(c->cs, (ULONG) x1, (ULONG) y1, (ULONG) x2, (ULONG) y2);
 }
 
+/* What a draw into an FBO may need in the command stream after Core31_Prep's
+ * CORE_ROOM: a program's preparation (vprog.c VProg_Prepare: the state, its
+ * code and parameters), then everything VProg_Prepare asks for at the draw
+ * itself -- twice the state, the program, the vertices of a glBegin at their
+ * widest (tex13.c Tex13_Dw: 25 dwords at most; 32) */
+#define FBO_ROOM (2 * CORE_STATE_MAX + 2 * 1024 + 2 + 32 * (CORE_IMMD_VERTS + 1))
+
 /* After the validate: the viewport, scissor and front face upright (under a
- * vertex program, the dirty bits they answer cleared instead of a validate
- * ahead; with the defaults due, that one draw goes as the validate sends it) */
+ * program, the dirty bits they answer cleared instead of a validate ahead;
+ * with the defaults due: FboProg). Core31_Prep asked for the room. */
 static void FboRegs(struct Core *c, struct Core31X *x, ULONG vp)
 {
     struct R2Cs *cs;
@@ -1113,9 +1120,6 @@ static void FboRegs(struct Core *c, struct Core31X *x, ULONG vp)
     float f[6];
     ULONG i;
 
-    if (vp && (c->dirty & D_INIT))
-        return;
-    CORE_ROOM(c, 32);
     cs = c->cs;
     if (vp && (c->dirty & D_TARGET))
     {
@@ -1139,6 +1143,43 @@ static void FboRegs(struct Core *c, struct Core31X *x, ULONG vp)
         (void) R2E_Reg(cs, R_RB3D_CNTL, Rb3d(c));       /* no depth test without depth */
     if (vp)
         c->dirty &= ~(D_TARGET | D_VIEWPORT | D_SCISSOR | D_SECNTL | (x->fbo_zown ? D_RB3D : 0UL));
+}
+
+/* A vertex program's or fragment shader's draw with the defaults due (a
+ * bind, a present, a rebase: D_INIT). Nothing can go out ahead of its
+ * validate then -- the defaults would overwrite it -- and nothing from
+ * inside it (Core31_Validate24's note), so until 0.76 that draw went as the
+ * window's do: upside down in the texture (GLYuv on the card, 2026-12-26).
+ * The program's own preparation here instead of at the draw, which finds
+ * nothing left to do, with the client's values the other way round: the
+ * validate turns them over once more, for the window, and what it sends is
+ * upright -- FboRegs' values, in the order of every program draw. Refused
+ * (not valid), it sends nothing, and the error is the draw's own call's
+ * (glDrawPixels and glGenerateMipmapEXT make none, as before). */
+static void FboProg(struct Core *c, struct Core31X *x)
+{
+    LONG vp_y, vp_h, sc_y;
+    ULONG front, enables, error;
+
+    vp_y = c->vp_y;
+    vp_h = c->vp_h;
+    sc_y = c->sc_y;
+    front = c->front_face;
+    enables = c->enables;
+    error = c->error;
+    c->vp_y = (LONG) c->target.height - vp_y;
+    c->vp_h = -vp_h;
+    c->sc_y = (LONG) c->target.height - sc_y - c->sc_h;
+    c->front_face = (front == GL_CCW) ? GL_CW : GL_CCW;
+    if (x->fbo_zown)
+        c->enables &= ~EN_DEPTH_TEST;           /* no depth test without depth */
+    (void) VProg_Prepare(c);
+    c->vp_y = vp_y;
+    c->vp_h = vp_h;
+    c->sc_y = sc_y;
+    c->front_face = front;
+    c->enables = enables;
+    c->error = error;
 }
 
 ULONG Core31_FboOn(struct Core *c, ULONG tex, ULONG level, ULONG zoff, ULONG zpitch)
@@ -1473,13 +1514,14 @@ ULONG Core31_Validate24(struct Core *c, ULONG d)
  * they answer taken off. With the defaults due (D_INIT: a rebase) nothing
  * yet -- they would overwrite it, and the validate sends the target the
  * rebase gave with the Z16 values that go with it -- but all at the next
- * program draw. */
+ * program draw. An FBO has its own Z16: nothing for it, and no RB3D_CNTL
+ * behind FboRegs' or FboProg's. */
 void Core31_ProgPre(struct Core *c)
 {
     struct Core31X *x;
 
     x = X31(c, 0);
-    if (x == NULL)
+    if (x == NULL || x->fbo_on)
         return;
     if (c->dirty & D_INIT)
     {
@@ -1647,6 +1689,7 @@ ULONG Core31_Z24On(struct Core *c)
     x = X31(c, 0);
     if (x != NULL && x->fbo_on)
     {
+        CORE_ROOM(c, CORE_DRAW_DW); /* (Core_Clear's: a rebase in it would take the target back) */
         FboRepoint(c, x);           /* M8: the clear goes into the FBO (no stencil there) */
         return 0;
     }
@@ -1717,19 +1760,30 @@ LONG Core31_Prep(struct Core *c)
     ULONG vals[4];
     float inv[16], p[4];
 
+    if (IN_BEGIN(c))
+        return R2_OK;                       /* (a glBegin inside glBegin: nothing into the open packet) */
     x = X31(c, 0);
     if (x != NULL)
         VbHome(c, x, 1);                    /* M9: the modelview's own stack for the draw */
     if (x != NULL && x->fbo_on)
     {
         /* M8: the target at the FBO's texture (again after a rebase), the
-         * validate, then the registers an upright target needs */
+         * validate, then the registers an upright target needs. The room for
+         * them, and for what the draw's own calls ask for again behind them,
+         * first: a flush can drop the frame (a rebase: the target is the
+         * window's then) or, with a second GL context, forget the state */
+        CORE_ROOM(c, FBO_ROOM);
         if (!FboRepoint(c, x))
             return R2_OK;
-        e = VProg_Enabled(c) ? R2_OK : Core_Validate(c);
-        if (e != R2_OK)
-            return e;
-        FboRegs(c, x, VProg_Enabled(c));
+        if (VProg_Enabled(c) && (c->dirty & D_INIT))
+            FboProg(c, x);
+        else
+        {
+            e = VProg_Enabled(c) ? R2_OK : Core_Validate(c);
+            if (e != R2_OK)
+                return e;
+            FboRegs(c, x, VProg_Enabled(c));
+        }
     }
     /* nothing of M3's in use (the X31 group can be on for M1b's palettes
      * alone): no early validate -- the draw validates as always. A vertex

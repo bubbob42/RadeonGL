@@ -21,6 +21,10 @@
  * that runs judges by pixels read back, which needs the card: on the null
  * card glReadPixels sees nothing and only the GL errors count.
  *
+ * With r200shaders.library also a fragment shader and a vertex program
+ * drawing into a framebuffer object as a frame's first draw (2026-12-27:
+ * upside down up to 0.76); without it those are left out.
+ *
  * rc 0 PASS, 5 not offered (a library older than 31), 10 FAIL, 20 no setup.
  */
 #include <exec/types.h>
@@ -31,8 +35,11 @@
 #include <proto/exec.h>
 #include <proto/dos.h>
 #include <proto/minigl.h>
+#include <proto/r200shaders.h>
+#include <r200shaders.h>
+#include "vp_transform.h"           /* build/glsmoke: tools/vpcompile.py --c-array */
 
-static const char ver[] = "$VER: GLV31 0.11 (12.12.2026)";
+static const char ver[] = "$VER: GLV31 0.12 (27.12.2026)";
 
 #ifndef GL_TEXTURE_CUBE_MAP
 #define GL_TEXTURE_CUBE_MAP             0x8513
@@ -796,6 +803,260 @@ static void CaseM8(void)
     ErrCheck("deleting them", GL_NO_ERROR);
 }
 
+/* M8 under programs (2026-12-27): the first draw after mglSwitchDisplay goes
+ * into a framebuffer object, no glClear before it (one hides the fault: it
+ * sends the state) -- by the fixed function, a fragment shader (R0 = the
+ * primary colour), a vertex program (transform.vp) and both. Up to 0.76 the
+ * programs' came out upside down. No depth is attached and GL_DEPTH_TEST is
+ * on: nothing may be tested. One glBegin: red lower left, green lower right,
+ * blue upper left, white upper right, the green one clockwise. Then a second
+ * draw with nothing changed, the same with a scissor box and with back faces
+ * culled, and the window again. */
+struct Library *R200ShadersBase;
+
+#ifndef GL_PRIMARY_COLOR_ARB
+#define GL_PRIMARY_COLOR_ARB 0x8577
+#endif
+
+static const char *const prog_name[4] = { "fixed function", "fragment shader", "vertex program", "both" };
+
+static void Programs(int k, int on)
+{
+    if (R200ShadersBase == NULL)
+        return;
+    if (k & 1)
+    {
+        if (on)
+            r2sEnable(GL_FRAGMENT_SHADER_ATI);
+        else
+            r2sDisable(GL_FRAGMENT_SHADER_ATI);
+    }
+    if (k & 2)
+    {
+        if (on)
+            r2sEnable(GL_VERTEX_PROGRAM_ARB);
+        else
+            r2sDisable(GL_VERTEX_PROGRAM_ARB);
+    }
+}
+
+/* x0, y0 the lower left corner, 2 * d wide and high */
+static void Four(float x0, float y0, float d)
+{
+    glBegin(GL_QUADS);
+    glColor3f(1.0f, 0.0f, 0.0f);
+    glVertex2f(x0, y0);
+    glVertex2f(x0 + d, y0);
+    glVertex2f(x0 + d, y0 + d);
+    glVertex2f(x0, y0 + d);
+    glColor3f(0.0f, 1.0f, 0.0f);
+    glVertex2f(x0 + d, y0);
+    glVertex2f(x0 + d, y0 + d);
+    glVertex2f(x0 + d + d, y0 + d);
+    glVertex2f(x0 + d + d, y0);
+    glColor3f(0.0f, 0.0f, 1.0f);
+    glVertex2f(x0, y0 + d);
+    glVertex2f(x0 + d, y0 + d);
+    glVertex2f(x0 + d, y0 + d + d);
+    glVertex2f(x0, y0 + d + d);
+    glColor3f(1.0f, 1.0f, 1.0f);
+    glVertex2f(x0 + d, y0 + d);
+    glVertex2f(x0 + d + d, y0 + d);
+    glVertex2f(x0 + d + d, y0 + d + d);
+    glVertex2f(x0 + d, y0 + d + d);
+    glEnd();
+}
+
+static void CheckP(int k, const char *what, int ok)
+{
+    static char line[120];
+
+    strcpy(line, prog_name[k]);
+    strcat(line, ": ");
+    strcat(line, what);
+    Check(line, ok);
+}
+
+/* a frame ended, the texture black again, its framebuffer bound */
+static void FreshFb(GLuint fb, GLuint tex)
+{
+    static GLubyte black[64 * 64 * 4];
+
+    mglSwitchDisplay();
+    glBindTexture(GL_TEXTURE_2D, tex);
+    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 64, 64, GL_RGBA, GL_UNSIGNED_BYTE, black);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, fb);
+    glViewport(0, 0, 64, 64);
+    glMatrixMode(GL_PROJECTION);
+    glLoadIdentity();
+    glOrtho(0.0, 64.0, 0.0, 64.0, -1.0, 1.0);
+    glMatrixMode(GL_MODELVIEW);
+    glLoadIdentity();
+}
+
+static void CaseM8Prog(void)
+{
+    static const GLubyte blank[64 * 64 * 4];
+    GLuint tex, fb, vp, fs;
+    GLubyte a[4], b[4], d[4], e[4];
+    GLenum err;
+    int k, seen;
+
+    PutStr("GLV31 M8: programs drawing into a framebuffer object first in a frame\n");
+    glGetError();
+    vp = fs = 0;
+    R200ShadersBase = OpenLibrary((STRPTR) R200SHADERS_NAME, R200SHADERS_VERSION);
+    if (R200ShadersBase == NULL)
+        PutStr("  (no r200shaders.library, or not this RadeonGL's: the fixed function only)\n");
+    else
+    {
+        r2sGenProgramsARB(1, &vp);
+        r2sBindProgramARB(GL_VERTEX_PROGRAM_ARB, vp);
+        r2sProgramStringARB(GL_VERTEX_PROGRAM_ARB, GL_PROGRAM_FORMAT_RVP_RGL, (LONG) sizeof(vp_transform),
+                            vp_transform);
+        fs = r2sGenFragmentShadersATI(1);
+        r2sBindFragmentShaderATI(fs);
+        r2sBeginFragmentShaderATI();
+        r2sColorFragmentOp1ATI(GL_MOV_ATI, GL_REG_0_ATI, GL_NONE, GL_NONE, GL_PRIMARY_COLOR_ARB, GL_NONE, GL_NONE);
+        r2sAlphaFragmentOp1ATI(GL_MOV_ATI, GL_REG_0_ATI, GL_NONE, GL_PRIMARY_COLOR_ARB, GL_NONE, GL_NONE);
+        r2sEndFragmentShaderATI();
+        ErrCheck("the program and the shader made", GL_NO_ERROR);
+    }
+    glGenTextures(1, &tex);
+    glBindTexture(GL_TEXTURE_2D, tex);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 64, 64, 0, GL_RGBA, GL_UNSIGNED_BYTE, blank);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glGenFramebuffersEXT(1, &fb);
+    glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, fb);
+    glFramebufferTexture2DEXT(GL_FRAMEBUFFER_EXT, GL_COLOR_ATTACHMENT0_EXT, GL_TEXTURE_2D, tex, 0);
+    err = glCheckFramebufferStatusEXT(GL_FRAMEBUFFER_EXT);
+    Check("RGBA8 alone: COMPLETE", err == GL_FRAMEBUFFER_COMPLETE_EXT);
+    glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, 0);
+    glDisable(GL_TEXTURE_2D);
+    glDisable(GL_SCISSOR_TEST);
+    glDisable(GL_CULL_FACE);
+    glFrontFace(GL_CCW);
+    glCullFace(GL_BACK);
+    glEnable(GL_DEPTH_TEST);
+    glDepthFunc(GL_LESS);
+    seen = 0;
+    for (k = 0; k < 4; k++)
+    {
+        if (k != 0 && R200ShadersBase == NULL)
+            break;
+        /* the frame's first draw, and one with nothing changed behind it:
+         * small, low in the middle */
+        Programs(k, 1);
+        FreshFb(fb, tex);
+        Four(0.0f, 0.0f, 32.0f);
+        Four(24.0f, 4.0f, 8.0f);
+        Px(8, 8, a);
+        Px(56, 8, b);
+        Px(8, 56, d);
+        Px(56, 56, e);
+        if (k == 0)
+            seen = a[0] | a[1] | a[2] | d[0] | d[1] | d[2];
+        if (seen)
+        {
+            CheckP(k, "first draw into the FBO upright, t 0 is GL's y 0",
+                   Is(a, 1, 0, 0) && Is(b, 0, 1, 0) && Is(d, 0, 0, 1) && Is(e, 1, 1, 1));
+            if (!Is(a, 1, 0, 0) && Is(a, 0, 0, 1) && Is(d, 1, 0, 0))
+                PutStr("    (upside down)\n");
+        }
+        Px(28, 8, a);
+        Px(36, 8, b);
+        Px(28, 16, d);
+        Px(36, 16, e);
+        if (seen)
+            CheckP(k, "a second draw upright",
+                   Is(a, 1, 0, 0) && Is(b, 0, 1, 0) && Is(d, 0, 0, 1) && Is(e, 1, 1, 1));
+        /* the texture on the screen, by the fixed function */
+        glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, 0);
+        Programs(k, 0);
+        glDisable(GL_DEPTH_TEST);
+        glViewport(0, 0, W, H);
+        glMatrixMode(GL_PROJECTION);
+        glLoadIdentity();
+        glOrtho(0.0, (GLdouble) W, 0.0, (GLdouble) H, -1.0, 1.0);
+        glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+        glClear(GL_COLOR_BUFFER_BIT);
+        glBindTexture(GL_TEXTURE_2D, tex);
+        glEnable(GL_TEXTURE_2D);
+        glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_REPLACE);
+        glBegin(GL_QUADS);
+        glTexCoord2f(0.0f, 0.0f); glVertex2f(400.0f, 300.0f);
+        glTexCoord2f(1.0f, 0.0f); glVertex2f(464.0f, 300.0f);
+        glTexCoord2f(1.0f, 1.0f); glVertex2f(464.0f, 364.0f);
+        glTexCoord2f(0.0f, 1.0f); glVertex2f(400.0f, 364.0f);
+        glEnd();
+        glDisable(GL_TEXTURE_2D);
+        glBindTexture(GL_TEXTURE_2D, 0);
+        /* and the same draw into the window, by the program */
+        Programs(k, 1);
+        Four(100.0f, 100.0f, 32.0f);
+        glFinish();
+        if (seen)
+        {
+            Px(408, 308, a);
+            Px(408, 356, d);
+            CheckP(k, "the texture on the screen: t 0 red, t 1 blue", Is(a, 1, 0, 0) && Is(d, 0, 0, 1));
+            Px(108, 108, a);
+            Px(156, 108, b);
+            Px(108, 156, d);
+            CheckP(k, "the window again: red low, blue high",
+                   Is(a, 1, 0, 0) && Is(b, 0, 1, 0) && Is(d, 0, 0, 1));
+        }
+        glEnable(GL_DEPTH_TEST);
+        /* a scissor box low in it, as a frame's first draw */
+        glEnable(GL_SCISSOR_TEST);
+        glScissor(4, 4, 56, 20);
+        FreshFb(fb, tex);
+        Four(0.0f, 0.0f, 32.0f);
+        Px(8, 8, a);
+        Px(8, 40, b);
+        Px(8, 1, d);
+        glDisable(GL_SCISSOR_TEST);
+        if (seen)
+            CheckP(k, "a scissor box low in the FBO", Is(a, 1, 0, 0) && Is(b, 0, 0, 0) && Is(d, 0, 0, 0));
+        glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, 0);
+        /* back faces culled: the green one goes, the red one stays */
+        glEnable(GL_CULL_FACE);
+        FreshFb(fb, tex);
+        Four(0.0f, 0.0f, 32.0f);
+        Px(8, 8, a);
+        Px(56, 8, b);
+        glDisable(GL_CULL_FACE);
+        if (seen)
+            CheckP(k, "GL_BACK culled: red stays, green goes", Is(a, 1, 0, 0) && Is(b, 0, 0, 0));
+        glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, 0);
+        Programs(k, 0);
+        ErrCheck(prog_name[k], GL_NO_ERROR);
+    }
+    if (!seen)
+        PutStr("  (no pixels read back: the null card -- GL errors only)\n");
+    glDisable(GL_DEPTH_TEST);
+    glViewport(0, 0, W, H);
+    glMatrixMode(GL_PROJECTION);
+    glLoadIdentity();
+    glOrtho(0.0, (GLdouble) W, 0.0, (GLdouble) H, -1.0, 1.0);
+    glDeleteFramebuffersEXT(1, &fb);
+    glDeleteTextures(1, &tex);
+    if (R200ShadersBase != NULL)
+    {
+        r2sBindFragmentShaderATI(0);
+        r2sDeleteFragmentShaderATI(fs);
+        r2sBindProgramARB(GL_VERTEX_PROGRAM_ARB, 0);
+        r2sDeleteProgramsARB(1, &vp);
+        CloseLibrary(R200ShadersBase);
+        R200ShadersBase = NULL;
+    }
+    ErrCheck("the end of the case", GL_NO_ERROR);
+    mglSwitchDisplay();
+}
+
 /* M9: vertex blending and the matrix palette. MODELVIEW (the identity),
  * MODELVIEW1 = T(100, 0), MODELVIEW2 = T(0, 80), MODELVIEW3 = T(-60, 0);
  * 20 x 20 quads whose blended place the CPU knows: two units at 0.5/0.5
@@ -1462,6 +1723,7 @@ int main(void)
     CaseM6();
     CaseM7();
     CaseM8();
+    CaseM8Prog();
     CaseM9();
     CaseLists();
     CaseM10();
