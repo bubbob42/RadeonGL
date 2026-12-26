@@ -1008,6 +1008,34 @@ static void Ms(const char *what, ULONG us)
     Flush(Output());
 }
 
+/* the same inside glLockArraysEXT: around every draw (vertices that change
+ * each time), or once around them all (vertices that stay) */
+static ULONG LoopLocked(GLenum mode, LONG n, LONG loops, int each)
+{
+    ULONG t0, t1;
+    LONG i;
+
+    glClear(GL_COLOR_BUFFER_BIT);
+    glFinish();
+    t0 = Now();
+    if (!each)
+        glLockArraysEXT(0, n);
+    for (i = 0; i < loops; i++)
+    {
+        if (each)
+            glLockArraysEXT(0, n);
+        glDrawArrays(mode, 0, n);
+        if (each)
+            glUnlockArraysEXT();
+    }
+    if (!each)
+        glUnlockArraysEXT();
+    glFinish();
+    t1 = Now();
+    mglSwitchDisplay();
+    return (ULONG) ((double) (t1 - t0) * 1000000.0 / (double) clk_Freq / (double) loops + 0.5);
+}
+
 static void Bench(LONG loops)
 {
     static struct BV pt[N_SPR];
@@ -1070,6 +1098,11 @@ static void Bench(LONG loops)
         Replace(1);
         Sprites(1);
         Ms(blend ? "sprites, blended" : "sprites", Loop(GL_POINTS, N_SPR, loops));
+        if (!blend)
+        {
+            Ms("sprites, arrays locked for each draw", LoopLocked(GL_POINTS, N_SPR, loops, 1));
+            Ms("sprites, arrays locked once", LoopLocked(GL_POINTS, N_SPR, loops, 0));
+        }
         Sprites(0);
 #ifdef GL_ARRAY_BUFFER
         if (vbo)
@@ -1078,6 +1111,11 @@ static void Bench(LONG loops)
         glVertexPointer(2, GL_FLOAT, sizeof(struct BV), vbo ? NULL : (const GLvoid *) &qd[0].x);
         glTexCoordPointer(2, GL_FLOAT, sizeof(struct BV), vbo ? (const GLvoid *) 8 : (const GLvoid *) &qd[0].s);
         Ms(blend ? "quads, blended" : "quads", Loop(GL_QUADS, N_SPR * 4, loops));
+        if (!blend)
+        {
+            Ms("quads, arrays locked for each draw", LoopLocked(GL_QUADS, N_SPR * 4, loops, 1));
+            Ms("quads, arrays locked once", LoopLocked(GL_QUADS, N_SPR * 4, loops, 0));
+        }
         ErrCheck("bench", GL_NO_ERROR);
     }
 #ifdef GL_ARRAY_BUFFER
