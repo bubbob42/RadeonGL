@@ -35,6 +35,7 @@ void  Core31_GetPolygonStipple(struct Core *c, UBYTE *mask);
 void  Core31_ClipPlane(struct Core *c, ULONG plane, const double *eq);
 void  Core31_GetClipPlane(struct Core *c, ULONG plane, double *eq);
 LONG  Core31_Prep(struct Core *c);
+ULONG Core31_ReCntl(struct Core *c);
 
 /* After a sub-image through texture.c (GLQuake's lightmaps) or
  * glCopyTexSubImage2D: the units drawing the active unit's texture send

@@ -15,6 +15,7 @@
 #include "r200reg.h"
 #include "r2emit.h"
 #include "core31.h"
+#include "sprite.h"
 
 /* --- The texture a texture call names ---------------------------------------- */
 
@@ -507,6 +508,8 @@ struct Core31X
     WORD acc_clear[4];
     /* M9: vertex blending and the matrix palette (made at its first call) */
     struct Core31Vb *vb;
+    /* 2026-12-26: point sprites, a vertex program's point size (sprite.c) */
+    struct CoreSprite sp;
 };
 
 static struct Core31X *x31_list = NULL;
@@ -575,6 +578,8 @@ static struct Core31X *X31(struct Core *c, ULONG make)
     x->acc_w = x->acc_h = 0;
     x->acc_clear[0] = x->acc_clear[1] = x->acc_clear[2] = x->acc_clear[3] = 0;
     x->vb = NULL;
+    x->sp.on = x->sp.replace = x->sp.vpsize = x->sp.twice = x->sp.flat = 0;
+    x->sp.sent = R_PS_SE_SEL_STATE | R_PS_MULT_CONST;   /* fog.c's, without a record */
     x->next = x31_list;
     x31_list = x;
     core31_tab_used = 1;                    /* rgltable.c asks V31_Want from now on */
@@ -612,7 +617,7 @@ ULONG Core31_Active(struct Core *c)
      * watched in rgl31.c, which tells the table) */
     return (x != NULL && ((x->logic_used && ((c->enables & EN_LOGIC_OP) || x->rop_sent))
                           || (x->stip_used && ((c->enables & EN_POLY_STIPPLE) || x->stip_en_sent))
-                          || x->ucp_on || x->fbo_on
+                          || x->ucp_on || x->fbo_on || Sprite_Active(c)
                           || (x->vb != NULL && Core31_VbSelected(c)))) ? 1UL : 0UL;
 }
 
@@ -631,6 +636,8 @@ ULONG Core31_Enable(struct Core *c, ULONG cap, ULONG on)
 
     if (VbEnable(c, cap, on, 0, &was))
         return 1;                           /* M9's (below) */
+    if (Sprite_Enable(c, cap, on))
+        return 1;
     if (!(cap >= GL_CLIP_PLANE0 && cap <= GL_CLIP_PLANE5))
         return 0;
     if ((x = X31(c, 1)) == NULL)
@@ -650,11 +657,36 @@ ULONG Core31_IsEnabled(struct Core *c, ULONG cap, ULONG *on)
 
     if (VbEnable(c, cap, 0, 1, on))
         return 1;                           /* M9's (below) */
+    if (Sprite_IsEnabled(c, cap, on))
+        return 1;
     if (!(cap >= GL_CLIP_PLANE0 && cap <= GL_CLIP_PLANE5))
         return 0;
     x = X31(c, 0);
     *on = (x != NULL) ? ((x->ucp_on >> (cap - GL_CLIP_PLANE0)) & 1UL) : 0UL;
     return 1;
+}
+
+struct CoreSprite *Core31_Sprite(struct Core *c, ULONG make)
+{
+    struct Core31X *x;
+
+    x = X31(c, make);
+    return (x != NULL) ? &x->sp : NULL;
+}
+
+/* RE_CNTL as the last draw that was no sprite needed it (sprite.c) */
+ULONG Core31_ReCntl(struct Core *c)
+{
+    const struct Core31X *x;
+    ULONG v;
+
+    x = X31(c, 0);
+    v = R_PERSPECTIVE_ENABLE | R_SCISSOR_ENABLE;
+    if (c->hw_stq_d3d != 0xffffffffUL)
+        v |= c->hw_stq_d3d;
+    if (x != NULL && x->stip_used && x->stip_en_sent)
+        v |= R31_STIPPLE_ENABLE;
+    return v;
 }
 
 void Core31_LogicOp(struct Core *c, ULONG op)

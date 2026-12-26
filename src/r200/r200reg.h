@@ -347,6 +347,7 @@
 #define   R_OUTPUT_COLOR_1        (1UL << 9)
 #define   R_OUTPUT_TEX_0          (1UL << 16)    /* unit n: << n */
 #define   R_OUTPUT_TEX_MASK       (0x3fUL << 16)
+#define   R_OUTPUT_PT_SIZE        (1UL << 25)
 #define R_SE_TCL_INPUT_VTX_VECTOR_ADDR_0 0x2254
 #define R_SE_TCL_INPUT_VTX_VECTOR_ADDR_1 0x2258
 #define R_SE_TCL_INPUT_VTX_VECTOR_ADDR_2 0x225c
@@ -368,9 +369,13 @@
 #define   R_CULL_BACK             (1UL << 30)
 #define R_SE_TCL_POINT_SPRITE_CNTL 0x22c4
 #define   R_PS_MULT_CONST         (4UL << 0)      /* no distance attenuation */
+#define   R_PS_MULT_MASK          (7UL << 0)
+#define   R_PS_GEN_TEX_0_SHIFT    8               /* bit 8 + n: set n stretched over the point */
+#define   R_PS_GEN_TEX_MASK       (0x3fUL << 8)
 #define   R_PS_SE_SEL_STATE       (1UL << 16)     /* the size from RE_POINTSIZE */
 #define R_RE_POINTSIZE          0x2648   /* size * 16 | max size * 16 << 16 */
 #define   R_MAXPOINTSIZE_SHIFT    16
+#define   R_MAXPOINTSIZE          2047UL          /* pixels: Mesa's and ATI's limit */
 #define R_RE_TOP_LEFT           0x26c0   /* x | y << 16 */
 #define R_RE_MISC               0x26c4
 #define R_RE_AUX_SCISSOR_CNTL   0x26f0

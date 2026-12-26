@@ -1150,5 +1150,20 @@
 #ifndef GL_NORMAL_ARRAY_POINTER
 #define GL_NORMAL_ARRAY_POINTER                  0x808fUL
 #endif
+#ifndef GL_POINT_SIZE_RANGE
+#define GL_POINT_SIZE_RANGE                      0x0b12UL
+#endif
+#ifndef GL_ALIASED_POINT_SIZE_RANGE
+#define GL_ALIASED_POINT_SIZE_RANGE              0x846dUL
+#endif
+#ifndef GL_VERTEX_PROGRAM_POINT_SIZE_ARB
+#define GL_VERTEX_PROGRAM_POINT_SIZE_ARB         0x8642UL
+#endif
+#ifndef GL_POINT_SPRITE_ARB
+#define GL_POINT_SPRITE_ARB                      0x8861UL
+#endif
+#ifndef GL_COORD_REPLACE_ARB
+#define GL_COORD_REPLACE_ARB                     0x8862UL
+#endif
 
 #endif /* CORE_GLCONST_H */

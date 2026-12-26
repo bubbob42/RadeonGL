@@ -383,7 +383,7 @@ static void X31_GLBegin(GLcontext context, GLenum mode)
     if (context == NULL)
         return;
     want = Want((struct Core *) context);
-    V31_Prep((struct Rgl *) context);
+    V31_Prep((struct Rgl *) context, mode);
     if (want & TAB_VP)
         Vp_GLBegin(context, mode);
     else if (want & TAB_PM)
@@ -411,7 +411,7 @@ static void X31_GLDrawArrays(GLcontext context, GLenum mode, GLint first, GLsize
     if (context == NULL)
         return;
     want = Want((struct Core *) context);
-    V31_Prep((struct Rgl *) context);
+    V31_Prep((struct Rgl *) context, mode);
     if (want & TAB_VP)
         Vp_GLDrawArrays(context, mode, first, count);
     else if (want & TAB_PM)
@@ -431,7 +431,7 @@ static void X31_GLMultiDrawArrays(GLcontext context, GLenum mode, const GLint *f
     if (context == NULL)
         return;
     want = Want((struct Core *) context);
-    V31_Prep((struct Rgl *) context);
+    V31_Prep((struct Rgl *) context, mode);
     if (want & TAB_VP)
         Vp_GLMultiDrawArrays(context, mode, first, count, primcount);
     else
@@ -446,7 +446,7 @@ static void X31_MGLDrawMultitexBuffer(GLcontext context, GLenum bsrc, GLenum bds
     if (context == NULL)
         return;
     want = Want((struct Core *) context);
-    V31_Prep((struct Rgl *) context);
+    V31_Prep((struct Rgl *) context, GL_QUADS);
     if (want & TAB_VP)
         Vp_MGLDrawMultitexBuffer(context, bsrc, bdst, env);
     else
@@ -507,7 +507,8 @@ static ULONG Want(struct Core *c)
  * among it) sit 0x400 bytes behind 0.61's places with tex13.o's 48 (M3, M5),
  * so it keeps its alignment to the 68060's cache lines. Resize it with
  * every change here: cardflip.o at 0.61's place + 0x400 (build/rgl/minigl.map) */
-const unsigned char Rgltab_Pad31[28] = { 0x52 };   /* M4's GLEnd and posts: 188 -> 40 (tex13.c's pad); M9's V31_Aim call in Sync: 40 -> 28 */
+const unsigned char Rgltab_Pad31[8] = { 0x52 };    /* M4's GLEnd and posts: 188 -> 40 (tex13.c's pad); M9's V31_Aim call in Sync: 40 -> 28;
+                                                    * the draw's mode for V31_Prep: 28 -> 8 */
 
 /* rgl31.c's EBO draw, the offset made an address: on as AimArrays would
  * have sent it with no element buffer bound */
@@ -520,7 +521,7 @@ void Rgltab_DrawElementsNoEbo(GLcontext context, GLenum mode, GLsizei count, GLe
         return;
     want = Want((struct Core *) context);
     if (want & TAB_X31)
-        V31_Prep((struct Rgl *) context);
+        V31_Prep((struct Rgl *) context, mode);
     if (want & TAB_VP)
         Vp_GLDrawElements(context, mode, count, type, indices);
     else if (want & TAB_PM)

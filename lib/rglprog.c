@@ -973,7 +973,7 @@ static const struct RglProgIface iface =
     I_SetFragmentShaderConstant
 };
 
-const struct RglProgIface *RglProg_Iface(void)
+const struct RglProgIface *RglProg_IfaceBase(void)
 {
     return &iface;
 }

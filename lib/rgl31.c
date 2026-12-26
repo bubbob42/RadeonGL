@@ -17,6 +17,9 @@
 #include "core.h"
 #include "coreint.h"
 #include "core31.h"
+#include "sprite.h"
+#include "r200reg.h"
+#include "rglprog.h"
 #include "texlost.h"
 #include "cardflip.h"
 #include "backend.h"
@@ -65,6 +68,16 @@ static ULONG V31FbQuery(struct Rgl *r, GLenum pname, float *v);     /* M8, below
 static ULONG VbArrQuery(struct Rgl *r, GLenum pname, float *v);     /* M9, at the end */
 static void FboFreeAll(struct Rgl *r);                              /* M8, below */
 
+/* 1: the back buffer is 2 x 2 the screen (rglss.c's Factors) */
+static ULONG SpriteTwice(const struct Rgl *r)
+{
+    const struct Card *k;
+
+    k = &r->rad;
+    return (r->real && k->kind == CARD_KIND_SCREEN && k->show_w != 0 && k->show_h != 0
+            && k->width == 2 * k->show_w && k->height == 2 * k->show_h) ? 1UL : 0UL;
+}
+
 static ULONG V31Query(struct Rgl *r, GLenum pname, float *v)
 {
     ULONG n;
@@ -101,6 +114,16 @@ static ULONG V31Query(struct Rgl *r, GLenum pname, float *v)
         case GL_LOGIC_OP_MODE:
             v[0] = (float) Core31_LogicOpMode(&r->core);
             return 1;
+        case GL_POINT_SPRITE_ARB:                   /* 2026-12-26 (sprite.c) */
+        case GL_VERTEX_PROGRAM_POINT_SIZE_ARB:
+            (void) Sprite_IsEnabled(&r->core, pname, &n);
+            v[0] = (float) n;
+            return 1;
+        case GL_POINT_SIZE_RANGE:                   /* the program's pixels: half of the chip's */
+        case GL_ALIASED_POINT_SIZE_RANGE:           /* with 2 x 2 supersampling (rglss.c) */
+            v[0] = 1.0f;
+            v[1] = (float) (R_MAXPOINTSIZE >> SpriteTwice(r));
+            return 2;
         case GL_NUM_COMPRESSED_TEXTURE_FORMATS:     /* M5: the S3TC four */
             v[0] = 4.0f;
             return 1;
@@ -213,6 +236,7 @@ const GLubyte *Hook_GLGetString(GLcontext context, GLenum name)
         Cat(ext31, sizeof(ext31), " GL_EXT_stencil_wrap");                                          /* M4 */
         Cat(ext31, sizeof(ext31), " GL_EXT_framebuffer_object");                                    /* M8 */
         Cat(ext31, sizeof(ext31), " GL_ARB_vertex_blend GL_ARB_matrix_palette");                    /* M9 */
+        Cat(ext31, sizeof(ext31), " GL_ARB_point_sprite");                                          /* sprite.c */
     }
     return (const GLubyte *) ext31;
 }
@@ -1021,18 +1045,23 @@ ULONG V31_Want(struct Rgl *r)
 
 static void PalPrep(struct Rgl *r);     /* M1b, below */
 
-void V31_Prep(struct Rgl *r)
+/* mode: what the draw is about to draw (sprite.c treats points on their own) */
+void V31_Prep(struct Rgl *r, ULONG mode)
 {
     if (r == NULL)
         return;
     PalPrep(r);                         /* the shared palette switched: the textures again */
+    Sprite_Sync(&r->core);
     (void) Core31_Prep(&r->core);
+    Sprite_Points(&r->core, mode);
 }
 
 void V31_Post(struct Rgl *r)
 {
-    if (r != NULL)
-        Core31_Post(&r->core);          /* M4: the Z16 registers back after a Z24S8 draw */
+    if (r == NULL)
+        return;
+    Sprite_Post(&r->core);
+    Core31_Post(&r->core);              /* M4: the Z16 registers back after a Z24S8 draw */
 }
 
 static ULONG IndexBytes(GLenum type)
@@ -2616,7 +2645,7 @@ static void PxEnd(struct V31Ctx *v, const struct PxState *s)
 /* the rectangle [x0, x1] x [y0, y1] at depth z (window), texture 0..s, 0..t */
 static void PxQuad(GLcontext ctx, float x0, float y0, float x1, float y1, float z, float s, float t)
 {
-    V31_Prep((struct Rgl *) ctx);       /* the library's own glBegin: core31.c's registers here */
+    V31_Prep((struct Rgl *) ctx, GL_QUADS);     /* the library's own glBegin: core31.c's registers here */
     MiniGLDispatchTable.GLBegin(ctx, GL_QUADS);
     MiniGLDispatchTable.GLTexCoord2f(ctx, 0.0f, 0.0f);
     MiniGLDispatchTable.GLVertex4f(ctx, x0, y0, z, 1.0f);
@@ -4067,7 +4096,7 @@ static void Vb_GLBegin(GLcontext context, GLenum mode)
 
     if ((r = (struct Rgl *) context) == NULL)
         return;
-    V31_Prep(r);
+    V31_Prep(r, mode);
     Core31_VbBegin(&r->core, mode);
     if (!IN_BEGIN(&r->core))
         V31_Post(r);                    /* refused: no glEnd follows for it */
@@ -4191,7 +4220,7 @@ static void Vb_GLDrawArrays(GLcontext context, GLenum mode, GLint first, GLsizei
         return;
     }
     v = V31Of(r, FALSE);
-    V31_Prep(r);
+    V31_Prep(r, mode);
     Core31_VbBegin(&r->core, mode);
     if (IN_BEGIN(&r->core))
     {
@@ -4260,7 +4289,7 @@ static void Vb_GLDrawElements(GLcontext context, GLenum mode, GLsizei count, GLe
     }
     if (ip == NULL)
         return;
-    V31_Prep(r);
+    V31_Prep(r, mode);
     Core31_VbBegin(&r->core, mode);
     if (IN_BEGIN(&r->core))
     {
@@ -4463,6 +4492,20 @@ void Hook_GLEndList(GLcontext context)
     RglHook_GLEndList(context);
 }
 
+/* a list's glBegin and glEnd while sprite.c has something on: as the
+ * table's X31 group sends them (rgltable.c) */
+static void Sp_GLBegin(GLcontext context, GLenum mode)
+{
+    V31_Prep((struct Rgl *) context, mode);
+    Rgltab_GLBegin(context, mode);
+}
+
+static void Sp_GLEnd(GLcontext context)
+{
+    Rgltab_GLEnd(context);
+    V31_Post((struct Rgl *) context);
+}
+
 APTR V31_Replay(GLcontext x, APTR fn)
 {
     struct Core *c;
@@ -4474,8 +4517,14 @@ APTR V31_Replay(GLcontext x, APTR fn)
         return (APTR) R_GLMultiTexCoord2fARB;
     if (fn != (APTR) MiniGLDispatchTable.GLVertex4f && fn != (APTR) Rgltab_GLBegin && fn != (APTR) Rgltab_GLEnd)
         return fn;
-    if (c == NULL || !Core31_VbOn(c) || VProg_Enabled(c))
-        return fn;                      /* (a vertex program replaces the blend) */
+    if (c == NULL)
+        return fn;
+    if (!Core31_VbOn(c) || VProg_Enabled(c))    /* (a vertex program replaces the blend) */
+    {
+        if (fn == (APTR) MiniGLDispatchTable.GLVertex4f || !Sprite_Active(c))
+            return fn;
+        return (fn == (APTR) Rgltab_GLBegin) ? (APTR) Sp_GLBegin : (APTR) Sp_GLEnd;
+    }
     return (fn == (APTR) Rgltab_GLBegin) ? (APTR) Vb_GLBegin
          : (fn == (APTR) Rgltab_GLEnd) ? (APTR) Vb_GLEnd : (APTR) Vb_GLVertex4f;
 }
@@ -4509,6 +4558,79 @@ void V31_Aim(MGLDispatchTable *t, ULONG want)
     t->GLDrawArrays = Vb_GLDrawArrays;
     t->GLMultiDrawArrays = Vb_GLMultiDrawArrays;
     t->GLDrawElements = Vb_GLDrawElements;
+}
+
+/* --- point sprites and a vertex program's point size (sprite.c), 2026-12-26 --------- */
+
+#ifdef RGL_SPRITE_PROBE
+/* The card's first look (gmake RGL_DEFS=-DRGL_SPRITE_PROBE), never in the
+ * shipped library: the low byte of SE_TCL_POINT_SPRITE_CNTL under a
+ * program's point size (RadeonGLSpriteMult, decimal: 4 as ATI's driver, 10
+ * as Mesa's), perspective left on for sprites (RadeonGLSpritePersp 1), no
+ * wait around RE_CNTL (RadeonGLSpriteNoWait 1) */
+static void SpriteProbe(void)
+{
+    static ULONG done = 0;
+
+    if (done)
+        return;
+    done = 1;
+    Sprite_ProbeMult = VbEnvNum("RadeonGLSpriteMult", 4) & 0xffUL;
+    Sprite_ProbePersp = VbEnvNum("RadeonGLSpritePersp", 0);
+    Sprite_ProbeNoWait = VbEnvNum("RadeonGLSpriteNoWait", 0);
+}
+#endif
+
+/* sprite.c: a context starts to need its draws prepared. The table gets the
+ * X31 group (one of the task's own; a task on the shared table draws its
+ * sprites without it: right but for the perspective, sprite.c) */
+static void SpriteTell(struct Core *c)
+{
+    struct CoreSprite *s;
+
+    s = Core31_Sprite(c, 0);
+    if (s != NULL)
+        s->twice = SpriteTwice((struct Rgl *) c);
+#ifdef RGL_SPRITE_PROBE
+    SpriteProbe();
+#endif
+    Rgltab_Arm(c);
+    if (core_state_hook != NULL)
+        core_state_hook(c);             /* armed before: the group on, if it is not */
+}
+
+static void (*prog_enable)(ULONG cap, ULONG on) = NULL;     /* rglprog.c's */
+
+/* r2sEnable / r2sDisable: ARB_vertex_program's other cap is glEnable's too,
+ * one state behind both; the rest is rglprog.c's */
+static void SpriteEnableCap(ULONG cap, ULONG on)
+{
+    MGLDispatchTable *t;
+    GLcontext x;
+
+    if (cap != RGLP_VERTEX_PROGRAM_POINT_SIZE_ARB)
+    {
+        prog_enable(cap, on);
+        return;
+    }
+    t = Shell_TaskTable();              /* the calling task's context (rglprog.c's Ctx) */
+    x = (t == NULL) ? (GLcontext) Rgl_CurrentContext
+      : (t->currentContext != NULL) ? (GLcontext) *t->currentContext : NULL;
+    if (x != NULL)
+        MiniGLDispatchTable.MGLSetState(x, (GLenum) cap, (GLboolean) (on ? GL_TRUE : GL_FALSE));
+}
+
+/* rglport.c's Port_Add, once at the library's start: rglprog.c's calls, and
+ * sprite.c told how to reach the table */
+const struct RglProgIface *RglProg_Iface(void)
+{
+    static struct RglProgIface door;
+
+    door = *RglProg_IfaceBase();
+    prog_enable = door.EnableCap;
+    door.EnableCap = SpriteEnableCap;
+    sprite_tell = SpriteTell;
+    return &door;
 }
 
 /* --- MGLSetPointer's empty sprite (rgl.c) ------------------------------------------- */

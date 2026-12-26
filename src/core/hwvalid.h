@@ -463,7 +463,7 @@ static LONG HWV(ValidateOnce)(struct Core *c)
     }
     if (d & D_POINTSIZE)
         R2E_Reg(cs, R_RE_POINTSIZE, ((ULONG) Core_Floor(c->point_size * 16.0f) & 0xffffUL)
-                                  | ((64UL * 16UL) << R_MAXPOINTSIZE_SHIFT));
+                                  | ((R_MAXPOINTSIZE * 16UL) << R_MAXPOINTSIZE_SHIFT));
 #ifdef RGL_PROBES
     /* branch hang-probe: RadeonGLNoDedup (a PP_CNTL change writes every
      * enabled unit's registers again), RadeonGLTexFlush (after an image

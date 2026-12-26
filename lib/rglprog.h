@@ -57,6 +57,7 @@
  * RVP blob of src/r200/r2pvs.h) as glProgramStringARB's format */
 #define RGLP_PROGRAM_FORMAT_RVP_RGL             0x52474c20UL
 #define RGLP_FRAGMENT_SHADER_ATI                0x8920UL
+#define RGLP_VERTEX_PROGRAM_POINT_SIZE_ARB      0x8642UL
 
 struct RglProgIface
 {
@@ -89,7 +90,8 @@ struct RglProgIface
 };
 
 /* minigl.library's side (lib/rglprog.c) */
-const struct RglProgIface *RglProg_Iface(void);
+const struct RglProgIface *RglProg_IfaceBase(void);
+const struct RglProgIface *RglProg_Iface(void);     /* rgl31.c: the same, one cap more */
 void RglProg_Free(void *rgl);       /* the context goes (rgldlfix.c Rgldl_Free) */
 
 #endif /* RADEONGL_RGLPROG_H */

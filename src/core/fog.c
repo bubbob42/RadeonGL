@@ -23,14 +23,17 @@
  * (vertex.c Vtx_HwPrim, polymode.c), with SE_TCL_POINT_SPRITE_CNTL taking
  * the size from RE_POINTSIZE and no attenuation, Mesa's default; its
  * PS_GEN_TEX bits stay 0, so a point keeps its vertex's texture
- * coordinates throughout, as GL wants. Written here, beside the line
- * width, after every set of defaults (Fog_Forget at D_INIT, and Hw_Rare
- * runs then): that is a late module, and GLQuake's hot code keeps its
- * places.
+ * coordinates throughout, as GL wants -- until a program turns point
+ * sprites on or lets its vertex program size the points (2026-12-26,
+ * sprite.c, whose Sprite_Emit knows the value). Written here, beside the
+ * line width, after every set of defaults (Fog_Forget at D_INIT, and
+ * Hw_Rare runs then): that is a late module, and GLQuake's hot code keeps
+ * its places.
  */
 
 #include "core.h"
 #include "coreint.h"
+#include "sprite.h"
 #include "r200reg.h"
 
 #define FOG_USE_SPEC_ALPHA (3UL << 25)
@@ -147,8 +150,8 @@ void Fog_Emit(struct Core *c)
     v[0] = (ULONG) Core_Floor(c->line_width * 16.0f + 0.5f) & 0xffffUL;
     if (v[0] != c->hw_linew)
     {
-        if (c->hw_linew == 0xffffffffUL)    /* forgotten: after the defaults */
-            R2E_Reg(c->cs, R_SE_TCL_POINT_SPRITE_CNTL, R_PS_SE_SEL_STATE | R_PS_MULT_CONST);
+        if (c->hw_linew == 0xffffffffUL)    /* forgotten: after the defaults, or sprite.c's state changed */
+            Sprite_Emit(c);
         R2E_Reg(c->cs, R_SE_LINE_WIDTH, v[0]);
         c->hw_linew = v[0];
     }
@@ -190,3 +193,7 @@ void Fog_Emit(struct Core *c)
         c->hw_fog[2] = v[2];
     }
 }
+
+/* 2026-12-26: Fog_Emit calls Sprite_Emit instead of writing its register
+ * itself, 8 bytes less: what is linked behind keeps its place */
+const unsigned char Fog_Pad[8] = { 0x52 };

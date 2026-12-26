@@ -208,7 +208,7 @@ void RglHook_GLCopyTexImage2D(GLcontext context, GLenum target, GLint level, GLe
                               GLint x, GLint y, GLsizei width, GLsizei height, GLint border); /* rglread.c */
 /* rgl31.c's answers to rgltable.c (an element array buffer bound, the draw through it) */
 ULONG V31_Want(struct Rgl *r);       /* rgltable.c's TAB_EBO (16) and TAB_X31 (32) for r */
-void V31_Prep(struct Rgl *r);        /* TAB_X31: validate, then core31.c's registers */
+void V31_Prep(struct Rgl *r, ULONG mode);   /* TAB_X31: validate, then core31.c's and sprite.c's registers */
 void V31_Post(struct Rgl *r);        /* TAB_X31: after the draw, M4's Z16 registers back */
 void V31_Ebo_GLDrawElements(GLcontext context, GLenum mode, GLsizei count, GLenum type, const GLvoid *indices);
 void Rgltab_DrawElementsNoEbo(GLcontext context, GLenum mode, GLsizei count, GLenum type, const GLvoid *indices);

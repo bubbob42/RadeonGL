@@ -1434,7 +1434,9 @@ static ULONG CombSource(ULONG v)
             || (v >= GL_TEXTURE0_ARB && v < GL_TEXTURE0_ARB + CORE_UNITS)) ? 1UL : 0UL;
 }
 
-void Tex13_TexEnvi(struct Core *c, ULONG target, ULONG pname, LONG param)
+/* Tex13_TexEnvi and Tex13_TexEnvfv are sprite.c's since 2026-12-26: they take
+ * GL_POINT_SPRITE_ARB's and hand on the rest, so this object keeps its bytes */
+void Tex13_TexEnviBase(struct Core *c, ULONG target, ULONG pname, LONG param)
 {
     struct CoreComb *k;
     ULONG u;
@@ -1531,7 +1533,7 @@ void Tex13_TexEnvi(struct Core *c, ULONG target, ULONG pname, LONG param)
         c->dirty |= D_COMBINE;
 }
 
-void Tex13_TexEnvfv(struct Core *c, ULONG target, ULONG pname, const float *v)
+void Tex13_TexEnvfvBase(struct Core *c, ULONG target, ULONG pname, const float *v)
 {
     ULONG u;
 
@@ -1543,7 +1545,7 @@ void Tex13_TexEnvfv(struct Core *c, ULONG target, ULONG pname, const float *v)
         DIRTY_UNIT(c, u);
         return;
     }
-    Tex13_TexEnvi(c, target, pname, Core_Floor(v[0] + 0.5f));
+    Tex13_TexEnviBase(c, target, pname, Core_Floor(v[0] + 0.5f));
 }
 
 /* --- The combiner ------------------------------------------------------------------------ */

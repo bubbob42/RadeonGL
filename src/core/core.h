@@ -296,6 +296,7 @@ struct CoreVProg                    /* a program object (lib/rglprog.c owns it) 
     float local[VP_MAX_PARAM][4];   /* program.local[n] */
     ULONG nlive;                    /* the first nlive bindings are no constants */
     ULONG naddr;                    /* 1: it uses the address register (ARL) */
+    ULONG ps2_serial;               /* the load whose point size sprite.c has doubled */
 };
 
 struct CoreVPState                  /* per context: Core.vp */
@@ -1128,8 +1129,10 @@ void  Tex13_TexImage2D(struct Core *c, ULONG target, LONG level, LONG internal, 
                        LONG border, ULONG format, ULONG type, const void *pixels);
 void  Tex13_TexSubImage2D(struct Core *c, ULONG target, LONG level, LONG x, LONG y, LONG w,
                           LONG h, ULONG format, ULONG type, const void *pixels);
-void  Tex13_TexEnvi(struct Core *c, ULONG target, ULONG pname, LONG param);
+void  Tex13_TexEnvi(struct Core *c, ULONG target, ULONG pname, LONG param);        /* sprite.c */
 void  Tex13_TexEnvfv(struct Core *c, ULONG target, ULONG pname, const float *v);
+void  Tex13_TexEnviBase(struct Core *c, ULONG target, ULONG pname, LONG param);    /* tex13.c */
+void  Tex13_TexEnvfvBase(struct Core *c, ULONG target, ULONG pname, const float *v);
 LONG  Tex13_Combiner(struct Core *c, ULONG units);  /* EmitCombiner's, units above 1 or comb_x */
 ULONG Tex13_PpCntl(struct Core *c, ULONG v, ULONG units);   /* PP_CNTL's blend bits, the same */
 void  Tex13_TexRegs(struct Core *c, ULONG u, struct CoreTex *t, struct R2Tex *r);  /* tex_x */
