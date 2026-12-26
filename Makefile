@@ -1651,10 +1651,11 @@ $(GLVPEDGE): glsmoke/glvpedge.c lib/r2s/r200shaders.h lib/r2s/include/proto/r200
 
 # GLV31 (2026-12-12, docs/plan-v31-2026-12.md): minigl.library 31.0's slots
 # 206-275 -- built against the 31 SDK, refuses to call them on an older library
-$(GLV31): glsmoke/glv31.c $(MGL31_SDK_INC)/libraries/minigl_dispatch.h $(MGL31_SDK_INC)/mgl/gl31.h
+$(GLV31): glsmoke/glv31.c $(MGL31_SDK_INC)/libraries/minigl_dispatch.h $(MGL31_SDK_INC)/mgl/gl31.h \
+          lib/r2s/r200shaders.h lib/r2s/include/proto/r200shaders.h build/glsmoke/vp_transform.h
 	@mkdir -p dist/GLSmoke
 	$(GCC_CC) -std=gnu99 -noixemul -m68020 -m68881 -O2 -Wall -Wextra -Wno-pointer-sign \
-	    -I$(MGL31_SDK_INC) -o $@ glsmoke/glv31.c -Lsdk/minigl-31/lib -lminigl -lamiga
+	    -I$(MGL31_SDK_INC) -Ilib/r2s/include -Ilib/r2s -Ibuild/glsmoke -o $@ glsmoke/glv31.c -Lsdk/minigl-31/lib -lminigl -lamiga
 
 # GLPtrLate (2026-12-23): is MGLSetPointer's sprite freed under Intuition?
 $(GLPTRLATE): glsmoke/glptrlate.c $(MGL31_SDK_INC)/libraries/minigl_dispatch.h
