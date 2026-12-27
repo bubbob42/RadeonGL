@@ -812,6 +812,14 @@ UBYTE *Core31_Rows(struct Core *c, ULONG w, ULONG h, ULONG bpp, ULONG s, ULONG p
     return out;
 }
 
+const UBYTE *Core31_BitRows(const UBYTE *p, ULONG w, ULONG align, ULONG row, ULONG skip_px, ULONG skip_rows,
+                            ULONG *stride, ULONG *bit)
+{
+    *stride = (((row != 0 ? row : w) + 7) / 8 + align - 1) & ~(align - 1);
+    *bit = skip_px & 7;
+    return p + skip_rows * *stride + skip_px / 8;
+}
+
 /* gluBuild2DMipmaps. The levels compat.c makes have rows as texture.c reads
  * them; the program's unpack state is for its image alone. Up to 0.76 tex13.c,
  * which stores GL_RGB5_A1 and more, read the levels through it too. */

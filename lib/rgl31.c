@@ -431,7 +431,7 @@ struct V31Tex;
 struct V31Glyph
 {
     const UBYTE *bits;          /* the bitmap's first row (unpack skips applied) */
-    ULONG w, h, stride, lsb, sum;   /* its size, rows, bit order, a checksum of its bytes */
+    ULONG w, h, stride, how, sum;   /* its size, rows, bit order and first bit, a checksum of its bytes */
     ULONG tw, th;               /* the texture's size (0: an empty entry) */
 };
 /* The scratch textures' names: the top of the range, which programs hand
@@ -2912,7 +2912,7 @@ void Hook_GLBitmap(GLcontext context, GLsizei width, GLsizei height, GLfloat xor
     struct CoreTex *t;
     UBYTE *a;
     const UBYTE *row;
-    ULONG x, y, stride, bound, alpha_on, func, sum, k, gi, name, tw, th;
+    ULONG x, y, stride, bit, how, bound, alpha_on, func, sum, k, gi, name, tw, th;
     float ref;
 
     if ((v = Ctx31(context)) == NULL)
@@ -2935,11 +2935,11 @@ void Hook_GLBitmap(GLcontext context, GLsizei width, GLsizei height, GLfloat xor
     {
         /* the bits as the unpack state lays them out (GL_UNPACK_ALIGNMENT,
          * the row length, the skips; MSB first unless GL_UNPACK_LSB_FIRST) */
-        row = PalSrc(c, (const UBYTE *) bitmap, ((ULONG) width + 7) / 8, &stride);
-        if (c->unpack_row != 0)
-            stride = ((c->unpack_row + 7) / 8 + c->unpack_align - 1) & ~(c->unpack_align - 1);
+        row = Core31_BitRows((const UBYTE *) bitmap, (ULONG) width, c->unpack_align, c->unpack_row,
+                             c->unpack_skip_px, c->unpack_skip_rows, &stride, &bit);
+        how = c->unpack_lsb + 2 * bit;
         sum = 0;
-        for (k = 0; k < (ULONG) (height - 1) * stride + ((ULONG) width + 7) / 8; k++)
+        for (k = 0; k < (ULONG) (height - 1) * stride + (bit + (ULONG) width + 7) / 8; k++)
             sum = sum * 31 + row[k];
         /* a glyph drawn before (GLUT's fonts: the same bitmaps again and
          * again) keeps its texture: no upload, so no wait for the card to
@@ -2951,7 +2951,7 @@ void Hook_GLBitmap(GLcontext context, GLsizei width, GLsizei height, GLfloat xor
         for (k = 0; k < V31_GLYPHS; k++)
             if (v->glyph[k].tw != 0 && v->glyph[k].bits == row && v->glyph[k].w == (ULONG) width
                 && v->glyph[k].h == (ULONG) height && v->glyph[k].stride == stride
-                && v->glyph[k].lsb == c->unpack_lsb && v->glyph[k].sum == sum)
+                && v->glyph[k].how == how && v->glyph[k].sum == sum)
             {
                 gi = k;
                 t = c->tex[V31_GLYPH_NAME0 - k];
@@ -2977,8 +2977,7 @@ void Hook_GLBitmap(GLcontext context, GLsizei width, GLsizei height, GLfloat xor
             {
                 for (y = 0; y < (ULONG) height; y++)
                     for (x = 0; x < (ULONG) width; x++)
-                        a[y * tw + x] = (UBYTE) (((row[y * stride + x / 8] >> (c->unpack_lsb ? (x & 7) : (7 - (x & 7))))
-                                                  & 1) ? 255 : 0);
+                        a[y * tw + x] = CORE31_BIT(row + y * stride, bit + x, c->unpack_lsb) ? 255 : 0;
                 bound = c->x_route ? c->bound_2d[c->active_unit] : c->bound[c->active_unit];
                 MiniGLDispatchTable.GLBindTexture(ctx, GL_TEXTURE_2D, V31_GLYPH_NAME0 - gi);
                 Core31_StorePlain(c, &u);
@@ -2998,7 +2997,7 @@ void Hook_GLBitmap(GLcontext context, GLsizei width, GLsizei height, GLfloat xor
                     g->w = (ULONG) width;
                     g->h = (ULONG) height;
                     g->stride = stride;
-                    g->lsb = c->unpack_lsb;
+                    g->how = how;
                     g->sum = sum;
                     g->tw = tw;
                     g->th = th;

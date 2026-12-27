@@ -28,6 +28,13 @@ struct CoreStore
 };
 void  Core31_StorePlain(struct Core *c, struct CoreStore *s);
 void  Core31_StoreBack(struct Core *c, const struct CoreStore *s);
+/* A bit image (glBitmap, glPolygonStipple) w wide at p as the pixel store's
+ * values lay it out: where its first row is, the bytes to the next and the
+ * first pixel's place in it, for CORE31_BIT (GL 1.1 3.6.3, 3.6.4) */
+const UBYTE *Core31_BitRows(const UBYTE *p, ULONG w, ULONG align, ULONG row, ULONG skip_px, ULONG skip_rows,
+                            ULONG *stride, ULONG *bit);
+#define CORE31_BIT(row, x, lsb) \
+    (((ULONG) (row)[(x) >> 3] >> ((lsb) ? ((x) & 7) : 7 - ((x) & 7))) & 1)
 /* The program's image as the unpack state lays it out, w x h pixels of bpp
  * bytes in elements of s bytes, copied into rows of a multiple of pad bytes
  * (1, 4), GL_UNPACK_SWAP_BYTES applied: a buffer of *size bytes for

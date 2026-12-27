@@ -30,6 +30,7 @@
  *            glTexSubImage3D, glDrawPixels: the program's image once
  *   mipstore gluBuild2DMipmaps: the program's image once, its own levels not; an image
  *            larger than any texture too
+ *   bitstore glBitmap
  *
  * The card is r200sim.c: the back buffer sits at the start of the pretended
  * video RAM, and p96LockBitMap gives a copy of it in the chip's byte order.
@@ -1400,6 +1401,66 @@ static void test_mipstore(void)
             }
 }
 
+/* w x h bits, rows of whole bytes and the first pixel the highest bit, laid
+ * out in mem as st says; no other bit of mem is touched */
+static void Bits(const GLint *st, UBYTE *mem, const UBYTE *tight, ULONG w, ULONG h)
+{
+    ULONG stride, a, x, y, b;
+    UBYTE *p;
+
+    a = (ULONG) st[0];
+    stride = (((st[1] ? (ULONG) st[1] : w) + 7) / 8 + a - 1) / a * a;
+    for (y = 0; y < h; y++)
+        for (x = 0; x < w; x++)
+        {
+            b = x + (ULONG) st[2];
+            p = mem + (y + (ULONG) st[3]) * stride + b / 8;
+            b = st[5] ? 1u << (b % 8) : 128u >> (b % 8);
+            *p = (UBYTE) ((*p & ~b) | ((tight[y * ((w + 7) / 8) + x / 8] & (128u >> (x % 8))) ? b : 0));
+        }
+}
+
+/* pack or unpack values: alignment, row length, skips, (swap), lsb */
+static const GLint bit_store[7][6] = {
+    { 4, 0, 0, 0, 0, 0 }, { 8, 0, 0, 0, 1, 0 }, { 1, 50, 0, 2, 0, 0 }, { 4, 0, 0, 0, 0, 1 }, { 2, 61, 8, 3, 0, 0 },
+    { 1, 45, 3, 1, 0, 0 }, { 8, 77, 13, 2, 1, 1 }
+};
+
+static void SetBits(ULONG first, const GLint *st)
+{
+    ULONG i;
+
+    for (i = 0; i < 6; i++)
+        tab.GLPixelStorei(X, store_name[first + i], st[i]);
+}
+
+static void test_bitstore(void)
+{
+    static UBYTE mem[2000];
+    ULONG m, i, k, bad;
+
+    for (m = 0; m < NMODE; m++)
+        for (i = 0; i < 7; i++)
+        {
+            Fresh(m);
+            Ortho((double) W_, (double) H_);
+            memset(mem, 0x5a, sizeof(mem));
+            Bits(bit_store[i], mem, noise, 21, 13);
+            SetBits(6, bit_store[i]);
+            tab.GLColor4f(X, 1.0f, 0.5f, 0.0f, 1.0f);
+            tab.GLRasterPos4f(X, 5.0f, 7.0f, 0.0f, 1.0f);
+            tab.GLBitmap(X, 21, 13, 0.0f, 0.0f, 25.0f, 0.0f, mem);
+            tab.GLBitmap(X, 21, 13, 0.0f, 0.0f, 0.0f, 0.0f, mem);
+            Same(m, "glBitmap under an unpack state");
+            for (k = bad = 0; k < 21 * 13; k++)
+                bad += (got[(7 + k / 21) * W_ + 5 + k % 21] != 0) != ((noise[k / 21 * 3 + k % 21 / 8] >> (7 - k % 21 % 8)) & 1);
+            CHECK_INT(bad, 0);
+            if (bad)
+                printf("  glBitmap, unpack state %lu: %lu bits differ\n", (unsigned long) i, (unsigned long) bad);
+            CHECK_INT(Core_GetError(&core), GL_NO_ERROR);
+        }
+}
+
 static void test_stipple(void)
 {
     static ULONG out[W_ * H_];
@@ -1572,6 +1633,7 @@ int main(int argc, char **argv)
     test_cpystore();
     test_imgstore();
     test_mipstore();
+    test_bitstore();
     test_stipple();
     test_resize();
     test_sprites();
