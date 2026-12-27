@@ -17,8 +17,8 @@
  *
  * What the program sets in pixels is doubled on its way in (viewport,
  * scissor, and with 2x2 line width and point size) and halved again in
- * glGet; glReadPixels and the copies into textures read the doubled area and
- * average it. A framebuffer object is not doubled: nothing of this while one is bound (2026-12-27).
+ * glGet; glReadPixels, the copies into textures and mglWriteShotPPM read the
+ * doubled area and average it. A framebuffer object is not doubled: nothing of this while one is bound (2026-12-27).
  *
  * Every function here wraps one of the same name that was renamed where it
  * lives (frame.c, cardflip.c, rgl.c, rgllight.c, rglcompat.c, rglread.c,
@@ -630,9 +630,11 @@ void SsHook_GLReadPixels(GLcontext context, GLint x, GLint y, GLsizei width, GLs
 /* The w x h rectangle of the window at (x, y) in the program's pixels, each
  * the mean of its samples, as RGBA bytes from the bottom row (AllocVec;
  * outside the window black); NULL with the GL error raised. For the copies
- * into textures (rgl31.c), whose sizes were checked. */
+ * into textures (rgl31.c), whose sizes were checked, and the shot below. */
+#define SS_BAND 64
 UBYTE *Ss_CopyRect(struct Rgl *r, LONG x, LONG y, LONG w, LONG h)
 {
+    LONG j;
     struct Core *c;
     UBYTE *buf;
     ULONG align, row, skip_px, skip_rows, before, now;
@@ -654,7 +656,9 @@ UBYTE *Ss_CopyRect(struct Rgl *r, LONG x, LONG y, LONG w, LONG h)
     c->pack_skip_rows = 0;
     before = c->error;
     c->error = GL_NO_ERROR;
-    SsHook_GLReadPixels((GLcontext) r, x, y, (GLsizei) w, (GLsizei) h, GL_RGBA, GL_UNSIGNED_BYTE, buf);
+    for (j = 0; j < h && c->error == GL_NO_ERROR; j += SS_BAND)     /* (the samples' buffer stays small) */
+        SsHook_GLReadPixels((GLcontext) r, x, y + j, (GLsizei) w, (GLsizei) (h - j < SS_BAND ? h - j : SS_BAND),
+                            GL_RGBA, GL_UNSIGNED_BYTE, buf + (ULONG) j * (ULONG) w * 4);
     now = c->error;
     c->error = (before != GL_NO_ERROR) ? before : now;
     c->pack_align = align;
@@ -667,6 +671,85 @@ UBYTE *Ss_CopyRect(struct Rgl *r, LONG x, LONG y, LONG w, LONG h)
         return NULL;
     }
     return buf;
+}
+
+/* --- mglWriteShotPPM: the picture the screen shows ------------------------------------------- */
+
+static char *PutDec(char *p, ULONG v)
+{
+    if (v >= 10)
+        p = PutDec(p, v / 10);
+    *p++ = (char) ('0' + v % 10);
+    return p;
+}
+
+/* Up to 0.76 the back buffer went into the file as it is, twice as tall as
+ * the screen with 1 x 2 and twice as large with 2 x 2 */
+void Hook_MGLWriteShotPPM(GLcontext context, char *filename)
+{
+    struct Rgl *r;
+    UBYTE *buf;
+    UBYTE *a;
+    UBYTE *b;
+    const UBYTE *src;
+    char head[32];
+    char *p;
+    UBYTE t;
+    ULONG rx, ry, w, h, i, j, error;
+    BPTR f;
+
+    Ss_Units(context, &rx, &ry);
+    if (rx * ry == 1 || filename == NULL)
+    {
+        RglHook_MGLWriteShotPPM(context, filename);
+        return;
+    }
+    r = (struct Rgl *) context;
+    w = r->core.target.width / rx;
+    h = r->core.target.height / ry;
+    error = r->core.error;
+    buf = Ss_CopyRect(r, 0, 0, (LONG) w, (LONG) h);
+    r->core.error = error;                  /* no shot, no GL error: as rglread.c */
+    if (buf == NULL)
+        return;
+    /* RGBA to RGB in place, then the top row first */
+    a = buf;
+    src = buf;
+    for (i = 0; i < w * h; i++, src += 4)
+    {
+        *a++ = src[0];
+        *a++ = src[1];
+        *a++ = src[2];
+    }
+    for (j = 0; j < h / 2; j++)
+    {
+        a = buf + j * w * 3;
+        b = buf + (h - 1 - j) * w * 3;
+        for (i = 0; i < w * 3; i++)
+        {
+            t = a[i];
+            a[i] = b[i];
+            b[i] = t;
+        }
+    }
+    p = head;
+    *p++ = 'P';
+    *p++ = '6';
+    *p++ = '\n';
+    p = PutDec(p, w);
+    *p++ = ' ';
+    p = PutDec(p, h);
+    *p++ = '\n';
+    p = PutDec(p, 255);
+    *p++ = '\n';
+    f = Open((STRPTR) filename, MODE_NEWFILE);
+    if (f != 0)
+    {
+        Write(f, head, (LONG) (p - head));
+        Write(f, buf, (LONG) (w * h * 3));
+        Close(f);
+    }
+    FreeVec(buf);
 }
 
 /* --- glGetString: GL_RGL_supersample (2026-11-30) ------------------------------------------ */

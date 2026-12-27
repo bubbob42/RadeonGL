@@ -589,7 +589,8 @@ static ULONG Digits(char *d, ULONG v)
     return n;
 }
 
-void Hook_MGLWriteShotPPM(GLcontext context, char *filename)
+/* (the hook is rglss.c's: a supersampled picture is averaged first) */
+void RglHook_MGLWriteShotPPM(GLcontext context, char *filename)
 {
     struct Rgl *r;
     struct Shot s;

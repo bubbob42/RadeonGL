@@ -14,6 +14,7 @@
  *   pixels   the raster position, glDrawPixels, glPixelZoom, glBitmap
  *   read     glReadPixels, partly outside the window too
  *   copy     glCopyTexImage2D, glCopyTexSubImage2D
+ *   shot     mglWriteShotPPM's file
  *
  * The card is r200sim.c: the back buffer sits at the start of the pretended
  * video RAM, and p96LockBitMap gives a copy of it in the chip's byte order.
@@ -157,10 +158,33 @@ void CurrentTime(ULONG *s, ULONG *us) { *s = 1; *us = 0; }
 void SetWindowTitles(struct Window *w, UBYTE *title, UBYTE *screen) { (void) w; (void) title; (void) screen; }
 LONG GetVar(STRPTR name, STRPTR buf, LONG size, LONG flags) { (void) name; (void) buf; (void) size; (void) flags; return -1; }
 
+static UBYTE file[W_ * H_ * 4 * 3 + 64];    /* the one a shot goes into */
+static ULONG file_len;
+BPTR Open(STRPTR name, LONG mode) { (void) name; CHECK_INT(mode, MODE_NEWFILE); file_len = 0; return 1; }
+LONG Close(BPTR fh) { (void) fh; return 1; }
+LONG Write(BPTR fh, const void *buf, LONG n)
+{
+    (void) fh;
+    CHECK(file_len + (ULONG) n <= sizeof(file));
+    memcpy(file + file_len, buf, (size_t) n);
+    file_len += (ULONG) n;
+    return n;
+}
+
 MGLDispatchTable *Shell_TaskTable(void) { return &tab; }
 struct Core *Rglc_TaskCore(void) { return &core; }
 void Rgl_ViewsAttachBase(struct Rgl *r) { (void) r; }
 ULONG GetVPModeID(struct ViewPort *vp) { (void) vp; return 0; }
+void Port_Refused(struct Rgl *r, ULONG n) { (void) r; (void) n; }
+ULONG Port_List(char *out, ULONG len, ULONG *other) { (void) out; (void) len; *other = 0; return 0; }
+void Rgl_VramLine(struct Rgl *r) { (void) r; }
+void Card_BoardMem(struct Card *k, ULONG *total, ULONG *left, ULONG *largest) { (void) k; *total = *left = *largest = 0; }
+void Rgldl_FreeBase(struct Rgl *r);
+void Rgl_DeleteContext(GLcontext context)
+{
+    rgl_list = NULL;                        /* rgl.c: off the list, then freed */
+    Rgldl_FreeBase((struct Rgl *) context);
+}
 static const struct RglProgIface no_programs;
 const struct RglProgIface *RglProg_IfaceBase(void) { return &no_programs; }
 
@@ -232,6 +256,7 @@ const MGLDispatchTable MiniGLDispatchTable =
     .GLCheckFramebufferStatus = Hook_GLCheckFramebufferStatus, .GLGenerateMipmap = Hook_GLGenerateMipmap,
     .GLRasterPos4f = Hook_GLRasterPos4f, .GLPixelZoom = Hook_GLPixelZoom, .GLDrawPixels = Hook_GLDrawPixels,
     .GLBitmap = Hook_GLBitmap, .GLReadPixels = Hook_GLReadPixels,
+    .MGLWriteShotPPM = Hook_MGLWriteShotPPM,
     .GLCopyTexImage2D = Hook_GLCopyTexImage2D, .GLCopyTexSubImage2D = Hook_GLCopyTexSubImage2D
 };
 
@@ -279,7 +304,11 @@ static void Fresh(ULONG mode)
     ULONG i;
 
     if (rgl_list != NULL)
+    {
+        VProg_Free(&core);
+        Hook_MGLDeleteContext(X);
         Core_Free(&core);
+    }
     rx = mode_rx[mode];
     ry = mode_ry[mode];
     if (mode != setup)
@@ -755,6 +784,30 @@ static void test_copy(void)
     }
 }
 
+static void test_shot(void)
+{
+    static UBYTE first[sizeof(file)];
+    ULONG m, n;
+
+    n = 0;
+    for (m = 0; m < NMODE; m++)
+    {
+        Fresh(m);
+        Paint();
+        tab.MGLWriteShotPPM(X, "RAM:shot.ppm");
+        if (m == 0)
+        {
+            n = file_len;
+            memcpy(first, file, n);
+            CHECK(memcmp(file, "P6\n64 48\n255\n", 13) == 0);
+        }
+        CHECK_INT(file_len, 13 + W_ * H_ * 3);
+        CHECK_INT(file_len, n);
+        CHECK(memcmp(file, first, n) == 0);
+        CHECK_INT(Core_GetError(&core), GL_NO_ERROR);
+    }
+}
+
 int main(int argc, char **argv)
 {
     (void) argv;
@@ -769,5 +822,6 @@ int main(int argc, char **argv)
     test_pixels();
     test_read();
     test_copy();
+    test_shot();
     return tk_done("test_ss");
 }
