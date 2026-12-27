@@ -54,6 +54,7 @@
 #include "r2check.h"
 #include "fshader.h"
 #include "r200sim.h"
+#include "vaprule.h"
 #include "vp_sprite.h"
 #include "vp_transform.h"
 
@@ -166,6 +167,19 @@ static void T_GLUnlockArrays(GLcontext x) { (void) x; Core_UnlockArrays(&core); 
 static void T_GLPointSize(GLcontext x, GLfloat s) { (void) x; Core_PointSize(&core, s); }
 static void T_GLDeleteTextures(GLcontext x, GLsizei n, const GLuint *t) { (void) x; Core_DeleteTextures(&core, (LONG) n, (const ULONG *) t); }
 void RglHook_GLMatrixMode(GLcontext x, GLenum m) { (void) x; Core_MatrixMode(&core, m); }
+/* the window's reads: these tests read a framebuffer object only */
+static ULONG window_reads;
+void SsHook_GLReadPixels(GLcontext x, GLint a, GLint b, GLsizei w, GLsizei h, GLenum f, GLenum t, GLvoid *p)
+{
+    (void) x; (void) a; (void) b; (void) w; (void) h; (void) f; (void) t; (void) p;
+    window_reads++;
+}
+void RglHook_GLCopyTexSubImage2D(GLcontext x, GLenum t, GLint l, GLint xo, GLint yo, GLint a, GLint b, GLsizei w,
+                                 GLsizei h)
+{
+    (void) x; (void) t; (void) l; (void) xo; (void) yo; (void) a; (void) b; (void) w; (void) h;
+    window_reads++;
+}
 static void T_GLTexImage2D(GLcontext x, GLenum t, GLint l, GLint i, GLsizei w, GLsizei h, GLint b, GLenum f, GLenum ty, const GLvoid *p)
 {
     (void) x;
@@ -660,58 +674,8 @@ static void Issue(void (*draw)(void), ULONG how)
 
 /* --- the picture ------------------------------------------------------------------------ */
 
-/* The card's two rules for a vertex program's draws, over the stream: behind
- * one SE_VAP_CNTL is written after SE_TCL_STATE_FLUSH only (test_vprog.c's
- * Unflushed: without it the CP stopped), and -- all_prog, a program enabled
- * from the first draw on -- no draw goes out without its bit, which is the
- * fixed function's state sent ahead of it (core31.c Core31_Prep: it stopped
- * the card as well).
- * NOT MEASURED: glBindFramebufferEXT right behind a program's draw sets
- * D_INIT, whose block writes SE_VAP_CNTL behind a wait for the 3D engine and
- * no flush, direct draws and 0.76 alike. The wait is let through here; that
- * it does for the card what the flush does, nobody has shown. */
-static ULONG all_prog;
+static ULONG all_prog;               /* a program from the first draw to the last (vaprule.h) */
 static ULONG by_hand;                /* the test set D_INIT behind a draw, as the library never does */
-
-static ULONG ProgramRules(ULONG n)
-{
-    ULONG at, h, reg, cnt, k, v, prog, drawn, bad;
-
-    prog = drawn = bad = 0;
-    for (at = 0; at < n; )
-    {
-        h = cs.swap ? R2Cs_Swap32(stream[at]) : stream[at];
-        if ((h >> 30) == 0)
-        {
-            reg = (h & 0x7fffUL) << 2;
-            cnt = ((h >> 16) & 0x3fffUL) + 1;
-            for (k = 0; k < cnt && (h & 0x8000UL) == 0; k++)
-            {
-                v = cs.swap ? R2Cs_Swap32(stream[at + 1 + k]) : stream[at + 1 + k];
-                if (reg + 4 * k == R_SE_TCL_STATE_FLUSH
-                    || (reg + 4 * k == R_WAIT_UNTIL && (v & R_WAIT_3D_IDLECLEAN)))
-                    drawn = 0;
-                else if (reg + 4 * k == R_SE_VAP_CNTL)
-                {
-                    bad += prog && drawn;
-                    prog = (v & R2PVS_VAP_PROG_VTX_SHADER_ENABLE) != 0;
-                    bad += all_prog && !prog && drawn;
-                    drawn = 0;
-                }
-            }
-            at += 1 + cnt;
-        }
-        else if ((h >> 30) == 3)
-        {
-            drawn = 1;
-            bad += all_prog && !prog;
-            at += 2 + ((h >> 16) & 0x3fffUL);
-        }
-        else
-            at++;
-    }
-    return bad;
-}
 
 static ULONG unseen;                 /* the TCL's vertex blending, which r200sim.c does not draw */
 static ULONG unlisted;               /* a register r2check.c does not know (the stipple's) may be in it */
@@ -756,9 +720,9 @@ static void Render(const char *name)
     CHECK_INT(e, R2CE_OK);
     if (!by_hand)
     {
-        if (ProgramRules(n) != 0)
+        if (VapRule(stream, n, cs.swap, all_prog) != 0)
             printf("  %s: a rule for a program's draws broken\n", name);
-        CHECK_INT(ProgramRules(n), 0);
+        CHECK_INT(VapRule(stream, n, cs.swap, all_prog), 0);
     }
     if (verbose)
     {
@@ -1654,6 +1618,146 @@ static void test_pixels(void)
     }
 }
 
+/* A program's draw, then the target changed, then a draw again, all in one
+ * stream: the validate behind the change sends the whole state, and with it
+ * SE_VAP_CNTL without the program's bit while the last draw may still run
+ * (vaprule.h; Render holds every stream to it). Every way the library has
+ * to change the target, and what reads or clears it. */
+#define NORDER 11
+static const char *const order_name[NORDER] = {
+    "window-object-window", "object-object", "three-rounds", "mipmap", "mipmap-bound", "readpixels",
+    "copytexsub", "respecified", "deleted", "object-deleted", "clear"
+};
+
+static void Bar(ULONG i)
+{
+    static const ULONG rgb[4] = { 0xff0000UL, 0x00ff00UL, 0x0000ffUL, 0xffff00UL };
+    float x;
+
+    x = (float) (4 * (i & 7));
+    tab.GLBegin(X, GL_QUADS);
+    Color(rgb[i & 3]);
+    Quad4(x, (float) (i & 7), x + 4.0f, 8.0f + (float) i, 1);
+    tab.GLEnd(X);
+}
+
+static void Order(ULONG o)
+{
+    static const GLuint fbt = FBTEX;
+    static GLubyte px[4 * 4 * 4];
+    GLuint fb2;
+    ULONG i;
+
+    fb2 = 0;
+    if (o == 1)
+    {
+        tab.GLGenFramebuffers(X, 1, &fb2);
+        tab.GLBindFramebuffer(X, GL_FRAMEBUFFER_EXT, fb2);
+        tab.GLFramebufferTexture2D(X, GL_FRAMEBUFFER_EXT, GL_COLOR_ATTACHMENT0_EXT, GL_TEXTURE_2D, MARKTEX, 0);
+        CHECK_HEX(tab.GLCheckFramebufferStatus(X, GL_FRAMEBUFFER_EXT), GL_FRAMEBUFFER_COMPLETE_EXT);
+        Bind(0);
+    }
+    Bar(0);
+    if (o == 3)
+    {
+        tab.GLBindTexture(X, GL_TEXTURE_2D, MARKTEX);
+        tab.GLGenerateMipmap(X, GL_TEXTURE_2D);
+        tab.GLBindTexture(X, GL_TEXTURE_2D, 0);
+        Bar(1);
+        return;
+    }
+    Bind(1);
+    Bar(1);
+    switch (o)
+    {
+        case 0:
+            break;
+        case 1:
+            tab.GLBindFramebuffer(X, GL_FRAMEBUFFER_EXT, fb2);
+            Bar(2);
+            Bind(1);
+            Bar(3);
+            break;
+        case 2:
+            for (i = 0; i < 3; i++)
+            {
+                Bind(0);
+                Bar(2 * i + 2);
+                Bind(1);
+                Bar(2 * i + 3);
+            }
+            break;
+        case 4:
+            tab.GLBindTexture(X, GL_TEXTURE_2D, MARKTEX);
+            tab.GLGenerateMipmap(X, GL_TEXTURE_2D);
+            tab.GLBindTexture(X, GL_TEXTURE_2D, 0);
+            Bar(2);
+            break;
+        case 5:
+            Hook_GLReadPixels(X, 0, 0, 4, 4, GL_RGBA, GL_UNSIGNED_BYTE, px);
+            Bar(2);
+            break;
+        case 6:
+            tab.GLBindTexture(X, GL_TEXTURE_2D, SPRTEX);
+            Hook_GLCopyTexSubImage2D(X, GL_TEXTURE_2D, 0, 0, 0, 0, 0, 2, 2);
+            tab.GLBindTexture(X, GL_TEXTURE_2D, 0);
+            Bar(2);
+            break;
+        case 7:                             /* the bound level another size: Core31_Prep finds out */
+            tab.GLBindTexture(X, GL_TEXTURE_2D, FBTEX);
+            tab.GLTexImage2D(X, GL_TEXTURE_2D, 0, GL_RGBA8, 32, 32, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+            tab.GLBindTexture(X, GL_TEXTURE_2D, 0);
+            Bar(2);
+            CHECK_INT(core.target.width, 32);
+            break;
+        case 8:                             /* the bound texture gone: the window's */
+            tab.GLDeleteTextures(X, 1, &fbt);
+            Bar(2);
+            CHECK_INT(core.target.width, W_);
+            break;
+        case 9:
+            Hook_GLDeleteFramebuffers(X, 1, &fbo);
+            Bar(2);
+            CHECK_INT(core.target.width, W_);
+            break;
+        default:
+            tab.GLClearColor(X, 0.0f, 0.0f, 0.0f, 0.0f);
+            Rgltab_GLClear(X, GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+            Bar(2);
+            break;
+    }
+    Bind(0);
+    Bar(4);
+}
+
+static void test_binds(void)
+{
+    ULONG o, kind, depth;
+    char name[64];
+
+    for (depth = 0; depth < 2; depth++)
+        for (o = 0; o < NORDER; o++)
+            for (kind = 0; kind < 4; kind++)
+            {
+                with_depth = depth;
+                Fresh();
+                MakeFb();
+                tab.MGLSetState(X, GL_DEPTH_TEST, 0);   /* (the window's Z buffer holds zeros) */
+                Use(kind);
+                Order(o);
+                snprintf(name, sizeof(name), "binds-%s-%s", order_name[o], kind_name[kind]);
+                /* (the library's own quad and its clear are the fixed function's) */
+                all_prog = (kind & VP) && o != 3 && o != 4 && o != 10;
+                Render(name);
+                all_prog = 0;
+                Keep(kind ? &got : &ref);
+                CHECK(Lit(kind ? got.win : ref.win, W_ * H_) != 0);
+                CHECK_INT(window_reads, 0);
+                CHECK_INT(Differ(got.win, ref.win, W_ * H_) != 0 && kind, 0);
+                CHECK_INT(Differ(got.pic, ref.pic, F_ * F_) != 0 && kind, 0);
+            }
+}
+
 static void Run(const char *name, void (*test)(void))
 {
     int failed;
@@ -1688,6 +1792,7 @@ int main(int argc, char **argv)
     Run("inbegin", test_inbegin);
     Run("room", test_room);
     Run("pixels", test_pixels);
+    Run("binds", test_binds);
     free(vram);
     return tk_done("test_fbolist");
 }

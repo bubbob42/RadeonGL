@@ -1020,6 +1020,19 @@ static void FboCapture(struct Core *c, struct Core31X *x)
         x->win = *t;                                /* a new target (a resize) */
 }
 
+/* A vertex program's last draw may still run when the target changes: the
+ * TCL state flushed ahead of the defaults, whose SE_VAP_CNTL comes without
+ * the program's bit (as VProg_Quiet does before a clear: MEASURED 2026-12-24,
+ * without it the CP stopped in 17 runs of 17). The caller has the room; never
+ * into a glBegin's open packet. A program switched off before has flushed
+ * already (VProg_Update). */
+#define TCL_DONE_DW 2
+static void TclDone(struct Core *c)
+{
+    if (c->vp != NULL && c->vp->active && !IN_BEGIN(c))
+        (void) R2E_Reg(c->cs, R_SE_TCL_STATE_FLUSH, 0);
+}
+
 static ULONG FboRepoint(struct Core *c, struct Core31X *x)
 {
     struct CoreTarget ft;
@@ -1045,7 +1058,10 @@ static ULONG FboRepoint(struct Core *c, struct Core31X *x)
     ft.depth_pitch = x->fbo_zpitch;
     x->fbo_last = ft;
     if (!SameTarget(&c->target, &ft))
+    {
+        TclDone(c);
         Core_Retarget(c, &ft);
+    }
     return 1;
 }
 
@@ -1112,11 +1128,12 @@ static void FboScissor(struct Core *c)
 }
 
 /* What a draw into an FBO may need in the command stream after Core31_Prep's
- * CORE_ROOM: a program's preparation (vprog.c VProg_Prepare: the state, its
- * code and parameters), then everything VProg_Prepare asks for at the draw
- * itself -- twice the state, the program, the vertices of a glBegin at their
- * widest (tex13.c Tex13_Dw: 25 dwords at most; 32) */
-#define FBO_ROOM (2 * CORE_STATE_MAX + 2 * 1024 + 2 + 32 * (CORE_IMMD_VERTS + 1))
+ * CORE_ROOM: the flush ahead of a new target (TclDone), a program's
+ * preparation (vprog.c VProg_Prepare: the state, its code and parameters),
+ * then everything VProg_Prepare asks for at the draw itself -- twice the
+ * state, the program, the vertices of a glBegin at their widest (tex13.c
+ * Tex13_Dw: 25 dwords at most; 32) */
+#define FBO_ROOM (TCL_DONE_DW + 2 * CORE_STATE_MAX + 2 * 1024 + 2 + 32 * (CORE_IMMD_VERTS + 1))
 
 /* After the validate: the viewport, scissor and front face upright (under a
  * program, the dirty bits they answer cleared instead of a validate ahead;
@@ -1211,6 +1228,8 @@ ULONG Core31_FboOn(struct Core *c, ULONG tex, ULONG level, ULONG zoff, ULONG zpi
         return GL_INVALID_OPERATION;
     if (x->fbo_on)
         Core31_FboOff(c);           /* the last one's texture ready to sample */
+    if (!IN_BEGIN(c))
+        CORE_ROOM(c, TCL_DONE_DW);  /* (TclDone's, first: a rebase in it moves the window's target) */
     x->win = c->target;             /* (a Z24S8 context's: Repoint's, back with it) */
     x->fbo_tex = tex;
     x->fbo_level = level;
@@ -1251,6 +1270,7 @@ void Core31_FboOff(struct Core *c)
     cs = c->cs;
     (void) R2E_Reg(cs, R_RB3D_DSTCACHE_CTLSTAT, R_RB3D_DC_FLUSH_ALL);
     (void) R2E_Reg(cs, R_WAIT_UNTIL, R_WAIT_3D_IDLECLEAN);
+    TclDone(c);
     t = c->tex[x->fbo_tex];
     if (t != NULL)
     {

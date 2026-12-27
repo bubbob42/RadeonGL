@@ -46,6 +46,7 @@
 #include "r2check.h"
 #include "fshader.h"
 #include "r200sim.h"
+#include "vaprule.h"
 
 #define W_          320
 #define H_          240
@@ -245,7 +246,9 @@ static void Present(void)
     scr.format = R_COLOR_FORMAT_RGB565;
     scr.width = 512;
     scr.height = 256;
+    VProg_Quiet(&core, 1);                  /* as the library's hooks (rgltable.c, rgl31.c) */
     Core_Present(&core, &scr, 0, 0);
+    VProg_Quiet(&core, 0);
 }
 
 /* what X31_GLBegin does before the core's glBegin (V31_Prep, then the VP
@@ -329,6 +332,12 @@ static void Checked(ULONG n, const char *name)
     CHECK_INT(e, R2CE_OK);
 }
 
+/* the test asked for the whole state behind a draw of the same stream: the
+ * library does so behind a flush of the buffer alone (Core_Forget,
+ * Core_Rebase: lib/card.c has the engine idle before the next one starts)
+ * or behind a present (VProg_Quiet) */
+static ULONG by_hand;
+
 /* the stream run on a card that has drawn nothing yet */
 static void Render(const char *name)
 {
@@ -343,6 +352,13 @@ static void Render(const char *name)
     Sim_Run(&sim, stream, n);
     CHECK_INT(sim.unsupported, 0);
     CHECK_INT(sim.pvs_errors, 0);
+    if (!by_hand)
+    {
+        if (VapRule(stream, n, cs.swap, 0) != 0 && tk_fail < 40)
+            printf("  %s: SE_VAP_CNTL behind a program's draw without the flush\n", name);
+        CHECK_INT(VapRule(stream, n, cs.swap, 0), 0);
+    }
+    by_hand = 0;
     Checked(n, name);
     snprintf(path, sizeof(path), "build/host/fboprog-%s.ppm", name);
     Sim_WritePPM(&sim, path, fbtex_gpu, F_, R_COLOR_FORMAT_ARGB8888, F_, F_);
@@ -524,6 +540,7 @@ static void Cause(ULONG i, ULONG kind)
             Use(kind);
             Draw();
             core.dirty |= D_INIT;
+            by_hand = 1;
             break;
         default:                            /* with a glClear: right before the fix too */
             On(1);
@@ -685,9 +702,9 @@ static void Change(ULONG i)
         case 13: Core_ColorMask(&core, 1, 1, 0, 1); break;
         case 14: Core_Translatef(&core, 3.0f, 2.0f, 0.0f); break;
         case 15: Core_DepthRange(&core, 0.25, 0.75); break;
-        case 16: core.dirty |= D_INIT; break;               /* the whole state in the middle */
+        case 16: core.dirty |= D_INIT; by_hand = 1; break;  /* the whole state in the middle */
         case 17: Core_Viewport(&core, 0, 8, F_, 50); break;
-        default: Core_Forget(&core); break;
+        default: Core_Forget(&core); by_hand = 1; break;
     }
 }
 #define NCHANGE 19
@@ -987,6 +1004,59 @@ static void test_room(void)
             }
 }
 
+/* The buffer full in the bind itself (the flush of a program's last draw asks
+ * for room there): the frame dropped by a rebase, or forgotten. The target is
+ * the texture's, and behind it the window's at its new place. Inside glBegin
+ * the bind sends nothing. */
+static void test_bindroom(void)
+{
+    ULONG kind, how, left, hit, moved;
+    ULONG *at;
+
+    for (how = 0; how < 2; how++)
+        for (kind = 0; kind < 4; kind++)
+        {
+            hit = 0;
+            for (left = 0; left < 1200; left += 1 + (left > 12) * 60)
+            {
+                Fresh();
+                Use(kind);
+                Draw();
+                cs.need = Need;
+                cs.owner = NULL;
+                needs = 0;
+                need_how = how;
+                cs.end = cs.ptr + left;
+                On(0);
+                cs.need = NULL;
+                cs.end = stream + sizeof(stream) / 4;
+                hit += needs;
+                CHECK(needs <= 1);
+                moved = (how == 0 && needs) ? 0x4000UL : 0UL;
+                CHECK_HEX(core.target.color_gpu, fbtex_gpu);
+                Draw();
+                Render("bindroom");
+                Keep(pic[kind]);
+                CHECK_INT(Wrong(pic[kind], 0, 0, F_, F_), 0);
+                Core31_FboOff(&core);
+                CHECK_HEX(core.target.color_gpu, COLOR_GPU + moved);
+                CHECK_HEX(core.target.depth_gpu, DEPTH_GPU + moved);
+            }
+            CHECK(hit > 10);
+        }
+    for (kind = 0; kind < 4; kind++)
+    {
+        Fresh();
+        Use(kind);
+        CHECK_INT(Prep(), 0);
+        Core_Begin(&core, GL_TRIANGLES);
+        Core_Vertex3f(&core, 4.0f, 6.0f, 0.0f);
+        at = cs.ptr;
+        On(0);
+        CHECK(cs.ptr == at);
+    }
+}
+
 /* ... and in a glClear: the framebuffer cleared, not the window (a clear is
  * in window coordinates: what it leaves is the box, whole) */
 static void test_clearroom(void)
@@ -1235,6 +1305,7 @@ int main(int argc, char **argv)
     Run("z24", test_z24);
     Run("tall", test_tall);
     Run("room", test_room);
+    Run("bindroom", test_bindroom);
     Run("clearroom", test_clearroom);
     Run("stream", test_stream);
     Run("clear", test_clear);

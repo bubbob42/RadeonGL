@@ -1220,7 +1220,7 @@ $(LIBSHIM)/made: Makefile
 	    echo '#include "libmock.h"' > $(LIBSHIM)/$$h.h; done; touch $@
 build/host/lib_%.o: lib/%.c $(LIBSHIM_DEPS)
 	$(HOSTCC) $(LIBSHIM_CFLAGS) $(LIBSHIM_INC) -c $< -o $@
-build/host/test_fbolist.o: test/host/test_fbolist.c test/host/testkit.h $(LIBSHIM_DEPS) \
+build/host/test_fbolist.o: test/host/test_fbolist.c test/host/testkit.h test/host/vaprule.h $(LIBSHIM_DEPS) \
                            build/host/vp_sprite.h build/host/vp_transform.h
 	$(HOSTCC) $(LIBSHIM_CFLAGS) $(LIBSHIM_INC) -c $< -o $@
 build/host/test_fbolist: build/host/test_fbolist.o build/host/lib_rgldlist.o build/host/lib_rgltable.o \
