@@ -196,7 +196,5 @@ void VProg_SendParams(struct Core *c, struct CoreVPState *s, const struct CoreVP
 }
 
 /* 2026-12-27: one R2E_Vectors for a full send and the last run, so VP_FOG_ROW's
- * test left the object shorter: what is linked behind keeps its place. 72 bytes
- * for that, 1892 to make one way of the 68060's caches, 2 KB, out of clrfinal.c's
- * Clear_Pad: what is behind keeps its cache sets */
-const unsigned char VpParam_Pad[72 + 1892] = { 0x52 };
+ * test left the object shorter: what is linked behind keeps its place */
+const unsigned char VpParam_Pad[72] = { 0x52 };

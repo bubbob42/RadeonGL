@@ -190,10 +190,3 @@ void Core_ViewportFit(struct Core *c)
         v[i] = R2Cs_FloatBits(f[i]);
     (void) R2E_Regs(c->cs, R_SE_VPORT_XSCALE, 6, v);
 }
-
-/* 2026-12-27: glClear came out 154 bytes shorter with the fog's group in it, and
- * vpparam.o behind (VProg_Env, VProg_Local, VProg_SendParams: hot with a vertex
- * program, and no function tools/hot_layout.ref knows) slid by as much, off
- * their lines and cache sets on the 68060. Here they are where 0.76 had them.
- * Resize it with every change to this file (build/rgl/minigl.map). */
-const unsigned char Clear_Pad[156] = { 0x52 };
