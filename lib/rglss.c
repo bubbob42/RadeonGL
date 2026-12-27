@@ -571,9 +571,10 @@ void SsHook_GLReadPixels(GLcontext context, GLint x, GLint y, GLsizei width, GLs
     const UBYTE *src;
     ULONG rx, ry, bpp, comp, sw, sh, srow, rowlen, ostride, start;
     ULONG i, j, k, a, b, sum, e0, e1;
-    ULONG align, prow, pspx, psrow;
+    ULONG align, prow, pspx, psrow, swap;
     LONG x1, y1;
     float fs;
+    UBYTE sb[4];
 
     r = (struct Rgl *) context;
     Factors(r, &rx, &ry);
@@ -598,10 +599,13 @@ void SsHook_GLReadPixels(GLcontext context, GLint x, GLint y, GLsizei width, GLs
     prow = c->pack_row;
     pspx = c->pack_skip_px;
     psrow = c->pack_skip_rows;
+    swap = c->pack_swap;
     c->pack_align = 1;
     c->pack_row = 0;
     c->pack_skip_px = 0;
     c->pack_skip_rows = 0;
+    if (type == GL_FLOAT)
+        c->pack_swap = 0;           /* a mean needs numbers: turned over below */
     e0 = c->error;
     c->error = GL_NO_ERROR;
     RglHook_GLReadPixels(context, x * (GLint) rx, y * (GLint) ry, (GLsizei) sw, (GLsizei) sh, format, type, tmp);
@@ -611,6 +615,7 @@ void SsHook_GLReadPixels(GLcontext context, GLint x, GLint y, GLsizei width, GLs
     c->pack_row = prow;
     c->pack_skip_px = pspx;
     c->pack_skip_rows = psrow;
+    c->pack_swap = swap;
     if (e1 != GL_NO_ERROR)
     {
         FreeVec(tmp);
@@ -658,6 +663,13 @@ void SsHook_GLReadPixels(GLcontext context, GLint x, GLint y, GLsizei width, GLs
                         for (a = 0; a < rx; a++)
                             fs += *(const float *) (src + b * srow + a * bpp + k);
                     *(float *) (dst + k) = fs / (float) (rx * ry);
+                    if (swap)
+                    {
+                        for (a = 0; a < 4; a++)
+                            sb[a] = dst[k + a];
+                        for (a = 0; a < 4; a++)
+                            dst[k + a] = sb[3 - a];
+                    }
                 }
             }
             else

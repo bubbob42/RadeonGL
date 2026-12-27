@@ -761,6 +761,17 @@ static void Paint(void)
                  (float) (y + 4));
 }
 
+/* a float of memory, its bytes in this machine's order or turned over */
+static float Float(const UBYTE *p, ULONG swapped)
+{
+    union { float f; UBYTE b[4]; } u;
+    ULONG i;
+
+    for (i = 0; i < 4; i++)
+        u.b[i] = p[swapped ? 3 - i : i];
+    return u.f;
+}
+
 static void test_read(void)
 {
     static const LONG at[5][4] = { { 0, 0, W_, H_ }, { 5, 7, 21, 13 }, { -3, -2, 20, 9 }, { 50, 40, 20, 12 },
@@ -791,6 +802,25 @@ static void test_read(void)
     CHECK_INT(ref[2][0], 0x77);
     CHECK_INT(ref[3][0], 192);
     CHECK_INT(ref[4][0], 0x77);
+    /* floats, their bytes turned over: the same numbers, where the samples of
+     * a pixel differ as well (an edge through its middle) */
+    for (m = 0; m < NMODE; m++)
+    {
+        Fresh(m);
+        Paint();
+        Rect(0xffffffUL, 7.5f, 11.5f, 14.0f, 14.0f);
+        for (i = 0; i < 2; i++)
+        {
+            tab.GLPixelStorei(X, GL_PACK_SWAP_BYTES, (GLint) i);
+            memset(ref[i], 0, sizeof(buf));
+            tab.GLReadPixels(X, 5, 9, 12, 7, GL_RGB, GL_FLOAT, ref[i]);
+            CHECK_INT(core.pack_swap, i);
+        }
+        for (k = bad = 0; k < 12 * 7 * 3 * 4; k += 4)
+            bad += Float(ref[0] + k, 0) != Float(ref[1] + k, 1);
+        CHECK_INT(bad, 0);
+        CHECK(Float(ref[0], 0) > 0.06f && Float(ref[0], 0) < 0.07f);        /* red 4 * 4 */
+    }
 }
 
 static void SameTexture(ULONG mode, ULONG name, ULONG w, ULONG h, const char *what)
