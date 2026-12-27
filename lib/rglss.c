@@ -320,7 +320,9 @@ static float Unit(GLcontext context, ULONG pname, ULONG i)
     {
         case GL_VIEWPORT:
         case GL_SCISSOR_BOX:
-            return (float) ((i & 1) ? ry : rx);
+            /* 1 and 3 are y and height; not (i & 1): GCC 6.5 tested another byte
+             * of i for it (tools/check_btst.py) */
+            return (float) ((i == 1 || i == 3) ? ry : rx);
         case GL_LINE_WIDTH:
         case GL_POINT_SIZE:
             return (rx == ry) ? (float) rx : 1.0f;
