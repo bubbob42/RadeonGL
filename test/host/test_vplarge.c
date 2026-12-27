@@ -22,6 +22,10 @@
  *   each      every program alone: what a switch and a frame cost
  *   rows      changed rows below and above 96: which go out again
  *   fog       rows 88 to 95 with a glFog between a program's draws
+ *   fogswitch GL_FOG and its colour between the draws, a clear, a present, the
+ *             program changed at once; single vertices, and draws with a lock
+ *             of their own (autolock.c). The rule is fogrule.h's, in every
+ *             test here; the simulator draws no fog
  *   reserve   the present in a full buffer
  *   memory    the memory of a load, refused at each step; what grows
  *   refused   what does not load, and leaves the object as it was
@@ -45,6 +49,7 @@
 #include "r2emit.h"
 #include "r200sim.h"
 #include "vaprule.h"
+#include "fogrule.h"
 #include "vp_long.h"            /* build/host: tools/vpcompile.py */
 #include "vp_palette.h"
 #include "vp_transform.h"
@@ -78,6 +83,7 @@ struct World
 
 static struct World w[2];
 static struct R2ChkState chk;
+static struct FogRuleState fog;         /* A's, over all its buffers */
 static ULONG *hist, nhist, maxhist;     /* A's stream since the last forget (VapRule) */
 static ULONG bufsize, submits, forgets, big;
 static ULONG flush_at, room_used;       /* where the last flush cut; the most a prepare took */
@@ -106,7 +112,16 @@ static void HostFree(APTR env, APTR mem, ULONG size)
     free(mem);
 }
 
-static LONG HostIdle(APTR env) { (void) env; return 0; }
+static void Catch(ULONG i);
+
+/* the stream in video RAM is written again: the draws from it have run */
+static LONG HostIdle(APTR env)
+{
+    (void) env;
+    Catch(A);
+    Catch(B);
+    return 0;
+}
 
 /* --- the programs ------------------------------------------------------------------ */
 
@@ -206,11 +221,13 @@ static void Send(void)
     }
     memcpy(hist + nhist, w[A].stream, n * sizeof(ULONG));
     nhist += n;
+    CHECK_INT(FogRule(&fog, w[A].stream, n, w[A].cs.swap), 0);
     memset(&cfg, 0, sizeof(cfg));
     cfg.range[0].gpu = COLOR_GPU;  cfg.range[0].size = W_ * H_ * 4;
     cfg.range[0].kinds = R2K_COLOR | R2K_TEXTURE;           /* the present reads it */
     cfg.range[1].gpu = DEPTH_GPU;  cfg.range[1].size = W_ * H_ * 2; cfg.range[1].kinds = R2K_DEPTH;
-    cfg.range[2].gpu = TEX_GPU;    cfg.range[2].size = TEX_SIZE;    cfg.range[2].kinds = R2K_TEXTURE;
+    cfg.range[2].gpu = TEX_GPU;    cfg.range[2].size = TEX_SIZE;
+    cfg.range[2].kinds = R2K_TEXTURE | R2K_VERTEX | R2K_INDEX;
     cfg.range[3].gpu = SCREEN_GPU; cfg.range[3].size = W_ * H_ * 4; cfg.range[3].kinds = R2K_COLOR;
     cfg.nranges = 4;
     e = R2Chk_Run(&cfg, &chk, w[A].stream, n, 1, 0, &err);
@@ -326,6 +343,7 @@ static void Fresh(ULONG dwords)
         Sim_Init(&w[i].sim, w[i].vram, 0, VRAM_SIZE, 1, 1);
     }
     R2Chk_Reset(&chk);
+    memset(&fog, 0, sizeof(fog));
     nhist = 0;
 }
 
@@ -387,6 +405,17 @@ static void Material(void)
         Core_Materialfv(&w[i].core, GL_FRONT_AND_BACK, GL_AMBIENT_AND_DIFFUSE, v, 4);
         Core_LightModelfv(&w[i].core, GL_LIGHT_MODEL_AMBIENT, v, 4);
     }
+}
+
+static void FogColour(void)
+{
+    float v[4];
+    ULONG i;
+
+    for (i = 0; i < 4; i++)
+        v[i] = RndF();
+    for (i = 0; i < 2; i++)
+        Core_Fogfv(&w[i].core, GL_FOG_COLOR, v, 4);
 }
 
 static void Fog(void)
@@ -741,13 +770,20 @@ static void FixedSays(ULONG x, ULONG y, ULONG wd, ULONG ht, ULONG lost)
 
 /* --- drawing ------------------------------------------------------------------------------ */
 
+/* how 0: glBegin; 1, 2: glDrawArrays, glDrawElements, vertex by vertex; 3, 4:
+ * as the library calls them (lib/rgl31.c AutoDraw), which lock from 2 quads
+ * on, and from 3, where no normal is read (autolock.c) */
+#define HOWS 5
+static ULONG own_locks;
+
 static void Quads(struct Core *c, ULONG how, const float (*pos)[4], const UBYTE *col, ULONG times)
 {
+    struct CoreAuto a;
     static float vtx[3000 * 6][3];
     static UBYTE rgba[3000 * 6][4];
     static UWORD idx[3000 * 6];
     static const ULONG order[6] = { 0, 1, 2, 0, 2, 3 };
-    ULONG i, k;
+    ULONG i, k, own;
 
     if (how == 0)
     {
@@ -775,8 +811,25 @@ static void Quads(struct Core *c, ULONG how, const float (*pos)[4], const UBYTE 
     Core_EnableClientState(c, GL_COLOR_ARRAY, 1);
     if (how == 1)
         Core_DrawArrays(c, GL_TRIANGLES, 0, (LONG) (times * 6));
-    else
+    else if (how == 2)
         Core_DrawElements(c, GL_TRIANGLES, (LONG) (times * 6), GL_UNSIGNED_SHORT, idx);
+    else
+    {
+        k = c->stat_lock_draws;
+        own = 0;
+        if (how == 3)
+            Core_DrawArraysX(c, GL_TRIANGLES, 0, (LONG) (times * 6));
+        else
+        {
+            own = Core_AutoElements(c, &a, GL_TRIANGLES, (LONG) (times * 6), GL_UNSIGNED_SHORT, idx);
+            Core_DrawElementsX(c, GL_TRIANGLES, (LONG) (times * 6), GL_UNSIGNED_SHORT, idx);
+            if (own)
+                Core_AutoDone(c, &a);
+        }
+        CHECK((c->stat_lock_draws != k) == (times >= (how == 3 ? 2UL : 3UL) && !c->vnorm));
+        CHECK_INT(c->lock_count, 0);
+        own_locks += c->stat_lock_draws != k;
+    }
     Core_EnableClientState(c, GL_VERTEX_ARRAY, 0);
     Core_EnableClientState(c, GL_COLOR_ARRAY, 0);
 }
@@ -1077,6 +1130,82 @@ static void test_fog(void)
         Draw(FF, k, 6, 0, 1, 255);                  /* the vector is the fog's again */
     }
     Finish("fog");
+}
+
+/* the draws of n and m with the fog going on, off and into other colours
+ * between them; changes: the draws, clears and presents that had another fog
+ * than the one before them */
+static void FogTurns(ULONG n, ULONG m, ULONG how)
+{
+    ULONG cell, alpha, vecs;
+
+#define FDRAW(p, changes_) \
+    do { alpha = prog[p].rel ? 6 : 0; Draw(p, cell % 10, cell / 10, how, how >= 3 ? 4 : 1, alpha); cell++; \
+         Send(); CHECK_INT(fog.changes, changes_); } while (0)
+#define FOG_(on) do { fogged = on; Both(GL_FOG, on); } while (0)
+    cell = 0;
+    Fresh(65536);
+    State();
+    Clear();
+    SetRows(n);
+    SetRows(m);
+    FDRAW(n, 0);
+    FOG_(1);                                        /* the vector for the first time, over row 93 */
+    FDRAW(n, 1);
+    FDRAW(n, 1);
+    FogColour();
+    FDRAW(n, 2);
+    Fog();                                          /* its end: no switch */
+    FDRAW(n, 2);
+    FOG_(0);
+    FDRAW(n, 3);
+    FOG_(1);
+    FDRAW(n, 4);
+    Clear();
+    cell = 0;
+    FDRAW(n, 6);                                    /* off for the clear, on again */
+    Frame(0);
+    FDRAW(n, 8);
+    Frame(1);
+    cell = 0;
+    FDRAW(n, 10);                                   /* the clear found it off */
+    FOG_(0);
+    FDRAW(m, 11);                                   /* the other program and the switch at once */
+    FOG_(1);
+    FDRAW(n, 12);
+    FDRAW(m, 12);
+    FogColour();
+    Fog();
+    FDRAW(n, 13);
+    FOG_(0);
+    Clear();                                        /* off, and the clear brings it to the card */
+    cell = 0;
+    FDRAW(m, 14);
+    vecs = (w[A].core.vp != NULL) ? w[A].core.vp->stat_param_vecs : 0;
+    FDRAW(m, 14);
+    if (w[A].core.vp != NULL)
+        CHECK_INT(w[A].core.vp->stat_param_vecs, vecs);
+    /* the presents' two are behind a wait; the clear behind one of them sends
+     * the state first, with the fog, and then its own */
+    CHECK_INT(fog.groups, 14 - 2 + 2);
+#undef FDRAW
+#undef FOG_
+    Finish("fogswitch");
+}
+
+static void test_fogswitch(void)
+{
+    ULONG n, m;
+
+    own_locks = 0;
+    for (n = 0; n <= NPROG; n++)
+        for (m = 0; m <= NPROG; m++)
+        {
+            FogTurns(n, m, 0);
+            FogTurns(n, m, 3);
+            FogTurns(n, m, 4);
+        }
+    CHECK_INT(own_locks, 2 * (NPROG + 1) * (NPROG + 1) * 16);
 }
 
 static void Pad(ULONG left)
@@ -1391,7 +1520,7 @@ static void Turns(ULONG start, ULONG dwords, ULONG forget, ULONG switches, const
         r = Rnd(100);
         k = prog[n].rel ? Rnd(prog[n].rel / (n == PALETTE ? 3 : 1)) * (n == PALETTE ? 3 : 1)
             : 1 + Rnd(255);
-        Draw(n, Rnd(10), Rnd(7), Rnd(3), r < 85 ? 1 : r < 95 ? 1 + Rnd(60) : 200 + Rnd(600), k);
+        Draw(n, Rnd(10), Rnd(7), Rnd(HOWS), r < 85 ? 1 : r < 95 ? 1 + Rnd(60) : 200 + Rnd(600), k);
         done += n != last;
         last = n;
         while (Rnd(100) < 62)
@@ -1451,7 +1580,11 @@ static void Turns(ULONG start, ULONG dwords, ULONG forget, ULONG switches, const
                 Both(GL_FOG, fogged);
             }
             else if (r < 89)
+            {
                 Fog();
+                if (Rnd(2))
+                    FogColour();
+            }
             else if (r < 92)
                 PlaneOn(Rnd(2));
             else if (r < 94)
@@ -1487,13 +1620,18 @@ static void test_turns(ULONG seeds)
 {
     static const ULONG size[4] = { 65536, 16384, 24576, 14336 };
     char name[32];
-    ULONG i;
+    ULONG i, changes;
 
+    own_locks = changes = 0;
     for (i = 0; i < seeds; i++)
     {
         snprintf(name, sizeof(name), "turns%lu", (unsigned long) i);
         Turns(1000 + 77 * i, size[i & 3], (i & 1) ? 3 : 0, i == 0 ? 1000 : 300, name);
+        changes += fog.changes;
     }
+    printf("  %lu draws with a lock of their own, %lu with another fog than the one before\n",
+           (unsigned long) own_locks, (unsigned long) changes);
+    CHECK(own_locks > 20 && changes > 50);
     printf("  a prepare took %lu dwords at most\n  draws:", (unsigned long) room_used);
     for (i = 0; i <= NPROG; i++)
     {
@@ -1517,6 +1655,7 @@ int main(int argc, char **argv)
     test_each();
     test_rows();
     test_fog();
+    test_fogswitch();
     test_reserve();
     test_memory();
     test_refused();

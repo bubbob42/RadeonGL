@@ -1200,7 +1200,7 @@ build/host/vp_large%.h: shaders/vp/large%.vp tools/vpcompile.py
 build/host/vp_vpl%.h: glsmoke/vp/vpl%.vp tools/vpcompile.py
 	@mkdir -p build/host
 	$(PYTHON) -I tools/vpcompile.py $< -o $@ --large --c-array vp_vpl$*
-build/host/test_vplarge.o: test/host/test_vplarge.c test/host/vaprule.h $(VPLARGE_H) build/host/vp_long.h \
+build/host/test_vplarge.o: test/host/test_vplarge.c test/host/vaprule.h test/host/fogrule.h $(VPLARGE_H) build/host/vp_long.h \
                            build/host/vp_palette.h build/host/vp_transform.h
 	@mkdir -p build/host
 	$(HOSTCC) $(HOST_TST_CFLAGS) $(HOST_INC) -Isrc/core -Ibuild/host -c $< -o $@
@@ -1209,7 +1209,7 @@ build/host/test_vplarge: build/host/test_vplarge.o build/host/r200sim.o $(HOST_C
 
 # Unlocked draws that take a lock of their own (src/core/autolock.c,
 # 2026-12-27) against the same draws vertex by vertex
-build/host/test_autolock.o: test/host/test_autolock.c build/host/vp_sprite.h build/host/vp_transform.h
+build/host/test_autolock.o: test/host/test_autolock.c test/host/fogrule.h build/host/vp_sprite.h build/host/vp_transform.h
 	@mkdir -p build/host
 	$(HOSTCC) $(HOST_TST_CFLAGS) $(HOST_INC) -Isrc/core -Ibuild/host -c $< -o $@
 build/host/test_autolock: build/host/test_autolock.o build/host/r200sim.o $(HOST_CORE_OBJS) $(HOST_R200_OBJS)
@@ -1258,7 +1258,7 @@ build/host/lib_%.o: lib/%.c $(LIBSHIM_DEPS)
 	$(HOSTCC) $(LIBSHIM_CFLAGS) $(LIBSHIM_INC) -c $< -o $@
 # (it includes exec/types.h alone, which has no VOID here)
 build/host/lib_rglsplit.o: LIBSHIM_CFLAGS += -include test/host/libmock.h
-build/host/test_fbolist.o: test/host/test_fbolist.c test/host/testkit.h test/host/vaprule.h $(LIBSHIM_DEPS) \
+build/host/test_fbolist.o: test/host/test_fbolist.c test/host/testkit.h test/host/vaprule.h test/host/fogrule.h $(LIBSHIM_DEPS) \
                            build/host/vp_sprite.h build/host/vp_transform.h
 	$(HOSTCC) $(LIBSHIM_CFLAGS) $(LIBSHIM_INC) -c $< -o $@
 build/host/test_fbolist: build/host/test_fbolist.o build/host/lib_rgldlist.o build/host/lib_rgltable.o \

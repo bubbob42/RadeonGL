@@ -570,7 +570,6 @@ static void B_Clear(void)
     B_Marks();
 }
 
-/* a second list called from this one, the viewport changed around it */
 /* the fog on, its colour changed, a clear in it, off again: the group of three
  * registers at each (fogrule.h, in Render). r200sim.c draws no fog */
 static void B_Fog(void)
@@ -589,6 +588,7 @@ static void B_Fog(void)
     B_Marks();
 }
 
+/* a second list called from this one, the viewport changed around it */
 static void B_Nested(void)
 {
     tab.GLCallList(X, 7);
@@ -1919,7 +1919,9 @@ static GLushort ei[EN];
 typedef void (*SlotFn)(GLcontext, GLenum, GLsizei, GLenum, const GLvoid *);
 
 enum { E_NONE, E_LOGICOP, E_STIPPLE, E_PLANE, E_SELECTED, E_BLENDED, E_VP, E_FS, E_BOTH, E_REFUSED, E_LINES,
-       E_BUFFER, E_LIGHT, E_TEXR, E_LIT, NESTATE };
+       E_BUFFER, E_LIGHT, E_TEXR, E_LIT, E_FOG, NESTATE };
+#define EFOG_DRAWS   5                  /* EDraw's under a lock of their own */
+#define EFOG_CHANGES 6                  /* ... and what had another fog than the draw before (fogrule.h) */
 
 static void EState(ULONG i)
 {
@@ -1958,12 +1960,14 @@ static void EState(ULONG i)
         tab.MGLSetState(X, GL_LIGHT0, 1);
         CHECK_INT(rgl.tab_hooks & ~0x20UL, 1);
     }
+    else if (i == E_FOG)
+        tab.MGLSetState(X, GL_FOG, 1);
 }
 
 /* single vertices' groups, or none: an array draw goes as with none of them */
 static ULONG EPlain(ULONG state)
 {
-    return state == E_NONE || state == E_LIGHT || state == E_TEXR || state == E_LIT;
+    return state == E_NONE || state == E_LIGHT || state == E_TEXR || state == E_LIT || state == E_FOG;
 }
 
 static void EArrays(void)
@@ -2008,7 +2012,20 @@ static void EStart(ULONG state, ULONG in_fb, ULONG on)
 
 static void EDraw(ULONG state)
 {
+    static GLfloat col[4] = { 0.0f, 1.0f, 0.0f, 1.0f };
+    ULONG i;
+
     tab.GLDrawElements(X, GL_TRIANGLES, EN, GL_UNSIGNED_SHORT, state == E_BUFFER ? NULL : (const GLvoid *) ei);
+    for (i = 0; state == E_FOG && i < EFOG_DRAWS - 1; i++)
+    {
+        if (i == 0)
+            tab.GLFogfv(X, GL_FOG_COLOR, col);
+        else if (i == 1)
+            tab.GLClear(X, GL_COLOR_BUFFER_BIT);
+        else
+            tab.MGLSetState(X, GL_FOG, (GLboolean) (i == 3));
+        tab.GLDrawElements(X, GL_TRIANGLES, EN, GL_UNSIGNED_SHORT, ei);
+    }
     CHECK_INT(Core_GetError(&core), state == E_REFUSED ? GL_INVALID_OPERATION : GL_NO_ERROR);
     CHECK_INT(core.lock_count, 0);
     /* on from the last index's colour */
@@ -2026,8 +2043,12 @@ static void EDraw(ULONG state)
 
 static void EShoot(struct Shot *s, ULONG state, const char *name)
 {
+    ULONG n;
+
     unlisted = state == E_STIPPLE;
+    n = fog_changes;
     Render(name);
+    CHECK_INT(fog_changes - n, state == E_FOG ? EFOG_CHANGES : 0);
     unlisted = 0;
     Keep(s);
 }
@@ -2058,7 +2079,8 @@ static void test_elements(void)
 {
     static struct Rgl two;
     static const char *const ename[NESTATE] = { "none", "logicop", "stipple", "plane", "selected", "blended", "vp",
-                                                "fs", "both", "refused", "lines", "buffer", "armed", "texr", "lit" };
+                                                "fs", "both", "refused", "lines", "buffer", "armed", "texr", "lit",
+                                                "fog" };
     ULONG state, in_fb, n, own, when;
     char name[96];
 
@@ -2078,8 +2100,8 @@ static void test_elements(void)
             CHECK((tab.GLDrawElements == Hook_GLDrawElements) == own);
             n = forbids;
             EDraw(state);
-            CHECK_INT(core.stat_lock_draws, state != E_BLENDED && state != E_REFUSED && state != E_LINES
-                                            && state != E_LIT);
+            CHECK_INT(core.stat_lock_draws, state == E_FOG ? EFOG_DRAWS : state != E_BLENDED && state != E_REFUSED
+                                            && state != E_LINES && state != E_LIT);
             if (EPlain(state) && !in_fb)
                 CHECK_INT(forbids, n);                  /* no group of rgltable.c's asked for */
             EShoot(&got, state, name);

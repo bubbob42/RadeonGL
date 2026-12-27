@@ -24,6 +24,9 @@
  *   dropped   the frame lost at every place in the draw
  *   memory    no memory for the indices, the video RAM out of reach
  *   switch    the minimum, asked once a context, 0 for never
+ *   fog       GL_FOG and its colour switched between the draws, a clear among
+ *             them, the frame lost behind a switch: the fog's three registers
+ *             as a group each time (fogrule.h, src/core/fogfinal.c)
  *
  * and for glDrawElements, which the library's hook asks for (rgl31.c):
  *
@@ -34,7 +37,7 @@
  *   ixerrors  as above, and a program that is not valid
  *   ixchange  other indices at the same address, static hints on
  *   ixlock    the program's own locks
- *   ixdropped, ixmemory, ixswitch: as above
+ *   ixdropped, ixmemory, ixswitch, ixfog: as above
  */
 
 #include <stddef.h>
@@ -51,6 +54,7 @@
 #include "r2check.h"
 #include "r2pm4.h"
 #include "r200sim.h"
+#include "fogrule.h"
 #include "vp_sprite.h"
 #include "vp_transform.h"
 
@@ -1899,6 +1903,193 @@ static void test_ixswitch(void)
     ix_list = NULL;
 }
 
+/* --- the fog between the draws --------------------------------------------------- */
+
+static void FogOn(ULONG on) { Core_Enable(&core, GL_FOG, on); }
+
+static void FogColour(float r, float g, float b)
+{
+    float v[4];
+
+    v[0] = r; v[1] = g; v[2] = b; v[3] = 1.0f;
+    Core_Fogfv(&core, GL_FOG_COLOR, v, 4);
+}
+
+static void FogClear(void)
+{
+    VProg_Quiet(&core, 1);          /* as the library's hooks (rgltable.c, rgl31.c) */
+    Core_Clear(&core, GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    VProg_Quiet(&core, 0);
+}
+
+/* what the program does ahead of draw i; the draws and clears so far that
+ * have another fog than the one before them */
+#define FOGSTEPS 11
+static ULONG FogStep(ULONG i)
+{
+    static const ULONG changes[FOGSTEPS] = { 0, 1, 2, 2, 3, 4, 6, 7, 8, 9, 11 };
+    float v;
+
+    switch (i)
+    {
+        case 1: FogOn(1); break;
+        case 2: FogColour(0.0f, 1.0f, 0.0f); break;
+        case 3: v = 7.0f; Core_Fogfv(&core, GL_FOG_END, &v, 1); break;     /* no switch */
+        case 4: FogOn(0); break;
+        case 5: FogOn(1); FogColour(0.0f, 0.0f, 1.0f); break;
+        case 6: FogClear(); break;                              /* off for the clear, on again */
+        case 7: FogOn(0); FogClear(); break;                    /* the clear brings it to the card */
+        case 8: FogClear(); FogOn(1); break;
+        case 9: FogColour(1.0f, 0.0f, 0.0f); break;
+        case 10: FogOn(0); FogClear(); FogOn(1); break;         /* off for the clear alone */
+        default: break;
+    }
+    return changes[i];
+}
+
+static ULONG FogBad(ULONG way, ULONG changes)
+{
+    struct FogRuleState fog;
+    ULONG bad;
+
+    memset(&fog, 0, sizeof(fog));
+    bad = FogRule(&fog, cmd, (ULONG) (cs.ptr - cmd), cs.swap);
+    if (fog.changes != changes || bad != 0)
+        printf("  %s, %s: %lu switches of %lu without the group\n", what, way ? "own locks" : "no locks",
+               (unsigned long) bad, (unsigned long) fog.changes);
+    CHECK_INT(fog.changes, changes);
+    return bad;
+}
+
+/* A draw behind every step, and a small one the old way behind every second:
+ * all the draws the same with and without locks of their own, registers
+ * included, and none with another fog without the group. stream: bytes of
+ * it, too few for the draw in one piece; 0: as it is */
+static void FogDraws(const struct Layout *l, Fn state, const char *name, ULONG elements, ULONG count, ULONG stream)
+{
+    static char text[120];
+    ULONG way, i, n, changes;
+
+    snprintf(text, sizeof(text), "fog, %s, %s, %s, count %lu", elements ? "elements" : "arrays", l->name, name,
+             (unsigned long) count);
+    what = text;
+    paint = count <= 60;
+    changes = 0;
+    for (way = 0; way < 2; way++)
+    {
+        Begin(way, MIN);
+        Core_Color4ub(&core, 200, 150, 100, 250);
+        Arrays(l);
+        if (state != NULL)
+            state(l);
+        if (stream != 0)
+            core.stream_size = stream;
+        FogColour(1.0f, 0.0f, 0.0f);
+        for (i = 0; i < FOGSTEPS; i++)
+        {
+            changes = FogStep(i);
+            n = core.stat_lock_draws;
+            if (elements)
+                CHECK_INT(DrawIx(GL_TRIANGLES, (LONG) count, ix_type, ix_list), way);
+            else
+                Draw(GL_TRIANGLES, 6, (LONG) count);
+            CHECK((core.stat_lock_draws != n) == way);
+            if (i & 1)
+                Draw(GL_TRIANGLES, 3, 3);
+            CHECK_INT(core.lock_count, 0);
+        }
+        CHECK_INT(Core_GetError(&core), GL_NO_ERROR);
+        End(way);
+        CHECK_INT(FogBad(way, changes), 0);
+    }
+    CHECK_INT(rec[0].indexed, 0);
+    CHECK(stream != 0 ? rec[1].indexed >= 3 * FOGSTEPS : rec[1].indexed == FOGSTEPS);
+    CHECK_INT(Differ(0), 0);
+    paint = 1;
+}
+
+/* The frame lost, or its state forgotten, somewhere in the draw behind a
+ * switch: what comes afterwards has the group. (Not here: the fog switched off
+ * in a buffer that never ran. PP_CNTL goes out alone then, on a card that
+ * card.c found idle.) */
+static void FogDropped(ULONG elements)
+{
+    struct FogRuleState fog;
+    ULONG left, k, hit;
+
+    what = "fog, dropped";
+    paint = 0;
+    hit = 0;
+    for (need_how = 0; need_how < 2; need_how++)
+        for (k = 0; k < 3; k++)
+            for (left = 0; left < 900; left += 7)
+            {
+                Begin(1, MIN);
+                Arrays(&layouts[1]);
+                FogOn(k != 0);
+                Draw(GL_TRIANGLES, 0, 60);
+                memset(&fog, 0, sizeof(fog));
+                CHECK_INT(FogRule(&fog, cmd, (ULONG) (cs.ptr - cmd), cs.swap), 0);
+                Catch();
+                R2Cs_InitBuffer(&cs, cmd, CMD_DW, 1);
+                ran = 0;
+                if (k == 0)
+                    FogOn(1);
+                else if (k == 1)
+                    FogColour(0.0f, 0.0f, 1.0f);
+                else
+                    FogClear();
+                cs.need = Need;
+                needs = 0;
+                cs.end = cs.ptr + left;
+                if (elements)
+                    CHECK_INT(DrawIx(GL_TRIANGLES, 60, ix_type, ix_list), 1);
+                else
+                    Draw(GL_TRIANGLES, 0, 60);
+                cs.need = NULL;
+                cs.end = cmd + CMD_DW;
+                hit += needs != 0;
+                CHECK(needs <= 1);
+                CHECK_INT(FogRule(&fog, cmd, (ULONG) (cs.ptr - cmd), cs.swap), 0);
+                CHECK_INT(fog.on, 1);
+                CHECK_HEX(fog.color, (3UL << 25) | (k == 1 ? 0x0000ffUL : 0UL));
+                CHECK_INT(Core_GetError(&core), GL_NO_ERROR);
+                CHECK_INT(cs.error, R2_OK);
+                Checked();
+            }
+    CHECK(hit > 150);
+    paint = 1;
+}
+
+static void Fogs(ULONG elements)
+{
+    static const struct { const char *name; Fn fn; } states[] = {
+        { "nothing", NULL }, { "a program", SProg }, { "a shader", SShader }, { "both", SBoth },
+        { "a framebuffer", SFbo }, { "a program into it", SFboProg }
+    };
+    static const ULONG lay[] = { 0, 1, 4 };
+    ULONG i, k;
+
+    salt = 11;
+    for (k = 0; k < sizeof(lay) / sizeof(lay[0]); k++)
+    {
+        Fill(&layouts[lay[k]], 0, 1300);
+        List(GL_UNSIGNED_SHORT, 2, 10, 50, 60);
+        for (i = 0; i < sizeof(states) / sizeof(states[0]); i++)
+        {
+            FogDraws(&layouts[lay[k]], states[i].fn, states[i].name, elements, 60, 0);
+            if (!elements)
+                FogDraws(&layouts[lay[k]], states[i].fn, states[i].name, 0, 1200, 6144);    /* in pieces */
+        }
+    }
+    Fill(&layouts[1], 0, 100);
+    FogDropped(elements);
+    ix_list = NULL;
+}
+
+static void test_fog(void) { Fogs(0); }
+static void test_ixfog(void) { Fogs(1); }
+
 /* test_autolock [name]: that test only */
 int main(int argc, char **argv)
 {
@@ -1906,11 +2097,11 @@ int main(int argc, char **argv)
         { "modes", test_modes }, { "layouts", test_layouts }, { "states", test_states },
         { "limits", test_limits }, { "errors", test_errors }, { "changing", test_changing },
         { "lock", test_lock }, { "dropped", test_dropped }, { "memory", test_memory },
-        { "switch", test_switch },
+        { "switch", test_switch }, { "fog", test_fog },
         { "ixmodes", test_ixmodes }, { "ixlayouts", test_ixlayouts }, { "ixstates", test_ixstates },
         { "ixrange", test_ixrange }, { "ixscan", test_ixscan }, { "ixerrors", test_ixerrors }, { "ixchange", test_ixchange },
         { "ixlock", test_ixlock }, { "ixdropped", test_ixdropped }, { "ixmemory", test_ixmemory },
-        { "ixswitch", test_ixswitch }
+        { "ixswitch", test_ixswitch }, { "ixfog", test_ixfog }
     };
     struct CoreFSArg a;
     const char *why;
