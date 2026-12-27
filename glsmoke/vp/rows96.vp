@@ -1,0 +1,19 @@
+!!ARBvp1.0
+# rows96.vp -- glsmoke/glprogmix.c (2026-12-27): 96 parameters, every one of
+# them program.local[n] in row n, so the program chooses what lies in row 93,
+# where the fixed function keeps its fog (src/core/vpfinal.c). The vertex names
+# a row by its colour's alpha, 0..91, and gets that row's colour added. Rows 92
+# and 94 are the position's offset and scale, row 95 constants. The Makefile
+# makes a large one of 192 rows out of it (95 191, 94 190, 92 188).
+ADDRESS a;
+TEMP t;
+PARAM row[] = { program.local[0..95] };
+MAD t.x, vertex.color.w, row[95].x, row[95].y;
+ARL a.x, t.x;
+ADD t, vertex.color, row[a.x];
+MOV result.color, t;
+MUL t, vertex.position, row[94];
+ADD result.position, t, row[92];
+# with GL_FOG on: 1 = no fog
+MOV result.color.secondary, row[95].zzzw;
+END

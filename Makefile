@@ -1668,6 +1668,7 @@ GLV31    := dist/GLSmoke/GLV31
 GLPTRLATE := dist/GLSmoke/GLPtrLate
 GLSPRITE := dist/GLSmoke/GLSprite dist/GLSmoke/GLSprite29
 GLVPLARGE := dist/GLSmoke/GLVPLarge
+GLPROGMIX := dist/GLSmoke/GLProgMix
 GLFPROG := dist/GLSmoke/GLFProg
 
 # 2026-11-14: R4, GL_RGL_bitmap_view checked on the card (pixels back)
@@ -1825,6 +1826,27 @@ $(GLVPLARGE): glsmoke/glvplarge.c build/glsmoke/vp_transform.h build/glsmoke/vp_
 	    -I$(MGL31_SDK_INC) -Ilib/r2s/include -Ilib/r2s -Ibuild/glsmoke -o $@ glsmoke/glvplarge.c \
 	    -Lsdk/minigl-31/lib -lminigl -lamiga
 
+# GLProgMix (2026-12-27): the fixed function's drawing between a program's and
+# a shader's -- glDrawPixels, glBitmap, the fog, glutSwapBuffers -- and
+# glTexCoord2f's price behind a glDisable of a cube map
+.PHONY: glprogmix
+glprogmix: $(GLPROGMIX)
+build/glsmoke/vp_rows96.h: glsmoke/vp/rows96.vp tools/vpcompile.py src/r200/r2pvs.h
+	@mkdir -p build/glsmoke
+	$(PYTHON) -I tools/vpcompile.py $< -o $@ --c-array vp_rows96
+build/glsmoke/vp_rows192.h: glsmoke/vp/rows96.vp tools/vpcompile.py src/r200/r2pvs.h
+	@mkdir -p build/glsmoke
+	sed 's/95/191/g; s/94/190/g; s/92/188/g' $< > build/glsmoke/rows192.vp
+	$(PYTHON) -I tools/vpcompile.py build/glsmoke/rows192.vp -o $@ --large --c-array vp_rows192
+$(GLPROGMIX): glsmoke/glprogmix.c build/glsmoke/vp_long.h build/glsmoke/vp_rows96.h build/glsmoke/vp_rows192.h \
+              lib/r2s/r200shaders.h lib/r2s/include/proto/r200shaders.h \
+              $(MGL31_SDK_INC)/libraries/minigl_dispatch.h
+	@mkdir -p dist/GLSmoke
+	$(GCC_CC) -std=gnu99 -noixemul -m68020 -m68881 -O2 -Wall -Wextra -Wno-pointer-sign \
+	    -I$(MGL31_SDK_INC) -Ilib/r2s/include -Ilib/r2s -Ibuild/glsmoke -o $@ glsmoke/glprogmix.c \
+	    -Lsdk/minigl-31/lib -lminigl -lamiga
+	GCC_OBJDUMP=$(GCC_OBJDUMP) $(PYTHON) -I tools/check_fpu060.py $@
+
 # GLPtrLate (2026-12-23): is MGLSetPointer's sprite freed under Intuition?
 $(GLPTRLATE): glsmoke/glptrlate.c $(MGL31_SDK_INC)/libraries/minigl_dispatch.h
 	@mkdir -p dist/GLSmoke
@@ -1957,7 +1979,7 @@ $(GLGLUT): glsmoke/glglut.c
 	GCC_OBJDUMP=$(GCC_OBJDUMP) $(PYTHON) -I tools/check_fpu060.py $@
 
 .PHONY: glsmoke
-glsmoke: $(GLV31) $(GLSPRITE) $(GLVPLARGE) $(GLPTRLATE) $(GLSMOKE) $(GLCOST) $(GLFILL) $(GLVIEW) $(GLGROW) $(GLSPLIT) $(GLMIX) $(GLFOG) $(GLFOGSW) $(GLLINES) $(GLCTXTASK) $(GLPRIO) $(GLVRAM) $(TOPAZSCR) $(GLLISTFIX) $(GLALPHAZ) $(GLVPROG) $(GLVPEDGE) $(GLVPAL) $(GLFPROG) $(GLMODES) $(GLWINDOW) $(GLLIGHT) $(GLCOMPAT) $(GLFILT) $(GLGLUT) $(RGL_LIB) $(R2S_LIB)
+glsmoke: $(GLV31) $(GLSPRITE) $(GLVPLARGE) $(GLPROGMIX) $(GLPTRLATE) $(GLSMOKE) $(GLCOST) $(GLFILL) $(GLVIEW) $(GLGROW) $(GLSPLIT) $(GLMIX) $(GLFOG) $(GLFOGSW) $(GLLINES) $(GLCTXTASK) $(GLPRIO) $(GLVRAM) $(TOPAZSCR) $(GLLISTFIX) $(GLALPHAZ) $(GLVPROG) $(GLVPEDGE) $(GLVPAL) $(GLFPROG) $(GLMODES) $(GLWINDOW) $(GLLIGHT) $(GLCOMPAT) $(GLFILT) $(GLGLUT) $(RGL_LIB) $(R2S_LIB)
 	@mkdir -p dist/GLSmoke/Libs
 	@cp $(RGL_LIB) dist/GLSmoke/Libs/minigl.library
 	@cp $(R2S_LIB) dist/GLSmoke/Libs/r200shaders.library
