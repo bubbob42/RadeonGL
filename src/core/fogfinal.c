@@ -61,8 +61,10 @@
 
 #define RAW_WORDS 7                 /* fog_mode, _density, _start, _end, _color's rgb */
 #define RAW_VEC   4                 /* ... the vector's */
+#ifdef __GNUC__                     /* (SAS/C: an offsetof is no constant in an array's size) */
 typedef char FogRawWords[(offsetof(struct Core, fog_color) - offsetof(struct Core, fog_mode)
                           == RAW_VEC * sizeof(ULONG)) ? 1 : -1];
+#endif
 
 /* apart: only for a new value, out of the lines a switch runs through */
 #ifdef __GNUC__
