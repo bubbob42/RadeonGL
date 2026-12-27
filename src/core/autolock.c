@@ -59,10 +59,12 @@
  * and 3.3 (small draws) to 4.6 us (3000 indices) a vertex with this file's
  * lock. A lock where
  *     AUTOLOCK_IX_FIXED + AUTOLOCK_IX_VERTEX * range < AUTOLOCK_IX_INDEX * count:
- * 10 vertices at 15 indices, 13 at 16, 19 at 18, 35 at 24, 244 at 100. The
- * margin of 18 us is for the lock itself, which read up to 15 us dearer in
- * other runs of the same library. So 12 indices (two quads: 154 us, about 147
- * with a lock) stay the old way. A vertex counts 4: a shift, no division.
+ * 19 vertices at 18 indices, 35 at 24, 244 at 100. The margin of 18 us is
+ * for the lock itself, which read up to 15 us dearer in other runs of the
+ * same library. Fewer than 18 indices stay the old way, whatever their range
+ * (core_autoix_least below). GLBench on it, old way against this one: 18
+ * indices on 12 vertices 224 and 180 us, 24 on 16 293 and 193. A vertex
+ * counts 4: a shift, no division.
  * RadeonGLAutoElements (lib/rgl31.c) takes another AUTOLOCK_IX_FIXED: 1
  * nearly always, 0 never. */
 #ifndef AUTOLOCK_IX_FIXED
@@ -263,18 +265,20 @@ ULONG Core_AutoElements(struct Core *c, struct CoreAuto *a, ULONG mode, LONG cou
     {
         n = (core_autoix_ask != NULL) ? core_autoix_ask(AUTOLOCK_IX_FIXED) : AUTOLOCK_IX_FIXED;
         core_autoix_fixed = (n != 0) ? n : NEVER;
-        /* (worth it for a range of 3 at least: 12 indices need not be read.
-         * Fewer than 4 never: 4 make a primitive in every mode, and one that
-         * draws nothing would not tell Core_AutoDone from one refused) */
-        n = (n != 0) ? core_autoix_fixed / AUTOLOCK_IX_INDEX + 1
-                       + 3 * AUTOLOCK_IX_VERTEX / AUTOLOCK_IX_INDEX : NEVER;
+        /* (the first count worth a lock even where no vertex is used twice,
+         * a strip's: 18. To read fewer and then refuse them costs 12 us of
+         * 190, MEASURED 2026-12-27 at 15 indices on 11 vertices, and a lock
+         * for them would save no more. Fewer than 4 never: 4 make a
+         * primitive in every mode, and one that draws nothing would not tell
+         * Core_AutoDone from one refused) */
+        n = (n != 0) ? core_autoix_fixed / (AUTOLOCK_IX_INDEX - AUTOLOCK_IX_VERTEX) + 1 : NEVER;
         core_autoix_least = (n < 4) ? 4 : n;
     }
     if (count < 4 || count > 0xffffL)
         return 0;
     n = (ULONG) count;
     most = n * AUTOLOCK_IX_INDEX;
-    if (most <= core_autoix_fixed || idx == NULL || c->pm_mask != 0 || Not(c, mode))
+    if (n < core_autoix_least || most <= core_autoix_fixed || idx == NULL || c->pm_mask != 0 || Not(c, mode))
         return 0;
     /* a range below this many vertices + 1, and 16-bit indices in the lock */
     most = (most - core_autoix_fixed - 1) / AUTOLOCK_IX_VERTEX;

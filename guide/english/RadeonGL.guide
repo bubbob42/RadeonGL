@@ -379,12 +379,12 @@ test machine, microseconds a draw:
         0.76           195     741    3003  23,810
         0.77           165     311    1000    8475
 
-    glDrawElements, from about 15 indices on
+    glDrawElements, from 18 indices on
         indices         24      48      96     384    3000
         0.76           291     568    1126    4566  35,700
         0.77           173     226     333    1155    9350
 
-Short draws (glDrawArrays under 12 vertices, glDrawElements under about 15
+Short draws (glDrawArrays under 12 vertices, glDrawElements under 18
 indices, such as a quad's 6) and glDrawElements lists with few indices
 spread over many vertices go the old way, at the old speed. So do draws
 with lighting on, a sphere map or a vertex program that reads normals,
@@ -1247,7 +1247,7 @@ was tested on real hardware.
       runs exactly as before. glDrawArrays from 12 vertices on,
       microseconds a draw (0.76 -> 0.77): 16 vertices 195 -> 165, 64:
       741 -> 311, 256: 3003 -> 1000, 2000: 23,810 -> 8475 (2.8 times as
-      fast). glDrawElements from about 15 indices on, where they use a
+      fast). glDrawElements from 18 indices on, where they use a
       small range of vertices: 24 indices 291 -> 173, 48: 568 -> 226, 96:
       1126 -> 333, 384: 4566 -> 1155, 3000: 35,700 -> 9350 (3.8 times as
       fast). Short lists (a quad's 6 indices) and lists with few indices

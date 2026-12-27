@@ -405,13 +405,13 @@ je Zeichenaufruf:
         0.76           195     741    3003  23.810
         0.77           165     311    1000    8475
 
-    glDrawElements, ab etwa 15 Indizes
+    glDrawElements, ab 18 Indizes
         Indizes         24      48      96     384    3000
         0.76           291     568    1126    4566  35.700
         0.77           173     226     333    1155    9350
 
 Kurze Aufrufe (glDrawArrays unter 12 Eckpunkten, glDrawElements unter etwa
-15 Indizes, etwa die 6 eines Vierecks) und Listen von glDrawElements mit
+18 Indizes, etwa die 6 eines Vierecks) und Listen von glDrawElements mit
 wenigen Indizes, die über viele Eckpunkte verstreut sind, gehen den alten
 Weg, mit der alten Geschwindigkeit. Den alten Weg gehen auch Aufrufe mit
 Beleuchtung, Kugelkarte oder einem Vertex-Programm, das Normalen liest,
@@ -1356,7 +1356,7 @@ Hardware getestet.
       glDrawArrays ab 12 Eckpunkten, Mikrosekunden je Aufruf
       (0.76 -> 0.77): 16 Eckpunkte 195 -> 165, 64: 741 -> 311, 256:
       3003 -> 1000, 2000: 23.810 -> 8475 (2,8-mal so schnell).
-      glDrawElements ab etwa 15 Indizes, wo sie einen kleinen Bereich von
+      glDrawElements ab 18 Indizes, wo sie einen kleinen Bereich von
       Eckpunkten benutzen: 24 Indizes 291 -> 173, 48: 568 -> 226, 96:
       1126 -> 333, 384: 4566 -> 1155, 3000: 35.700 -> 9350 (3,8-mal so
       schnell). Kurze Listen (die 6 Indizes eines Vierecks) und Listen mit
