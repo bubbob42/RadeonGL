@@ -11,6 +11,7 @@
  *   object   a framebuffer object, whose pixels are never doubled: the state
  *            set before the bind, in it, and after it
  *   mipmaps  glGenerateMipmapEXT leaves the viewport as it was
+ *   pixels   the raster position, glDrawPixels, glPixelZoom, glBitmap
  *
  * The card is r200sim.c: the back buffer sits at the start of the pretended
  * video RAM, and p96LockBitMap gives a copy of it in the chip's byte order.
@@ -62,7 +63,7 @@ static struct Sim sim;
 static ULONG *ran;                  /* the stream the card has run so far */
 static MGLDispatchTable tab;
 static ULONG rx, ry;                /* the back buffer's factors now */
-static ULONG shots;                 /* pictures compared since Fresh */
+static ULONG shots;                 /* pictures compared since this set-up began */
 static int verbose;
 
 /* the three set-ups: off is what the other two must look like */
@@ -70,6 +71,8 @@ static int verbose;
 static const ULONG mode_rx[NMODE] = { 1, 1, 2 };
 static const ULONG mode_ry[NMODE] = { 1, 2, 2 };
 static const char *const mode_name[NMODE] = { "off", "1x2", "2x2" };
+
+static ULONG setup = NMODE;
 
 /* --- the card ------------------------------------------------------------------------- */
 
@@ -222,7 +225,9 @@ const MGLDispatchTable MiniGLDispatchTable =
     .GLPointSize = Hook_GLPointSize, .GLGetFloatv = Hook_GLGetFloatv, .GLGetIntegerv = Hook_GLGetIntegerv,
     .GLGenFramebuffers = Hook_GLGenFramebuffers, .GLBindFramebuffer = Hook_GLBindFramebuffer,
     .GLFramebufferTexture2D = Hook_GLFramebufferTexture2D,
-    .GLCheckFramebufferStatus = Hook_GLCheckFramebufferStatus, .GLGenerateMipmap = Hook_GLGenerateMipmap
+    .GLCheckFramebufferStatus = Hook_GLCheckFramebufferStatus, .GLGenerateMipmap = Hook_GLGenerateMipmap,
+    .GLRasterPos4f = Hook_GLRasterPos4f, .GLPixelZoom = Hook_GLPixelZoom, .GLDrawPixels = Hook_GLDrawPixels,
+    .GLBitmap = Hook_GLBitmap
 };
 
 /* --- the context ---------------------------------------------------------------------- */
@@ -272,7 +277,9 @@ static void Fresh(ULONG mode)
         Core_Free(&core);
     rx = mode_rx[mode];
     ry = mode_ry[mode];
-    shots = 0;
+    if (mode != setup)
+        shots = 0;
+    setup = mode;
     memset(&rgl, 0, sizeof(rgl));
     memset(vram, 0, VRAM_SIZE);
     memset(&target_bm, 0, sizeof(target_bm));
@@ -322,7 +329,7 @@ static void Bind(ULONG on)
 
 /* --- the picture ------------------------------------------------------------------------ */
 
-/* The n-th picture after Fresh is compared with the n-th without
+/* A test's n-th picture in a set-up is compared with its n-th without
  * supersampling: 0xRRGGBB, row 0 GL's y 0 */
 #define NSHOT 24
 static ULONG want[NSHOT][W_ * H_], got[W_ * H_];
@@ -599,6 +606,66 @@ static void test_mipmaps(void)
         }
 }
 
+static void Raster(float x, float y)
+{
+    GLfloat f[4];
+
+    tab.GLGetFloatv(X, GL_CURRENT_RASTER_POSITION, f);
+    CHECK(f[0] > x - 0.01f && f[0] < x + 0.01f && f[1] > y - 0.01f && f[1] < y + 0.01f);
+    if (f[0] <= x - 0.01f || f[0] >= x + 0.01f || f[1] <= y - 0.01f || f[1] >= y + 0.01f)
+        printf("  the raster position is %g, %g, want %g, %g\n", f[0], f[1], x, y);
+}
+
+static void test_pixels(void)
+{
+    static GLubyte px[5 * 3 * 4];
+    static const GLubyte bits[5] = { 0xf1, 0x81, 0xe7, 0x11, 0xff };
+    ULONG m, i;
+
+    for (i = 0; i < 15; i++)                        /* every pixel its own colour */
+    {
+        px[4 * i] = (GLubyte) (17 * i);
+        px[4 * i + 1] = (GLubyte) (255 - 13 * i);
+        px[4 * i + 2] = (GLubyte) (i & 1 ? 200 : 20);
+        px[4 * i + 3] = 255;
+    }
+    for (m = 0; m < NMODE; m++)
+        for (i = 0; i < 2; i++)                     /* the window, and a framebuffer object */
+        {
+            Fresh(m);
+            Bind(i);
+            tab.GLViewport(X, 2, 3, 28, 26);
+            Ortho(28.0, 26.0);
+            tab.GLRasterPos4f(X, 4.0f, 5.0f, 0.0f, 1.0f);
+            Raster(6.0f, 8.0f);
+            tab.GLDrawPixels(X, 5, 3, GL_RGBA, GL_UNSIGNED_BYTE, px);
+            tab.GLRasterPos4f(X, 12.3f, 5.7f, 0.0f, 1.0f);      /* between the pixels */
+            Raster(14.3f, 8.7f);
+            tab.GLDrawPixels(X, 5, 3, GL_RGBA, GL_UNSIGNED_BYTE, px);
+            tab.GLRasterPos4f(X, 27.0f, 10.0f, 0.0f, 1.0f);
+            tab.GLPixelZoom(X, -2.0f, 1.0f);
+            tab.GLDrawPixels(X, 5, 3, GL_RGBA, GL_UNSIGNED_BYTE, px);
+            tab.GLPixelZoom(X, 1.0f, 1.0f);
+            tab.GLPixelStorei(X, GL_UNPACK_ALIGNMENT, 1);
+            tab.GLColor4f(X, 1.0f, 1.0f, 0.0f, 1.0f);
+            tab.GLRasterPos4f(X, 3.2f, 15.0f, 0.0f, 1.0f);
+            tab.GLBitmap(X, 8, 5, 1.0f, 0.0f, 9.5f, 1.0f, bits);
+            Raster(14.7f, 19.0f);
+            tab.GLBitmap(X, 8, 5, 1.0f, 2.0f, 9.0f, 0.0f, bits);
+            tab.GLBitmap(X, 0, 0, 0.0f, 0.0f, -20.0f, 3.0f, NULL);
+            Raster(3.7f, 22.0f);
+            tab.GLBitmap(X, 8, 5, 0.0f, 0.0f, 0.0f, 0.0f, bits);
+            if (i)
+                SameObject(m, "pixels and bitmaps in an object");
+            else
+            {
+                Same(m, "pixels and bitmaps");
+                CHECK_INT(Lit(got, W_ * H_), 2 * 15 + 30 + 3 * 23 - 5);
+            }
+            CHECK_INT(Core_GetError(&core), GL_NO_ERROR);
+        }
+}
+
 int main(int argc, char **argv)
 {
     (void) argv;
@@ -610,5 +677,6 @@ int main(int argc, char **argv)
     test_sizes();
     test_object();
     test_mipmaps();
+    test_pixels();
     return tk_done("test_ss");
 }

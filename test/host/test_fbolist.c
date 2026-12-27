@@ -201,6 +201,8 @@ static void T_GLUnlockArrays(GLcontext x) { (void) x; Core_UnlockArrays(&core); 
 static void T_GLPointSize(GLcontext x, GLfloat s) { (void) x; Core_PointSize(&core, s); }
 static void T_GLDeleteTextures(GLcontext x, GLsizei n, const GLuint *t) { (void) x; Core_DeleteTextures(&core, (LONG) n, (const ULONG *) t); }
 void RglHook_GLMatrixMode(GLcontext x, GLenum m) { (void) x; Core_MatrixMode(&core, m); }
+/* no supersampling here (test_ss.c) */
+void Ss_Units(GLcontext x, ULONG *rx, ULONG *ry) { (void) x; *rx = *ry = 1; }
 /* the window's reads: these tests read a framebuffer object only */
 static ULONG window_reads;
 void SsHook_GLReadPixels(GLcontext x, GLint a, GLint b, GLsizei w, GLsizei h, GLenum f, GLenum t, GLvoid *p)

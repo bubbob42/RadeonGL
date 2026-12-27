@@ -2476,7 +2476,8 @@ void Hook_GLTexSubImage3D(GLcontext context, GLenum target, GLint level, GLint x
  * rectangle's own eye z, which is in -1..1 (PxZ), not from the raster
  * position's distance. A vertex program and a fragment shader are off for the
  * rectangle (VProg_Aside, 2026-12-27). A raster position is transformed here,
- * on the CPU (GL 1.1 2.12). Depth and stencil pixels: GL_INVALID_OPERATION
+ * on the CPU (GL 1.1 2.12), and kept in the program's pixels: supersampling's
+ * factors come in at the quad alone (PxRect). Depth and stencil pixels: GL_INVALID_OPERATION
  * (no such buffers to draw into here). */
 
 static void MulV(const float *m, const float *in, float *out)
@@ -2492,7 +2493,7 @@ void Hook_GLRasterPos4f(GLcontext context, GLfloat x, GLfloat y, GLfloat z, GLfl
     struct V31Ctx *v;
     struct Core *c;
     float obj[4], eye[4], clip[4];
-    ULONG col;
+    ULONG col, rx, ry;
 
     if ((v = Ctx31(context)) == NULL)
         return;
@@ -2514,6 +2515,12 @@ void Hook_GLRasterPos4f(GLcontext context, GLfloat x, GLfloat y, GLfloat z, GLfl
     }
     v->rp[0] = (float) c->vp_x + (clip[0] / clip[3] + 1.0f) * (float) c->vp_w * 0.5f;
     v->rp[1] = (float) c->vp_y + (clip[1] / clip[3] + 1.0f) * (float) c->vp_h * 0.5f;
+    Ss_Units(context, &rx, &ry);
+    if (rx * ry > 1)                /* the viewport is the back buffer's (rglss.c) */
+    {
+        v->rp[0] /= (float) rx;
+        v->rp[1] /= (float) ry;
+    }
     v->rp[2] = c->depth_near + (clip[2] / clip[3] + 1.0f) * 0.5f * (c->depth_far - c->depth_near);
     v->rp[3] = clip[3];
     col = c->cur_color;             /* a << 24 | b << 16 | g << 8 | r */
@@ -2669,6 +2676,24 @@ static void PxQuad(GLcontext ctx, float x0, float y0, float x1, float y1, float 
     V31_Post((struct Rgl *) ctx);
 }
 
+/* PxQuad for a rectangle in the program's window pixels. With supersampling
+ * its corners go to the pixels' edges first, the ones it covers without: a
+ * pixel is the picture's, not half of two. */
+static void PxRect(GLcontext ctx, float x0, float y0, float x1, float y1, float z, float s, float t)
+{
+    ULONG rx, ry;
+
+    Ss_Units(ctx, &rx, &ry);
+    if (rx * ry > 1)
+    {
+        x0 = (float) (-(LONG) rx * Core_Floor(0.5f - x0));
+        x1 = (float) (-(LONG) rx * Core_Floor(0.5f - x1));
+        y0 = (float) ((LONG) ry * Core_Floor(y0 + 0.5f));
+        y1 = (float) ((LONG) ry * Core_Floor(y1 + 0.5f));
+    }
+    PxQuad(ctx, x0, y0, x1, y1, z, s, t);
+}
+
 /* the raster position's window z as the eye z of glOrtho(.., -1, 1): back
  * through the depth range to -1..1, then GL's sign (eye -1 is window near) */
 static float PxZ(struct Core *c, float wz)
@@ -2778,7 +2803,7 @@ void Hook_GLDrawPixels(GLcontext context, GLsizei width, GLsizei height, GLenum 
     MiniGLDispatchTable.GLTexSubImage2D(ctx, GL_TEXTURE_2D, 0, 0, 0, width, height, format, type, pixels);
     MiniGLDispatchTable.GLBindTexture(ctx, GL_TEXTURE_2D, bound);
     PxBegin(v, v->px_tex, GL_REPLACE, &s);
-    PxQuad(ctx, v->rp[0], v->rp[1], v->rp[0] + (float) width * v->zoom_x, v->rp[1] + (float) height * v->zoom_y,
+    PxRect(ctx, v->rp[0], v->rp[1], v->rp[0] + (float) width * v->zoom_x, v->rp[1] + (float) height * v->zoom_y,
            PxZ(c, v->rp[2]), (float) width / (float) v->px_w, (float) height / (float) v->px_h);
     PxEnd(v, &s);
 }
@@ -2905,7 +2930,7 @@ void Hook_GLBitmap(GLcontext context, GLsizei width, GLsizei height, GLfloat xor
         MiniGLDispatchTable.GLAlphaFunc(ctx, GL_GREATER, 0.0f);
         if (!alpha_on)
             MiniGLDispatchTable.MGLSetState(ctx, GL_ALPHA_TEST, GL_TRUE);
-        PxQuad(ctx, (float) Core_Floor(v->rp[0] - xorig + 0.5f), (float) Core_Floor(v->rp[1] - yorig + 0.5f),
+        PxRect(ctx, (float) Core_Floor(v->rp[0] - xorig + 0.5f), (float) Core_Floor(v->rp[1] - yorig + 0.5f),
                (float) Core_Floor(v->rp[0] - xorig + 0.5f) + (float) width,
                (float) Core_Floor(v->rp[1] - yorig + 0.5f) + (float) height,
                PxZ(c, v->rp[2]), (float) width / (float) g->tw, (float) height / (float) g->th);

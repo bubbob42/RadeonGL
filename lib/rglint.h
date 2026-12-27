@@ -165,6 +165,8 @@ void RglHook_GLLockArrays(GLcontext context, GLuint first, GLsizei count);
 /* rglss.c: the window target's pixels a pixel of the program's, 1 or 2 each
  * (core31.c's core31_units) */
 void Ss_Window(struct Core *c, ULONG *rx, ULONG *ry);
+/* ... and the target's drawn into now: 1 and 1 in a framebuffer object */
+void Ss_Units(GLcontext context, ULONG *rx, ULONG *ry);
 /* supersampling (rglss.c) wraps these, 2026-11-30 */
 void RglHook_GLViewport(GLcontext context, GLint x, GLint y, GLsizei width, GLsizei height);   /* rgl.c */
 void RglHook_GLScissor(GLcontext context, GLint x, GLint y, GLsizei width, GLsizei height);    /* rgl.c */

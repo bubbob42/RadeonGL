@@ -308,7 +308,7 @@ void Ss_Window(struct Core *c, ULONG *rx, ULONG *ry)
 /* The factors of the target drawn into now: 1 x 1 in a framebuffer object,
  * whose pixels are the program's own (core31.c FboUnits converts what is set
  * already when one is bound or left) */
-static void Units(GLcontext context, ULONG *rx, ULONG *ry)
+void Ss_Units(GLcontext context, ULONG *rx, ULONG *ry)
 {
     Factors((struct Rgl *) context, rx, ry);
     if (*rx * *ry > 1 && Core31_FboBound((struct Core *) context) != 0)
@@ -323,7 +323,7 @@ void Hook_GLViewport(GLcontext context, GLint x, GLint y, GLsizei width, GLsizei
     ULONG rx;
     ULONG ry;
 
-    Units(context, &rx, &ry);
+    Ss_Units(context, &rx, &ry);
     RglHook_GLViewport(context, x * (GLint) rx, y * (GLint) ry, width * (GLsizei) rx, height * (GLsizei) ry);
 }
 
@@ -332,7 +332,7 @@ void Hook_GLScissor(GLcontext context, GLint x, GLint y, GLsizei width, GLsizei 
     ULONG rx;
     ULONG ry;
 
-    Units(context, &rx, &ry);
+    Ss_Units(context, &rx, &ry);
     RglHook_GLScissor(context, x * (GLint) rx, y * (GLint) ry, width * (GLsizei) rx, height * (GLsizei) ry);
 }
 
@@ -342,7 +342,7 @@ static float Wide(GLcontext context)
     ULONG rx;
     ULONG ry;
 
-    Units(context, &rx, &ry);
+    Ss_Units(context, &rx, &ry);
     return (rx == ry) ? (float) rx : 1.0f;
 }
 
@@ -376,7 +376,7 @@ static float Unit(GLcontext context, ULONG pname, ULONG i)
     ULONG rx;
     ULONG ry;
 
-    Units(context, &rx, &ry);
+    Ss_Units(context, &rx, &ry);
     switch (pname)
     {
         case GL_VIEWPORT:
@@ -420,7 +420,7 @@ void Rglc_GetIntegerv(struct Core *c, ULONG pname, LONG *out)
 
     n = (pname == GL_VIEWPORT || pname == GL_SCISSOR_BOX) ? 4UL
       : (pname == GL_LINE_WIDTH || pname == GL_POINT_SIZE) ? 1UL : 0UL;
-    Units((GLcontext) c, &rx, &ry);
+    Ss_Units((GLcontext) c, &rx, &ry);
     if (n == 0 || rx * ry == 1)
     {
         Rglc_GetIntegervBase(c, pname, out);
