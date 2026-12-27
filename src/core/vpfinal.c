@@ -76,9 +76,9 @@ void VProg_Update(struct Core *c, struct CoreVPState *s, ULONG force)
             c->dirty |= D_MATRIX | D_LIGHT | D_TEXGEN;  /* held while it ran (HoldFixed) */
             /* a program that sat on the fixed function's vectors itself.
              * RadeonGLVProgBank0=1, its matrices and lights: D_INIT, all
-             * of the TCL's state as at a present (audit vcore-10). A large
-             * one (2026-12-27), the fog's too: D_FOG, and the rest is
-             * forgotten above */
+             * of the TCL's state as at a present (audit vcore-10). One with
+             * more than 93 rows (2026-12-27), the fog's too: D_FOG, and the
+             * rest is forgotten above */
             if (s->b0_used)
             {
                 c->dirty |= s->b0_used;

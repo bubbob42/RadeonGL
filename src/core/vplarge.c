@@ -512,8 +512,8 @@ LONG VProgL_Send(struct Core *c, struct CoreVPState *s)
             VProg_SendParams(c, s, p);      /* 96 rows at most, in the second bank */
         ls->fog[0] = c->hw_fog[1];
         ls->fog[1] = c->hw_fog[2];
-        if (lg->row0 == 0)
-            s->b0_used |= D_FOG;            /* on the fog's vector (vpfinal.c) */
+        if (p->nparams > VP_FOG_ROW)
+            s->b0_used |= D_FOG;            /* on the fog's vector or its copy (vpfinal.c) */
         if (c->rebase_gen == gen)
         {
             s->sent_gen = VPL_GEN(gen);
@@ -525,3 +525,7 @@ LONG VProgL_Send(struct Core *c, struct CoreVPState *s)
         ls->gen = c->rebase_gen;
     return c->cs->error;
 }
+
+/* 2026-12-27: autolock.o and fogfinal.o, linked behind, keep their places
+ * (vpparam.c's pad) */
+const unsigned char VpLarge_Pad[56] = { 0x52 };

@@ -22,6 +22,9 @@
  *   each      every program alone: what a switch and a frame cost
  *   rows      changed rows below and above 96: which go out again
  *   fog       rows 88 to 95 with a glFog between a program's draws
+ *   fogrow    a program with 93, 94, 96 rows and more between two draws of
+ *             the fixed function, the fog on all the time: its vector goes
+ *             out again behind a program that wrote row 93, no other
  *   fogswitch GL_FOG and its colour between the draws, a clear, a present, the
  *             program changed at once; single vertices, and draws with a lock
  *             of their own (autolock.c). The rule is fogrule.h's, in every
@@ -47,6 +50,7 @@
 #include "r2pvs.h"
 #include "r2check.h"
 #include "r2emit.h"
+#include "r2pm4.h"
 #include "r200sim.h"
 #include "vaprule.h"
 #include "fogrule.h"
@@ -58,6 +62,11 @@
 #include "vp_vplboth.h"
 #include "vp_vplmax.h"
 #include "vp_vplhigh.h"
+#include "vpr_93.h"
+#include "vpr_94.h"
+#include "vpr_96.h"
+#include "vpr_high.h"
+#include "vpr_code.h"
 
 #define W_          128
 #define H_          96
@@ -128,6 +137,7 @@ static LONG HostIdle(APTR env)
 #define FF          0
 #define NPROG       8
 #define FIRST_LARGE 4
+#define NALL        13      /* those behind NPROG: test_fogrow alone */
 
 struct Prog
 {
@@ -139,7 +149,7 @@ struct Prog
     float local[VPL_MAX_PARAM][4];
 };
 
-static struct Prog prog[NPROG + 1] = {
+static struct Prog prog[NALL + 1] = {
     { "fixed", NULL, 0, 0, NULL, {{0.0f}} },
     { "long", vp_long, sizeof(vp_long), 0, NULL, {{0.0f}} },
     { "palette", vp_palette, sizeof(vp_palette), 84, NULL, {{0.0f}} },
@@ -148,7 +158,12 @@ static struct Prog prog[NPROG + 1] = {
     { "rows", vp_largerows, sizeof(vp_largerows), 187, NULL, {{0.0f}} },
     { "both", vp_vplboth, sizeof(vp_vplboth), 0, NULL, {{0.0f}} },
     { "max", vp_vplmax, sizeof(vp_vplmax), 187, NULL, {{0.0f}} },
-    { "high", vp_vplhigh, sizeof(vp_vplhigh), 0, NULL, {{0.0f}} }
+    { "high", vp_vplhigh, sizeof(vp_vplhigh), 0, NULL, {{0.0f}} },
+    { "own96", vpr_high, sizeof(vpr_high), 91, NULL, {{0.0f}} },
+    { "code96", vpr_code, sizeof(vpr_code), 91, NULL, {{0.0f}} },
+    { "small93", vpr_93, sizeof(vpr_93), 88, NULL, {{0.0f}} },
+    { "small94", vpr_94, sizeof(vpr_94), 89, NULL, {{0.0f}} },
+    { "small96", vpr_96, sizeof(vpr_96), 91, NULL, {{0.0f}} }
 };
 #define PALETTE 2
 #define CODE    4
@@ -156,6 +171,8 @@ static struct Prog prog[NPROG + 1] = {
 #define BOTH_   6
 #define MAX_    7
 #define HIGH    8
+#define OWN96   9       /* its rows are program.local[96..186] */
+#define SMALL93 11
 
 static float env[VPL_MAX_PARAM][4];
 static ULONG bound;                     /* the program A has bound, 0: none */
@@ -299,7 +316,7 @@ static void Fresh(ULONG dwords)
     struct Core *c;
     ULONG i;
 
-    for (i = 1; i <= NPROG; i++)
+    for (i = 1; i <= NALL; i++)
     {
         VProgL_FreeProg(&w[A].core, prog[i].p);
         prog[i].p = NULL;
@@ -493,7 +510,7 @@ static void Load(ULONG n)
         prog[n].p = VProgL_NewProg(&w[A].core);
     CHECK(prog[n].p != NULL);
     CHECK_INT(VProgL_Load(&w[A].core, prog[n].p, prog[n].blob, prog[n].size, &why), 0);
-    CHECK_INT(prog[n].p->lg != NULL, n >= FIRST_LARGE);
+    CHECK_INT(prog[n].p->lg != NULL, n >= FIRST_LARGE && n < SMALL93);
     if (bound == n)
         VProg_Bind(&w[A].core, prog[n].p);          /* as lib/rglprog.c ProgramString */
 }
@@ -547,8 +564,8 @@ static void SetRow(ULONG n, ULONG row)
         Local(n, row, row % 3 == 0 ? 1.0f : 0.0f, row % 3 == 1 ? 1.0f : 0.0f, row % 3 == 2 ? 1.0f : 0.0f,
               row % 3 == 2 ? 0.0f : 2.0f * (float) Rnd(2));
     }
-    else if (n == ROWS)
-        Local(n, row, 2.0f * (float) Rnd(2), 2.0f * (float) Rnd(2), RndF() * 0.5f, RndF() * 0.5f);
+    else if (n == ROWS || n > NPROG)
+        Local(n, n == OWN96 ? 96 + row : row, 2.0f * (float) Rnd(2), 2.0f * (float) Rnd(2), RndF() * 0.5f, RndF() * 0.5f);
     else if (n == MAX_)
         Local(n, row, 2.0f * (float) Rnd(2), 2.0f * (float) Rnd(2), RndF() / 128.0f, RndF() / 128.0f);
     else
@@ -557,7 +574,7 @@ static void SetRow(ULONG n, ULONG row)
 
 static ULONG RowsOf(ULONG n)
 {
-    return n == PALETTE ? 84 : (n == ROWS || n == MAX_) ? 187 : n == BOTH_ ? 122 : n == HIGH ? 192 : 0;
+    return n > NPROG ? prog[n].rel : n == PALETTE ? 84 : (n == ROWS || n == MAX_) ? 187 : n == BOTH_ ? 122 : n == HIGH ? 192 : 0;
 }
 
 static void SetRows(ULONG n)
@@ -1132,6 +1149,81 @@ static void test_fog(void)
     Finish("fog");
 }
 
+/* how often the fog's vector was written from dword at of A's buffer on */
+static ULONG FogVectors(ULONG at)
+{
+    ULONG h, n, hits;
+
+    n = At();
+    for (hits = 0; at < n; )
+    {
+        h = R2Cs_Swap32(w[A].stream[at]);
+        hits += h == R2_PKT0(R_SE_TCL_VECTOR_INDX_REG, 0)
+                && (R2Cs_Swap32(w[A].stream[at + 1]) & 0xffffUL) == 0x5d;
+        at += (h >> 30) == 2 ? 1 : 2 + ((h >> 16) & 0x3fffUL);
+    }
+    return hits;
+}
+
+/* The fixed function's fog around a program, nothing said about the fog in
+ * between: row 93 of a program in the second bank is 0x15d, where the fixed
+ * function reads its vector (r200sim.c FF_COPY), and row 93 of one from row 0
+ * on lands there too. Until 2026-12-27 a small program's was left there, and
+ * the fogged draws behind it had its parameter for the fog to the frame's end */
+static void test_fogrow(void)
+{
+    ULONG n, way, at, wrote;
+
+    for (n = 1; n <= NALL; n++)
+        for (way = 0; way < 5; way++)
+        {
+            Fresh(65536);
+            State();
+            Clear();
+            SetRows(n);
+            fogged = 1;
+            Both(GL_FOG, 1);
+            Fog();
+            Draw(FF, 0, way, 0, 1, 255);
+            Draw(n, 1, way, 0, 1, prog[n].rel ? 6 : 0);
+            wrote = prog[n].p->nparams > 93;
+            CHECK_INT(wrote, n != SMALL93 && RowsOf(n) >= 89 && n != HIGH);
+            if (way == 1)                           /* a program with few rows, then it goes */
+                Draw(3, 2, way, 0, 1, 0);
+            else if (way == 2)                      /* rows of its own again, not all of them */
+            {
+                if (RowsOf(n) != 0)
+                    SetRow(n, 3);
+                Draw(n, 2, way, 0, 1, prog[n].rel ? 3 : 0);
+            }
+            else if (way == 3)                      /* no program bound */
+            {
+                VProg_Bind(&w[A].core, NULL);
+                bound = 0;
+            }
+            else if (way == 4)                      /* its first draw without the fog */
+            {
+                fogged = 0;
+                Both(GL_FOG, 0);
+                at = At();
+                Draw(FF, 3, way, 0, 1, 255);
+                CHECK_INT(FogVectors(at), 0);
+                fogged = 1;
+                Both(GL_FOG, 1);
+                wrote = 1;                          /* (forgotten with everything else, it goes out here) */
+            }
+            at = At();
+            Draw(FF, 4, way, 0, 1, 255);
+            CHECK_INT(FogVectors(at), wrote);
+            at = At();
+            Draw(FF, 5, way, 0, 1, 255);
+            CHECK_INT(FogVectors(at), 0);           /* once */
+            Draw(n, 6, way, 0, 1, prog[n].rel ? 9 : 0);
+            Draw(FF, 7, way, 0, 1, 255);
+            Finish("fogrow");
+        }
+}
+
 /* the draws of n and m with the fog going on, off and into other colours
  * between them; changes: the draws, clears and presents that had another fog
  * than the one before them */
@@ -1655,6 +1747,7 @@ int main(int argc, char **argv)
     test_each();
     test_rows();
     test_fog();
+    test_fogrow();
     test_fogswitch();
     test_reserve();
     test_memory();

@@ -16,6 +16,11 @@
  * matrices land in the instructions (vprog.c; MEASURED 2026-12-24, GLBank),
  * and a constant is not healed by the next object's matrix any more. Over
  * 96 parameters: vplarge.c.
+ *
+ * The other way round (2026-12-27): row 93 of a program here is 0x15d, the
+ * copy of the fog's vector the fixed function reads. A program that wrote it
+ * asks for D_FOG at its end (b0_used, vpfinal.c), or fog that stayed on had
+ * its coefficients from the program up to the next glFog or the frame's end.
  */
 
 #include <exec/types.h>
@@ -146,6 +151,8 @@ void VProg_SendParams(struct Core *c, struct CoreVPState *s, const struct CoreVP
     if (full)
     {
         R2E_Vectors(c->cs, base, p->nparams * 4, v);
+        if (p->nparams > VP_FOG_ROW)
+            s->b0_used |= D_FOG;
         s->stat_param_vecs += p->nparams;
         s->stat_param_uploads++;
     }
@@ -189,3 +196,8 @@ void VProg_SendParams(struct Core *c, struct CoreVPState *s, const struct CoreVP
             for (k = 0; k < 16; k++)
                 s->p_texm[i][k] = ((const ULONG *) (const void *) c->texm[i][c->tex_top[i]].m)[k];
 }
+
+/* 2026-12-27: with VP_FOG_ROW's test 32 bytes longer, not 20: what is linked
+ * behind keeps its place in the 68060's cache lines, and vplarge.c's pad puts
+ * autolock.o and fogfinal.o back where they were */
+const unsigned char VpParam_Pad[12] = { 0x52 };

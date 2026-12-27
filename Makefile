@@ -1200,8 +1200,21 @@ build/host/vp_large%.h: shaders/vp/large%.vp tools/vpcompile.py
 build/host/vp_vpl%.h: glsmoke/vp/vpl%.vp tools/vpcompile.py
 	@mkdir -p build/host
 	$(PYTHON) -I tools/vpcompile.py $< -o $@ --large --c-array vp_vpl$*
+# largerows.vp with 93, 94 and 96 rows, small ones; and with 96 from program.local[96] on, a large one
+VPROWS_H := build/host/vpr_93.h build/host/vpr_94.h build/host/vpr_96.h build/host/vpr_high.h
+build/host/vpr_93.h: VPROWS := 0..87
+build/host/vpr_94.h: VPROWS := 0..88
+build/host/vpr_96.h: VPROWS := 0..90
+build/host/vpr_high.h: VPROWS := 96..186
+build/host/vpr_%.h: shaders/vp/largerows.vp tools/vpcompile.py
+	@mkdir -p build/host
+	sed 's/0\.\.186/$(VPROWS)/' $< > build/host/rows$*.vp
+	$(PYTHON) -I tools/vpcompile.py build/host/rows$*.vp -o $@ $(if $(filter high,$*),--large) --c-array vpr_$*
+build/host/vpr_code.h: test/host/rowscode.vp tools/vpcompile.py
+	@mkdir -p build/host
+	$(PYTHON) -I tools/vpcompile.py $< -o $@ --large --c-array vpr_code
 build/host/test_vplarge.o: test/host/test_vplarge.c test/host/vaprule.h test/host/fogrule.h $(VPLARGE_H) build/host/vp_long.h \
-                           build/host/vp_palette.h build/host/vp_transform.h
+                           build/host/vp_palette.h build/host/vp_transform.h $(VPROWS_H) build/host/vpr_code.h
 	@mkdir -p build/host
 	$(HOSTCC) $(HOST_TST_CFLAGS) $(HOST_INC) -Isrc/core -Ibuild/host -c $< -o $@
 build/host/test_vplarge: build/host/test_vplarge.o build/host/r200sim.o $(HOST_CORE_OBJS) $(HOST_R200_OBJS)
