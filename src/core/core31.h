@@ -149,6 +149,12 @@ void  Core31_Weights(struct Core *c, LONG size, const float *w);
 void  Core31_CurrentPalette(struct Core *c, LONG index);
 void  Core31_MatrixIndices(struct Core *c, LONG size, const ULONG *ix);
 ULONG Core31_VbOn(struct Core *c);
+/* 2026-12-27: Core31_Prep for the draws the library's table does not send: a
+ * display list's runs of arrays (1: draw it vertex by vertex, else its
+ * registers are out), a quadric's glBegin and glEnd */
+ULONG Core31_RunPrep(struct Core *c);
+void  Core31_BeginX(struct Core *c, ULONG mode);
+void  Core31_EndX(struct Core *c);
 /* 2026-12-13: 1 from the first record of a context's minigl 31 state
  * (logic op, stipple, clip planes, stencil, FBO, accumulation, vertex
  * blending) or element buffer bind in any task; until then V31_Want and

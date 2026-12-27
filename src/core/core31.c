@@ -607,18 +607,23 @@ void Core31_Free(struct Core *c)
     c->env.free(c->env.env, x, sizeof(*x));
 }
 
-ULONG Core31_Active(struct Core *c)
+static ULONG ActiveOf(struct Core *c, const struct Core31X *x)
 {
-    struct Core31X *x;
-
-    x = X31(c, 0);
     /* the logic op and the stipple only while on, or until the draw that
      * takes their registers back (2026-12-13: their caps' glEnable is
      * watched in rgl31.c, which tells the table) */
-    return (x != NULL && ((x->logic_used && ((c->enables & EN_LOGIC_OP) || x->rop_sent))
-                          || (x->stip_used && ((c->enables & EN_POLY_STIPPLE) || x->stip_en_sent))
-                          || x->ucp_on || x->fbo_on || Sprite_Active(c)
-                          || (x->vb != NULL && Core31_VbSelected(c)))) ? 1UL : 0UL;
+    return ((x->logic_used && ((c->enables & EN_LOGIC_OP) || x->rop_sent))
+            || (x->stip_used && ((c->enables & EN_POLY_STIPPLE) || x->stip_en_sent))
+            || x->ucp_on || x->fbo_on || ((x->sp.on || x->sp.vpsize) && Sprite_Active(c))
+            || (x->vb != NULL && Core31_VbSelected(c))) ? 1UL : 0UL;
+}
+
+ULONG Core31_Active(struct Core *c)
+{
+    const struct Core31X *x;
+
+    x = X31(c, 0);
+    return (x != NULL && ActiveOf(c, x)) ? 1UL : 0UL;
 }
 
 /* the library's table follows (rgltable.c's Sync, when armed) */
@@ -952,8 +957,11 @@ static ULONG Ucp(struct Core *c)
  * attached: its test off). Drawn upright, as Mesa's r200 draws into a user
  * framebuffer (r200UpdateWindow, radeonUpdateScissor, r200FrontFace): the
  * viewport's y not flipped, the scissor box as GL gives it, the front face
- * the other way round for the setup engine and the TCL's culling -- so
- * texture row 0 is GL's y 0. The card's rebase writes its own addresses
+ * the other way round for the setup engine -- so texture row 0 is GL's y 0.
+ * The TCL culls ahead of the viewport, and its front face (two-sided
+ * lighting's as well) is GL's own as in the window: up to 0.76 it was turned
+ * over, too, and with one face culled nothing was left (GLV31 on the card,
+ * 2026-12-27). The card's rebase writes its own addresses
  * into the target: Core31_Prep takes them as the window's and points the
  * target back (FboRepoint). */
 
@@ -1012,6 +1020,19 @@ static void FboCapture(struct Core *c, struct Core31X *x)
         x->win = *t;                                /* a new target (a resize) */
 }
 
+/* A vertex program's last draw may still run when the target changes: the
+ * TCL state flushed ahead of the defaults, whose SE_VAP_CNTL comes without
+ * the program's bit (as VProg_Quiet does before a clear: MEASURED 2026-12-24,
+ * without it the CP stopped in 17 runs of 17). The caller has the room; never
+ * into a glBegin's open packet. A program switched off before has flushed
+ * already (VProg_Update). */
+#define TCL_DONE_DW 2
+static void TclDone(struct Core *c)
+{
+    if (c->vp != NULL && c->vp->active && !IN_BEGIN(c))
+        (void) R2E_Reg(c->cs, R_SE_TCL_STATE_FLUSH, 0);
+}
+
 static ULONG FboRepoint(struct Core *c, struct Core31X *x)
 {
     struct CoreTarget ft;
@@ -1037,7 +1058,10 @@ static ULONG FboRepoint(struct Core *c, struct Core31X *x)
     ft.depth_pitch = x->fbo_zpitch;
     x->fbo_last = ft;
     if (!SameTarget(&c->target, &ft))
+    {
+        TclDone(c);
         Core_Retarget(c, &ft);
+    }
     return 1;
 }
 
@@ -1104,11 +1128,12 @@ static void FboScissor(struct Core *c)
 }
 
 /* What a draw into an FBO may need in the command stream after Core31_Prep's
- * CORE_ROOM: a program's preparation (vprog.c VProg_Prepare: the state, its
- * code and parameters), then everything VProg_Prepare asks for at the draw
- * itself -- twice the state, the program, the vertices of a glBegin at their
- * widest (tex13.c Tex13_Dw: 25 dwords at most; 32) */
-#define FBO_ROOM (2 * CORE_STATE_MAX + 2 * 1024 + 2 + 32 * (CORE_IMMD_VERTS + 1))
+ * CORE_ROOM: the flush ahead of a new target (TclDone), a program's
+ * preparation (vprog.c VProg_Prepare: the state, its code and parameters),
+ * then everything VProg_Prepare asks for at the draw itself -- twice the
+ * state, the program, the vertices of a glBegin at their widest (tex13.c
+ * Tex13_Dw: 25 dwords at most; 32) */
+#define FBO_ROOM (TCL_DONE_DW + 2 * CORE_STATE_MAX + 2 * 1024 + 2 + 32 * (CORE_IMMD_VERTS + 1))
 
 /* After the validate: the viewport, scissor and front face upright (under a
  * program, the dirty bits they answer cleared instead of a validate ahead;
@@ -1138,7 +1163,7 @@ static void FboRegs(struct Core *c, struct Core31X *x, ULONG vp)
     (void) R2E_Regs(cs, R_SE_VPORT_XSCALE, 6, v);
     FboScissor(c);
     (void) R2E_Reg(cs, R_SE_CNTL, SeCntl(c) ^ R_FFACE_CULL_CCW);
-    (void) R2E_Reg(cs, R_SE_TCL_UCP_VERT_BLEND_CTL, (Ucp(c) | (x->ucp_on << 2)) ^ R_CULL_FRONT_IS_CCW);
+    (void) R2E_Reg(cs, R_SE_TCL_UCP_VERT_BLEND_CTL, Ucp(c) | (x->ucp_on << 2));
     if (x->fbo_zown)
         (void) R2E_Reg(cs, R_RB3D_CNTL, Rb3d(c));       /* no depth test without depth */
     if (vp)
@@ -1153,7 +1178,10 @@ static void FboRegs(struct Core *c, struct Core31X *x, ULONG vp)
  * The program's own preparation here instead of at the draw, which finds
  * nothing left to do, with the client's values the other way round: the
  * validate turns them over once more, for the window, and what it sends is
- * upright -- FboRegs' values, in the order of every program draw. Refused
+ * upright -- FboRegs' values, in the order of every program draw. The front
+ * face is the setup engine's alone to turn over: the validate makes both
+ * registers' bits of front_face, GL_CW sets neither, and the one that is due
+ * comes in with x_ucp or x_se. Refused
  * (not valid), it sends nothing, and the error is the draw's own call's
  * (glDrawPixels and glGenerateMipmapEXT make none, as before). */
 static void FboProg(struct Core *c, struct Core31X *x)
@@ -1170,10 +1198,16 @@ static void FboProg(struct Core *c, struct Core31X *x)
     c->vp_y = (LONG) c->target.height - vp_y;
     c->vp_h = -vp_h;
     c->sc_y = (LONG) c->target.height - sc_y - c->sc_h;
-    c->front_face = (front == GL_CCW) ? GL_CW : GL_CCW;
+    c->front_face = GL_CW;
+    if (front == GL_CCW)
+        c->x_ucp |= R_CULL_FRONT_IS_CCW;
+    else
+        c->x_se |= R_FFACE_CULL_CCW;
     if (x->fbo_zown)
         c->enables &= ~EN_DEPTH_TEST;           /* no depth test without depth */
     (void) VProg_Prepare(c);
+    c->x_ucp &= ~R_CULL_FRONT_IS_CCW;
+    c->x_se &= ~R_FFACE_CULL_CCW;
     c->vp_y = vp_y;
     c->vp_h = vp_h;
     c->sc_y = sc_y;
@@ -1194,6 +1228,8 @@ ULONG Core31_FboOn(struct Core *c, ULONG tex, ULONG level, ULONG zoff, ULONG zpi
         return GL_INVALID_OPERATION;
     if (x->fbo_on)
         Core31_FboOff(c);           /* the last one's texture ready to sample */
+    if (!IN_BEGIN(c))
+        CORE_ROOM(c, TCL_DONE_DW);  /* (TclDone's, first: a rebase in it moves the window's target) */
     x->win = c->target;             /* (a Z24S8 context's: Repoint's, back with it) */
     x->fbo_tex = tex;
     x->fbo_level = level;
@@ -1226,14 +1262,15 @@ void Core31_FboOff(struct Core *c)
     x = X31(c, 0);
     if (x == NULL || !x->fbo_on)
         return;
+    CORE_ROOM(c, 8);                /* (first: a rebase in it moves the window's target) */
     FboCapture(c, x);
     /* what was drawn into the texture out of the destination cache before
      * anything samples it (the present's flush, frame.c), and the units
      * drawing it take TXOFFSET again (the texel cache, Retake) */
-    CORE_ROOM(c, 8);
     cs = c->cs;
     (void) R2E_Reg(cs, R_RB3D_DSTCACHE_CTLSTAT, R_RB3D_DC_FLUSH_ALL);
     (void) R2E_Reg(cs, R_WAIT_UNTIL, R_WAIT_3D_IDLECLEAN);
+    TclDone(c);
     t = c->tex[x->fbo_tex];
     if (t != NULL)
     {
@@ -1845,8 +1882,7 @@ LONG Core31_Prep(struct Core *c)
     }
     if (x->ucp_on)
     {
-        (void) R2E_Reg(c->cs, R_SE_TCL_UCP_VERT_BLEND_CTL,
-                       (Ucp(c) | (x->ucp_on << 2)) ^ (x->fbo_on ? R_CULL_FRONT_IS_CCW : 0UL));
+        (void) R2E_Reg(c->cs, R_SE_TCL_UCP_VERT_BLEND_CTL, Ucp(c) | (x->ucp_on << 2));
         /* the planes in clip space: p_clip = p_eye * P^-1 (UCP_IN_CLIP_SPACE) */
         if (Invert(c->proj[c->proj_top].m, inv))
             for (i = 0; i < 6; i++)
@@ -3201,7 +3237,7 @@ static void VbRegs(struct Core *c, struct Core31X *x, struct Core31Vb *vb, ULONG
     ULONG v[3], ctl, base, k, u;
 
     cs = c->cs;
-    base = (Ucp(c) | (x->ucp_on << 2)) ^ (x->fbo_on ? R_CULL_FRONT_IS_CCW : 0UL);
+    base = Ucp(c) | (x->ucp_on << 2);
     if (!hw)
     {
         v[0] = R_MTX_MV;
@@ -3649,6 +3685,63 @@ ULONG Core31_VbSelected(struct Core *c)
 
     vb = Vb(c, 0);
     return (vb != NULL && vb->sel != 0) ? 1UL : 0UL;
+}
+
+/* --- The draws the library's table does not send (2026-12-27) ----------------------
+ * Every direct draw comes through Core31_Prep while Core31_Active (rgltable.c's
+ * X31 hooks). A display list's runs of arrays and GLU's quadrics call the core
+ * themselves: up to 0.76 they went into a framebuffer object the window's way,
+ * upside down, and without the logic op, the stipple, the clip planes or a
+ * point sprite's registers. The two calls here stand where theirs did, with
+ * the same arguments, so rgldlist.o and compat.o keep their bytes. (A list's
+ * own glBegin and glEnd: rgl31.c V31_Replay.) */
+
+/* rgldlist.c RunUsable's last question, outside glBegin / glEnd: 1, the run
+ * cannot be drawn as arrays -- vertex blending is on, or one of M9's matrices
+ * is selected, whose stack only glEnd puts back; its calls then. 0: drawn
+ * next, and its registers are out. (Triangles, filled: nothing for
+ * Sprite_Points, and nothing for Core31_Post.) */
+ULONG Core31_RunPrep(struct Core *c)
+{
+    const struct Core31X *x;
+
+    x = X31(c, 0);
+    if (x == NULL)
+        return 0;
+    if (x->vb != NULL && (x->vb->on || x->vb->sel != 0))
+        return 1;
+    if (ActiveOf(c, x))
+    {
+        Sprite_Sync(c);
+        (void) Core31_Prep(c);
+    }
+    return 0;
+}
+
+/* compat.c's quadrics, each strip: the X31 hooks' glBegin and glEnd. A
+ * program or shader prepares again behind the registers, as at every
+ * glBegin (the caller's own preparation was the first strip's). */
+void Core31_BeginX(struct Core *c, ULONG mode)
+{
+    if (core31_tab_used && Core31_Active(c))
+    {
+        Sprite_Sync(c);
+        (void) Core31_Prep(c);
+        Sprite_Points(c, mode);
+    }
+    if (c->vp != NULL && VProg_Prepare(c))
+        return;                             /* enabled but not valid: refused */
+    Core_BeginX(c, mode);
+}
+
+void Core31_EndX(struct Core *c)
+{
+    Core_EndX(c);
+    if (core31_tab_used && Core31_Active(c))
+    {
+        Sprite_Post(c);
+        Core31_Post(c);
+    }
 }
 
 /* glEnableClientState's M9 arrays (the library keeps them): 1 when cap is one */

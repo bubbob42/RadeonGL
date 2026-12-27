@@ -3176,13 +3176,27 @@ static void RbStorageFree(struct V31Ctx *v, struct V31Rb *rb)
     rb->off = 0xffffffffUL;
 }
 
+/* The two deletes' context, NULL inside glBegin (as FbCtx, which wants a
+ * target): unbinding would write into the open packet */
+static struct V31Ctx *DelCtx(GLcontext context, const char *name)
+{
+    struct V31Ctx *v;
+
+    if ((v = Ctx31(context)) != NULL && IN_BEGIN(&v->r->core))
+    {
+        Err(v->r, GL_INVALID_OPERATION, name);
+        return NULL;
+    }
+    return v;
+}
+
 void Hook_GLDeleteFramebuffers(GLcontext context, GLsizei n, const GLuint *names)
 {
     struct V31Ctx *v;
     struct V31Fb *f;
     GLsizei i;
 
-    if ((v = Ctx31(context)) == NULL || names == NULL || n <= 0)
+    if ((v = DelCtx(context, "glDeleteFramebuffersEXT")) == NULL || names == NULL || n <= 0)
         return;
     for (i = 0; i < n; i++)
     {
@@ -3204,7 +3218,7 @@ void Hook_GLDeleteRenderbuffers(GLcontext context, GLsizei n, const GLuint *name
     GLsizei i;
     ULONG k;
 
-    if ((v = Ctx31(context)) == NULL || names == NULL || n <= 0)
+    if ((v = DelCtx(context, "glDeleteRenderbuffersEXT")) == NULL || names == NULL || n <= 0)
         return;
     for (i = 0; i < n; i++)
     {
@@ -4492,15 +4506,16 @@ void Hook_GLEndList(GLcontext context)
     RglHook_GLEndList(context);
 }
 
-/* a list's glBegin and glEnd while sprite.c has something on: as the
- * table's X31 group sends them (rgltable.c) */
-static void Sp_GLBegin(GLcontext context, GLenum mode)
+/* a list's glBegin and glEnd while Core31_Active (a framebuffer object bound,
+ * the logic op, a point sprite ...): as the table's X31 group sends them
+ * (rgltable.c) */
+static void X_GLBegin(GLcontext context, GLenum mode)
 {
     V31_Prep((struct Rgl *) context, mode);
     Rgltab_GLBegin(context, mode);
 }
 
-static void Sp_GLEnd(GLcontext context)
+static void X_GLEnd(GLcontext context)
 {
     Rgltab_GLEnd(context);
     V31_Post((struct Rgl *) context);
@@ -4521,9 +4536,11 @@ APTR V31_Replay(GLcontext x, APTR fn)
         return fn;
     if (!Core31_VbOn(c) || VProg_Enabled(c))    /* (a vertex program replaces the blend) */
     {
-        if (fn == (APTR) MiniGLDispatchTable.GLVertex4f || !Sprite_Active(c))
+        /* (2026-12-27: Sprite_Active alone up to 0.76, a framebuffer object
+         * got a list's draws upside down) */
+        if (fn == (APTR) MiniGLDispatchTable.GLVertex4f || !Core31_Active(c))
             return fn;
-        return (fn == (APTR) Rgltab_GLBegin) ? (APTR) Sp_GLBegin : (APTR) Sp_GLEnd;
+        return (fn == (APTR) Rgltab_GLBegin) ? (APTR) X_GLBegin : (APTR) X_GLEnd;
     }
     return (fn == (APTR) Rgltab_GLBegin) ? (APTR) Vb_GLBegin
          : (fn == (APTR) Rgltab_GLEnd) ? (APTR) Vb_GLEnd : (APTR) Vb_GLVertex4f;
