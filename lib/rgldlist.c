@@ -1126,12 +1126,13 @@ static void Compile(struct Core *c, struct RglDL *dl, struct DList *L)
         FreeVec(B.ix);
 }
 
-/* A run drawn: the program's arrays, lock and hints put aside for the
- * run's, then back (client state is not the list's) */
+/* Asked right before the run is drawn: with minigl 31 state in use its
+ * registers go out here (Core31_RunPrep: a framebuffer object upright, the
+ * logic op ...), or the run is blended and goes vertex by vertex */
 static BOOL RunUsable(struct Core *c)
 {
     return (BOOL) (!IN_BEGIN(c) && c->lock_count == 0 && c->pm_mask == 0
-                   && (!core31_tab_used || !Core31_VbOn(c)));     /* blended: vertex by vertex */
+                   && (!core31_tab_used || !Core31_RunPrep(c)));
 }
 
 static void SetA(struct CoreArray *a, ULONG size, const float *p)
@@ -1143,6 +1144,8 @@ static void SetA(struct CoreArray *a, ULONG size, const float *p)
     a->ptr = (const UBYTE *) p;
 }
 
+/* A run drawn: the program's arrays, lock and hints put aside for the
+ * run's, then back (client state is not the list's) */
 static void DrawRun(struct Core *c, const struct DRun *R)
 {
     struct CoreArray va, na, ca, ta[CORE_UNITS];

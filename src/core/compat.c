@@ -24,6 +24,7 @@
 #include "coreint.h"
 #include "r200reg.h"
 #include "arrayfetch.h"
+#include "core31.h"
 
 /* GL_EXTENSIONS for Core_GetString (get.c): kept here, behind the hot code. */
 const char Core_Extensions[] = CORE_EXTENSIONS;
@@ -1344,7 +1345,7 @@ static void QBegin(struct Core *c, ULONG mode)
     if (c->qsink != NULL)
         c->qsink->begin(c->qsink, mode);
     else
-        Core_BeginX(c, mode);
+        Core31_BeginX(c, mode);     /* 2026-12-27: Core_BeginX, into a framebuffer object upright */
 }
 
 static void QEnd(struct Core *c)
@@ -1352,7 +1353,7 @@ static void QEnd(struct Core *c)
     if (c->qsink != NULL)
         c->qsink->end(c->qsink);
     else
-        Core_EndX(c);
+        Core31_EndX(c);
 }
 
 /* sine and cosine of 360 i / slices, i = 0 .. slices (the last equals the first) */

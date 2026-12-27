@@ -1195,6 +1195,38 @@ build/host/test_sprite: build/host/test_sprite.o build/host/r200sim.o $(HOST_COR
 build/host/test_fboprog: build/host/test_fboprog.o build/host/r200sim.o $(HOST_CORE_OBJS) $(HOST_R200_OBJS)
 	$(HOSTCC) $^ -o $@ -lm
 
+# Display lists and GLU's quadrics into a framebuffer object (2026-12-27): the
+# library's own rgldlist.c, rgltable.c and rgl31.c on the host, the Amiga's
+# headers from test/host/libmock.h. A list keeps its functions in longwords, so
+# the program must lie below 4 GB: -no-pie (macOS has no such thing, the test
+# says so and ends there)
+LIBSHIM := build/host/libshim
+LIBSHIM_H := exec/interrupts exec/tasks exec/memory exec/ports dos/dos dos/dosextens intuition/intuition \
+             intuition/screens graphics/gfx devices/timer proto/exec proto/dos proto/intuition
+LIBSHIM_CFLAGS := -O1 -std=gnu99 -Wall -Wextra -Werror -fno-strict-aliasing -ffp-contract=off \
+                  -Wno-pointer-sign -Wno-pointer-to-int-cast -Wno-int-to-pointer-cast \
+                  -ffunction-sections -fdata-sections
+ifeq ($(shell uname),Linux)
+LIBSHIM_CFLAGS += -fno-pie
+LIBSHIM_LINK := -no-pie -Wl,--gc-sections
+else
+LIBSHIM_LINK := -Wl,-dead_strip
+endif
+LIBSHIM_INC = $(HOST_INC) -Ilib -Ibuild/rgl -Ibuild/host -I$(LIBSHIM) -I$(MGL31_SDK_INC)
+LIBSHIM_DEPS := $(wildcard lib/*.h) $(CORE_HDRS) $(R200_HDRS) build/rgl/rgl_dispatch.h test/host/libmock.h \
+                test/host/p96mock.h $(LIBSHIM)/made
+$(LIBSHIM)/made: Makefile
+	@for h in $(LIBSHIM_H); do mkdir -p $(LIBSHIM)/$$(dirname $$h); \
+	    echo '#include "libmock.h"' > $(LIBSHIM)/$$h.h; done; touch $@
+build/host/lib_%.o: lib/%.c $(LIBSHIM_DEPS)
+	$(HOSTCC) $(LIBSHIM_CFLAGS) $(LIBSHIM_INC) -c $< -o $@
+build/host/test_fbolist.o: test/host/test_fbolist.c test/host/testkit.h $(LIBSHIM_DEPS) \
+                           build/host/vp_sprite.h build/host/vp_transform.h
+	$(HOSTCC) $(LIBSHIM_CFLAGS) $(LIBSHIM_INC) -c $< -o $@
+build/host/test_fbolist: build/host/test_fbolist.o build/host/lib_rgldlist.o build/host/lib_rgltable.o \
+                         build/host/lib_rgl31.o build/host/r200sim.o $(HOST_CORE_OBJS) $(HOST_R200_OBJS)
+	$(HOSTCC) $^ $(LIBSHIM_LINK) -o $@ -lm
+
 # Big locked draws in pieces (src/core/arraysplit.c, 2026-12-04): every mode
 # drawn whole and in pieces, the same pixels in r200sim, build/host/split-*.ppm
 build/host/test_split: build/host/test_split.o build/host/r200sim.o $(HOST_CORE_OBJS) $(HOST_R200_OBJS)
@@ -1206,7 +1238,7 @@ build/host/r200view: build/host/r200view.o build/host/r200sim.o
 	$(HOSTCC) $^ -o $@ -lm
 
 .PHONY: test
-test: build/host/test_r200 build/host/test_core build/host/test_sim build/host/test_pvs build/host/test_tex13 build/host/test_fshader build/host/test_afs build/host/test_vprog build/host/test_sprite build/host/test_fboprog build/host/test_split build/host/r200view build/host/test_flip build/host/test_cardmem build/host/test_prefs
+test: build/host/test_r200 build/host/test_core build/host/test_sim build/host/test_pvs build/host/test_tex13 build/host/test_fshader build/host/test_afs build/host/test_vprog build/host/test_sprite build/host/test_fboprog build/host/test_fbolist build/host/test_split build/host/r200view build/host/test_flip build/host/test_cardmem build/host/test_prefs
 	./build/host/test_r200
 	./build/host/test_core
 	./build/host/test_sim
@@ -1218,6 +1250,7 @@ test: build/host/test_r200 build/host/test_core build/host/test_sim build/host/t
 	./build/host/test_vprog
 	./build/host/test_sprite
 	./build/host/test_fboprog
+	./build/host/test_fbolist
 	./build/host/test_split
 	./build/host/test_flip
 	./build/host/test_cardmem

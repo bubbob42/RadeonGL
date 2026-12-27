@@ -24,7 +24,8 @@
  *   clearroom   the same in a glClear
  *   stream      the stream has a window draw's structure, only values differ
  *   clear       glClear as the first call
- *   gaps        what does not come through Core31_Prep
+ *   quadrics    gluSphere, gluCylinder and gluDisk: compat.c's own glBegins
+ *               (display lists: test_fbolist.c)
  *
  * What the simulator cannot say: the TCL culls in clip space here, whatever
  * the viewport. The front face the other way round is Mesa's rule for the
@@ -1109,47 +1110,82 @@ static void test_clear(void)
         }
 }
 
-/* What the library draws without Core31_Prep while a framebuffer is bound: a
- * display list's glBegin (lib/rgldlist.c, Rgltab_GLBegin) and its runs
- * (DrawRun: Core_DrawElements), GLU's quadrics (lib/rglcompat.c) -- the
- * program's hook at most, the fixed function too. KNOWN, not mended here:
- * first after the bind, or behind the glClear (which leaves the window's
- * viewport in the card), they come out upside down; right only while a draw
- * through Core31_Prep went before and nothing of the target's direction was
- * touched since. This test says so if that changes. */
-static void test_gaps(void)
+/* GLU's quadrics (compat.c): each strip its own glBegin, which goes out as
+ * the X31 hooks' does (Core31_BeginX) -- first after the bind, behind a
+ * glClear (which leaves the window's viewport in the card), after a direct
+ * draw; filled, as lines, as points. Up to 0.76 the first two came out
+ * upside down. The library's hook prepares a program ahead of them
+ * (lib/rglcompat.c), so does this. */
+static void Quadric(ULONG which, const struct CoreQuadric *q)
 {
-    ULONG kind, after;
+    if (VProg_Enabled(&core))
+        CHECK_INT(VProg_Prepare(&core), 0);
+    Core_Color4ub(&core, 255, 255, 255, 255);
+    if (which == 0)
+        Core_Sphere(&core, q, 10.0f, 8, 4);
+    else if (which == 1)
+        Core_Cylinder(&core, q, 10.0f, 6.0f, 1.0f, 8, 2);
+    else
+        Core_Disk(&core, q, 3.0f, 10.0f, 8, 2);
+}
 
-    for (kind = 0; kind < 4; kind++)
-        for (after = 0; after < 3; after++)
-        {
-            Fresh();
-            On(1);
-            Use(kind);
-            if (after != 0)
-            {
-                VProg_Quiet(&core, 1);
-                Core_Clear(&core, GL_COLOR_BUFFER_BIT);
-                VProg_Quiet(&core, 0);
-            }
-            if (after == 2)
-            {
-                CHECK_INT(Prep(), 0);       /* a direct draw first */
-                Core_Begin(&core, GL_TRIANGLES);
-                Core_End(&core);
-                Post();
-            }
-            if (VProg_Enabled(&core))
-                CHECK_INT(VProg_Prepare(&core), 0);
-            Vertices();
-            Render("gaps");
-            Keep(pic[kind]);
-            if (after == 2)
-                CHECK_INT(Wrong(pic[kind], 0, 0, F_, F_), 0);
-            else
-                CHECK_INT(Mirrored(pic[kind]), 1);
-        }
+static void test_quadrics(void)
+{
+    static const ULONG style[3] = { GLU_FILL_Q, GLU_LINE_Q, GLU_POINT_Q };
+    struct CoreQuadric q;
+    ULONG kind, after, which, i;
+    LONG x, y;
+    ULONG in, out;
+
+    for (which = 0; which < 3; which++)
+        for (i = 0; i < 3; i++)
+            for (after = 0; after < 3; after++)
+                for (kind = 0; kind < 4; kind++)
+                {
+                    q.normals = GLU_NONE_Q;
+                    q.texture = 0;
+                    q.style = style[i];
+                    q.orientation = GLU_OUTSIDE_Q;
+                    Fresh();
+                    On(0);
+                    Core_Enable(&core, GL_DEPTH_TEST, 1);   /* no depth attached: nothing to fail */
+                    Use(kind);
+                    Core_MatrixMode(&core, GL_PROJECTION);
+                    Core_LoadIdentity(&core);
+                    Core_Ortho(&core, 0.0, (double) F_, 0.0, (double) F_, -20.0, 20.0);
+                    Core_MatrixMode(&core, GL_MODELVIEW);
+                    Core_Translatef(&core, 20.0f, 14.0f, 0.0f);     /* low on the left */
+                    if (after == 1)
+                    {
+                        VProg_Quiet(&core, 1);
+                        Core_Clear(&core, GL_COLOR_BUFFER_BIT);
+                        VProg_Quiet(&core, 0);
+                    }
+                    if (after == 2)
+                    {
+                        CHECK_INT(Prep(), 0);
+                        Core_Begin(&core, GL_TRIANGLES);
+                        Core_End(&core);
+                        Post();
+                    }
+                    Quadric(which, &q);
+                    Render("quadrics");
+                    in = out = 0;
+                    for (y = 0; y < F_; y++)
+                        for (x = 0; x < F_; x++)
+                        {
+                            if (Tx(x, y) == 0)
+                                continue;
+                            if (x >= 9 && x <= 31 && y >= 3 && y <= 25)
+                                in++;
+                            else
+                                out++;
+                        }
+                    CHECK(in >= 8);
+                    CHECK_INT(out, 0);
+                    KeepRegs(regs[kind]);
+                    CHECK_INT(RegsDiffer(regs[kind], regs[FF], "quadrics"), 0);
+                }
 }
 
 /* one test, and its failures by themselves */
@@ -1184,7 +1220,7 @@ int main(int argc, char **argv)
     Run("clearroom", test_clearroom);
     Run("stream", test_stream);
     Run("clear", test_clear);
-    Run("gaps", test_gaps);
+    Run("quadrics", test_quadrics);
     Unuse();
     VProg_Free(&core);
     Core31_Free(&core);

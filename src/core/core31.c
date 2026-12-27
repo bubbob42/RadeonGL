@@ -607,18 +607,23 @@ void Core31_Free(struct Core *c)
     c->env.free(c->env.env, x, sizeof(*x));
 }
 
-ULONG Core31_Active(struct Core *c)
+static ULONG ActiveOf(struct Core *c, const struct Core31X *x)
 {
-    struct Core31X *x;
-
-    x = X31(c, 0);
     /* the logic op and the stipple only while on, or until the draw that
      * takes their registers back (2026-12-13: their caps' glEnable is
      * watched in rgl31.c, which tells the table) */
-    return (x != NULL && ((x->logic_used && ((c->enables & EN_LOGIC_OP) || x->rop_sent))
-                          || (x->stip_used && ((c->enables & EN_POLY_STIPPLE) || x->stip_en_sent))
-                          || x->ucp_on || x->fbo_on || Sprite_Active(c)
-                          || (x->vb != NULL && Core31_VbSelected(c)))) ? 1UL : 0UL;
+    return ((x->logic_used && ((c->enables & EN_LOGIC_OP) || x->rop_sent))
+            || (x->stip_used && ((c->enables & EN_POLY_STIPPLE) || x->stip_en_sent))
+            || x->ucp_on || x->fbo_on || ((x->sp.on || x->sp.vpsize) && Sprite_Active(c))
+            || (x->vb != NULL && Core31_VbSelected(c))) ? 1UL : 0UL;
+}
+
+ULONG Core31_Active(struct Core *c)
+{
+    const struct Core31X *x;
+
+    x = X31(c, 0);
+    return (x != NULL && ActiveOf(c, x)) ? 1UL : 0UL;
 }
 
 /* the library's table follows (rgltable.c's Sync, when armed) */
@@ -3649,6 +3654,63 @@ ULONG Core31_VbSelected(struct Core *c)
 
     vb = Vb(c, 0);
     return (vb != NULL && vb->sel != 0) ? 1UL : 0UL;
+}
+
+/* --- The draws the library's table does not send (2026-12-27) ----------------------
+ * Every direct draw comes through Core31_Prep while Core31_Active (rgltable.c's
+ * X31 hooks). A display list's runs of arrays and GLU's quadrics call the core
+ * themselves: up to 0.76 they went into a framebuffer object the window's way,
+ * upside down, and without the logic op, the stipple, the clip planes or a
+ * point sprite's registers. The two calls here stand where theirs did, with
+ * the same arguments, so rgldlist.o and compat.o keep their bytes. (A list's
+ * own glBegin and glEnd: rgl31.c V31_Replay.) */
+
+/* rgldlist.c RunUsable's last question, outside glBegin / glEnd: 1, the run
+ * cannot be drawn as arrays -- vertex blending is on, or one of M9's matrices
+ * is selected, whose stack only glEnd puts back; its calls then. 0: drawn
+ * next, and its registers are out. (Triangles, filled: nothing for
+ * Sprite_Points, and nothing for Core31_Post.) */
+ULONG Core31_RunPrep(struct Core *c)
+{
+    const struct Core31X *x;
+
+    x = X31(c, 0);
+    if (x == NULL)
+        return 0;
+    if (x->vb != NULL && (x->vb->on || x->vb->sel != 0))
+        return 1;
+    if (ActiveOf(c, x))
+    {
+        Sprite_Sync(c);
+        (void) Core31_Prep(c);
+    }
+    return 0;
+}
+
+/* compat.c's quadrics, each strip: the X31 hooks' glBegin and glEnd. A
+ * program or shader prepares again behind the registers, as at every
+ * glBegin (the caller's own preparation was the first strip's). */
+void Core31_BeginX(struct Core *c, ULONG mode)
+{
+    if (core31_tab_used && Core31_Active(c))
+    {
+        Sprite_Sync(c);
+        (void) Core31_Prep(c);
+        Sprite_Points(c, mode);
+    }
+    if (c->vp != NULL && VProg_Prepare(c))
+        return;                             /* enabled but not valid: refused */
+    Core_BeginX(c, mode);
+}
+
+void Core31_EndX(struct Core *c)
+{
+    Core_EndX(c);
+    if (core31_tab_used && Core31_Active(c))
+    {
+        Sprite_Post(c);
+        Core31_Post(c);
+    }
 }
 
 /* glEnableClientState's M9 arrays (the library keeps them): 1 when cap is one */

@@ -4492,15 +4492,16 @@ void Hook_GLEndList(GLcontext context)
     RglHook_GLEndList(context);
 }
 
-/* a list's glBegin and glEnd while sprite.c has something on: as the
- * table's X31 group sends them (rgltable.c) */
-static void Sp_GLBegin(GLcontext context, GLenum mode)
+/* a list's glBegin and glEnd while Core31_Active (a framebuffer object bound,
+ * the logic op, a point sprite ...): as the table's X31 group sends them
+ * (rgltable.c) */
+static void X_GLBegin(GLcontext context, GLenum mode)
 {
     V31_Prep((struct Rgl *) context, mode);
     Rgltab_GLBegin(context, mode);
 }
 
-static void Sp_GLEnd(GLcontext context)
+static void X_GLEnd(GLcontext context)
 {
     Rgltab_GLEnd(context);
     V31_Post((struct Rgl *) context);
@@ -4521,9 +4522,11 @@ APTR V31_Replay(GLcontext x, APTR fn)
         return fn;
     if (!Core31_VbOn(c) || VProg_Enabled(c))    /* (a vertex program replaces the blend) */
     {
-        if (fn == (APTR) MiniGLDispatchTable.GLVertex4f || !Sprite_Active(c))
+        /* (2026-12-27: Sprite_Active alone up to 0.76, a framebuffer object
+         * got a list's draws upside down) */
+        if (fn == (APTR) MiniGLDispatchTable.GLVertex4f || !Core31_Active(c))
             return fn;
-        return (fn == (APTR) Rgltab_GLBegin) ? (APTR) Sp_GLBegin : (APTR) Sp_GLEnd;
+        return (fn == (APTR) Rgltab_GLBegin) ? (APTR) X_GLBegin : (APTR) X_GLEnd;
     }
     return (fn == (APTR) Rgltab_GLBegin) ? (APTR) Vb_GLBegin
          : (fn == (APTR) Rgltab_GLEnd) ? (APTR) Vb_GLEnd : (APTR) Vb_GLVertex4f;
