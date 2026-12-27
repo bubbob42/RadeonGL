@@ -23,7 +23,8 @@
  *
  * With r200shaders.library also a fragment shader and a vertex program
  * drawing into a framebuffer object as a frame's first draw (2026-12-27:
- * upside down up to 0.76); without it those are left out.
+ * upside down up to 0.76); without it those are left out. Display lists,
+ * gluDisk and a list of point sprites into it as a frame's first draw, too.
  *
  * rc 0 PASS, 5 not offered (a library older than 31), 10 FAIL, 20 no setup.
  */
@@ -895,11 +896,239 @@ static void FreshFb(GLuint fb, GLuint tex)
     glLoadIdentity();
 }
 
+/* ... and by what does not come from the program's own glBegin (2026-12-27):
+ * a display list (its polygons are drawn as arrays), one that changes the
+ * viewport between its draws, one of lines (its glBegin is called again),
+ * gluDisk directly and in a list, a list made and run at once. Each is the
+ * first draw after mglSwitchDisplay; up to 0.76 all of them came out upside
+ * down, or not at all with GL_DEPTH_TEST on (as here: no depth attached).
+ * The last two with GL_BACK culled, by themselves: a wrong front face is not
+ * an upside-down picture. */
+#ifndef GL_POINT_SPRITE_ARB
+#define GL_POINT_SPRITE_ARB             0x8861
+#define GL_COORD_REPLACE_ARB            0x8862
+#endif
+
+#define FBL_WAYS    8
+#define FBL_CULLED  6           /* from here on GL_BACK culled */
+#define FBL_POINTS  4
+
+static const char *const fbl_name[FBL_WAYS] = {
+    "a list", "a list with its own glViewport", "a list of lines", "gluDisk", "a list with gluDisk",
+    "a list made and run at once", "a list, GL_BACK culled: green goes", "gluDisk, GL_BACK culled: stays"
+};
+
+/* x, y, colour: bit 2 red, bit 1 green, bit 0 blue */
+static const GLubyte fbl_at[FBL_WAYS][FBL_POINTS][3] = {
+    { { 8, 8, 4 }, { 56, 8, 2 }, { 8, 56, 1 }, { 56, 56, 7 } },
+    { { 4, 4, 4 }, { 4, 28, 1 }, { 36, 36, 1 }, { 4, 60, 0 } },
+    { { 20, 8, 4 }, { 20, 56, 1 }, { 20, 20, 0 }, { 20, 44, 0 } },
+    { { 20, 18, 4 }, { 20, 50, 1 }, { 48, 16, 0 }, { 48, 48, 0 } },
+    { { 20, 18, 4 }, { 20, 50, 1 }, { 48, 16, 0 }, { 48, 48, 0 } },
+    { { 8, 8, 4 }, { 56, 8, 2 }, { 8, 56, 1 }, { 56, 56, 7 } },
+    { { 8, 8, 4 }, { 56, 8, 0 }, { 8, 56, 1 }, { 56, 56, 7 } },
+    { { 20, 18, 4 }, { 20, 50, 1 }, { 48, 16, 0 }, { 48, 48, 0 } }
+};
+
+/* two of Four's, half as large: low on the left, and to the right 8 higher */
+static void TwoViews(void)
+{
+    glViewport(0, 0, 32, 32);
+    Four(0.0f, 0.0f, 32.0f);
+    glViewport(32, 8, 32, 32);
+    Four(0.0f, 0.0f, 32.0f);
+    glViewport(0, 0, 64, 64);
+}
+
+static void TwoLines(void)
+{
+    glBegin(GL_LINES);
+    glColor3f(1.0f, 0.0f, 0.0f);
+    glVertex2f(2.5f, 8.5f);
+    glVertex2f(60.5f, 8.5f);
+    glColor3f(0.0f, 0.0f, 1.0f);
+    glVertex2f(2.5f, 56.5f);
+    glVertex2f(60.5f, 56.5f);
+    glEnd();
+}
+
+/* red low, blue high */
+static void TwoDisks(GLUquadricObj *q)
+{
+    glPushMatrix();
+    glTranslatef(16.0f, 16.0f, 0.0f);
+    glColor3f(1.0f, 0.0f, 0.0f);
+    gluDisk(q, 0.0, 12.0, 8, 1);
+    glTranslatef(0.0f, 32.0f, 0.0f);
+    glColor3f(0.0f, 0.0f, 1.0f);
+    gluDisk(q, 0.0, 12.0, 8, 1);
+    glPopMatrix();
+}
+
+/* 16 pixels wide, a place low on the left, one higher on the right */
+static void TwoSprites(void)
+{
+    glBegin(GL_POINTS);
+    glColor3f(1.0f, 1.0f, 1.0f);
+    glVertex2f(16.0f, 16.0f);
+    glVertex2f(48.0f, 40.0f);
+    glEnd();
+}
+
+static GLuint FbLists(GLUquadricObj *q)
+{
+    GLuint l;
+
+    l = glGenLists(6);
+    glNewList(l, GL_COMPILE);
+    Four(0.0f, 0.0f, 32.0f);
+    glEndList();
+    glNewList(l + 1, GL_COMPILE);
+    TwoViews();
+    glEndList();
+    glNewList(l + 2, GL_COMPILE);
+    TwoLines();
+    glEndList();
+    glNewList(l + 3, GL_COMPILE);
+    TwoDisks(q);
+    glEndList();
+    glNewList(l + 4, GL_COMPILE);
+    TwoSprites();
+    glEndList();
+    ErrCheck("the lists made", GL_NO_ERROR);
+    return l;
+}
+
+/* k: Programs' kind, already on */
+static void ListsFb(int k, GLuint fb, GLuint tex, GLuint l, GLUquadricObj *q, int seen)
+{
+    GLubyte px[4];
+    int way, i, c, ok;
+
+    for (way = 0; way < FBL_WAYS; way++)
+    {
+        if (way >= FBL_CULLED)
+            glEnable(GL_CULL_FACE);
+        FreshFb(fb, tex);
+        switch (way)
+        {
+            case 0:
+            case 6:  glCallList(l); break;
+            case 1:  glCallList(l + 1); break;
+            case 2:  glCallList(l + 2); break;
+            case 3:
+            case 7:  TwoDisks(q); break;
+            case 4:  glCallList(l + 3); break;
+            default:
+                glNewList(l + 5, GL_COMPILE_AND_EXECUTE);
+                Four(0.0f, 0.0f, 32.0f);
+                glEndList();
+                break;
+        }
+        glDisable(GL_CULL_FACE);
+        ok = 1;
+        for (i = 0; i < FBL_POINTS; i++)
+        {
+            Px(fbl_at[way][i][0], fbl_at[way][i][1], px);
+            c = fbl_at[way][i][2];
+            if (!Is(px, c & 4, c & 2, c & 1))
+            {
+                ok = 0;
+                if (seen)
+                    Printf("    (%ld, %ld) is %ld %ld %ld\n", (LONG) fbl_at[way][i][0], (LONG) fbl_at[way][i][1],
+                           (LONG) px[0], (LONG) px[1], (LONG) px[2]);
+            }
+        }
+        if (seen)
+            CheckP(k, fbl_name[way], ok);
+        glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, 0);
+    }
+    /* the list into the window behind them: as it always was */
+    glViewport(100, 100, 64, 64);
+    glDisable(GL_DEPTH_TEST);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glCallList(l);
+    glFinish();
+    Px(108, 108, px);
+    ok = Is(px, 1, 0, 0);
+    Px(108, 156, px);
+    ok = ok && Is(px, 0, 0, 1);
+    if (seen)
+        CheckP(k, "the list into the window again", ok);
+    glEnable(GL_DEPTH_TEST);
+}
+
+/* a list of point sprites: where and what the same points drawn directly are */
+static void SpritesFb(GLuint fb, GLuint tex, GLuint l, int seen)
+{
+    static const GLubyte quarters[2 * 2 * 4] = {
+        255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255
+    };
+    static const GLubyte at[10][2] = {
+        { 12, 12 }, { 20, 12 }, { 12, 20 }, { 20, 20 }, { 44, 36 }, { 52, 36 }, { 44, 44 }, { 52, 44 },
+        { 16, 48 }, { 48, 20 }
+    };
+    GLubyte a[10][4], b[10][4];
+    GLuint t;
+    const char *ext;
+    int i, ok;
+
+    ext = (const char *) glGetString(GL_EXTENSIONS);
+    if (ext == NULL || strstr(ext, "GL_ARB_point_sprite") == NULL)
+    {
+        PutStr("  (no GL_ARB_point_sprite: the list of sprites left out)\n");
+        return;
+    }
+    glGenTextures(1, &t);
+    glBindTexture(GL_TEXTURE_2D, t);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 2, 2, 0, GL_RGBA, GL_UNSIGNED_BYTE, quarters);
+    glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_REPLACE);
+    glTexEnvi(GL_POINT_SPRITE_ARB, GL_COORD_REPLACE_ARB, GL_TRUE);
+    glPointSize(16.0f);
+    for (i = 0; i < 2; i++)
+    {
+        FreshFb(fb, tex);
+        glBindTexture(GL_TEXTURE_2D, t);
+        glEnable(GL_TEXTURE_2D);
+        glEnable(GL_POINT_SPRITE_ARB);
+        if (i == 0)
+            TwoSprites();
+        else
+            glCallList(l + 4);
+        glDisable(GL_POINT_SPRITE_ARB);
+        glDisable(GL_TEXTURE_2D);
+        for (ok = 0; ok < 10; ok++)
+            Px(at[ok][0], at[ok][1], (i == 0) ? a[ok] : b[ok]);
+        glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, 0);
+    }
+    glPointSize(1.0f);
+    glTexEnvi(GL_POINT_SPRITE_ARB, GL_COORD_REPLACE_ARB, GL_FALSE);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glDeleteTextures(1, &t);
+    if (seen)
+    {
+        ok = 1;
+        for (i = 0; i < 8; i++)
+            if ((a[i][0] | a[i][1] | a[i][2]) == 0)
+                ok = 0;
+        Check("sprites drawn directly are where they belong", ok && Is(a[8], 0, 0, 0) && Is(a[9], 0, 0, 0));
+        ok = 1;
+        for (i = 0; i < 10; i++)
+            if (!Same(a[i], b[i]))
+                ok = 0;
+        Check("a list of sprites: the same picture", ok);
+    }
+    ErrCheck("sprites into the FBO", GL_NO_ERROR);
+}
+
 static void CaseM8Prog(void)
 {
     static const GLubyte blank[64 * 64 * 4];
-    GLuint tex, fb, vp, fs;
+    GLuint tex, fb, vp, fs, l;
     GLubyte a[4], b[4], d[4], e[4];
+    GLUquadricObj *q;
     GLenum err;
     int k, seen;
 
@@ -942,6 +1171,9 @@ static void CaseM8Prog(void)
     glCullFace(GL_BACK);
     glEnable(GL_DEPTH_TEST);
     glDepthFunc(GL_LESS);
+    q = gluNewQuadric();
+    Check("gluNewQuadric", q != NULL);
+    l = FbLists(q);                     /* (NULL: gluDisk does nothing, and its checks say so) */
     seen = 0;
     for (k = 0; k < 4; k++)
     {
@@ -1032,7 +1264,10 @@ static void CaseM8Prog(void)
         if (seen)
             CheckP(k, "GL_BACK culled: red stays, green goes", Is(a, 1, 0, 0) && Is(b, 0, 0, 0));
         glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, 0);
+        ListsFb(k, fb, tex, l, q, seen);
         Programs(k, 0);
+        if (k == 0)
+            SpritesFb(fb, tex, l, seen);
         ErrCheck(prog_name[k], GL_NO_ERROR);
     }
     if (!seen)
@@ -1042,6 +1277,9 @@ static void CaseM8Prog(void)
     glMatrixMode(GL_PROJECTION);
     glLoadIdentity();
     glOrtho(0.0, (GLdouble) W, 0.0, (GLdouble) H, -1.0, 1.0);
+    glDeleteLists(l, 6);
+    if (q != NULL)
+        gluDeleteQuadric(q);
     glDeleteFramebuffersEXT(1, &fb);
     glDeleteTextures(1, &tex);
     if (R200ShadersBase != NULL)
