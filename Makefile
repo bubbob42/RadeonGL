@@ -663,7 +663,7 @@ glquake glquake-data clean-glquake:
 
 # The GL core's modules (src/core): defined here, before the probe rules
 # that list them as prerequisites (those expand when the Makefile is read).
-CORE_MODULES    := core vram state matrix hwstate vertex texture get frame array light texgen fog arraylit compat polymode texview ucgrow tex13 arrayrun widelock extras ssaa vprog fshader arraysplit hangwait vpfinal clrfinal core31 vpparam texlost sprite vplarge autolock fogfinal
+CORE_MODULES    := core vram state matrix hwstate vertex texture get frame array light texgen fog arraylit compat polymode texview ucgrow tex13 arrayrun widelock extras ssaa vprog fshader arraysplit hangwait vpfinal clrfinal core31 vpparam texlost sprite vplarge autolock fogfinal vpaside
 CORE_HDRS       := $(wildcard src/core/*.h)
 
 # --- Probes: the day-one tools for the real machine (docs/probes.md) --------
@@ -1200,8 +1200,21 @@ build/host/vp_large%.h: shaders/vp/large%.vp tools/vpcompile.py
 build/host/vp_vpl%.h: glsmoke/vp/vpl%.vp tools/vpcompile.py
 	@mkdir -p build/host
 	$(PYTHON) -I tools/vpcompile.py $< -o $@ --large --c-array vp_vpl$*
+# largerows.vp with 93, 94 and 96 rows, small ones; and with 96 from program.local[96] on, a large one
+VPROWS_H := build/host/vpr_93.h build/host/vpr_94.h build/host/vpr_96.h build/host/vpr_high.h
+build/host/vpr_93.h: VPROWS := 0..87
+build/host/vpr_94.h: VPROWS := 0..88
+build/host/vpr_96.h: VPROWS := 0..90
+build/host/vpr_high.h: VPROWS := 96..186
+build/host/vpr_%.h: shaders/vp/largerows.vp tools/vpcompile.py
+	@mkdir -p build/host
+	sed 's/0\.\.186/$(VPROWS)/' $< > build/host/rows$*.vp
+	$(PYTHON) -I tools/vpcompile.py build/host/rows$*.vp -o $@ $(if $(filter high,$*),--large) --c-array vpr_$*
+build/host/vpr_code.h: test/host/rowscode.vp tools/vpcompile.py
+	@mkdir -p build/host
+	$(PYTHON) -I tools/vpcompile.py $< -o $@ --large --c-array vpr_code
 build/host/test_vplarge.o: test/host/test_vplarge.c test/host/vaprule.h test/host/fogrule.h $(VPLARGE_H) build/host/vp_long.h \
-                           build/host/vp_palette.h build/host/vp_transform.h
+                           build/host/vp_palette.h build/host/vp_transform.h $(VPROWS_H) build/host/vpr_code.h
 	@mkdir -p build/host
 	$(HOSTCC) $(HOST_TST_CFLAGS) $(HOST_INC) -Isrc/core -Ibuild/host -c $< -o $@
 build/host/test_vplarge: build/host/test_vplarge.o build/host/r200sim.o $(HOST_CORE_OBJS) $(HOST_R200_OBJS)
@@ -1232,13 +1245,13 @@ build/host/test_fboprog: build/host/test_fboprog.o build/host/r200sim.o $(HOST_C
 	$(HOSTCC) $^ -o $@ -lm
 
 # Display lists and GLU's quadrics into a framebuffer object (2026-12-27): the
-# library's own rgldlist.c, rgltable.c and rgl31.c on the host, the Amiga's
+# library's own rgldlist.c, rgltable.c, rgl31.c and rglglut.c on the host, the Amiga's
 # headers from test/host/libmock.h. A list keeps its functions in longwords, so
 # the program must lie below 4 GB: -no-pie (macOS has no such thing, the test
 # says so and ends there)
 LIBSHIM := build/host/libshim
 LIBSHIM_H := exec/interrupts exec/tasks exec/memory exec/ports dos/dos dos/dosextens intuition/intuition \
-             intuition/screens graphics/gfx devices/timer proto/exec proto/dos proto/intuition
+             intuition/screens graphics/gfx devices/timer proto/exec proto/dos proto/intuition proto/graphics
 LIBSHIM_CFLAGS := -O1 -std=gnu99 -Wall -Wextra -Werror -fno-strict-aliasing -ffp-contract=off \
                   -Wno-pointer-sign -Wno-pointer-to-int-cast -Wno-int-to-pointer-cast \
                   -ffunction-sections -fdata-sections
@@ -1258,11 +1271,13 @@ build/host/lib_%.o: lib/%.c $(LIBSHIM_DEPS)
 	$(HOSTCC) $(LIBSHIM_CFLAGS) $(LIBSHIM_INC) -c $< -o $@
 # (it includes exec/types.h alone, which has no VOID here)
 build/host/lib_rglsplit.o: LIBSHIM_CFLAGS += -include test/host/libmock.h
+build/host/lib_rglglut.o: LIBSHIM_CFLAGS += -DLIBMOCK_NO_DOS
 build/host/test_fbolist.o: test/host/test_fbolist.c test/host/testkit.h test/host/vaprule.h test/host/fogrule.h $(LIBSHIM_DEPS) \
-                           build/host/vp_sprite.h build/host/vp_transform.h
+                           build/host/vp_sprite.h build/host/vp_transform.h build/host/vp_long.h
 	$(HOSTCC) $(LIBSHIM_CFLAGS) $(LIBSHIM_INC) -c $< -o $@
 build/host/test_fbolist: build/host/test_fbolist.o build/host/lib_rgldlist.o build/host/lib_rgltable.o \
-                         build/host/lib_rgl31.o build/host/lib_rglsplit.o build/host/r200sim.o $(HOST_CORE_OBJS) $(HOST_R200_OBJS)
+                         build/host/lib_rgl31.o build/host/lib_rglsplit.o build/host/lib_rglglut.o build/host/r200sim.o \
+                         $(HOST_CORE_OBJS) $(HOST_R200_OBJS)
 	$(HOSTCC) $^ $(LIBSHIM_LINK) -o $@ -lm
 # Large vertex programs through the library's own rglprog.c (2026-12-27): the
 # limits, the errors, the memory
@@ -1411,15 +1426,16 @@ CORE_FINAL := hangwait vpfinal clrfinal vpparam
 # --late-from) -- linked behind everything, CORE_FINAL included: a new hook
 # there moves none of GLQuake's code
 # core31.o (src/core/core31.c, the core's part of the 31 slots) comes first
-CORE_V31   := core31 texlost sprite vplarge autolock fogfinal
+CORE_V31   := core31 texlost sprite vplarge autolock fogfinal vpaside
 # 2026-12-24: cardmem.o behind all of them -- bitmaps without P96's copy in
 # fast RAM (lib/cardmem.c); 2026-12-26: core_sprite.o behind those -- point
 # sprites, a vertex program's point size (src/core/sprite.c); 2026-12-27:
 # core_vplarge.o behind those -- vertex programs over 64 instructions or 96
 # parameters (src/core/vplarge.c); core_autolock.o -- unlocked draws that lock
-# their own range (src/core/autolock.c); core_fogfinal.o last -- the fog's
-# registers as one group (src/core/fogfinal.c)
-RGL31_LAST := core_core31 rgl31 rgl_dispatch31 cardmem core_texlost core_sprite core_vplarge core_autolock core_fogfinal
+# their own range (src/core/autolock.c); core_fogfinal.o -- the fog's
+# registers as one group (src/core/fogfinal.c); core_vpaside.o last -- program
+# and shader off for the library's own rectangles (src/core/vpaside.c)
+RGL31_LAST := core_core31 rgl31 rgl_dispatch31 cardmem core_texlost core_sprite core_vplarge core_autolock core_fogfinal core_vpaside
 # 2026-12-03, r200shaders: vertex-program objects and r200shaders.library's door (rglprog.c)
 # The dispatch object shrinks by a stub for every slot that becomes a hook
 # (the 29.1 calls of 2026-11-08: 708 bytes less), and the core in front of
@@ -1652,6 +1668,7 @@ GLV31    := dist/GLSmoke/GLV31
 GLPTRLATE := dist/GLSmoke/GLPtrLate
 GLSPRITE := dist/GLSmoke/GLSprite dist/GLSmoke/GLSprite29
 GLVPLARGE := dist/GLSmoke/GLVPLarge
+GLPROGMIX := dist/GLSmoke/GLProgMix
 GLFPROG := dist/GLSmoke/GLFProg
 
 # 2026-11-14: R4, GL_RGL_bitmap_view checked on the card (pixels back)
@@ -1809,6 +1826,27 @@ $(GLVPLARGE): glsmoke/glvplarge.c build/glsmoke/vp_transform.h build/glsmoke/vp_
 	    -I$(MGL31_SDK_INC) -Ilib/r2s/include -Ilib/r2s -Ibuild/glsmoke -o $@ glsmoke/glvplarge.c \
 	    -Lsdk/minigl-31/lib -lminigl -lamiga
 
+# GLProgMix (2026-12-27): the fixed function's drawing between a program's and
+# a shader's -- glDrawPixels, glBitmap, the fog, glutSwapBuffers -- and
+# glTexCoord2f's price behind a glDisable of a cube map
+.PHONY: glprogmix
+glprogmix: $(GLPROGMIX)
+build/glsmoke/vp_rows96.h: glsmoke/vp/rows96.vp tools/vpcompile.py src/r200/r2pvs.h
+	@mkdir -p build/glsmoke
+	$(PYTHON) -I tools/vpcompile.py $< -o $@ --c-array vp_rows96
+build/glsmoke/vp_rows192.h: glsmoke/vp/rows96.vp tools/vpcompile.py src/r200/r2pvs.h
+	@mkdir -p build/glsmoke
+	sed 's/95/191/g; s/94/190/g; s/92/188/g' $< > build/glsmoke/rows192.vp
+	$(PYTHON) -I tools/vpcompile.py build/glsmoke/rows192.vp -o $@ --large --c-array vp_rows192
+$(GLPROGMIX): glsmoke/glprogmix.c build/glsmoke/vp_long.h build/glsmoke/vp_rows96.h build/glsmoke/vp_rows192.h \
+              lib/r2s/r200shaders.h lib/r2s/include/proto/r200shaders.h \
+              $(MGL31_SDK_INC)/libraries/minigl_dispatch.h
+	@mkdir -p dist/GLSmoke
+	$(GCC_CC) -std=gnu99 -noixemul -m68020 -m68881 -O2 -Wall -Wextra -Wno-pointer-sign \
+	    -I$(MGL31_SDK_INC) -Ilib/r2s/include -Ilib/r2s -Ibuild/glsmoke -o $@ glsmoke/glprogmix.c \
+	    -Lsdk/minigl-31/lib -lminigl -lamiga
+	GCC_OBJDUMP=$(GCC_OBJDUMP) $(PYTHON) -I tools/check_fpu060.py $@
+
 # GLPtrLate (2026-12-23): is MGLSetPointer's sprite freed under Intuition?
 $(GLPTRLATE): glsmoke/glptrlate.c $(MGL31_SDK_INC)/libraries/minigl_dispatch.h
 	@mkdir -p dist/GLSmoke
@@ -1941,7 +1979,7 @@ $(GLGLUT): glsmoke/glglut.c
 	GCC_OBJDUMP=$(GCC_OBJDUMP) $(PYTHON) -I tools/check_fpu060.py $@
 
 .PHONY: glsmoke
-glsmoke: $(GLV31) $(GLSPRITE) $(GLVPLARGE) $(GLPTRLATE) $(GLSMOKE) $(GLCOST) $(GLFILL) $(GLVIEW) $(GLGROW) $(GLSPLIT) $(GLMIX) $(GLFOG) $(GLFOGSW) $(GLLINES) $(GLCTXTASK) $(GLPRIO) $(GLVRAM) $(TOPAZSCR) $(GLLISTFIX) $(GLALPHAZ) $(GLVPROG) $(GLVPEDGE) $(GLVPAL) $(GLFPROG) $(GLMODES) $(GLWINDOW) $(GLLIGHT) $(GLCOMPAT) $(GLFILT) $(GLGLUT) $(RGL_LIB) $(R2S_LIB)
+glsmoke: $(GLV31) $(GLSPRITE) $(GLVPLARGE) $(GLPROGMIX) $(GLPTRLATE) $(GLSMOKE) $(GLCOST) $(GLFILL) $(GLVIEW) $(GLGROW) $(GLSPLIT) $(GLMIX) $(GLFOG) $(GLFOGSW) $(GLLINES) $(GLCTXTASK) $(GLPRIO) $(GLVRAM) $(TOPAZSCR) $(GLLISTFIX) $(GLALPHAZ) $(GLVPROG) $(GLVPEDGE) $(GLVPAL) $(GLFPROG) $(GLMODES) $(GLWINDOW) $(GLLIGHT) $(GLCOMPAT) $(GLFILT) $(GLGLUT) $(RGL_LIB) $(R2S_LIB)
 	@mkdir -p dist/GLSmoke/Libs
 	@cp $(RGL_LIB) dist/GLSmoke/Libs/minigl.library
 	@cp $(R2S_LIB) dist/GLSmoke/Libs/r200shaders.library

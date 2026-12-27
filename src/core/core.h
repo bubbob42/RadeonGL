@@ -281,6 +281,7 @@ struct CoreFShader;                 /* fshader.c */
 /* 2026-12-27, large programs (vplarge.c): more of either, over both banks */
 #define VPL_MAX_INST  128
 #define VPL_MAX_PARAM 192
+#define VP_FOG_ROW    0x5d          /* the row on the fixed function's fog vector (fog.c), or on its copy */
 
 struct CoreVProgL                   /* a large program: where its code and tables are */
 {
@@ -349,7 +350,8 @@ struct CoreVPState                  /* per context: Core.vp */
     ULONG out1_sent;                /* SE_TCL_OUTPUT_VTX_FMT_1 as FsFormat sent it, 0: the core's */
     ULONG out1_lost;                /* ... since overwritten by the core's */
     ULONG b0_used;                  /* a program sat on bank 0: the dirty bits its end asks for
-                                     * (RadeonGLVProgBank0=1: D_INIT; a large one: D_FOG) */
+                                     * (RadeonGLVProgBank0=1: D_INIT; one that wrote VP_FOG_ROW,
+                                     * in either bank since 2026-12-27: D_FOG) */
     ULONG p_texm[6][16];            /* the texture matrices' bits as sent (texm_mask) */
     ULONG stat_param_vecs;          /* parameter vectors sent */
     /* 2026-12-27, vplarge.c */
@@ -762,6 +764,8 @@ void  VProg_FsBind(struct Core *c, const struct CoreFShader *f);  /* NULL: none 
 void  VProg_FsEnable(struct Core *c, ULONG on);
 void  VProg_FsChanged(struct Core *c);                     /* the bound shader was redefined */
 void  VProg_Quiet(struct Core *c, ULONG on);               /* around a clear or present (lib/rgltable.c) */
+ULONG VProg_Aside(struct Core *c);                         /* both off for a draw of the library's own (vpaside.c) */
+void  VProg_AsideEnd(struct Core *c, ULONG was);           /* ... and on again, was Aside's answer */
 ULONG VProg_Prepare(struct Core *c);                       /* before a draw; nonzero: refused, skip it */
 ULONG VProg_Rare(struct Core *c, ULONG d);                 /* Hw_Rare's end (light.c) */
 void  VProg_Extras(struct Core *c);                        /* Core_Extras' end (extras.c) */

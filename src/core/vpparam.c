@@ -16,6 +16,11 @@
  * matrices land in the instructions (vprog.c; MEASURED 2026-12-24, GLBank),
  * and a constant is not healed by the next object's matrix any more. Over
  * 96 parameters: vplarge.c.
+ *
+ * The other way round (2026-12-27): row 93 of a program here is 0x15d, the
+ * copy of the fog's vector the fixed function reads. A program that wrote it
+ * asks for D_FOG at its end (b0_used, vpfinal.c), or fog that stayed on had
+ * its coefficients from the program up to the next glFog or the frame's end.
  */
 
 #include <exec/types.h>
@@ -143,16 +148,16 @@ void VProg_SendParams(struct Core *c, struct CoreVPState *s, const struct CoreVP
             changed[prm >> 5] |= 1UL << (prm & 31);
     }
     base = VProg_Bank0 ? R2PVS_PARAM0 : R2PVS_PARAM1;
+    k = 0;                                  /* the run: first .. k - 1, none while k is 0 */
+    first = 0;
     if (full)
     {
-        R2E_Vectors(c->cs, base, p->nparams * 4, v);
-        s->stat_param_vecs += p->nparams;
-        s->stat_param_uploads++;
+        k = p->nparams;                     /* all in one */
+        if (k > VP_FOG_ROW)
+            s->b0_used |= D_FOG;
     }
     else
     {
-        k = 0;                              /* the run: first .. k - 1, none while k is 0 */
-        first = 0;
         for (i = 0; i < p->nparams; i++)
         {
             if (changed[i >> 5] == 0)
@@ -172,12 +177,12 @@ void VProg_SendParams(struct Core *c, struct CoreVPState *s, const struct CoreVP
                 first = i;
             k = i + 1;
         }
-        if (k != 0)
-        {
-            R2E_Vectors(c->cs, base + first, (k - first) * 4, v + first * 4);
-            s->stat_param_vecs += k - first;
-            s->stat_param_uploads++;
-        }
+    }
+    if (k != 0)
+    {
+        R2E_Vectors(c->cs, base + first, (k - first) * 4, v + first * 4);
+        s->stat_param_vecs += k - first;
+        s->stat_param_uploads++;
     }
     s->p_serial = p->serial;
     s->p_local = p->local_ver;
@@ -189,3 +194,7 @@ void VProg_SendParams(struct Core *c, struct CoreVPState *s, const struct CoreVP
             for (k = 0; k < 16; k++)
                 s->p_texm[i][k] = ((const ULONG *) (const void *) c->texm[i][c->tex_top[i]].m)[k];
 }
+
+/* 2026-12-27: one R2E_Vectors for a full send and the last run, so VP_FOG_ROW's
+ * test left the object shorter: what is linked behind keeps its place */
+const unsigned char VpParam_Pad[72] = { 0x52 };

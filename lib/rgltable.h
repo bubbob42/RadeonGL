@@ -25,6 +25,8 @@ void Rgltab_GLEnd(GLcontext context);
 /* glClear with a running shader's quiet around it (vprog.c VProg_Quiet):
  * the VP slot, and what a display list records (rgldlist.c) */
 void Rgltab_GLClear(GLcontext context, GLbitfield mask);
+/* mglSwitchDisplay likewise: the VP slot, and glutSwapBuffers (rglglut.c) */
+void Rgltab_SwitchDisplay(GLcontext context);
 /* A lock past split_min (rglsplit.c's glLockArrays hook): split_min worked
  * out at the first lock; a real big lock arms the SPLIT slots (glDrawElements,
  * glDrawArrays, glUnlockArrays) until its unlock */
