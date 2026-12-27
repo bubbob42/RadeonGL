@@ -31,6 +31,10 @@
  *   mipstore gluBuild2DMipmaps: the program's image once, its own levels not; an image
  *            larger than any texture too
  *   bitstore glBitmap; glPolygonStipple and glGetPolygonStipple
+ *   palstore an index image, and again when its palette changes
+ *   rdstore  glReadPixels: the program's memory once, nothing beside it;
+ *            mglWriteShotPPM, glCompressedTexImage2D and glCompressedTexSubImage2D,
+ *            glGenerateMipmapEXT: not at all
  *
  * The card is r200sim.c: the back buffer sits at the start of the pretended
  * video RAM, and p96LockBitMap gives a copy of it in the chip's byte order.
@@ -250,6 +254,11 @@ void RglHook_GLTexImage2D(GLcontext x, GLenum t, GLint l, GLint i, GLsizei w, GL
     (void) x;
     Core_TexImage2DX(&core, t, l, i, (LONG) w, (LONG) h, b, f, ty, p);
 }
+void RglHook_GLColorTable(GLcontext x, GLenum t, GLenum i, GLint w, GLenum f, GLenum ty, GLvoid *p)
+{
+    (void) x;
+    Core_ColorTable(&core, t, i, (LONG) w, f, ty, p);
+}
 void RglHook_GLTexSubImage2D(GLcontext x, GLenum t, GLint l, GLint a, GLint b, GLsizei w, GLsizei h, GLenum f, GLenum ty, const GLvoid *p)
 {
     (void) x;
@@ -279,7 +288,7 @@ const MGLDispatchTable MiniGLDispatchTable =
     .MGLSetState = T_MGLSetState, .GLIsEnabled = T_GLIsEnabled, .GLClear = T_GLClear, .GLClearColor = T_GLClearColor,
     /* the library's own */
     .GLTexImage2D = Hook_GLTexImage2D, .GLTexSubImage2D = Hook_GLTexSubImage2D,
-    .GLUBuild2DMipmaps = Hook_GLUBuild2DMipmaps, .GLTexImage3D = Hook_GLTexImage3D, .GLTexSubImage3D = Hook_GLTexSubImage3D,
+    .GLColorTable = Hook_GLColorTable, .GLUBuild2DMipmaps = Hook_GLUBuild2DMipmaps, .GLTexImage3D = Hook_GLTexImage3D, .GLTexSubImage3D = Hook_GLTexSubImage3D,
     .GLViewport = Hook_GLViewport, .GLScissor = Hook_GLScissor, .GLLineWidth = Hook_GLLineWidth,
     .GLPointSize = Hook_GLPointSize, .GLGetFloatv = Hook_GLGetFloatv, .GLGetIntegerv = Hook_GLGetIntegerv,
     .GLGenFramebuffers = Hook_GLGenFramebuffers, .GLBindFramebuffer = Hook_GLBindFramebuffer,
@@ -1485,6 +1494,104 @@ static void test_bitstore(void)
     }
 }
 
+static void test_palstore(void)
+{
+    static UBYTE ref[3][TEXELS], out[TEXELS];
+    ULONG i, k, n;
+
+    for (i = 0; i < 2; i++)
+    {
+        Fresh(0);
+        tab.GLBindTexture(X, GL_TEXTURE_2D, COPYTEX);
+        tab.GLColorTable(X, GL_TEXTURE_2D, GL_RGB, 256, GL_RGB, GL_UNSIGNED_BYTE, noise + 3000);
+        Hostile(i);
+        for (k = 0; k < 3; k++)
+        {
+            if (k == 0)
+                tab.GLTexImage2D(X, GL_TEXTURE_2D, 0, GL_RGBA8, 32, 16, 0, GL_COLOR_INDEX, GL_UNSIGNED_BYTE,
+                                 Lay(i, noise, 32, 16, 1, 1));
+            else if (k == 1)
+                tab.GLTexSubImage2D(X, GL_TEXTURE_2D, 0, 3, 2, 21, 13, GL_COLOR_INDEX, GL_UNSIGNED_BYTE,
+                                    Lay(i, noise + 700, 21, 13, 1, 1));
+            else
+            {
+                memset(image, 0xee, sizeof(image));         /* the program's image is gone */
+                tab.GLColorTable(X, GL_TEXTURE_2D, GL_RGB, 256, GL_RGB, GL_UNSIGNED_BYTE, noise + 5000);
+            }
+            Kept(i);
+            n = Texels(COPYTEX, i ? out : ref[k]);
+            CHECK(k == 0 || memcmp(i ? out : ref[k], ref[k - 1], n) != 0);
+            if (i && memcmp(ref[k], out, n) != 0)
+            {
+                CHECK(0);
+                printf("  an index image, step %lu: not as with GL's default pixel store\n", (unsigned long) k);
+            }
+        }
+    }
+}
+
+/* the program's memory, as the pack state says, against tight rows */
+static void test_rdstore(void)
+{
+    static const struct { GLenum format, type; ULONG n, s; } as[] = {
+        { GL_RGBA, GL_UNSIGNED_BYTE, 4, 1 }, { GL_RGB, GL_UNSIGNED_BYTE, 3, 1 }, { GL_LUMINANCE, GL_UNSIGNED_BYTE, 1, 1 },
+        { GL_RGB, GL_UNSIGNED_SHORT, 3, 2 }, { GL_RGBA, GL_FLOAT, 4, 4 }
+    };
+    static UBYTE mem[40000], was[40000], tight[TEXELS];
+    ULONG m, i, f, j, k, stride, bad;
+    UBYTE *p;
+
+    for (m = 0; m < NMODE; m++)
+        for (f = 0; f < 5; f++)
+            for (i = 0; i < 2; i++)                 /* the window, an object */
+            {
+                Fresh(m);
+                Paint();
+                Bind(i);
+                tab.GLPixelStorei(X, GL_PACK_ALIGNMENT, 1);
+                tab.GLReadPixels(X, 3, 4, 21, 13, as[f].format, as[f].type, tight);
+                Hostile(1);
+                memset(mem, 0x5a, sizeof(mem));
+                memcpy(was, mem, sizeof(mem));
+                stride = 77 * as[f].n * as[f].s;
+                if (as[f].s < 8)
+                    stride = (stride + 7) & ~7UL;
+                for (j = 0; j < 13; j++)
+                {
+                    p = was + (j + 2) * stride + 3 * as[f].n * as[f].s;
+                    for (k = 0; k < 21 * as[f].n * as[f].s; k++)
+                        p[k - k % as[f].s + as[f].s - 1 - k % as[f].s] = tight[j * 21 * as[f].n * as[f].s + k];
+                }
+                tab.GLReadPixels(X, 3, 4, 21, 13, as[f].format, as[f].type, mem);
+                Kept(1);
+                for (k = bad = 0; k < sizeof(mem); k++)
+                    bad += mem[k] != was[k];
+                CHECK_INT(bad, 0);
+            }
+    for (m = 0; m < NMODE; m++)
+        for (i = 0; i < 2; i++)
+        {
+            Fresh(m);
+            Paint();
+            Hostile(i);
+            tab.MGLWriteShotPPM(X, "RAM:shot.ppm");
+            CHECK(file_len > W_ * H_ * 3);
+            if (i == 0)
+                memcpy(was, file, file_len);
+            CHECK(memcmp(was, file, file_len) == 0);
+            tab.GLBindTexture(X, GL_TEXTURE_2D, COPYTEX);
+            Hook_GLCompressedTexImage2D(X, GL_TEXTURE_2D, 0, GL_COMPRESSED_RGB_S3TC_DXT1_EXT, 16, 16, 0, 128, noise);
+            Hook_GLCompressedTexSubImage2D(X, GL_TEXTURE_2D, 0, 4, 8, 8, 4, GL_COMPRESSED_RGB_S3TC_DXT1_EXT, 16, noise + 300);
+            k = Texels(COPYTEX, i ? mem : tight);
+            CHECK(k != 0 && memcmp(tight, i ? mem : tight, k) == 0);
+            tab.GLBindTexture(X, GL_TEXTURE_2D, MIPTEX);
+            tab.GLGenerateMipmap(X, GL_TEXTURE_2D);
+            Kept(i);
+            k = Texels(MIPTEX, i ? mem : ref2);
+            CHECK(k != 0 && memcmp(ref2, i ? mem : ref2, k) == 0);
+        }
+}
+
 static void test_stipple(void)
 {
     static ULONG out[W_ * H_];
@@ -1658,6 +1765,8 @@ int main(int argc, char **argv)
     test_imgstore();
     test_mipstore();
     test_bitstore();
+    test_palstore();
+    test_rdstore();
     test_stipple();
     test_resize();
     test_sprites();
