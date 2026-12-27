@@ -26,7 +26,8 @@
  * upside down up to 0.76); without it those are left out. Display lists,
  * gluDisk and a list of point sprites into it as a frame's first draw, too;
  * both front faces with GL_BACK and GL_FRONT culled, and two-sided lighting,
- * in the window and in it.
+ * in the window and in it. Last, also with r200shaders.library alone: a
+ * program's draws with a glBindFramebufferEXT right behind each.
  *
  * rc 0 PASS, 5 not offered (a library older than 31), 10 FAIL, 20 no setup.
  */
@@ -41,6 +42,7 @@
 #include <proto/r200shaders.h>
 #include <r200shaders.h>
 #include "vp_transform.h"           /* build/glsmoke: tools/vpcompile.py --c-array */
+#include "vp_long.h"
 
 static const char ver[] = "$VER: GLV31 0.12 (27.12.2026)";
 
@@ -2009,6 +2011,135 @@ static void CaseM7(void)
 
 /* --- main ------------------------------------------------------------------- */
 
+/* A vertex program's draw, the framebuffer object bound or unbound right
+ * behind it, a draw again, no read and no finish in between: the whole state
+ * goes out while the last draw may still run, SE_VAP_CNTL without the
+ * program's bit first. Without SE_TCL_STATE_FLUSH ahead of it the same write
+ * stopped the card behind a glClear (0.74, fixed in 0.75). 64 instructions
+ * (long.vp) and 128 vertices a draw, so that it does still run; red comes out
+ * at 58/128, which the program alone adds. The last case: a stopped card
+ * takes nothing with it but this. */
+#define BIND_ROUNDS 20              /* a cell each: 4 across, 5 up, 16 x 12 pixels */
+
+static void Cell(int i, int blue)
+{
+    float x, y;
+    int k;
+
+    x = (float) (16 * (i % 4));
+    y = (float) (12 * (i / 4));
+    glColor3f(0.0f, blue ? 0.0f : 1.0f, blue ? 1.0f : 0.0f);
+    glBegin(GL_QUADS);
+    for (k = 0; k < 32; k++)
+    {
+        glVertex2f(x + (float) (k & 15), y + (float) (6 * (k >> 4)));
+        glVertex2f(x + (float) (k & 15) + 1.0f, y + (float) (6 * (k >> 4)));
+        glVertex2f(x + (float) (k & 15) + 1.0f, y + (float) (6 * (k >> 4)) + 6.0f);
+        glVertex2f(x + (float) (k & 15), y + (float) (6 * (k >> 4)) + 6.0f);
+    }
+    glEnd();
+}
+
+/* how many of the cells are not theirs: odd ones blue, or (turn) the even ones */
+static int CellsWrong(int turn)
+{
+    GLubyte px[4];
+    int i, bad, blue;
+
+    bad = 0;
+    for (i = 0; i < BIND_ROUNDS; i++)
+    {
+        blue = (i + turn) & 1;
+        Px(16 * (i % 4) + 8, 12 * (i / 4) + 4, px);
+        if (px[0] < 100 || px[0] > 132 || (blue ? px[1] > 40 : px[1] < 200) || (blue ? px[2] < 200 : px[2] > 40))
+            bad++;
+    }
+    return bad;
+}
+
+static void CaseBinds(void)
+{
+    static const GLubyte blank[64 * 64 * 4];
+    GLuint tex, fb, vp;
+    GLubyte px[4];
+    int i, seen, win, obj;
+
+    PutStr("GLV31: a program's draw, glBindFramebufferEXT, a draw, 20 rounds without a read\n");
+    glGetError();
+    R200ShadersBase = OpenLibrary((STRPTR) R200SHADERS_NAME, R200SHADERS_VERSION);
+    if (R200ShadersBase == NULL)
+    {
+        PutStr("  (no r200shaders.library, or not this RadeonGL's: left out)\n");
+        return;
+    }
+    vp = 0;
+    r2sGenProgramsARB(1, &vp);
+    r2sBindProgramARB(GL_VERTEX_PROGRAM_ARB, vp);
+    r2sProgramStringARB(GL_VERTEX_PROGRAM_ARB, GL_PROGRAM_FORMAT_RVP_RGL, (LONG) sizeof(vp_long), vp_long);
+    ErrCheck("a program of 64 instructions", GL_NO_ERROR);
+    glGenTextures(1, &tex);
+    glBindTexture(GL_TEXTURE_2D, tex);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 64, 64, 0, GL_RGBA, GL_UNSIGNED_BYTE, blank);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glGenFramebuffersEXT(1, &fb);
+    glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, fb);
+    glFramebufferTexture2DEXT(GL_FRAMEBUFFER_EXT, GL_COLOR_ATTACHMENT0_EXT, GL_TEXTURE_2D, tex, 0);
+    Check("RGBA8 alone: COMPLETE", glCheckFramebufferStatusEXT(GL_FRAMEBUFFER_EXT) == GL_FRAMEBUFFER_COMPLETE_EXT);
+    glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, 0);
+    glDisable(GL_TEXTURE_2D);
+    glDisable(GL_SCISSOR_TEST);
+    glDisable(GL_CULL_FACE);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_BLEND);
+    glClearColor(1.0f, 1.0f, 1.0f, 1.0f);
+    glClear(GL_COLOR_BUFFER_BIT);
+    Px(8, 8, px);
+    seen = px[0] | px[1] | px[2];
+    glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glViewport(0, 0, 64, 64);           /* the same in both */
+    glMatrixMode(GL_PROJECTION);
+    glLoadIdentity();
+    glOrtho(0.0, 64.0, 0.0, 64.0, -1.0, 1.0);
+    glMatrixMode(GL_MODELVIEW);
+    glLoadIdentity();
+    r2sEnable(GL_VERTEX_PROGRAM_ARB);
+    for (i = 0; i < BIND_ROUNDS; i++)
+    {
+        Cell(i, i & 1);
+        glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, fb);
+        Cell(i, !(i & 1));
+        glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, 0);
+    }
+    glFinish();
+    win = CellsWrong(0);
+    glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, fb);
+    obj = CellsWrong(1);
+    glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, 0);
+    r2sDisable(GL_VERTEX_PROGRAM_ARB);
+    if (seen)
+    {
+        if (win != 0 || obj != 0)
+            Printf("    (cells wrong: %ld in the window, %ld in the framebuffer, of %ld each)\n", (LONG) win, (LONG) obj,
+                   (LONG) BIND_ROUNDS);
+        Check("the window's cells, each behind a bind to 0", win == 0);
+        Check("the framebuffer's cells, each behind its bind", obj == 0);
+    }
+    else
+        PutStr("  (no pixels read back: the null card -- GL errors only)\n");
+    glViewport(0, 0, W, H);
+    glDeleteFramebuffersEXT(1, &fb);
+    glDeleteTextures(1, &tex);
+    r2sBindProgramARB(GL_VERTEX_PROGRAM_ARB, 0);
+    r2sDeleteProgramsARB(1, &vp);
+    CloseLibrary(R200ShadersBase);
+    R200ShadersBase = NULL;
+    ErrCheck("the end of the case", GL_NO_ERROR);
+    mglSwitchDisplay();
+}
+
 int main(void)
 {
     struct RDArgs *rda;
@@ -2081,6 +2212,7 @@ int main(void)
     CaseM9();
     CaseLists();
     CaseM10();
+    CaseBinds();                        /* last: it may stop the card */
 
     Printf("GLV31: GL error 0x%04lx at the end; %ld failed\n", (LONG) glGetError(), (LONG) fails);
     glDeleteTextures(1, &tex);
