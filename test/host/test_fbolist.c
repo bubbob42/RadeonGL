@@ -168,6 +168,7 @@ static void T_GLOrtho(GLcontext x, GLdouble l, GLdouble r, GLdouble b, GLdouble 
 static void T_GLTranslatef(GLcontext x, GLfloat a, GLfloat b, GLfloat c) { (void) x; Core_Translatef(&core, a, b, c); }
 static void T_GLRotatef(GLcontext x, GLfloat a, GLfloat b, GLfloat c, GLfloat d) { (void) x; Core_Rotatef(&core, a, b, c, d); }
 static void T_GLViewport(GLcontext x, GLint a, GLint b, GLsizei w, GLsizei h) { (void) x; Core_Viewport(&core, a, b, (LONG) w, (LONG) h); }
+static void T_GLGetIntegerv(GLcontext x, GLenum p, GLint *v) { (void) x; Core_GetIntegerv(&core, p, v); }
 static void T_GLScissor(GLcontext x, GLint a, GLint b, GLsizei w, GLsizei h) { (void) x; Core_Scissor(&core, a, b, (LONG) w, (LONG) h); }
 static void T_GLCullFace(GLcontext x, GLenum m) { (void) x; Core_CullFace(&core, m); }
 static void T_GLFrontFace(GLcontext x, GLenum m) { (void) x; Core_FrontFace(&core, m); }
@@ -279,7 +280,7 @@ const MGLDispatchTable MiniGLDispatchTable =
     .GLNormal3f = T_GLNormal3f, .GLNormal3fv = T_GLNormal3fv, .GLColor4f = T_GLColor4f,
     .GLTexCoord2f = T_GLTexCoord2f, .GLLoadIdentity = T_GLLoadIdentity, .GLPushMatrix = T_GLPushMatrix,
     .GLPopMatrix = T_GLPopMatrix, .GLOrtho = T_GLOrtho, .GLTranslatef = T_GLTranslatef, .GLRotatef = T_GLRotatef,
-    .GLViewport = T_GLViewport, .GLScissor = T_GLScissor, .GLCullFace = T_GLCullFace, .GLFrontFace = T_GLFrontFace,
+    .GLGetIntegerv = T_GLGetIntegerv, .GLViewport = T_GLViewport, .GLScissor = T_GLScissor, .GLCullFace = T_GLCullFace, .GLFrontFace = T_GLFrontFace,
     .GLBindTexture = T_GLBindTexture, .GLTexEnvi = T_GLTexEnvi, .GLTexParameteri = T_GLTexParameteri,
     .GLActiveTextureARB = T_GLActiveTextureARB, .GLAlphaFunc = T_GLAlphaFunc, .GLColorMask = T_GLColorMask,
     .GLFogfv = T_GLFogfv, .GLPixelStorei = T_GLPixelStorei, .GLIsEnabled = T_GLIsEnabled, .MGLSetState = T_MGLSetState,

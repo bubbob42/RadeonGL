@@ -3592,7 +3592,9 @@ void Hook_GLGenerateMipmap(GLcontext context, GLenum target)
     cmask = c->color_mask;
     if (cmask != 0xf)
         MiniGLDispatchTable.GLColorMask(context, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-    vp[0] = c->vp_x; vp[1] = c->vp_y; vp[2] = c->vp_w; vp[3] = c->vp_h;
+    /* in the program's pixels, as glViewport takes it back below (the core's
+     * are the back buffer's: supersampling, rglss.c) */
+    MiniGLDispatchTable.GLGetIntegerv(context, GL_VIEWPORT, vp);
     base = (GLint) t->base_level;
     minf = (GLint) t->min_filter;
     magf = (GLint) t->mag_filter;

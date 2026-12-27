@@ -10,6 +10,7 @@
  *   sizes    glutGet's and glutGameModeGet's window
  *   object   a framebuffer object, whose pixels are never doubled: the state
  *            set before the bind, in it, and after it
+ *   mipmaps  glGenerateMipmapEXT leaves the viewport as it was
  *
  * The card is r200sim.c: the back buffer sits at the start of the pretended
  * video RAM, and p96LockBitMap gives a copy of it in the chip's byte order.
@@ -44,6 +45,7 @@
 #define H_          48
 #define F_          32              /* a framebuffer object's texture: 32 x 32 */
 #define FBTEX       40
+#define MIPTEX      41              /* 8 x 8, one colour */
 #define COLOR_GPU   0x00000000UL    /* (FrameBase: the bitmap's first 4 KB boundary) */
 #define DEPTH_GPU   0x00040000UL
 #define TEX_GPU     0x00100000UL
@@ -183,6 +185,7 @@ static void T_GLActiveTextureARB(GLcontext x, GLenum u) { (void) x; Core_ActiveT
 static void T_GLAlphaFunc(GLcontext x, GLenum f, GLclampf r) { (void) x; Core_AlphaFunc(&core, f, r); }
 static void T_GLPixelStorei(GLcontext x, GLenum p, GLint v) { (void) x; Core_PixelStore(&core, p, v); }
 static void T_MGLSetState(GLcontext x, GLenum cap, GLboolean on) { (void) x; Core_Enable(&core, cap, on); }
+static GLboolean T_GLIsEnabled(GLcontext x, GLenum c) { (void) x; return (GLboolean) Core_IsEnabled(&core, c); }
 static void T_GLClear(GLcontext x, GLbitfield m) { (void) x; Core_Clear(&core, (ULONG) m); }
 void RglHook_GLDrawElements(GLcontext x, GLenum m, GLsizei n, GLenum t, const GLvoid *i) { (void) x; Core_DrawElements(&core, m, (LONG) n, t, i); }
 static void T_GLClearColor(GLcontext x, GLclampf r, GLclampf g, GLclampf b, GLclampf a) { (void) x; Core_ClearColor(&core, r, g, b, a); }
@@ -212,14 +215,14 @@ const MGLDispatchTable MiniGLDispatchTable =
     .GLPushMatrix = T_GLPushMatrix, .GLPopMatrix = T_GLPopMatrix, .GLOrtho = T_GLOrtho,
     .GLBindTexture = T_GLBindTexture, .GLTexEnvi = T_GLTexEnvi, .GLTexParameteri = T_GLTexParameteri,
     .GLActiveTextureARB = T_GLActiveTextureARB, .GLAlphaFunc = T_GLAlphaFunc, .GLPixelStorei = T_GLPixelStorei,
-    .MGLSetState = T_MGLSetState, .GLClear = T_GLClear, .GLClearColor = T_GLClearColor,
+    .MGLSetState = T_MGLSetState, .GLIsEnabled = T_GLIsEnabled, .GLClear = T_GLClear, .GLClearColor = T_GLClearColor,
     .GLTexImage2D = T_GLTexImage2D, .GLTexSubImage2D = T_GLTexSubImage2D,
     /* the library's own */
     .GLViewport = Hook_GLViewport, .GLScissor = Hook_GLScissor, .GLLineWidth = Hook_GLLineWidth,
     .GLPointSize = Hook_GLPointSize, .GLGetFloatv = Hook_GLGetFloatv, .GLGetIntegerv = Hook_GLGetIntegerv,
     .GLGenFramebuffers = Hook_GLGenFramebuffers, .GLBindFramebuffer = Hook_GLBindFramebuffer,
     .GLFramebufferTexture2D = Hook_GLFramebufferTexture2D,
-    .GLCheckFramebufferStatus = Hook_GLCheckFramebufferStatus
+    .GLCheckFramebufferStatus = Hook_GLCheckFramebufferStatus, .GLGenerateMipmap = Hook_GLGenerateMipmap
 };
 
 /* --- the context ---------------------------------------------------------------------- */
@@ -262,6 +265,8 @@ static void Fresh(ULONG mode)
 {
     struct CoreTarget t;
     struct CoreEnv e;
+    static ULONG one[64];
+    ULONG i;
 
     if (rgl_list != NULL)
         Core_Free(&core);
@@ -291,6 +296,10 @@ static void Fresh(ULONG mode)
     Rgl_ViewsAttach(&rgl);                  /* GL's widths, 1, doubled */
     tab.GLViewport(X, 0, 0, W_, H_);
     tab.GLScissor(X, 0, 0, W_, H_);         /* (rgl.c's create) */
+    for (i = 0; i < 64; i++)
+        one[i] = R2Cs_Swap32(0x336699ffUL);
+    Core_BindTexture(&core, GL_TEXTURE_2D, MIPTEX);
+    Core_TexImage2D(&core, GL_TEXTURE_2D, 0, GL_RGBA8, 8, 8, 0, GL_RGBA, GL_UNSIGNED_BYTE, one);
     Core_BindTexture(&core, GL_TEXTURE_2D, FBTEX);
     Core_TexParameteri(&core, GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     Core_TexParameteri(&core, GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
@@ -566,6 +575,30 @@ static void test_object(void)
     }
 }
 
+static void test_mipmaps(void)
+{
+    ULONG m, i;
+
+    for (m = 0; m < NMODE; m++)
+        for (i = 0; i < 2; i++)
+        {
+            Fresh(m);
+            Bind(i);                                /* the texture it is made for stays another's target */
+            tab.GLViewport(X, 3, 5, 21, 17);
+            tab.GLScissor(X, 2, 4, 20, 16);
+            tab.GLBindTexture(X, GL_TEXTURE_2D, MIPTEX);
+            tab.GLGenerateMipmap(X, GL_TEXTURE_2D);
+            Box(GL_VIEWPORT, 3, 5, 21, 17);
+            Box(GL_SCISSOR_BOX, 2, 4, 20, 16);
+            Bind(0);
+            Box(GL_VIEWPORT, 3, 5, 21, 17);
+            Draw();
+            CHECK_HEX(Sim_Pixel(&sim, core.tex[MIPTEX]->gpu + core.tex[MIPTEX]->lofs[2],
+                                core.tex[MIPTEX]->pitch[2] / 4, R_COLOR_FORMAT_ARGB8888, 1, 1), 0x336699UL);
+            CHECK_INT(Core_GetError(&core), GL_NO_ERROR);
+        }
+}
+
 int main(int argc, char **argv)
 {
     (void) argv;
@@ -576,5 +609,6 @@ int main(int argc, char **argv)
     test_state();
     test_sizes();
     test_object();
+    test_mipmaps();
     return tk_done("test_ss");
 }
