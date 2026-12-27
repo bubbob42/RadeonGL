@@ -221,11 +221,22 @@ static struct ProgName *Add(struct ProgTable *t, ULONG id)
     return n;
 }
 
-static void Drop(struct ProgTable *t, ULONG i)
-{
-    VProgL_FreeProg(&t->ctx->core, t->names[i].p);
-    t->names[i] = t->names[--t->n];
-}
+static void High(struct Rgl *r, ULONG e, const char *where);     /* (both further down) */
+extern const char prog_shared[];
+
+/* Fillers (2026-12-27): glBindProgramARB, the two parameter calls, r2sEnable
+ * and all behind them sit in the 68060's cache sets they had in 0.76: with
+ * the program's other calls (vprog.c, vpparam.c) they share few lines there.
+ * Functions of n + 2 bytes, never called, as vprog.c's; gmake checks the
+ * places (tools/hot_layout.py). */
+#ifdef __GNUC__
+#define PROG_APART __attribute__((noinline))
+#define PROG_FILL(name, n) \
+    static void __attribute__((used, noinline)) name(void) { __asm__ volatile (".skip " #n); }
+#else
+#define PROG_APART
+#define PROG_FILL(name, n)
+#endif
 
 /* --- the interface ------------------------------------------------------------ */
 
@@ -239,12 +250,12 @@ static void I_GenPrograms(LONG n, ULONG *ids)
         return;
     if (n < 0)
     {
-        SetError(&r->core, GL_INVALID_VALUE, "glGenProgramsARB");
+        High(r, GL_INVALID_VALUE, "glGenProgramsARB");
         return;
     }
     if ((t = Table(r, TRUE)) == NULL)
     {
-        SetError(&r->core, GL_OUT_OF_MEMORY, "glGenProgramsARB");
+        High(r, GL_OUT_OF_MEMORY, "glGenProgramsARB");
         return;
     }
     for (i = 0; i < n; i++)
@@ -253,7 +264,7 @@ static void I_GenPrograms(LONG n, ULONG *ids)
             t->next_id++;
         if (Add(t, t->next_id) == NULL)
         {
-            SetError(&r->core, GL_OUT_OF_MEMORY, "glGenProgramsARB");
+            High(r, GL_OUT_OF_MEMORY, "glGenProgramsARB");
             return;
         }
         ids[i] = t->next_id - 1;
@@ -264,33 +275,32 @@ static void I_DeletePrograms(LONG n, const ULONG *ids)
 {
     struct Rgl *r;
     struct ProgTable *t;
-    LONG i;
     ULONG k;
 
     if ((r = CtxOut("glDeleteProgramsARB")) == NULL)
         return;
     if (n < 0)
     {
-        SetError(&r->core, GL_INVALID_VALUE, "glDeleteProgramsARB");
+        High(r, GL_INVALID_VALUE, "glDeleteProgramsARB");
         return;
     }
     if ((t = Table(r, FALSE)) == NULL)
         return;
-    for (i = 0; i < n; i++)
+    for (; n > 0; n--, ids++)
     {
-        if (ids[i] == 0)
+        if (*ids == 0)
             continue;
-        for (k = 0; k < t->n; k++)
-            if (t->names[k].id == ids[i])
-            {
-                if (t->bound == ids[i])
-                {
-                    VProg_Bind(&r->core, NULL);     /* deleting the bound one binds 0 */
-                    t->bound = 0;
-                }
-                Drop(t, k);
-                break;
-            }
+        for (k = 0; k < t->n && t->names[k].id != *ids; k++)
+            ;
+        if (k == t->n)
+            continue;
+        if (t->bound == *ids)
+        {
+            VProg_Bind(&r->core, NULL);     /* deleting the bound one binds 0 */
+            t->bound = 0;
+        }
+        VProgL_FreeProg(&r->core, t->names[k].p);
+        t->names[k] = t->names[--t->n];
     }
 }
 
@@ -356,14 +366,14 @@ static void I_ProgramString(ULONG target, ULONG format, LONG len, const void *st
         return;
     if (target != RGLP_VERTEX_PROGRAM_ARB)
     {
-        SetError(&r->core, GL_INVALID_ENUM, "glProgramStringARB");
+        High(r, GL_INVALID_ENUM, "glProgramStringARB");
         return;
     }
     t = Table(r, TRUE);
     n = (t != NULL && t->bound != 0) ? Find(t, t->bound) : NULL;
     if (n == NULL || n->p == NULL)
     {
-        SetError(&r->core, GL_INVALID_OPERATION, "glProgramStringARB");
+        High(r, GL_INVALID_OPERATION, "glProgramStringARB");
         return;
     }
     if (format == RGLP_PROGRAM_FORMAT_ASCII_ARB)
@@ -372,17 +382,17 @@ static void I_ProgramString(ULONG target, ULONG format, LONG len, const void *st
         t->err_pos = 0;
         CopyStr(t->err, "v1 takes programs compiled with tools/vpcompile.py "
                 "(GL_PROGRAM_FORMAT_RVP_RGL)", sizeof(t->err));
-        SetError(&r->core, GL_INVALID_OPERATION, "glProgramStringARB");
+        High(r, GL_INVALID_OPERATION, "glProgramStringARB");
         return;
     }
     if (format != RGLP_PROGRAM_FORMAT_RVP_RGL)
     {
-        SetError(&r->core, GL_INVALID_ENUM, "glProgramStringARB");
+        High(r, GL_INVALID_ENUM, "glProgramStringARB");
         return;
     }
     if (len < 0)
     {
-        SetError(&r->core, GL_INVALID_VALUE, "glProgramStringARB");    /* audit lib-2 */
+        High(r, GL_INVALID_VALUE, "glProgramStringARB");    /* audit lib-2 */
         return;
     }
     why = "no program";
@@ -393,7 +403,7 @@ static void I_ProgramString(ULONG target, ULONG format, LONG len, const void *st
         /* all of it is checked first: the object is as it was */
         t->err_pos = 0;
         CopyStr(t->err, why, sizeof(t->err));       /* (CopyStr takes a NULL) */
-        SetError(&r->core, e, "glProgramStringARB");
+        High(r, e, "glProgramStringARB");
         return;
     }
     t->err_pos = -1;
@@ -401,11 +411,7 @@ static void I_ProgramString(ULONG target, ULONG format, LONG len, const void *st
     VProg_Bind(&r->core, n->p);     /* new inputs and outputs: the format follows */
 }
 
-static void High(struct Rgl *r, ULONG e, const char *where)
-{
-    if (e != 0)
-        SetError(&r->core, e, where);
-}
+PROG_FILL(ProgFill1, 36)
 
 static void I_ProgramEnvParameter(ULONG target, ULONG index, const float *v)
 {
@@ -415,7 +421,7 @@ static void I_ProgramEnvParameter(ULONG target, ULONG index, const float *v)
         return;
     if (target != RGLP_VERTEX_PROGRAM_ARB)
     {
-        SetError(&r->core, GL_INVALID_ENUM, "glProgramEnvParameter4fvARB");
+        High(r, GL_INVALID_ENUM, "glProgramEnvParameter4fvARB");
         return;
     }
     if (index >= VP_MAX_PARAM || v == NULL || VProg_State(&r->core) == NULL)
@@ -427,6 +433,8 @@ static void I_ProgramEnvParameter(ULONG target, ULONG index, const float *v)
     VProg_Env(&r->core, index, v);
 }
 
+PROG_FILL(ProgFill2, 12)
+
 static void I_ProgramLocalParameter(ULONG target, ULONG index, const float *v)
 {
     struct Rgl *r;
@@ -437,7 +445,7 @@ static void I_ProgramLocalParameter(ULONG target, ULONG index, const float *v)
         return;
     if (target != RGLP_VERTEX_PROGRAM_ARB)
     {
-        SetError(&r->core, GL_INVALID_ENUM, "glProgramLocalParameter4fvARB");
+        High(r, GL_INVALID_ENUM, "glProgramLocalParameter4fvARB");
         return;
     }
     if (index >= VP_MAX_PARAM || v == NULL)
@@ -449,11 +457,20 @@ static void I_ProgramLocalParameter(ULONG target, ULONG index, const float *v)
     n = (t != NULL && t->bound != 0) ? Find(t, t->bound) : NULL;
     if (n == NULL || n->p == NULL)
     {
-        SetError(&r->core, GL_INVALID_OPERATION, "glProgramLocalParameter4fvARB");
+        High(r, GL_INVALID_OPERATION, "glProgramLocalParameter4fvARB");
         return;
     }
     VProg_Local(n->p, index, v);
 }
+
+/* e as GL's error, 0: none */
+static PROG_APART void High(struct Rgl *r, ULONG e, const char *where)
+{
+    if (e != 0)
+        SetError(&r->core, e, where);
+}
+
+PROG_FILL(ProgFill3, 4)
 
 static void I_Enable(ULONG cap, ULONG on)
 {
@@ -464,7 +481,7 @@ static void I_Enable(ULONG cap, ULONG on)
         return;
     if (cap != RGLP_VERTEX_PROGRAM_ARB && cap != RGLP_FRAGMENT_SHADER_ATI)
     {
-        SetError(&r->core, GL_INVALID_ENUM, on ? "glEnable" : "glDisable");
+        High(r, V31_ProgCap(r, cap, on), on ? "glEnable" : "glDisable");
         return;
     }
     if (on && Shell_TaskTable() == NULL)
@@ -473,15 +490,14 @@ static void I_Enable(ULONG cap, ULONG on)
         if ((t = Table(r, TRUE)) != NULL)
         {
             t->err_pos = -1;
-            CopyStr(t->err, "this task has the shared dispatch table (more than 32 tasks)",
-                    sizeof(t->err));
+            CopyStr(t->err, prog_shared, sizeof(t->err));
         }
-        SetError(&r->core, GL_INVALID_OPERATION, "glEnable");
+        High(r, GL_INVALID_OPERATION, "glEnable");
         return;
     }
     if (VProg_State(&r->core) == NULL)
     {
-        SetError(&r->core, GL_OUT_OF_MEMORY, "glEnable");
+        High(r, GL_OUT_OF_MEMORY, "glEnable");
         return;
     }
     Rgltab_Arm(&r->core);           /* the table follows the state from now on */
@@ -490,6 +506,8 @@ static void I_Enable(ULONG cap, ULONG on)
     else
         VProg_Enable(&r->core, on);
 }
+
+PROG_FILL(ProgFill4, 10)
 
 static ULONG I_IsProgram(ULONG id)
 {
@@ -996,7 +1014,7 @@ void RglProg_Free(void *rgl)
     if (t == NULL)
         return;
     while (t->n > 0)
-        Drop(t, t->n - 1);
+        VProgL_FreeProg(&r->core, t->names[--t->n].p);
     if (t->names != NULL)
         FreeVec(t->names);
     while (t->fs_n > 0)
@@ -1019,6 +1037,7 @@ void RglProg_Free(void *rgl)
     Permit();
 }
 
-/* 2026-12-27: what is linked behind keeps its place (vplarge.c took more
- * out of here than its calls brought) */
-const unsigned char RglProg_Pad[16] = { 0x52 };
+const char prog_shared[] = "this task has the shared dispatch table (more than 32 tasks)";
+
+/* 2026-12-27: what is linked behind keeps its place */
+const unsigned char RglProg_Pad[8] = { 0x52 };

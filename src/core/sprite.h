@@ -24,7 +24,11 @@ struct CoreSprite *Core31_Sprite(struct Core *c, ULONG make);   /* core31.c: NUL
 ULONG Sprite_Enable(struct Core *c, ULONG cap, ULONG on);
 ULONG Sprite_IsEnabled(struct Core *c, ULONG cap, ULONG *on);
 
-/* SE_TCL_POINT_SPRITE_CNTL, from fog.c's Fog_Emit: the register's only writer */
+/* SE_TCL_POINT_SPRITE_CNTL, from the fog's part of the state block: the
+ * register's only writer, but for fogfinal.c's PS_BASE while sprite_used is 0:
+ * no context has had anything of this on */
+#define PS_BASE (R_PS_SE_SEL_STATE | R_PS_MULT_CONST)
+extern ULONG sprite_used;
 void  Sprite_Emit(struct Core *c);
 
 /* Around a draw, while Sprite_Active: Sync before anything of it goes out,

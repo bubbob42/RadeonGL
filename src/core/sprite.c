@@ -47,8 +47,7 @@
 #include "r2emit.h"
 #include "r2pvs.h"
 
-#define PS_BASE (R_PS_SE_SEL_STATE | R_PS_MULT_CONST)
-
+ULONG sprite_used = 0;
 void (*sprite_tell)(struct Core *c) = NULL;
 
 #ifdef RGL_SPRITE_PROBE
@@ -71,6 +70,7 @@ static void Changed(struct Core *c, const struct CoreSprite *s, ULONG was)
 {
     ULONG now;
 
+    sprite_used = 1;
     now = Effect(s);
     if (now == was)
         return;

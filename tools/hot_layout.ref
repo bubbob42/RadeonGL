@@ -17,3 +17,12 @@ R2E_Reg                           96704
 R2E_LoadVbpntr                   100148
 R2E_DrawIndexed                  100754
 RegsPkt.part.3                   101370
+# the vertex program path's (a warning only, by cache set)
+Send                             268262 vp
+VProg_Prepare                    271666 vp
+I_BindProgram                    291320 vp
+I_ProgramEnvParameter            292316 vp
+I_ProgramLocalParameter          292520 vp
+VProg_Env                        301260 vp
+VProg_Local                      301400 vp
+VProg_SendParams                 301508 vp

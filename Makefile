@@ -1237,6 +1237,17 @@ build/host/test_fog.o: test/host/test_fog.c test/host/fogrule.h build/host/vpt_f
 	$(HOSTCC) $(HOST_TST_CFLAGS) $(HOST_INC) -Isrc/core -Ibuild/host -c $< -o $@
 build/host/test_fog: build/host/test_fog.o $(HOST_CORE_OBJS) $(HOST_R200_OBJS)
 	$(HOSTCC) $^ -o $@ -lm
+# ... and that it sends what it sent while it computed every word anew:
+# fogside.c, both modules, in core_fogfinal.o's place
+build/host/fogside.o: test/host/fogside.c test/host/fogside.h src/core/fogfinal.c $(CORE_HDRS) $(R200_HDRS)
+	@mkdir -p build/host
+	$(HOSTCC) $(HOST_MOD_CFLAGS) $(HOST_INC) -c $< -o $@
+build/host/test_fogsame.o: test/host/test_fogsame.c test/host/fogside.h build/host/vpt_fogcoord.h build/host/vp_transform.h \
+                           build/host/vpr_93.h build/host/vpr_94.h build/host/vp_largerows.h
+	@mkdir -p build/host
+	$(HOSTCC) $(HOST_TST_CFLAGS) $(HOST_INC) -Isrc/core -Ibuild/host -c $< -o $@
+build/host/test_fogsame: build/host/test_fogsame.o build/host/fogside.o $(filter-out build/host/core_fogfinal.o,$(HOST_CORE_OBJS)) $(HOST_R200_OBJS)
+	$(HOSTCC) $^ -o $@ -lm
 
 # Programs drawing into a framebuffer object (src/core/core31.c, 2026-12-27):
 # the first draw after a bind, a present, a rebase, upright in the reference
@@ -1298,7 +1309,7 @@ build/host/r200view: build/host/r200view.o build/host/r200sim.o
 	$(HOSTCC) $^ -o $@ -lm
 
 .PHONY: test
-test: build/host/test_r200 build/host/test_core build/host/test_sim build/host/test_pvs build/host/test_tex13 build/host/test_fshader build/host/test_afs build/host/test_vprog build/host/test_sprite build/host/test_fog build/host/test_vplarge build/host/test_vplib build/host/test_fboprog build/host/test_fbolist build/host/test_split build/host/test_autolock build/host/r200view build/host/test_flip build/host/test_cardmem build/host/test_prefs
+test: build/host/test_r200 build/host/test_core build/host/test_sim build/host/test_pvs build/host/test_tex13 build/host/test_fshader build/host/test_afs build/host/test_vprog build/host/test_sprite build/host/test_fog build/host/test_fogsame build/host/test_vplarge build/host/test_vplib build/host/test_fboprog build/host/test_fbolist build/host/test_split build/host/test_autolock build/host/r200view build/host/test_flip build/host/test_cardmem build/host/test_prefs
 	./build/host/test_r200
 	./build/host/test_core
 	./build/host/test_sim
@@ -1310,6 +1321,7 @@ test: build/host/test_r200 build/host/test_core build/host/test_sim build/host/t
 	./build/host/test_vprog
 	./build/host/test_sprite
 	./build/host/test_fog
+	./build/host/test_fogsame
 	./build/host/test_vplarge
 	./build/host/test_vplib
 	./build/host/test_fboprog

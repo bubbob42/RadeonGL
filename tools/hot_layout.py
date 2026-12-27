@@ -13,7 +13,14 @@ functions' offsets in the code hunk and compares them with REF:
   moved      a GLQuake A/B is due (below), the layout may have
              changed its speed whatever the change itself does
 
---update writes REF from this build (after an A/B accepted the layout).
+A second list, the vertex program path's functions (VP below), is compared
+by cache set (the offset modulo 2 KB) and only WARNED about. MEASURED
+2026-12-27 (Omega Tide, 60 s): they had slid 156 bytes and less, and with
+the first list green its frames went from 2248 to 2225; three layout
+trials won 5 - 11 of them back each.
+
+--update writes REF, both lists, from this build (after an A/B accepted the
+layout).
 Always exit 0 (a report, not a failure); exit 2 on a missing map or REF.
 
 The GLQuake A/B (A4000D, docs/hw/a4000d/glquake_run.py): the old and the
@@ -38,6 +45,11 @@ HOT = ["ToVram", "ValidateOnce", "Core_DrawElements", "Upload", "PackFast", "Mat
        "Hook_GLVertex4f", "Hook_GLVertex3fv", "CardFlush", "Core_Enable", "Core_Texture",
        "R2E_Reg", "R2E_LoadVbpntr", "R2E_DrawIndexed", "RegsPkt", "SetArray", "ULook",
        "CopyUCache", "Core_Begin", "Core_End"]
+
+# the vertex program path (Omega Tide's hot code), a warning only
+VP = ["Send", "VProg_Prepare", "VProg_SendParams", "VProg_Env", "VProg_Local",
+      "I_ProgramEnvParameter", "I_ProgramLocalParameter", "I_BindProgram"]
+SETS = 2048                             # bytes until the 68060's cache sets repeat
 
 NM = os.environ.get("GCC_NM", os.path.join(os.environ.get("PREFIX", os.path.expanduser("~/amiga-arm")),
                                            "bin", "m68k-amigaos-nm"))
@@ -135,8 +147,8 @@ def code_hunk_symbols(path):
     return out
 
 
-def offsets(mapfile):
-    """{function: offset in the code hunk} for every part of every hot function.
+def offsets(mapfile, wanted):
+    """{function: offset in the code hunk} for every part of every wanted function.
     2026-11-15: the k-th code hunk of an object is the k-th ".text" line of
     that object in the map. Until then only the first line counted and a
     symbol of the second hunk was placed against the first's base: core_array.o's
@@ -161,9 +173,27 @@ def offsets(mapfile):
                 break
             for v, nm in syms:
                 name = nm.lstrip("_")
-                if name.split(".")[0] in HOT:
+                if name.split(".")[0] in wanted:
                     found[name] = bases[obj][k] + v
     return found
+
+
+def vp_path(was, now):
+    """The second list: a warning, never more."""
+    if not was:
+        print("hot_layout: no places of the vertex program path in the reference -- gmake hot-layout-ref")
+        return
+    moved = [(n, was.get(n), now.get(n)) for n in sorted(set(was) | set(now))
+             if n not in was or n not in now or (was[n] - now[n]) % SETS != 0]
+    if not moved:
+        print("hot_layout: the vertex program path is in its cache sets (%d functions)" % len(now))
+        return
+    print("hot_layout: WARNING: %d of %d functions of the vertex program path left their cache sets -- Omega Tide's"
+          " frames may change by 1%% (fillers: lib/rglprog.c, src/core/vprog.c, clrfinal.c, vpparam.c)"
+          % (len(moved), len(set(was) | set(now))))
+    for n, a, b in moved:
+        by = "%+d bytes" % ((b - a + SETS // 2) % SETS - SETS // 2) if a is not None and b is not None else ""
+        print("  %-32s %6s -> %6s  %s" % (n, a if a is not None else "-", b if b is not None else "-", by))
 
 
 def main():
@@ -175,22 +205,32 @@ def main():
     if not os.path.exists(mapfile):
         sys.stderr.write("hot_layout: no %s\n" % mapfile)
         return 2
-    now = offsets(mapfile)
+    now = offsets(mapfile, HOT)
+    now_vp = offsets(mapfile, VP)
     if "--update" in sys.argv:
         with open(ref, "w") as f:
             f.write("# hot functions' offsets in minigl.library's code hunk (tools/hot_layout.py)\n")
             for name, off in sorted(now.items(), key=lambda kv: kv[1]):
                 f.write("%-32s %6d\n" % (name, off))
-        print("hot_layout: %s written, %d functions" % (ref, len(now)))
+            f.write("# the vertex program path's (a warning only, by cache set)\n")
+            for name, off in sorted(now_vp.items(), key=lambda kv: kv[1]):
+                f.write("%-32s %6d vp\n" % (name, off))
+        print("hot_layout: %s written, %d functions and %d of the vertex program path" % (ref, len(now), len(now_vp)))
         return 0
     if not os.path.exists(ref):
         sys.stderr.write("hot_layout: no %s -- gmake hot-layout-ref\n" % ref)
         return 2
     was = {}
+    was_vp = {}
     for line in open(ref):
         p = line.split()
-        if len(p) == 2 and not line.startswith("#"):
+        if line.startswith("#"):
+            continue
+        if len(p) == 2:
             was[p[0]] = int(p[1])
+        elif len(p) == 3 and p[2] == "vp":
+            was_vp[p[0]] = int(p[1])
+    vp_path(was_vp, now_vp)
     moved = [(n, was.get(n), now.get(n)) for n in sorted(set(was) | set(now)) if was.get(n) != now.get(n)]
     if not moved:
         print("hot_layout: the hot code sits where it sat (%d functions): no layout A/B needed" % len(now))

@@ -40,45 +40,176 @@
  * fog.o keeps its bytes. A program without fog sends what it always sent.
  */
 
+#include <stddef.h>
 #include "core.h"
 #include "coreint.h"
 #include "r200reg.h"
-#ifdef RGL_FOGPROBE
-#include "r2pm4.h"                  /* R2_PKT2 */
-#endif
+#include "sprite.h"                 /* Sprite_Emit, PS_BASE */
+#include "r2pm4.h"                  /* R2_PKT0, R2_PKT2 */
 
 #define FOG_USE_SPEC_ALPHA (3UL << 25)
 #define NO_FOG             0xffffffffUL
+#define FORGOTTEN          0xffffffffUL
+#define SWAPPED(v)         ((((v) & 0xffUL) << 24) | (((v) & 0xff00UL) << 8) | (((v) >> 8) & 0xff00UL) \
+                            | (((v) >> 24) & 0xffUL))
+
+/* The group computed its words anew each time: the colour twice, PP_MISC, the
+ * vector, the line width. MEASURED on Hamiller, Omega Tide, which switches its
+ * fog four times a frame: 11 of 2,225 frames in 60 s. So c->fog_last keeps the
+ * raw words each value came from: equal words, the same value. A new context's
+ * zeros are no fog mode and no alpha function. */
+
+#define RAW_WORDS 7                 /* fog_mode, _density, _start, _end, _color's rgb */
+#define RAW_VEC   4                 /* ... the vector's */
+#ifdef __GNUC__                     /* (SAS/C: an offsetof is no constant in an array's size) */
+typedef char FogRawWords[(offsetof(struct Core, fog_color) - offsetof(struct Core, fog_mode)
+                          == RAW_VEC * sizeof(ULONG)) ? 1 : -1];
+#endif
+
+/* apart: only for a new value, out of the lines a switch runs through */
+#ifdef __GNUC__
+#define FOG_APART __attribute__((noinline))
+#else
+#define FOG_APART
+#endif
 
 /* PP_FOG_COLOR for the program's colour */
 static ULONG FogColor(struct Core *c)
 {
-    return (Core_Unit255(c->fog_color[0]) << 16) | (Core_Unit255(c->fog_color[1]) << 8)
-         | Core_Unit255(c->fog_color[2]) | FOG_USE_SPEC_ALPHA;
+    struct CoreFogLast *l;
+
+    l = &c->fog_last;
+    if (R2_FBITS(c->fog_color[0]) != l->raw[4] || R2_FBITS(c->fog_color[1]) != l->raw[5]
+        || R2_FBITS(c->fog_color[2]) != l->raw[6])
+    {
+        l->raw[4] = R2_FBITS(c->fog_color[0]);
+        l->raw[5] = R2_FBITS(c->fog_color[1]);
+        l->raw[6] = R2_FBITS(c->fog_color[2]);
+        l->rgb = (Core_Unit255(c->fog_color[0]) << 16) | (Core_Unit255(c->fog_color[1]) << 8)
+               | Core_Unit255(c->fog_color[2]);
+    }
+    return l->rgb | FOG_USE_SPEC_ALPHA;
 }
 
 /* PP_MISC: the alpha test's reference and function, as hwvalid.h (D_ALPHA) */
-static ULONG Misc(struct Core *c)
+static FOG_APART void NewMisc(struct Core *c)
 {
-    return Core_Unit255(c->alpha_ref) | (Hw_DepthFunc(c->alpha_func) << R_ALPHA_TEST_SHIFT);
+    struct CoreFogLast *l;
+
+    l = &c->fog_last;
+    l->func = c->alpha_func;
+    l->ref = R2_FBITS(c->alpha_ref);
+    l->misc = Core_Unit255(c->alpha_ref) | (Hw_DepthFunc(c->alpha_func) << R_ALPHA_TEST_SHIFT);
 }
 
-/* PP_MISC and PP_FOG_COLOR, neighbours: one packet */
-static void Lead(struct Core *c, ULONG col)
+/* PP_MISC and PP_FOG_COLOR, neighbours: one packet; then PP_CNTL as the state
+ * block just wrote it, or as a fragment shader's image left it (FsSend keeps
+ * the shadow). cntl FORGOTTEN: without it (Fog_Lead; the tests' no_shadow) */
+static void Group(struct Core *c, ULONG col, ULONG cntl)
 {
-    ULONG v[2];
+    struct CoreFogLast *l;
+    struct R2Cs *cs;
+    ULONG *p;
+    ULONG misc;
+    ULONG h1;
+    ULONG h2;
 
-    v[0] = Misc(c);
-    v[1] = col;
-    R2E_Regs(c->cs, R_PP_MISC, 2, v);
+    l = &c->fog_last;
+    if (((c->alpha_func ^ l->func) | (R2_FBITS(c->alpha_ref) ^ l->ref)) != 0)
+        NewMisc(c);
+    misc = l->misc;
+    cs = c->cs;
+    p = R2_ROOM(cs, 5);
+    if (p == NULL)
+        return;
+    h1 = R2_PKT0(R_PP_MISC, 1);
+    h2 = R2_PKT0(R_PP_CNTL, 0);
+    if (cs->swap)
+    {
+        h1 = SWAPPED(R2_PKT0(R_PP_MISC, 1));
+        h2 = SWAPPED(R2_PKT0(R_PP_CNTL, 0));
+        R2_SWAPI(misc);
+        R2_SWAPI(col);
+        R2_SWAPI(cntl);                     /* (FORGOTTEN stays FORGOTTEN) */
+    }
+    *p++ = h1;
+    *p++ = misc;
+    *p++ = col;
+    if (cntl != FORGOTTEN)
+    {
+        *p++ = h2;
+        *p++ = cntl;
+    }
+    cs->ptr = p;
 }
 
-/* PP_CNTL as the state block just wrote it, or as a fragment shader's image
- * left it (FsSend keeps the shadow) */
-static void Cntl(struct Core *c)
+/* A value of the fog's or the line width is new: fog.c sends what differs from
+ * the card's, with the fog off the line width alone */
+static FOG_APART void Params(struct Core *c, ULONG on)
 {
-    if (c->hw_ppcntl != 0xffffffffUL)       /* (forgotten: the tests' no_shadow only) */
-        R2E_Reg(c->cs, R_PP_CNTL, c->hw_ppcntl);
+    struct CoreFogLast *l;
+    const ULONG *raw;
+    ULONG col;
+    ULONG i;
+
+    l = &c->fog_last;
+    raw = (const ULONG *) (const void *) &c->fog_mode;
+    col = FogColor(c);
+    if (on)
+        c->hw_fog[0] = col;                 /* the group's: fog.c finds it there already */
+    Fog_EmitBase(c);
+    l->raw_width = R2_FBITS(c->line_width);
+    l->linew = c->hw_linew;
+    if (on)
+    {
+        l->cd[0] = c->hw_fog[1];
+        l->cd[1] = c->hw_fog[2];
+        l->vec = 1;
+    }
+    for (i = 0; i < RAW_VEC; i++)
+        if (raw[i] != l->raw[i])
+        {
+            l->raw[i] = raw[i];
+            if (!on)
+                l->vec = 0;
+        }
+}
+
+/* The values are the old ones, but the card's are forgotten (the defaults were
+ * sent, a vertex program was where the vector is): the same again, in fog.c's
+ * order */
+static FOG_APART void Again(struct Core *c, ULONG on)
+{
+    struct CoreFogLast *l;
+    ULONG v[4];
+
+    l = &c->fog_last;
+    if (c->hw_linew == FORGOTTEN)
+    {
+        if (sprite_used)
+            Sprite_Emit(c);
+        else
+            R2E_Reg(c->cs, R_SE_TCL_POINT_SPRITE_CNTL, PS_BASE);
+        R2E_Reg(c->cs, R_SE_LINE_WIDTH, l->linew);
+        c->hw_linew = l->linew;
+    }
+    if (!on)
+        return;
+    if (!l->vec)
+    {
+        Params(c, on);
+        return;
+    }
+    if (c->hw_fog[1] == FORGOTTEN)
+    {
+        v[0] = 0;
+        v[1] = l->cd[0];
+        v[2] = l->cd[1];
+        v[3] = 0;
+        R2E_Vectors(c->cs, VP_FOG_ROW, 4, v);
+        c->hw_fog[1] = l->cd[0];
+        c->hw_fog[2] = l->cd[1];
+    }
 }
 
 #ifdef RGL_FOGPROBE
@@ -102,8 +233,13 @@ void Fog_Forget(struct Core *c)
 
 void Fog_Emit(struct Core *c)
 {
+    struct CoreFogLast *l;
+    const ULONG *a;
+    const ULONG *b;
+    ULONG on;
     ULONG had;
     ULONG col;
+    ULONG n;
 
 #ifdef RGL_FOGPROBE
     if (R2E_FogMode != FOGM_FIX)
@@ -112,25 +248,34 @@ void Fog_Emit(struct Core *c)
         return;
     }
 #endif
+    l = &c->fog_last;
+    on = c->enables & EN_FOG;
     had = c->hw_fog[0];
-    if (c->enables & EN_FOG)
+    a = (const ULONG *) (const void *) &c->fog_mode;
+    b = l->raw;
+    n = RAW_WORDS;
+    do
+        if (*a++ != *b++)
+            break;
+    while (--n != 0);
+    if (n != 0 || R2_FBITS(c->line_width) != l->raw_width)
+        Params(c, on);
+    else if (c->hw_linew == FORGOTTEN || (on && (c->hw_fog[1] == FORGOTTEN || !l->vec)))
+        Again(c, on);
+    col = l->rgb | FOG_USE_SPEC_ALPHA;
+    if (on)
     {
-        col = FogColor(c);
-        c->hw_fog[0] = col;                 /* the group's: fog.c finds it there already */
-        Fog_EmitBase(c);
+        c->hw_fog[0] = col;
         if (col == had)
             return;                         /* the vector, the line width: nothing of the group */
     }
     else
     {
-        Fog_EmitBase(c);
         if (had == NO_FOG)
             return;
-        col = FogColor(c);
         c->hw_fog[0] = NO_FOG;
     }
-    Lead(c, col);
-    Cntl(c);
+    Group(c, col, c->hw_ppcntl);
 #ifdef RGL_FOGPROBE
     R2E_FogExtra += 2;
 #endif
@@ -145,13 +290,24 @@ void Fog_Lead(struct Core *c)
         return;
     R2E_FogExtra++;
 #endif
-    Lead(c, FogColor(c));
+    Group(c, FogColor(c), FORGOTTEN);
     c->hw_fog[0] = NO_FOG;
     c->dirty |= D_FOG;
 }
 
 #ifdef RGL_FOGPROBE
 /* the probes' second round (r2emit.h, RadeonGLFogProbe=2001..2010) */
+
+static ULONG Misc(struct Core *c)
+{
+    return Core_Unit255(c->alpha_ref) | (Hw_DepthFunc(c->alpha_func) << R_ALPHA_TEST_SHIFT);
+}
+
+static void Cntl(struct Core *c)
+{
+    if (c->hw_ppcntl != FORGOTTEN)
+        R2E_Reg(c->cs, R_PP_CNTL, c->hw_ppcntl);
+}
 
 static void Fill(struct Core *c)
 {
@@ -198,11 +354,10 @@ static void ProbeEmit(struct Core *c)
         switch (R2E_FogMode)
         {
             case FOGM_COL_GROUP:
-                Lead(c, col);
-                Cntl(c);
+                Group(c, col, c->hw_ppcntl);
                 break;
             case FOGM_COL_MISC:
-                Lead(c, col);
+                Group(c, col, FORGOTTEN);
                 break;
             case FOGM_COL_CNTL:
                 R2E_Reg(c->cs, R_PP_FOG_COLOR, col);

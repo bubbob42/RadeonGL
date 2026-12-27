@@ -86,11 +86,27 @@ static void Hook(struct Core *c)
         core_state_hook(c);         /* the task's table: the VP group (lib/rgltable.c) */
 }
 
+/* Fillers: DrawDw to the file's end sit at 0.73's addresses. The parameters'
+ * code went to vpparam.c (2026-12-23) and all behind it slid 3 KB: GLBench's
+ * shader.fs.* lost 1 - 2.5 %, with not an instruction of theirs changed (the
+ * 68060's caches). A function of n bytes, never called. */
+#ifdef __GNUC__
+#define VPROG_FILL(name, n) \
+    static void __attribute__((used, noinline)) name(void) { __asm__ volatile (".skip " #n); }
+#else
+#define VPROG_FILL(name, n)
+#endif
+
 /* Update (a program on or off: SE_VAP_CNTL, the TCL state flush, the fixed
  * function's vectors forgotten) lives in vpfinal.c as VProg_Update, linked
  * behind everything: tcl-flush's growth (144 bytes) moved every object
  * behind vprog.o, and the 0.61 candidate ran GLQuake +0.3 % against 0.60
  * (2026-12-06). vprog.o keeps 0.60's size with VProg_LayoutPad below. */
+
+/* 2026-12-27: what a program's switch calls sits where 0.76 had it (its
+ * neighbours went to vplarge.c); VProg_Active is behind Send, in its old
+ * cache sets */
+VPROG_FILL(VProg_Fill0, 62)
 
 void VProg_Bind(struct Core *c, struct CoreVProg *p)
 {
@@ -118,32 +134,17 @@ void VProg_Enable(struct Core *c, ULONG on)
     VProg_Update(c, s, 0);
 }
 
-ULONG VProg_Active(struct Core *c)
-{
-    return (c->vp != NULL && (c->vp->active || c->vp->fs_active)) ? 1UL : 0UL;
-}
+VPROG_FILL(VProg_Fill4, 20)
 
 ULONG VProg_Enabled(struct Core *c)
 {
     return (c->vp != NULL && (c->vp->enabled || c->vp->fs_enabled)) ? 1UL : 0UL;
 }
 
-/* Fillers: DrawDw to the file's end sit at 0.73's addresses. The parameters'
- * code went to vpparam.c (2026-12-23) and all behind it slid 3 KB: GLBench's
- * shader.fs.* lost 1 - 2.5 %, with not an instruction of theirs changed (the
- * 68060's caches). A function of n bytes, never called. */
-#ifdef __GNUC__
-#define VPROG_FILL(name, n) \
-    static void __attribute__((used, noinline)) name(void) { __asm__ volatile (".skip " #n); }
-#else
-#define VPROG_FILL(name, n)
-#endif
-
 /* The parameters are gathered and sent by vpparam.c (2026-12-23) */
 
-/* 2026-12-27: Send sits where 0.76 had it, its first branch for a large
- * program (vplarge.c) taken from the filler behind it */
-VPROG_FILL(VProg_Fill0, 48)
+/* (2026-12-27: Send sits where 0.76 had it, its first branch for a large
+ * program (vplarge.c) taken from the filler behind it) */
 
 /* --- sending it -------------------------------------------------------------- */
 
@@ -241,7 +242,14 @@ static void HoldFixed(struct Core *c, struct CoreVPState *s)
         c->dirty &= ~(D_MATRIX | D_LIGHT | D_TEXGEN);
 }
 
-VPROG_FILL(VProg_Fill1, 2944)
+VPROG_FILL(VProg_Fill1, 1602)
+
+ULONG VProg_Active(struct Core *c)
+{
+    return (c->vp != NULL && (c->vp->active || c->vp->fs_active)) ? 1UL : 0UL;
+}
+
+VPROG_FILL(VProg_Fill5, 1304)
 
 /* An immediate draw's dwords at most (vertex.c Core_Begin's reserve) */
 static ULONG DrawDw(struct Core *c, ULONG units)

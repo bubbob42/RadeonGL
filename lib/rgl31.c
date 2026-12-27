@@ -4601,6 +4601,13 @@ void Hook_GLDrawElements(GLcontext context, GLenum mode, GLsizei count, GLenum t
         AutoDraw((struct Rgl *) context, mode, count, type, indices);
 }
 
+/* the table of a task with a context that has locked arrays itself, NULL: not
+ * known, ask TaskLocks. Set at a context's first lock, forgotten at every
+ * context's end. It saves AimElements the walk over the contexts, 25
+ * instructions and FindTask, Forbid and Permit, at each switch of a vertex
+ * program or fragment shader (2026-12-27) */
+static MGLDispatchTable *locks_table = NULL;
+
 /* a context of the calling task has locked arrays (split_min: rglsplit.c) */
 static BOOL TaskLocks(void)
 {
@@ -4618,14 +4625,6 @@ static BOOL TaskLocks(void)
     return yes;
 }
 
-/* rgltable.c's Aim, at its end: in front of what the table chose. An element
- * buffer's draws (16: TAB_EBO) take a lock themselves. */
-static void AimElements(MGLDispatchTable *t, ULONG want)
-{
-    if (!(want & 16UL) && !TaskLocks())
-        t->GLDrawElements = Hook_GLDrawElements;
-}
-
 /* a context's first glLockArraysEXT (rgltable.c Rgltab_SplitLock): the hook
  * out of the table */
 ULONG V31_FirstLock(struct Core *c)
@@ -4637,6 +4636,7 @@ ULONG V31_FirstLock(struct Core *c)
     r = (struct Rgl *) c;
     r->split_min = Core_SplitMin(c);
     t = Shell_TaskTable();
+    locks_table = t;
     if (t == NULL || t->GLDrawElements != Hook_GLDrawElements)
         return r->split_min;
     groups = FALSE;
@@ -4657,18 +4657,16 @@ static void AutoBack(void)
 {
     MGLDispatchTable *t;
 
+    locks_table = NULL;
     t = Shell_TaskTable();
     if (t != NULL && t->GLDrawElements == RglHook_GLDrawElements && !TaskLocks())
         t->GLDrawElements = Hook_GLDrawElements;
 }
 
-/* rgltable.c's Aim, at its end: while blending is on (TAB_VB) the draws are
- * the collector's -- after whatever else the table chose for them */
-void V31_Aim(MGLDispatchTable *t, ULONG want)
+/* While blending is on (TAB_VB) the draws are the collector's -- after
+ * whatever else the table chose for them */
+static __attribute__((noinline)) void AimOurs(MGLDispatchTable *t, ULONG want)
 {
-    AimElements(t, want);
-    if (!core31_tab_used)
-        return;                         /* 2026-12-13: blending never on, no slot of ours */
     AimR(t, want);
     /* a vertex program replaces the TCL's blend: its own draws (TAB_VP) */
     if (!(want & TAB_VB) || (want & TAB_VB_VP))
@@ -4692,6 +4690,26 @@ void V31_Aim(MGLDispatchTable *t, ULONG want)
     t->GLDrawArrays = Vb_GLDrawArrays;
     t->GLMultiDrawArrays = Vb_GLMultiDrawArrays;
     t->GLDrawElements = Vb_GLDrawElements;
+}
+
+/* A table whose task has locked nothing: the hook in front of what the table
+ * chose. An element buffer's draws (16: TAB_EBO) take a lock themselves. */
+static __attribute__((noinline)) void AimElements(MGLDispatchTable *t, ULONG want)
+{
+    if (!(want & 16UL) && !TaskLocks())
+        t->GLDrawElements = Hook_GLDrawElements;
+    if (core31_tab_used)
+        AimOurs(t, want);
+}
+
+/* rgltable.c's Aim, at its end, at each switch of a program or shader: two
+ * compares where the program locks its arrays itself */
+void V31_Aim(MGLDispatchTable *t, ULONG want)
+{
+    if (t != locks_table)
+        AimElements(t, want);
+    else if (core31_tab_used)
+        AimOurs(t, want);               /* 2026-12-13: blending never on, no slot of ours */
 }
 
 /* --- point sprites and a vertex program's point size (sprite.c), 2026-12-26 --------- */
@@ -4733,25 +4751,14 @@ static void SpriteTell(struct Core *c)
         core_state_hook(c);             /* armed before: the group on, if it is not */
 }
 
-static void (*prog_enable)(ULONG cap, ULONG on) = NULL;     /* rglprog.c's */
-
-/* r2sEnable / r2sDisable: ARB_vertex_program's other cap is glEnable's too,
- * one state behind both; the rest is rglprog.c's */
-static void SpriteEnableCap(ULONG cap, ULONG on)
+/* r2sEnable / r2sDisable of a cap rglprog.c does not know: ARB_vertex_program's
+ * other one is glEnable's too, one state behind both. The answer: GL's error */
+ULONG V31_ProgCap(struct Rgl *r, ULONG cap, ULONG on)
 {
-    MGLDispatchTable *t;
-    GLcontext x;
-
     if (cap != RGLP_VERTEX_PROGRAM_POINT_SIZE_ARB)
-    {
-        prog_enable(cap, on);
-        return;
-    }
-    t = Shell_TaskTable();              /* the calling task's context (rglprog.c's Ctx) */
-    x = (t == NULL) ? (GLcontext) Rgl_CurrentContext
-      : (t->currentContext != NULL) ? (GLcontext) *t->currentContext : NULL;
-    if (x != NULL)
-        MiniGLDispatchTable.MGLSetState(x, (GLenum) cap, (GLboolean) (on ? GL_TRUE : GL_FALSE));
+        return GL_INVALID_ENUM;
+    MiniGLDispatchTable.MGLSetState((GLcontext) r, (GLenum) cap, (GLboolean) (on ? GL_TRUE : GL_FALSE));
+    return 0;
 }
 
 /* autolock.c's switch, for measuring (2026-12-27): RadeonGLAutoLock = the
@@ -4774,15 +4781,10 @@ static ULONG AutoElementsCost(ULONG def)
  * sprite.c told how to reach the table, autolock.c how to ask for its switch */
 const struct RglProgIface *RglProg_Iface(void)
 {
-    static struct RglProgIface door;
-
-    door = *RglProg_IfaceBase();
-    prog_enable = door.EnableCap;
-    door.EnableCap = SpriteEnableCap;
     sprite_tell = SpriteTell;
     core_auto_ask = AutoLockMin;
     core_autoix_ask = AutoElementsCost;
-    return &door;
+    return RglProg_IfaceBase();
 }
 
 /* --- MGLSetPointer's empty sprite (rgl.c) ------------------------------------------- */
@@ -4862,6 +4864,5 @@ void V31_TexR(struct Core *c)
     TexRSlots(c);
 }
 
-/* the two 64 bytes together: what is linked behind keeps its place in the
- * 68060's cache lines (and autolock.o its address, vplarge.c VpLarge_Pad) */
-const unsigned char Rgl31_Pad[4] = { 0x52 };
+/* what is linked behind keeps its place in the 68060's cache sets */
+const unsigned char Rgl31_Pad[68] = { 0x52 };

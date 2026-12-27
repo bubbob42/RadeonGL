@@ -190,3 +190,7 @@ void Core_ViewportFit(struct Core *c)
         v[i] = R2Cs_FloatBits(f[i]);
     (void) R2E_Regs(c->cs, R_SE_VPORT_XSCALE, 6, v);
 }
+
+/* 2026-12-27: Core_Clear no longer computes the fog's group itself: the 156
+ * bytes stay, and vpparam.c behind sits where 0.76 had it */
+const unsigned char Clear_Pad[156] = { 0x52 };
