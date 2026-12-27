@@ -462,6 +462,10 @@ Für Programmierer:
       mit Supersampling 2x2 (siehe @{" Einstellungen " link Settings})
       verdoppelt RadeonGL die Werte von glPointSize für das größere
       Bild, und der Bereich nennt dort 1 und 1023.
+    * Am Rand: Ein Punkt oder Sprite, dessen Mitte den Viewport verlässt,
+      verschwindet ganz, wie OpenGL es erlaubt; er wird dort nicht
+      abgeschnitten. (Ein Scissor-Rechteck schneidet ihn ab.) Ein großes
+      Sprite wie einen Blendenfleck besser als Viereck zeichnen.
     * Geschwindigkeit: Alle Sprites einer Art gehören in EINEN
       Zeichenaufruf. Ein Zeichenaufruf mit Sprites, deren Koordinaten
       ersetzt sind, wartet zweimal auf die 3D-Einheit, davor und danach,

@@ -432,6 +432,9 @@ For programmers:
       @{" Settings " link Settings}) RadeonGL doubles glPointSize's
       values for the bigger picture, and the range says 1 and 1023
       there.
+    * At the edge: a point or sprite whose centre leaves the viewport
+      vanishes whole, as OpenGL allows; it is not cut off there. (A
+      scissor box does cut it.) Draw a big one, a lens flare, as a quad.
     * Speed: put all the sprites of one kind into ONE draw. A draw of
       sprites with replaced coordinates waits twice for the 3D engine,
       before and after it, while blending or the alpha test is on. A draw
