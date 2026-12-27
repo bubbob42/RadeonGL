@@ -142,12 +142,14 @@ const char *Sim_PvsFaultName(ULONG code);
 /* The GL state a compiled program's bindings read (Sim_LoadRvp):
  * program.local[96] and program.env[96] (four floats each), the matrices
  * by RVP_MTX_* (modelview, projection, mvp, texture 0..5), 16 floats
- * column-major as GL keeps them. NULL reads as zeros / the identity. */
+ * column-major as GL keeps them. NULL reads as zeros / the identity.
+ * high: local and env have 192 entries (a large program). */
 struct SimRvpState
 {
     const float *local;
     const float *env;
     const float *mtx[9];
+    ULONG high;
 };
 
 #define SIM_RVP_E_SIZE      (-1)    /* shorter than its header says, or not dword-sized */

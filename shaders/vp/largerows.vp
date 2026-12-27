@@ -1,0 +1,26 @@
+!!ARBvp1.0
+# largerows.vp -- a large program (tools/vpcompile.py --large; 2026-12-27): 192
+# parameters, few instructions. palette.vp's idea with twice the room: the
+# vertex names a row (colour alpha: 0..186), program.local[row] moves it by .xy
+# and adds .z to its red and .w to its green. The rows lie in both banks: 0..95
+# are written first, 96..191 behind them. A row that keeps its value is not
+# sent again. (test/host/test_vplarge.c, glsmoke/glvplarge.c)
+ADDRESS a;
+TEMP t;
+PARAM row[] = { program.local[0..186] };
+PARAM mvp[4] = { state.matrix.mvp };
+PARAM k = { 255, 0.5, 0, 1 };
+# ARL rounds down: the half keeps row n from becoming n - 1
+MAD t.x, vertex.color.w, k.x, k.y;
+ARL a.x, t.x;
+MOV t, vertex.position;
+ADD t.xy, t, row[a.x];
+DP4 result.position.x, mvp[0], t;
+DP4 result.position.y, mvp[1], t;
+DP4 result.position.z, mvp[2], t;
+DP4 result.position.w, mvp[3], t;
+ADD t, vertex.color, row[a.x].zwzw;
+SWZ result.color, t, x, y, 0, 1;
+# with GL_FOG on: 1 = no fog (lib/r2s/README.md, Fog under a program)
+MOV result.color.secondary, k.zzzw;
+END

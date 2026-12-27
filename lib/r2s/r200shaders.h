@@ -47,7 +47,8 @@
  *     python3 tools/vpcompile.py prog.vp -o prog.rvp     (or --c-array NAME)
  * and loaded with GL_PROGRAM_FORMAT_RVP_RGL (the text travels inside, for
  * other implementations). Limits: 64 instructions, 96 parameters, 12
- * temporaries. Inputs: vertex.position, vertex.normal, vertex.color
+ * temporaries; with --large 128 and 192, where r2sGetProgramivARB(
+ * GL_MAX_PROGRAM_NATIVE_INSTRUCTIONS_ARB) says 128. Inputs: vertex.position, vertex.normal, vertex.color
  * (primary) and vertex.texcoord[n].xy of the active texture units -- what
  * MiniGL's vertices carry. Display lists do not record the library's
  * calls; a list replayed while a program runs uses it.

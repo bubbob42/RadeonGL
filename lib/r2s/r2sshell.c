@@ -133,7 +133,8 @@
 *       - 64 R200 instructions (one ARB instruction can become several),
 *         96 parameter vectors and 12 temporaries. Each parameter source
 *         after the first in one instruction costs a copy, so the
-*         instructions run out first.
+*         instructions run out first. More instructions or parameters: a
+*         large program, see below.
 *       - One ADDRESS register; ARL and relative addressing of PARAM
 *         arrays, array[a.x + n], since RadeonGL 0.74 (minigl.library
 *         before that refuses the program).
@@ -151,6 +152,30 @@
 *         result.fogcoord reaches no pixel: nothing passes it on to the
 *         fog stage. For fog, see below. result.pointsize counts only
 *         while GL_VERTEX_PROGRAM_POINT_SIZE_ARB is enabled, see below.
+*
+*       LARGE PROGRAMS
+*
+*       With --large, vpcompile.py takes up to 128 instructions, up to 192
+*       parameter vectors, program.local[0..191] and program.env[0..191].
+*       A program over 64 instructions or over 96 parameters is a large
+*       one; one that fits the smaller limits comes out the same with and
+*       without --large and runs as it always did.
+*
+*       An older minigl.library refuses a large program
+*       (GL_INVALID_OPERATION from r2sProgramStringARB()). Ask first, with
+*       r2sGetProgramivARB():
+*
+*       GL_MAX_PROGRAM_NATIVE_INSTRUCTIONS_ARB - 128, or 64
+*       GL_MAX_PROGRAM_NATIVE_PARAMETERS_ARB   - 192, or 96
+*
+*       What it costs: a large program uses the memory the fixed function
+*       keeps its own values in, so all of it, code and parameters, goes to
+*       the card once in every frame, after a glClear() and after every
+*       draw of the fixed function or of another program. That is some
+*       1300 longwords for 128 instructions and 192 parameters, where a
+*       small program takes 800 at most. Draws in a row with the same
+*       program send only the parameters that changed. So draw everything
+*       a large program draws in one go.
 *
 *       POINT SIZES AND POINT SPRITES
 *
@@ -276,8 +301,9 @@
 *       (its matrices, lights, materials, texture matrices and fog
 *       parameters): the next fixed-function draw sends all of it again.
 *       Programs need do nothing about it; switching between a program and
-*       the fixed function costs those uploads. Whether the parameter bank
-*       aliases the fixed function's lights at 0x000 as well is untested.
+*       the fixed function costs those uploads. The parameter bank shares
+*       its memory with the fixed function's lights and fog in the same way
+*       (measured).
 *
 *   NOTES
 *       - At most 16 contexts at a time can hold program objects or
@@ -572,7 +598,7 @@ static void L_DeletePrograms(register LONG n __asm("d0"), register const ULONG *
 *   FUNCTION
 *       Binds program to GL_VERTEX_PROGRAM_ARB in the current context. An
 *       unused name, generated or not, becomes a new program object with
-*       no program loaded and its 96 local parameters at (0, 0, 0, 0).
+*       no program loaded and its local parameters at (0, 0, 0, 0).
 *       Binding 0 means no program.
 *
 *       The bound program is the one r2sProgramStringARB(),
@@ -638,7 +664,7 @@ static void L_BindProgram(register ULONG target __asm("d0"), register ULONG id _
 *       Loads a vertex program compiled by tools/vpcompile.py, an RVP
 *       blob, into the bound program object. The library checks all of the
 *       blob before it takes any of it: the magic and version, the counts
-*       against the v1 limits, that the blob is as long as its header
+*       against the limits, that the blob is as long as its header
 *       says, every instruction's opcode, destination and sources, and
 *       every parameter binding. Only a blob that passes replaces the
 *       object's program; a refused one leaves the object as it was, with
@@ -648,10 +674,13 @@ static void L_BindProgram(register ULONG target __asm("d0"), register ULONG id _
 *
 *       What a blob may hold (v1):
 *
-*       - 1 to 64 instructions, with opcodes vpcompile.py emits; ARL and
+*       - 1 to 128 instructions, with opcodes vpcompile.py emits; ARL and
 *         relative addressing since RadeonGL 0.74.
-*       - Up to 96 parameter vectors, 96 bindings and 96 literal
-*         constants; temporaries 0 to 11.
+*       - Up to 192 parameter vectors, bindings and literal constants;
+*         temporaries 0 to 11.
+*       - Over 64 instructions or 96 parameters: only where
+*         r2sGetProgramivARB() names the larger limits (LARGE PROGRAMS in
+*         --background--).
 *       - Inputs: position (required), normal, primary colour, texture
 *         coordinates 0 to 5.
 *       - Outputs: position (required, and not written after the
@@ -683,6 +712,8 @@ static void L_BindProgram(register ULONG target __asm("d0"), register ULONG id _
 *           is refused (string NULL, not an RVP blob, another RVP version,
 *           over a limit, damaged). Also between glBegin() and glEnd():
 *           nothing happens.
+*       GL_OUT_OF_MEMORY
+*           No memory for a large program; the object is as it was.
 *       GL_INVALID_VALUE
 *           len is negative.
 *
@@ -724,8 +755,7 @@ static void L_BindProgram(register ULONG target __asm("d0"), register ULONG id _
 *       instruction (vpcompile.py names the line). A program that does not
 *       read vertex.position or does not write result.position is refused,
 *       as Mesa's R200 driver refuses it; the extension would load it. The
-*       limits are below the extension's minimums (64 instructions, not
-*       128).
+*       extension's minimum of 128 instructions needs --large.
 *
 *       Every load, like every bind, makes the next fixed-function draw
 *       send the fixed function's matrices, lights and materials again
@@ -766,7 +796,8 @@ static void L_ProgramString(register ULONG target __asm("d0"), register ULONG fo
 *   INPUTS
 *       target - GL_VERTEX_PROGRAM_ARB.
 *
-*       index - 0 to 95.
+*       index - 0 to 191; to 95 where GL_MAX_PROGRAM_NATIVE_PARAMETERS_ARB
+*       is 96.
 *
 *       params - four FLOATs: x, y, z, w.
 *
@@ -776,9 +807,10 @@ static void L_ProgramString(register ULONG target __asm("d0"), register ULONG fo
 *       GL_INVALID_ENUM
 *           target is not GL_VERTEX_PROGRAM_ARB.
 *       GL_INVALID_VALUE
-*           index is 96 or more, or params is NULL.
+*           index is past the last one, or params is NULL.
 *       GL_OUT_OF_MEMORY
-*           No memory for the context's program state.
+*           No memory for the context's program state, or for the
+*           parameters from 96 on (their first use takes 1.5 KB).
 *       GL_INVALID_OPERATION
 *           Called between glBegin() and glEnd(): nothing happens.
 *
@@ -815,7 +847,7 @@ static void L_ProgramEnvParameter4fv(register ULONG target __asm("d0"), register
 *
 *   FUNCTION
 *       Sets program.local[index] of the bound program object to the four
-*       floats at params. Every program object has 96 of its own, starting
+*       floats at params. Every program object has 192 of its own, starting
 *       at (0, 0, 0, 0). They can be set as soon as the object is bound,
 *       before its first load, and keep their values when another program
 *       is loaded into the object. A running program gets the new value at
@@ -824,7 +856,8 @@ static void L_ProgramEnvParameter4fv(register ULONG target __asm("d0"), register
 *   INPUTS
 *       target - GL_VERTEX_PROGRAM_ARB.
 *
-*       index - 0 to 95.
+*       index - 0 to 191; to 95 where GL_MAX_PROGRAM_NATIVE_PARAMETERS_ARB
+*       is 96.
 *
 *       params - four FLOATs: x, y, z, w.
 *
@@ -834,7 +867,10 @@ static void L_ProgramEnvParameter4fv(register ULONG target __asm("d0"), register
 *       GL_INVALID_ENUM
 *           target is not GL_VERTEX_PROGRAM_ARB.
 *       GL_INVALID_VALUE
-*           index is 96 or more, or params is NULL.
+*           index is past the last one, or params is NULL.
+*       GL_OUT_OF_MEMORY
+*           No memory for the object's parameters from 96 on (their first
+*           use takes 1.5 KB).
 *       GL_INVALID_OPERATION
 *           No program object is bound (0 is bound). Also between
 *           glBegin() and glEnd(): nothing happens.
@@ -1045,13 +1081,13 @@ static ULONG L_IsProgram(register ULONG id __asm("d0"))
 *       program; the NATIVE names give the same values as the others:
 *
 *       GL_MAX_PROGRAM_INSTRUCTIONS_ARB
-*           64
+*           128 (64 in a RadeonGL without large programs)
 *       GL_MAX_PROGRAM_PARAMETERS_ARB
-*           96
+*           192 (96)
 *       GL_MAX_PROGRAM_LOCAL_PARAMETERS_ARB
-*           96
+*           192 (96)
 *       GL_MAX_PROGRAM_ENV_PARAMETERS_ARB
-*           96
+*           192 (96)
 *       GL_MAX_PROGRAM_TEMPORARIES_ARB
 *           12
 *       GL_MAX_PROGRAM_ATTRIBS_ARB
@@ -1115,9 +1151,9 @@ static ULONG L_IsProgram(register ULONG id __asm("d0"))
 *       is read here, not with glGetIntegerv(), which in MiniGL does not
 *       know it. GL_PROGRAM_INSTRUCTIONS_ARB and the other counts are the
 *       R200's after translation, not the counts of the ARB text. The
-*       limits are below the extension's minimums: 64 instructions (128),
-*       12 attributes (16). One address register since RadeonGL 0.74,
-*       0 before.
+*       attributes are below the extension's minimum: 12 (16), and so are
+*       the instructions in a RadeonGL without large programs: 64 (128).
+*       One address register since RadeonGL 0.74, 0 before.
 *       GL_MAX_PROGRAM_ATTRIBS_ARB says 12, although a v1 program can read
 *       9 inputs (position, normal, colour, texture coordinates 0 to 5).
 *
@@ -1154,8 +1190,9 @@ static void L_GetProgramiv(register ULONG target __asm("d0"), register ULONG pna
 *
 *       not an RVP blob (tools/vpcompile.py)
 *       RVP version not supported
-*       more instructions than v1 takes (64)
-*       more parameters than v1 takes (96)
+*       more instructions than the R200 has (128)
+*       more parameters than the R200 has (192)
+*       no memory for a large program
 *       position end past the program
 *       the program must read and write the position
 *       the program reads an input v1 does not fetch

@@ -41,6 +41,7 @@
 #include "r200sim.h"
 #include "vp_sprite.h"
 #include "vp_transform.h"
+#include "vp_vplsize.h"
 
 #define W_          320
 #define H_          240
@@ -802,6 +803,32 @@ static void test_twice(void)
     CHECK_INT(prog.ninstr, VP_MAX_INST);
     Render("twice3");
     CHECK_INT(FourBad(50, 4, 8, 16, 32, "wwww"), 0);
+    /* a large program (vplarge.c, 2026-12-27): 127 instructions leave room
+     * for the one, loaded with one more they do not */
+    for (i = 0; i < 2; i++)
+    {
+        const char *why;
+
+        Fresh();
+        Quarters(1, 0);
+        Program(255.0f);
+        CHECK_INT(VProgL_Load(&core, &prog, vp_vplsize, sizeof(vp_vplsize), &why), 0);
+        CHECK_INT(prog.ninstr, 127);
+        CHECK(prog.lg != NULL && prog.lg->instr != prog.instr);
+        if (i == 1)
+        {
+            memcpy(&prog.lg->instr[127 * 4], &prog.lg->instr[126 * 4], 16);
+            prog.ninstr = 128;
+        }
+        VProg_Bind(&core, &prog);
+        Core_Enable(&core, GL_VERTEX_PROGRAM_POINT_SIZE_ARB, 1);
+        Core31_Sprite(&core, 0)->twice = 1;
+        Four(50.0f);
+        CHECK_INT(prog.ninstr, 128);
+        Render(i == 0 ? "twice-large" : "twice-large2");
+        CHECK_INT(i == 0 ? FourBad(50, 8, 16, 32, 64, "wwww") : FourBad(50, 4, 8, 16, 32, "wwww"), 0);
+        CHECK_INT(VProgL_Load(&core, &prog, vp_sprite, sizeof(vp_sprite), &why), 0);   /* its memory */
+    }
 }
 
 static void test_polymode(void)

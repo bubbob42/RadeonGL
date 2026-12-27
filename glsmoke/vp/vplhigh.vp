@@ -1,0 +1,18 @@
+!!ARBvp1.0
+# vplhigh.vp -- test_vplarge.c: a small program by its code and its rows, a
+# large one by the numbers it asks for (program.local[96..], program.env[96..]).
+PARAM mvp[4] = { state.matrix.mvp };
+TEMP c;
+DP4 result.position.x, mvp[0], vertex.position;
+DP4 result.position.y, mvp[1], vertex.position;
+DP4 result.position.z, mvp[2], vertex.position;
+DP4 result.position.w, mvp[3], vertex.position;
+ADD c, vertex.color, program.local[96];
+ADD c, c, program.local[5];
+ADD c, c, program.local[191];
+ADD c, c, program.env[3];
+ADD c, c, program.env[95];
+ADD c, c, program.env[96];
+ADD c, c, program.env[191];
+MOV result.color, c;
+END

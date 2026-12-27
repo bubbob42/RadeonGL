@@ -31,6 +31,19 @@ static float FBits(ULONG b)
     return f;
 }
 
+/* The TCL's vector memory has two banks of each kind, and a write to the
+ * first lands in the second as well, one to the second stays there. MEASURED
+ * on the card (Hamiller): parameters 0x000-0x05f -> 0x100 (GLBank,
+ * 2026-12-24), instructions 0x080-0x0bf -> 0x180 (GLCode, 2026-12-27). The
+ * fixed function reads the second copy (GLBenchToggleProg, 2026-12-05: a
+ * program of 12 instructions at 0x180 alone spoilt its MVP at 0x088). */
+#define FF_COPY 0x100
+
+static int Copies(ULONG vec)
+{
+    return vec < 0x060 || (vec >= 0x080 && vec < 0x0c0);
+}
+
 void Sim_Init(struct Sim *s, ULONG *vram, ULONG vram_gpu, ULONG vram_size,
               ULONG swap, ULONG tex_swap)
 {
@@ -291,7 +304,7 @@ static void TexGen(struct Sim *s, struct V *v)
         }
         else if (input == 9)
         {
-            m = &s->vec[R_VS_MATRIX_0_MV * 4];
+            m = &s->vec[(FF_COPY + R_VS_MATRIX_0_MV) * 4];
             for (k = 0; k < 4; k++)
                 gin[k] = m[k * 4 + 0] * v->x + m[k * 4 + 1] * v->y + m[k * 4 + 2] * v->z + m[k * 4 + 3] * v->w;
         }
@@ -307,7 +320,7 @@ static void TexGen(struct Sim *s, struct V *v)
             in[k] = (sel & (1UL << k)) ? src[set][k] : gin[k];
         if (ctl0 & (0x100UL << u))
         {
-            m = &s->vec[(R_VS_MATRIX_3_TEX0 + 4 * u) * 4];
+            m = &s->vec[(FF_COPY + R_VS_MATRIX_3_TEX0 + 4 * u) * 4];
             for (k = 0; k < 4; k++)
                 out[k] = m[k * 4 + 0] * in[0] + m[k * 4 + 1] * in[1] + m[k * 4 + 2] * in[2] + m[k * 4 + 3] * in[3];
         }
@@ -329,7 +342,7 @@ static void TexGen(struct Sim *s, struct V *v)
 static void Transform(struct Sim *s, struct V *v)
 {
     float x = v->x, y = v->y, z = v->z, w = v->w;
-    const float *m = &s->vec[R_VS_MATRIX_2_MVP * 4];   /* four rows */
+    const float *m = &s->vec[(FF_COPY + R_VS_MATRIX_2_MVP) * 4];   /* four rows */
 
     if (!(REG(s, R_SE_VAP_CNTL) & R_VAP_TCL_ENABLE))
         return;
@@ -2183,6 +2196,11 @@ void Sim_Run(struct Sim *s, const ULONG *dwraw, ULONG n)
                     {
                         s->vec[s->vec_addr] = FBits(val);
                         s->vecraw[s->vec_addr] = val;
+                        if (Copies(s->vec_addr / 4))
+                        {
+                            s->vec[s->vec_addr + FF_COPY * 4] = FBits(val);
+                            s->vecraw[s->vec_addr + FF_COPY * 4] = val;
+                        }
                     }
                     s->vec_addr++;
                 }
@@ -2550,7 +2568,7 @@ LONG Sim_LoadRvp(struct Sim *s, const void *blob, ULONG size, const struct SimRv
                 continue;
             case RVP_BIND_LOCAL:
             case RVP_BIND_ENV:
-                if (a >= 96 || b != 0)
+                if (a >= ((gl != NULL && gl->high) ? 192UL : 96UL) || b != 0)
                     return SIM_RVP_E_BIND;
                 if (kind == RVP_BIND_LOCAL && gl != NULL && gl->local != NULL)
                     memcpy(vec, gl->local + 4 * a, sizeof(vec));

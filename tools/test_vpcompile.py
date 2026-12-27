@@ -353,6 +353,12 @@ class GLState(object):
         self.texture = [dominant(True) for _ in range(6)]
         self.local = [[r(-4, 4) for _ in range(4)] for _ in range(96)]
         self.env = [[r(-4, 4) for _ in range(4)] for _ in range(96)]
+        # [96..191], a large program's: from their own numbers, so that the
+        # small programs' vertices stay what they were
+        own = random.Random(repr(self.local[0]))
+        for a in (self.local, self.env):
+            a += [[f32(own.uniform(-4, 4)) for _ in range(4)]
+                  for _ in range(96)]
 
     def base(self, name, unit):
         if name == 'modelview':
@@ -682,8 +688,9 @@ def _rough_abs(v):
 
 class PvsMachine(object):
 
-    def __init__(self, blob_bytes):
+    def __init__(self, blob_bytes, large=False):
         self.b = Blob(blob_bytes)
+        self.large = large
         b = self.b
         if not 1 <= b.ninstr <= H['R2PVS_MAX_INST']:
             raise HardwareRule('%d instructions' % b.ninstr)
@@ -698,7 +705,7 @@ class PvsMachine(object):
             if kind == H['RVP_BIND_CONST']:
                 ok = a < b.nconst and bb == 0
             elif kind in (H['RVP_BIND_LOCAL'], H['RVP_BIND_ENV']):
-                ok = a < 96 and bb == 0
+                ok = a < (192 if self.large else 96) and bb == 0
             elif kind == H['RVP_BIND_MATRIX']:
                 ok = a <= H['RVP_MTX_TEXTURE0'] + 5 and \
                     (bb & ~(3 | H['RVP_MTXF_INVERSE'] |
@@ -1018,14 +1025,15 @@ def compare(ref_outs, pvs_outs, tol, context):
     return n
 
 
-def run_both(text, n=48, seed=1, setup=None, modes=(False, True)):
+def run_both(text, n=48, seed=1, setup=None, modes=(False, True),
+             large=False):
     """Compile text, run both evaluators on n random vertices/states per
     mode.  setup(state, vertex, i) may set particular values.  Returns
     (blob, compared, possible) counts."""
-    blob = vpc.compile_program(text).blob()
-    prog = vpc.parse(text)
+    blob = vpc.compile_program(text, large=large).blob()
+    prog = vpc.parse(text, large=large)
     ref = ArbReference(prog)
-    pvs = PvsMachine(blob)
+    pvs = PvsMachine(blob, large)
     rng = random.Random(seed)
     compared = 0
     possible = 0
@@ -1060,8 +1068,9 @@ def frame(body, decl=''):
 
 class Base(unittest.TestCase):
 
-    def check(self, text, n=48, seed=1, setup=None, min_ratio=0.25):
-        blob, compared, possible = run_both(text, n, seed, setup)
+    def check(self, text, n=48, seed=1, setup=None, min_ratio=0.25,
+              large=False):
+        blob, compared, possible = run_both(text, n, seed, setup, large=large)
         self.assertGreater(compared, 0)
         self.assertGreaterEqual(compared, min_ratio * possible,
                                 'too few defined results to compare')
@@ -1070,9 +1079,9 @@ class Base(unittest.TestCase):
     def check_body(self, body, **kw):
         return self.check(frame(body), **kw)
 
-    def assertError(self, text, line, fragment, full_banks=False):
+    def assertError(self, text, line, fragment, large=False):
         with self.assertRaises(vpc.CompileError) as cm:
-            vpc.compile_program(text, full_banks=full_banks)
+            vpc.compile_program(text, large=large)
         e = cm.exception
         self.assertIn(fragment, e.msg)
         self.assertEqual(e.line, line, 'line of %r' % e.msg)
@@ -1509,11 +1518,11 @@ class TestTricky(Base):
         # the 65th instruction is the last MOV, on line 3 + 63 + 1
         self.assertError(prog(65), 67, 'more than 64 hardware')
         # the hardware's banks, asked for
-        b = Blob(vpc.compile_program(prog(128), full_banks=True).blob())
+        b = Blob(vpc.compile_program(prog(128), large=True).blob())
         self.assertEqual(b.ninstr, 128)
         # the 129th instruction is the last MOV, on line 3 + 127 + 1
         self.assertError(prog(129), 131, 'more than 128 hardware',
-                         full_banks=True)
+                         large=True)
 
     def test_relative_addressing(self):
         # the palette program: three rows a part, the part from the vertex;
@@ -1567,8 +1576,71 @@ class TestTricky(Base):
         self.assertEqual((b.ninstr, b.nparams), (64, 62))
         # in v1 the 64 instructions run out before the 96 parameters
         self.assertError(prog(63), 3 + 63 + 1, 'more than 64 hardware')
-        b = Blob(vpc.compile_program(prog(97), full_banks=True).blob())
+        b = Blob(vpc.compile_program(prog(97), large=True).blob())
         self.assertEqual(b.nparams, 97)
+
+    def test_large(self):
+        # 128 instructions, 63 of them with a row of its own from both ends
+        # of local and env: all of them in the result
+        text = ('!!ARBvp1.0\nTEMP t;\nMOV t, vertex.position;\n' +
+                ''.join('MUL t, t, vertex.normal;\n'
+                        'ADD t, t, program.%s[%d];\n'
+                        % (('local', 191 - k) if k & 1 else ('env', 95 + k))
+                        for k in range(63)) +
+                'MOV result.position, t;\nEND\n')
+        b = self.check(text, n=16, min_ratio=0.9, large=True)
+        self.assertEqual((b.ninstr, b.nparams), (128, 63))
+        self.assertError(text, 7, 'program.local[190]: v1 has 96 (0..95) '
+                         '(--large: 192')
+        with self.assertRaises(vpc.CompileError) as cm:
+            vpc.compile_program(re.sub(r'\[\d+\]', '[0]', text))
+        self.assertIn('more than 64 hardware instructions (--large: 128',
+                      cm.exception.msg)
+        # 192 rows, one read by the vertex's own number
+        text = ('!!ARBvp1.0\nADDRESS a;\n'
+                'PARAM m[192] = { program.local[0..191] };\n'
+                'MOV result.position, vertex.position;\n'
+                'ARL a.x, vertex.normal.x;\n'
+                'MOV result.color, m[a.x];\n'
+                'MOV result.color.secondary, m[191];\nEND\n')
+
+        def setup(st, vx, i):
+            vx.normal[0] = float(i)
+        b = self.check(text, n=192, setup=setup, min_ratio=0.9, large=True)
+        self.assertEqual(b.nparams, 192)
+        self.assertError(text, 3, 'v1 has 96')
+        self.assertError(text.replace('192', '193').replace('191', '192'), 3,
+                         'v1 has 192 (0..191)', large=True)
+        text = ('!!ARBvp1.0\nTEMP t;\nMOV t, vertex.position;\n' +
+                ''.join('ADD t, t, {%d.0, 0, 0, 0};\n' % k
+                        for k in range(1, 97)) +
+                'MOV result.position, t;\nEND\n')
+        b = self.check(text, n=4, large=True)
+        self.assertEqual((b.ninstr, b.nparams), (98, 96))
+        text = ('!!ARBvp1.0\nPARAM m[] = { program.local[0..95], '
+                'program.env[0..96] };\nADDRESS a;\n'
+                'MOV result.position, vertex.position;\nARL a.x, '
+                'vertex.normal.x;\nMOV result.color, m[a.x];\nEND\n')
+        with self.assertRaises(vpc.CompileError) as cm:
+            vpc.compile_program(text, large=True)
+        self.assertIn('more than 192 parameter vectors', cm.exception.msg)
+        self.assertNotIn('--large', cm.exception.msg)
+
+    def test_large_leaves_the_small_alone(self):
+        # a program that fits comes out the same, asked for or not
+        some = 0
+        for name in sorted(os.listdir(SHADER_DIR)):
+            with open(os.path.join(SHADER_DIR, name), 'rb') as f:
+                text = f.read()
+            try:
+                small = vpc.compile_program(text).blob()
+            except vpc.CompileError:
+                self.assertIn('large', name)    # a worked example of one
+                continue
+            self.assertEqual(vpc.compile_program(text, large=True).blob(),
+                             small, name)
+            some += 1
+        self.assertGreater(some, 8)
 
 
 # ===========================================================================
@@ -1779,11 +1851,23 @@ class TestExamples(Base):
                 self.assertLessEqual(abs(got[c] - want[c]),
                                      1e-6 * max(1, abs(want[c])))
 
+    def test_largerows(self):
+        # each vertex its own row of 187, moved by .xy, .zw to red and green
+        text = _read_example('largerows.vp')
+
+        def setup(st, vx, i):
+            vx.color[3] = (i % 187) / 255.0
+        b = self.check(text, n=187, setup=setup, large=True)
+        self.assertEqual((b.ninstr, b.nparams), (11, 192))
+        with self.assertRaises(vpc.CompileError):
+            vpc.compile_program(text)
+
     def test_sizes_report(self):
         rows = []
         for name in sorted(os.listdir(SHADER_DIR)):
             if name.endswith('.vp'):
-                c = vpc.compile_program(_read_example(name))
+                c = vpc.compile_program(_read_example(name),
+                                        large=name.startswith('large'))
                 rows.append('%s: %d instructions, %d parameters, %d '
                             'temporaries, %d bytes'
                             % (name, len(c.code), c.nparams, c.ntemps,
@@ -1792,8 +1876,8 @@ class TestExamples(Base):
         # long (GLBench's, for test_vprog test_toggle64, 2026-12-05);
         # outlinefog (Archipel's cel renderer, 2026-12-04); palette (ARL,
         # 2026-12-23); sprite (GLSprite, a size of each point's own,
-        # 2026-12-26)
-        self.assertEqual(len(rows), 9)
+        # 2026-12-26); largerows (a large program, 2026-12-27)
+        self.assertEqual(len(rows), 10)
         if '-v' in sys.argv:
             sys.stderr.write('\n' + '\n'.join(rows) + '\n')
 
@@ -1969,6 +2053,20 @@ class TestCommandLine(unittest.TestCase):
         self.assertEqual(data, vpc.compile_program(_read_example(
             'keyblend.vp')).blob())
 
+    def test_large_option(self):
+        src = os.path.join(SHADER_DIR, 'largerows.vp')
+        want = vpc.compile_program(_read_example('largerows.vp'),
+                                   large=True).blob()
+        for opt in ('--large', '--full-banks'):         # the older name too
+            r = run_cli(src, '-o', self.path('l.rvp'), opt)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            with open(self.path('l.rvp'), 'rb') as f:
+                self.assertEqual(f.read(), want)
+        r = run_cli(src, '-o', self.path('n.rvp'))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn('--large', r.stderr)
+        self.assertFalse(os.path.exists(self.path('n.rvp')))
+
     def test_error_message(self):
         with open(self.path('bad.vp'), 'w') as f:
             f.write('!!ARBvp1.0\nTEMP t;\n\nMOV t, vertex.fogcoord;\nEND\n')
@@ -2110,7 +2208,7 @@ class TestErrors(Base):
         self.assertError('!!ARBvp1.0\nPARAM m = state.matrix.mvp;\n' +
                          OK_TAIL, 2, 'needs a PARAM array')
         self.assertError('!!ARBvp1.0\nPARAM m = program.local[96];\n' +
-                         OK_TAIL, 2, 'v1 has 96')
+                         OK_TAIL, 2, 'v1 has 96 (0..95) (--large: 192')
 
     def test_outputs(self):
         self.assertError('!!ARBvp1.0\nMOV result.color.back, '

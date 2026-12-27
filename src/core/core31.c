@@ -1133,7 +1133,11 @@ static void FboScissor(struct Core *c)
  * then everything VProg_Prepare asks for at the draw itself -- twice the
  * state, the program, the vertices of a glBegin at their widest (tex13.c
  * Tex13_Dw: 25 dwords at most; 32) */
-#define FBO_ROOM (TCL_DONE_DW + 2 * CORE_STATE_MAX + 2 * 1024 + 2 + 32 * (CORE_IMMD_VERTS + 1))
+#define FBO_ROOM (TCL_DONE_DW + 2 * CORE_STATE_MAX + 2 * VP_SEND_MAX + 2 + 32 * (CORE_IMMD_VERTS + 1))
+/* 2026-12-27: a large program (vplarge.c) fits as well, at the 25 dwords a
+ * vertex really has: its preparation, then what its draw asks for */
+typedef char FboRoomLarge[(CORE_STATE_MAX + FBO_ROOM >= TCL_DONE_DW + CORE_STATE_MAX + VPL_SEND_MAX
+                           + VPL_ROOM + 2 + 25 * (CORE_IMMD_VERTS + 1)) ? 1 : -1];
 
 /* After the validate: the viewport, scissor and front face upright (under a
  * program, the dirty bits they answer cleared instead of a validate ahead;

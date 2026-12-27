@@ -10,6 +10,13 @@ mirror it and tools/test_vpcompile.py checks that they still do).
     python3 -I tools/vpcompile.py in.vp -o out.rvp
     python3 -I tools/vpcompile.py in.vp -o out.h --c-array NAME
     python3 -I tools/vpcompile.py in.vp -o out.rvp --disasm
+    python3 -I tools/vpcompile.py in.vp -o out.rvp --large
+
+A program has up to 64 instructions and 96 parameter vectors. --large lets
+it have 128 and 192 (and program.local/env[0..191]): a "large program", for
+RadeonGL from 2026-12-27 on (src/core/vplarge.c). An older one refuses it,
+and it costs a program switch twice as much, so it is asked for and never
+chosen for you; a program that fits without comes out the same with it.
 
 The translation is a port of Mesa's r200_translate_vertex_program
 (src/mesa/drivers/dri/r200/r200_vertprog.c, Mesa amber; Aapo Tahkola,
@@ -31,8 +38,8 @@ The v1 subset (anything else is refused with a line number):
     vertex.texcoord[0..5] (only .x/.y -- the v1 vertex fetch carries two
     texture coordinate components); no secondary colour, fog coordinate,
     weights, matrix indices or generic attributes;
-  * parameters: literals, program.local[0..95], program.env[0..95],
-    state.matrix.{modelview(0),projection,mvp,texture[0..5]} with
+  * parameters: literals, program.local[0..95], program.env[0..95] (0..191
+    with --large), state.matrix.{modelview(0),projection,mvp,texture[0..5]} with
     .inverse/.transpose/.invtrans and .row[n] (or whole matrices and
     row ranges in arrays); no other GL state;
   * outputs: result.position, result.color(.front)(.primary/.secondary),
@@ -56,7 +63,7 @@ import sys
 R2PVS_MAX_INST = 128
 R2PVS_MAX_PARAM = 192
 # RVP v1: one bank of each, what minigl.library loads (r2pvs.h); the full
-# banks only with full_banks (--full-banks), for a loader that takes them
+# banks only with large (--large), what its large programs may have
 RVP_V1_MAX_INST = 64
 RVP_V1_MAX_PARAM = 96
 R2PVS_MAX_TEMPS = 12
@@ -162,6 +169,7 @@ RVP_MTXF_TRANSPOSE = 0x20
 
 # Limits of the v1 subset that the header states in words, not #defines
 MAX_LOCAL_ENV = 96          # program.local/env[0..95] (RVP_BIND_LOCAL/ENV)
+MAX_LOCAL_ENV_LARGE = 192   # ... of a large program
 MAX_TEX_UNITS = 6           # texcoord[0..5], texture[0..5]
 
 # ---------------------------------------------------------------------------
@@ -343,8 +351,9 @@ class _Sym(object):
 
 class _Parser(object):
 
-    def __init__(self, text):
+    def __init__(self, text, large=False):
         self.toks = _tokenize(text)
+        self.max_local_env = MAX_LOCAL_ENV_LARGE if large else MAX_LOCAL_ENV
         self.i = 0
         self.syms = {}
         self.arl_seen = False
@@ -626,9 +635,12 @@ class _Parser(object):
             if b < a:
                 raise CompileError(bline, 'range [%d..%d] runs backwards'
                                    % (a, b))
-        if b >= MAX_LOCAL_ENV:
-            raise CompileError(aline, 'program.%s[%d]: v1 has %d (0..%d)'
-                               % (t.text, b, MAX_LOCAL_ENV, MAX_LOCAL_ENV - 1))
+        if b >= self.max_local_env:
+            raise CompileError(aline, 'program.%s[%d]: v1 has %d (0..%d)%s'
+                               % (t.text, b, self.max_local_env,
+                                  self.max_local_env - 1,
+                                  _large_hint(self.max_local_env,
+                                              MAX_LOCAL_ENV_LARGE)))
         self.expect(']')
         return [(t.text, k) for k in range(a, b + 1)]
 
@@ -972,13 +984,20 @@ def _normalise(text):
     return text.replace('\r\n', '\n').replace('\r', '\n')
 
 
-def parse(text):
+def _large_hint(limit, large):
+    """What a refusal at a small program's limit adds: the way past it."""
+    if limit >= large:
+        return ''
+    return (' (--large: %d, for a RadeonGL that takes large programs)' % large)
+
+
+def parse(text, large=False):
     """ARB_vertex_program text (str or bytes) -> Program (the IR)."""
     text = _normalise(text)
     if not text.startswith(_HEADER):
         raise CompileError(1, 'a vertex program must begin with "%s"'
                            % _HEADER)
-    prog = _Parser(text).parse()
+    prog = _Parser(text, large).parse()
     _check_v1_reads(prog)
     return prog
 
@@ -1390,17 +1409,17 @@ def _f32(v, line):
                            'precision range' % v)
 
 
-def compile_program(text, full_banks=False):
-    """ARB_vertex_program text (str or bytes) -> Compiled. Held to RVP v1's
-    64 instructions and 96 parameter vectors (what the library loads),
-    or with full_banks to the hardware's 128 and 192."""
-    max_inst = R2PVS_MAX_INST if full_banks else RVP_V1_MAX_INST
-    max_param = R2PVS_MAX_PARAM if full_banks else RVP_V1_MAX_PARAM
+def compile_program(text, large=False):
+    """ARB_vertex_program text (str or bytes) -> Compiled. Held to a small
+    program's 64 instructions and 96 parameter vectors (every library loads
+    it), or with large to the hardware's 128 and 192."""
+    max_inst = R2PVS_MAX_INST if large else RVP_V1_MAX_INST
+    max_param = R2PVS_MAX_PARAM if large else RVP_V1_MAX_PARAM
     if isinstance(text, str):
         raw = text.encode('ascii', 'replace')
     else:
         raw = bytes(text)
-    prog = parse(text)
+    prog = parse(text, large)
     instrs = list(prog.instrs)
     if prog.position_invariant:
         instrs = _mvp_prologue(prog.option_line) + instrs
@@ -1426,9 +1445,8 @@ def compile_program(text, full_banks=False):
         p = len(bindings)
         if p >= max_param:
             raise CompileError(line, 'more than %d parameter vectors%s'
-                               % (max_param, '' if full_banks else
-                                  ' (RVP v1; --full-banks for the '
-                                  'hardware\'s %d)' % R2PVS_MAX_PARAM))
+                               % (max_param,
+                                  _large_hint(max_param, R2PVS_MAX_PARAM)))
         params[ident] = p
         if key[0] == 'const':
             if ident[1] not in const_index:
@@ -1530,9 +1548,8 @@ def compile_program(text, full_banks=False):
                                                 R2PVS_MAX_TEMPS))
         if len(code) > max_inst:
             raise CompileError(ins.line, 'more than %d hardware instructions%s'
-                               % (max_inst, '' if full_banks else
-                                  ' (RVP v1; --full-banks for the '
-                                  'hardware\'s %d)' % R2PVS_MAX_INST))
+                               % (max_inst,
+                                  _large_hint(max_inst, R2PVS_MAX_INST)))
 
     for ins in code:
         for k in range(4):
@@ -1672,10 +1689,11 @@ def main(argv=None):
                          'NAME[] instead of the raw blob')
     ap.add_argument('--disasm', action='store_true',
                     help='also print the hardware instructions and bindings')
-    ap.add_argument('--full-banks', action='store_true',
-                    help='allow the hardware\'s 128 instructions and 192 '
-                         'parameter vectors (minigl.library v1 loads 64 and '
-                         '96 only)')
+    ap.add_argument('--large', '--full-banks', action='store_true',
+                    help='allow 128 instructions, 192 parameter vectors and '
+                         'program.local/env[0..191] (a large program: '
+                         'RadeonGL from 2026-12-27 on; without: 64, 96 and '
+                         '0..95, for every RadeonGL)')
     args = ap.parse_args(argv)
 
     if args.c_array is not None and \
@@ -1688,7 +1706,7 @@ def main(argv=None):
         sys.stderr.write('vpcompile: %s: %s\n' % (args.input, e.strerror))
         return 1
     try:
-        comp = compile_program(text, full_banks=args.full_banks)
+        comp = compile_program(text, large=args.large)
     except CompileError as e:
         where = '%s:%d' % (args.input, e.line) if e.line else args.input
         sys.stderr.write('%s: error: %s\n' % (where, e.msg))

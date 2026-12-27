@@ -382,22 +382,32 @@ static ULONG FirstOff(const ULONG *map, ULONG lo, ULONG hi)
     return hi;
 }
 
+/* The part of vectors v0..v1-1 that lies in the code bank at bank: its
+ * slots from slot0 on hold a program now, or not. */
+static void Bank(struct R2ChkState *st, ULONG v0, ULONG v1, ULONG bank, ULONG slot0, ULONG on)
+{
+    if (v0 < bank)
+        v0 = bank;
+    if (v1 > bank + R2PVS_BANK_INST)
+        v1 = bank + R2PVS_BANK_INST;
+    if (v0 < v1)
+        Slots(st->pvs_inst, slot0 + v0 - bank, slot0 + v1 - bank, on);
+}
+
 /* Vectors v0..v1-1 were written. The instruction slots among them hold a
  * program when SE_VAP_CNTL had it on; with it off they were the fixed
- * function's (its matrices and materials share bank 0) and hold none. */
+ * function's (its matrices and materials share bank 0) and hold none. A
+ * write to bank 0 lands in bank 1 as well (MEASURED 2026-12-27, GLCode):
+ * whatever slots 64.. held is gone, so a program of more than 64
+ * instructions goes out first half first. */
 static void NoteProgram(struct R2ChkState *st, ULONG v0, ULONG v1)
 {
     ULONG on;
 
     on = st->have & R2CHK_HAVE_VAP_PROG;
-    if (v0 < R2PVS_PROG0 + R2PVS_BANK_INST && v1 > R2PVS_PROG0)
-        Slots(st->pvs_inst, v0 > R2PVS_PROG0 ? v0 - R2PVS_PROG0 : 0,
-              v1 < R2PVS_PROG0 + R2PVS_BANK_INST ? v1 - R2PVS_PROG0 : R2PVS_BANK_INST, on);
-    if (v0 < R2PVS_PROG1 + R2PVS_BANK_INST && v1 > R2PVS_PROG1)
-        Slots(st->pvs_inst,
-              R2PVS_BANK_INST + (v0 > R2PVS_PROG1 ? v0 - R2PVS_PROG1 : 0),
-              R2PVS_BANK_INST + (v1 < R2PVS_PROG1 + R2PVS_BANK_INST ? v1 - R2PVS_PROG1 : R2PVS_BANK_INST),
-              on);
+    Bank(st, v0, v1, R2PVS_PROG0, R2PVS_BANK_INST, 0);
+    Bank(st, v0, v1, R2PVS_PROG0, 0, on);
+    Bank(st, v0, v1, R2PVS_PROG1, R2PVS_BANK_INST, on);
 }
 
 /* A ONE_REG_WR burst of count dwords into the vector memory, as a whole:
@@ -1287,3 +1297,6 @@ LONG R2Chk_Run(const struct R2ChkCfg *cfg, struct R2ChkState *st,
     }
     return R2CE_OK;
 }
+
+/* 2026-12-27: what is linked behind keeps its place (NoteProgram's Bank) */
+const unsigned char R2Chk_Pad[4] = { 0x52 };

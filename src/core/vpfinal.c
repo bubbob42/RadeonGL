@@ -74,12 +74,14 @@ void VProg_Update(struct Core *c, struct CoreVPState *s, ULONG force)
             ForgetFixedVectors(c);  /* the program's run spoilt them (see there) */
             c->dirty |= D_VAP;      /* SE_VAP_CNTL without the program bit (ValidateOnce) */
             c->dirty |= D_MATRIX | D_LIGHT | D_TEXGEN;  /* held while it ran (HoldFixed) */
+            /* a program that sat on the fixed function's vectors itself.
+             * RadeonGLVProgBank0=1, its matrices and lights: D_INIT, all
+             * of the TCL's state as at a present (audit vcore-10). A large
+             * one (2026-12-27), the fog's too: D_FOG, and the rest is
+             * forgotten above */
             if (s->b0_used)
             {
-                /* RadeonGLVProgBank0=1: the program sat on the fixed
-                 * function's matrices and lights (r2pvs.h): all of the
-                 * TCL's state again, as at a present (audit vcore-10) */
-                c->dirty |= D_INIT;
+                c->dirty |= s->b0_used;
                 s->b0_used = 0;
             }
         }
@@ -87,3 +89,6 @@ void VProg_Update(struct Core *c, struct CoreVPState *s, ULONG force)
     if (core_state_hook != NULL)
         core_state_hook(c);         /* the task's table: the VP group (vprog.c Hook) */
 }
+
+/* 2026-12-27: what is linked behind keeps its place */
+const unsigned char VpFinal_Pad[4] = { 0x52 };

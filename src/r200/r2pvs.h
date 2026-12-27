@@ -43,9 +43,11 @@
 /* --- limits (Mesa r200_vertprog.h; fglrx's native limits) ------------------ */
 #define R2PVS_MAX_INST      128     /* two banks of 64 */
 #define R2PVS_MAX_PARAM     192     /* two banks of 96 four-component vectors */
-/* what an RVP v1 program may use: one bank of each (RadeonGL runs it in
- * the second; src/core/core.h VP_MAX_INST, VP_MAX_PARAM). tools/vpcompile.py
- * holds programs to these unless told --full-banks. */
+/* what a small program may use: one bank of each (RadeonGL runs it in the
+ * second; src/core/core.h VP_MAX_INST, VP_MAX_PARAM). A program over one of
+ * these is a large one (src/core/vplarge.c, 2026-12-27; the blob is the
+ * same), and RadeonGL before that refuses it. tools/vpcompile.py holds
+ * programs to these unless told --large. */
 #define RVP_V1_MAX_INST     64
 #define RVP_V1_MAX_PARAM    96
 #define R2PVS_MAX_TEMPS     12
@@ -54,7 +56,9 @@
 /* --- where they live: TCL vector memory (SE_TCL_VECTOR_INDX_REG addresses,
  *     one address = one four-dword vector). The SAME memory the fixed-
  *     function TCL keeps its matrices (0x080..) and lights (0x028..) in: a
- *     bound program overwrites them, unbinding must send them again. ------- */
+ *     bound program overwrites them, unbinding must send them again. A bank's
+ *     write to PROG0 or PARAM0 lands in PROG1 / PARAM1 as well, one to the
+ *     second bank stays there (measured, src/core/vplarge.c). ------------- */
 #define R2PVS_PROG0         0x080   /* instructions 0..63 */
 #define R2PVS_PROG1         0x180   /* instructions 64..127 */
 #define R2PVS_PARAM0        0x000   /* parameters 0..95 */
