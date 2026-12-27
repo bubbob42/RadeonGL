@@ -136,7 +136,8 @@ MGLDispatchTable *Shell_TaskTable(void);
 void Rgl_DeleteContext(GLcontext context);
 void Rgl_SwitchDisplay(GLcontext context);
 void Rgl_UnlockDisplay(GLcontext context);
-GLboolean Rgl_ResizeContext(GLcontext context, GLsizei width, GLsizei height);
+GLboolean Rgl_ResizeContext(GLcontext context, GLsizei width, GLsizei height);     /* rglss.c, round */
+GLboolean Rgl_ResizeContextBase(GLcontext context, GLsizei width, GLsizei height);
 /* rgldlist.c: a context's lists freed; glGet's list names; a list being
  * made (its recorders hold the task table's slots) */
 void Rgldl_Free(struct Rgl *r);
@@ -162,6 +163,13 @@ void RglHook_MGLSetState(GLcontext context, GLenum cap, GLboolean state);  /* rg
 /* rgl.c's glLockArrays hook up to 0.60, kept for its bytes: rglsplit.c's
  * Hook_GLLockArrays does its work and the split's one compare */
 void RglHook_GLLockArrays(GLcontext context, GLuint first, GLsizei count);
+/* rglss.c: the window target's pixels a pixel of the program's, 1 or 2 each
+ * (core31.c's core31_units) */
+void Ss_Window(struct Core *c, ULONG *rx, ULONG *ry);
+/* ... and the target's drawn into now: 1 and 1 in a framebuffer object */
+void Ss_Units(GLcontext context, ULONG *rx, ULONG *ry);
+UBYTE *Ss_CopyRect(struct Rgl *r, LONG x, LONG y, LONG w, LONG h);
+void RglHook_MGLWriteShotPPM(GLcontext context, char *filename);                                /* rglread.c */
 /* supersampling (rglss.c) wraps these, 2026-11-30 */
 void RglHook_GLViewport(GLcontext context, GLint x, GLint y, GLsizei width, GLsizei height);   /* rgl.c */
 void RglHook_GLScissor(GLcontext context, GLint x, GLint y, GLsizei width, GLsizei height);    /* rgl.c */

@@ -502,6 +502,7 @@ struct Core31X
     struct CoreTarget fbo_last;     /* the target we set */
     struct CoreTarget win;          /* the window's, to come back to */
     ULONG stip_up;                  /* the stipple's rows went out upright (an FBO's) */
+    ULONG stip_rx, stip_ry;         /* ... for a window of so many pixels a program's (supersampling) */
     /* M10: the accumulation buffer */
     WORD *acc;
     ULONG acc_w, acc_h;
@@ -574,6 +575,7 @@ static struct Core31X *X31(struct Core *c, ULONG make)
     x->fbo_zoff = 0xffffffffUL;
     x->fbo_zpitch = x->fbo_zown = x->fbo_zbytes = 0;
     x->stip_up = 0;
+    x->stip_rx = x->stip_ry = 1;
     x->acc = NULL;
     x->acc_w = x->acc_h = 0;
     x->acc_clear[0] = x->acc_clear[1] = x->acc_clear[2] = x->acc_clear[3] = 0;
@@ -727,12 +729,138 @@ ULONG Core31_LogicOpMode(struct Core *c)
     return (x != NULL) ? x->logic_op : (ULONG) GL_COPY;
 }
 
-/* glPolygonStipple's 32 x 32 bits, as the default unpack lays them: four
- * bytes a row from the bottom row up, the leftmost pixel in a byte's MSB */
+/* --- The pixel store aside, for an image of the library's own (core31.h) --------- */
+
+static ULONG *StoreField(struct Core *c, ULONG i)
+{
+    switch (i)
+    {
+        case 0:     return &c->pack_align;
+        case 1:     return &c->pack_row;
+        case 2:     return &c->pack_skip_px;
+        case 3:     return &c->pack_skip_rows;
+        case 4:     return &c->pack_swap;
+        case 5:     return &c->pack_lsb;
+        case 6:     return &c->unpack_align;
+        case 7:     return &c->unpack_row;
+        case 8:     return &c->unpack_skip_px;
+        case 9:     return &c->unpack_skip_rows;
+        case 10:    return &c->unpack_swap;
+        case 11:    return &c->unpack_lsb;
+    }
+    return &c->unpack_plain;            /* (0 with alignment 1: compat.c PlainState) */
+}
+
+void Core31_StorePlain(struct Core *c, struct CoreStore *s)
+{
+    ULONG *f;
+    ULONG i;
+
+    for (i = 0; i < 13; i++)
+    {
+        f = StoreField(c, i);
+        s->v[i] = *f;
+        *f = (i == 0 || i == 6) ? 1UL : 0UL;
+    }
+}
+
+void Core31_StoreBack(struct Core *c, const struct CoreStore *s)
+{
+    ULONG i;
+
+    for (i = 0; i < 13; i++)
+        *StoreField(c, i) = s->v[i];
+}
+
+UBYTE *Core31_Rows(struct Core *c, ULONG w, ULONG h, ULONG bpp, ULONG s, ULONG pad, const void *pixels,
+                   ULONG *size)
+{
+    const UBYTE *in;
+    const UBYTE *p;
+    UBYTE *out;
+    UBYTE *o;
+    ULONG stride;
+    ULONG row;
+    ULONG a;
+    ULONG i;
+    ULONG k;
+
+    if (w > 0x0fffffffUL)
+        return NULL;
+    /* GL 1.1 3.6.3: rows aligned when an element is smaller than that */
+    stride = (c->unpack_row ? c->unpack_row : w) * bpp;
+    a = c->unpack_align;
+    if (s < a)
+        stride = (stride + a - 1) & ~(a - 1);
+    row = (w * bpp + pad - 1) & ~(pad - 1);
+    if (h > 0x7fffffffUL / row)
+        return NULL;
+    *size = row * h;
+    if ((out = (UBYTE *) c->env.alloc(c->env.env, *size)) == NULL)
+        return NULL;
+    in = (const UBYTE *) pixels + c->unpack_skip_rows * stride + c->unpack_skip_px * bpp;
+    for (o = out; h != 0; h--, in += stride, o += row)
+        if (c->unpack_swap && s > 1)
+        {
+            for (i = 0, p = in; i < w * bpp; i += s, p += s)
+                for (k = 0; k < s; k++)
+                    o[i + k] = p[s - 1 - k];
+        }
+        else
+            for (i = 0; i < w * bpp; i++)
+                o[i] = in[i];
+    return out;
+}
+
+const UBYTE *Core31_BitRows(const UBYTE *p, ULONG w, ULONG align, ULONG row, ULONG skip_px, ULONG skip_rows,
+                            ULONG *stride, ULONG *bit)
+{
+    *stride = (((row != 0 ? row : w) + 7) / 8 + align - 1) & ~(align - 1);
+    *bit = skip_px & 7;
+    return p + skip_rows * *stride + skip_px / 8;
+}
+
+/* gluBuild2DMipmaps. The levels compat.c makes have rows as texture.c reads
+ * them; the program's unpack state is for its image alone. Up to 0.76 tex13.c,
+ * which stores GL_RGB5_A1 and more, read the levels through it too. */
+LONG Core_Build2DMipmaps(struct Core *c, ULONG target, LONG internal, LONG w, LONG h,
+                         ULONG format, ULONG type, const void *data)
+{
+    UBYTE *rows;
+    ULONG size;
+    LONG e;
+
+    /* compat.c lays out no image larger than a texture can be, and read one
+     * as GL's default has it, whatever the program had set (up to 0.76) */
+    rows = NULL;
+    size = 0;
+    if ((w > CORE_MAX_TEXSIZE || h > CORE_MAX_TEXSIZE) && w > 0 && h > 0 && !c->unpack_plain
+        && target == GL_TEXTURE_2D && type == GL_UNSIGNED_BYTE && Comps(format) != 0 && data != NULL)
+    {
+        if ((rows = Core31_Rows(c, (ULONG) w, (ULONG) h, Comps(format), 1, 4, data, &size)) == NULL)
+            return 100902L;                 /* GLU_OUT_OF_MEMORY */
+        data = rows;
+    }
+    c->unpack_done = 1;
+    e = Core_Build2DMipmapsBase(c, target, internal, w, h, format, type, data);
+    c->unpack_done = 0;
+    if (rows != NULL)
+        c->env.free(c->env.env, rows, size);
+    return e;
+}
+
+/* glPolygonStipple's 32 x 32 bits as the unpack state lays them out (up to
+ * 0.76 as GL's default does, whatever was set): by default four bytes a row
+ * from the bottom row up, the leftmost pixel in a byte's MSB */
 void Core31_PolygonStipple(struct Core *c, const UBYTE *mask)
 {
     struct Core31X *x;
+    const UBYTE *p;
+    ULONG stride;
+    ULONG bit;
     ULONG r;
+    ULONG k;
+    ULONG v;
 
     if (IN_BEGIN(c))
     {
@@ -741,9 +869,17 @@ void Core31_PolygonStipple(struct Core *c, const UBYTE *mask)
     }
     if (mask == NULL || (x = X31(c, 1)) == NULL)
         return;
-    for (r = 0; r < 32; r++)
-        x->stip[r] = ((ULONG) mask[4 * r] << 24) | ((ULONG) mask[4 * r + 1] << 16)
-                   | ((ULONG) mask[4 * r + 2] << 8) | mask[4 * r + 3];
+    p = Core31_BitRows(mask, 32, c->unpack_align, c->unpack_row, c->unpack_skip_px, c->unpack_skip_rows,
+                       &stride, &bit);
+    for (r = 0; r < 32; r++, p += stride)
+        if (bit == 0 && c->unpack_lsb == 0)
+            x->stip[r] = ((ULONG) p[0] << 24) | ((ULONG) p[1] << 16) | ((ULONG) p[2] << 8) | p[3];
+        else
+        {
+            for (k = v = 0; k < 32; k++)
+                v = (v << 1) | CORE31_BIT(p, bit + k, c->unpack_lsb);
+            x->stip[r] = v;
+        }
     x->stip_sent = 0;
     if (!x->stip_used)
     {
@@ -755,8 +891,13 @@ void Core31_PolygonStipple(struct Core *c, const UBYTE *mask)
 void Core31_GetPolygonStipple(struct Core *c, UBYTE *mask)
 {
     struct Core31X *x;
+    UBYTE *p;
+    ULONG stride;
+    ULONG bit;
     ULONG r;
+    ULONG k;
     ULONG v;
+    ULONG m;
 
     if (IN_BEGIN(c))
     {
@@ -766,13 +907,19 @@ void Core31_GetPolygonStipple(struct Core *c, UBYTE *mask)
     if (mask == NULL)
         return;
     x = X31(c, 0);
-    for (r = 0; r < 32; r++)
+    p = mask + (Core31_BitRows(mask, 32, c->pack_align, c->pack_row, c->pack_skip_px, c->pack_skip_rows,
+                               &stride, &bit) - mask);
+    for (r = 0; r < 32; r++, p += stride)
     {
         v = (x != NULL) ? x->stip[r] : 0xffffffffUL;
-        mask[4 * r] = (UBYTE) (v >> 24);
-        mask[4 * r + 1] = (UBYTE) (v >> 16);
-        mask[4 * r + 2] = (UBYTE) (v >> 8);
-        mask[4 * r + 3] = (UBYTE) v;
+        for (k = bit; k < bit + 32; k++, v <<= 1)       /* the program's other bits stay */
+        {
+            m = c->pack_lsb ? 1UL << (k & 7) : 0x80UL >> (k & 7);
+            if ((LONG) v < 0)
+                p[k >> 3] = (UBYTE) (p[k >> 3] | m);
+            else
+                p[k >> 3] = (UBYTE) (p[k >> 3] & ~m);
+        }
     }
 }
 
@@ -1220,6 +1367,94 @@ static void FboProg(struct Core *c, struct Core31X *x)
     c->error = error;
 }
 
+void (*core31_units)(struct Core *c, ULONG *rx, ULONG *ry) = NULL;
+
+static void WinUnits(struct Core *c, ULONG *rx, ULONG *ry)
+{
+    *rx = 1;
+    *ry = 1;
+    if (core31_units != NULL)
+        core31_units(c, rx, ry);
+}
+
+/* The stipple's 32 rows for a window whose pixels are 1 x 2 or 2 x 2 of the
+ * target's (rows[0] at the bottom). The card's pattern is 32 x 32 of the
+ * target's pixels: a program's bit fits into it as two only where the
+ * pattern comes again after 16 -- checkerboards, screen-door patterns, lines
+ * do. In a direction in which one does not, it stays as it was up to 0.76:
+ * half the size. */
+static void StipRows(const struct Core31X *x, ULONG rx, ULONG ry, ULONG *rows)
+{
+    ULONG i, k, v, out;
+
+    if (ry == 2)
+        for (k = 0; k < 16; k++)
+            if (x->stip[k] != x->stip[k + 16])
+                ry = 1;
+    if (rx == 2)
+        for (k = 0; k < 32; k++)
+            if ((x->stip[k] >> 16) != (x->stip[k] & 0xffffUL))
+                rx = 1;
+    for (k = 0; k < 32; k++)
+    {
+        v = x->stip[ry == 2 ? k / 2 : k];
+        if (rx == 2)
+        {
+            out = 0;
+            for (i = 0; i < 16; i++)
+                out |= ((v >> (15 - i)) & 1UL) * (3UL << (30 - 2 * i));
+            v = out;
+        }
+        rows[k] = v;
+    }
+}
+
+/* Viewport, scissor box, line width and point size are kept in the target's
+ * pixels: from ox x oy of them a program's pixel to nx x ny (1 or 2 each, the
+ * division exact: they came in multiplied). The widths count both ways or
+ * not at all: doubled with 2 x 2 only (rglss.c Wide). */
+void Core31_Rescale(struct Core *c, ULONG ox, ULONG oy, ULONG nx, ULONG ny)
+{
+    float f;
+
+    if (ox == nx && oy == ny)
+        return;
+    c->vp_x = c->vp_x / (LONG) ox * (LONG) nx;
+    c->vp_w = c->vp_w / (LONG) ox * (LONG) nx;
+    c->vp_y = c->vp_y / (LONG) oy * (LONG) ny;
+    c->vp_h = c->vp_h / (LONG) oy * (LONG) ny;
+    c->sc_x = c->sc_x / (LONG) ox * (LONG) nx;
+    c->sc_w = c->sc_w / (LONG) ox * (LONG) nx;
+    c->sc_y = c->sc_y / (LONG) oy * (LONG) ny;
+    c->sc_h = c->sc_h / (LONG) oy * (LONG) ny;
+    f = ((nx == ny) ? (float) nx : 1.0f) / ((ox == oy) ? (float) ox : 1.0f);
+    if (f != 1.0f)
+    {
+        c->point_size *= f;
+        c->line_width *= f;
+        if (c->line_width > 64.0f)
+            c->line_width = 64.0f;          /* U6.4 (fog.c Core_LineWidth) */
+        c->wide_line = (c->line_width > 1.0f) ? 1UL : 0UL;
+        Core_Extras(c);
+    }
+    c->dirty |= D_VIEWPORT | D_SCISSOR | D_POINTSIZE | D_FOG | D_SECNTL;
+}
+
+/* The target changes between the window and a framebuffer object, whose
+ * pixels are the program's own. Up to 0.76 the window's factors stayed: a
+ * glViewport of the whole texture, before or after the bind, covered twice
+ * its size. */
+static void FboUnits(struct Core *c, ULONG on)
+{
+    ULONG rx, ry;
+
+    WinUnits(c, &rx, &ry);
+    if (on)
+        Core31_Rescale(c, rx, ry, 1, 1);
+    else
+        Core31_Rescale(c, 1, 1, rx, ry);
+}
+
 ULONG Core31_FboOn(struct Core *c, ULONG tex, ULONG level, ULONG zoff, ULONG zpitch)
 {
     struct Core31X *x;
@@ -1252,6 +1487,7 @@ ULONG Core31_FboOn(struct Core *c, ULONG tex, ULONG level, ULONG zoff, ULONG zpi
     x->fbo_zoff = zoff;
     x->fbo_zpitch = zpitch;
     x->fbo_on = 1;
+    FboUnits(c, 1);
     x->fbo_last = c->target;            /* (FboCapture: nothing changed by the card yet) */
     (void) FboRepoint(c, x);
     return GL_NO_ERROR;
@@ -1286,6 +1522,7 @@ void Core31_FboOff(struct Core *c)
     x->fbo_zown = 0;
     x->fbo_zoff = 0xffffffffUL;
     x->fbo_on = 0;
+    FboUnits(c, 0);
     Core_Retarget(c, &x->win);
     Tell(c);                            /* the X31 group off again (Core31_Active) */
 }
@@ -1797,8 +2034,8 @@ LONG Core31_Prep(struct Core *c)
 {
     struct Core31X *x;
     LONG e;
-    ULONG i, j, k;
-    ULONG vals[4];
+    ULONG i, j, k, rx, ry;
+    ULONG vals[4], rows[32];
     float inv[16], p[4];
 
     if (IN_BEGIN(c))
@@ -1860,18 +2097,24 @@ LONG Core31_Prep(struct Core *c)
     }
     if (x->stip_used && (c->enables & EN_POLY_STIPPLE))
     {
+        rx = ry = 1;
+        if (!x->fbo_on)
+            WinUnits(c, &rx, &ry);
         if (!x->stip_sent || x->stip_gen != c->rebase_gen || x->stip_h != c->target.height
-            || x->stip_up != x->fbo_on)
+            || x->stip_up != x->fbo_on || x->stip_rx != rx || x->stip_ry != ry)
         {
             /* the card's row k is the screen's line k from the top: GL's
              * pattern is window-aligned from the bottom, so line k takes
              * row (height - 1 - k) mod 32 -- in an FBO (drawn upright)
              * row k mod 32 */
+            StipRows(x, rx, ry, rows);
             (void) R2E_Reg(c->cs, R31_RE_STIPPLE_ADDR, 0);
             for (k = 0; k < 32; k++)
                 (void) R2E_Reg(c->cs, R31_RE_STIPPLE_DATA,
-                               x->stip[(x->fbo_on ? k : c->target.height - 1 - k) & 31UL]);
+                               rows[(x->fbo_on ? k : c->target.height - 1 - k) & 31UL]);
             x->stip_up = x->fbo_on;
+            x->stip_rx = rx;
+            x->stip_ry = ry;
             x->stip_sent = 1;
             x->stip_gen = c->rebase_gen;
             x->stip_h = c->target.height;
@@ -2268,7 +2511,7 @@ static ULONG SrcRow(struct Core *c, ULONG w, ULONG format, ULONG type)
     switch (format)
     {
         case GL_RGBA: case GL_BGRA:             n = 4; break;
-        case GL_RGB:                            n = 3; break;
+        case GL_RGB: case GL_BGR:               n = 3; break;
         case GL_LUMINANCE_ALPHA:                n = 2; break;
         case GL_LUMINANCE: case GL_ALPHA: case GL_INTENSITY: case GL_COLOR_INDEX:
                                                 n = 1; break;
@@ -2282,8 +2525,12 @@ static ULONG SrcRow(struct Core *c, ULONG w, ULONG format, ULONG type)
                                                 s = 4; px = 4 * n; break;
         case GL_UNSIGNED_SHORT_5_6_5: case GL_UNSIGNED_SHORT_4_4_4_4: case GL_UNSIGNED_SHORT_5_5_5_1:
         case GL_UNSIGNED_SHORT_4_4_4_4_REV: case GL_UNSIGNED_SHORT_1_5_5_5_REV:
+        case GL_UNSIGNED_SHORT_5_6_5_REV:
                                                 s = 2; px = 2; break;
+        case GL_UNSIGNED_BYTE_3_3_2: case GL_UNSIGNED_BYTE_2_3_3_REV:
+                                                s = 1; px = 1; break;
         case GL_UNSIGNED_INT_8_8_8_8: case GL_UNSIGNED_INT_8_8_8_8_REV:
+        case GL_UNSIGNED_INT_10_10_10_2: case GL_UNSIGNED_INT_2_10_10_10_REV:
                                                 s = 4; px = 4; break;
         default:                                s = 0; px = 0; break;
     }
@@ -2399,16 +2646,19 @@ void Core31_ClearAccum(struct Core *c, float r, float g, float b, float a)
 WORD *Core31_AccumBuf(struct Core *c, ULONG *w, ULONG *h)
 {
     struct Core31X *x;
-    ULONG bytes;
+    ULONG bytes, W, H;
 
     if ((x = X31(c, 1)) == NULL)
         return NULL;
-    if (x->acc == NULL || x->acc_w != c->target.width || x->acc_h != c->target.height)
+    WinUnits(c, &W, &H);
+    W = c->target.width / W;                /* the program's pixels, supersampled or not */
+    H = c->target.height / H;
+    if (x->acc == NULL || x->acc_w != W || x->acc_h != H)
     {
         if (x->acc != NULL)
             c->env.free(c->env.env, x->acc, x->acc_w * x->acc_h * 4 * sizeof(WORD));
         x->acc = NULL;
-        bytes = c->target.width * c->target.height * 4 * sizeof(WORD);
+        bytes = W * H * 4 * sizeof(WORD);
         x->acc = (WORD *) c->env.alloc(c->env.env, bytes);     /* zeros (MEMF_CLEAR) */
         if (x->acc == NULL)
         {
@@ -2416,8 +2666,8 @@ WORD *Core31_AccumBuf(struct Core *c, ULONG *w, ULONG *h)
             Core_Error(c, GL_OUT_OF_MEMORY);
             return NULL;
         }
-        x->acc_w = c->target.width;
-        x->acc_h = c->target.height;
+        x->acc_w = W;
+        x->acc_h = H;
     }
     *w = x->acc_w;
     *h = x->acc_h;
@@ -2427,6 +2677,7 @@ WORD *Core31_AccumBuf(struct Core *c, ULONG *w, ULONG *h)
 ULONG Core31_AccumArea(struct Core *c, LONG *px, LONG *py, LONG *pw, LONG *ph)
 {
     LONG x0, y0, x1, y1;
+    ULONG rx, ry;
 
     x0 = 0;
     y0 = 0;
@@ -2441,10 +2692,11 @@ ULONG Core31_AccumArea(struct Core *c, LONG *px, LONG *py, LONG *pw, LONG *ph)
     }
     if (x1 <= x0 || y1 <= y0)
         return 0;
-    *px = x0;
-    *py = y0;
-    *pw = x1 - x0;
-    *ph = y1 - y0;
+    WinUnits(c, &rx, &ry);                  /* the buffer's: the program's (whole: x0 >= 0, */
+    *px = x0 / (LONG) rx;                   /* the scissor box came in doubled) */
+    *py = y0 / (LONG) ry;
+    *pw = (x1 - x0) / (LONG) rx;
+    *ph = (y1 - y0) / (LONG) ry;
     return 1;
 }
 

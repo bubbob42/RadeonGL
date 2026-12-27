@@ -215,6 +215,20 @@ void Sprite_Emit(struct Core *c)
     (void) R2E_Reg(c->cs, R_SE_TCL_POINT_SPRITE_CNTL, v);
 }
 
+/* the program's code, where it is (more than 64 instructions: vplarge.c) */
+static ULONG *Code(const struct CoreVProg *p)
+{
+    return (p->lg != NULL && p->lg->instr != p->instr) ? p->lg->instr : (ULONG *) p->instr;
+}
+
+static void NewCode(struct CoreVProg *p)
+{
+    p->serial++;                    /* the code again (vprog.c Send) */
+    if (p->serial == 0)
+        p->serial = 1;
+    p->ps2_serial = p->serial;
+}
+
 /* result.pointsize doubled by the program itself: its writes go to a
  * temporary of their own, and one ADD behind the last instruction writes the
  * output. ps2_serial says which load was treated; a program without an
@@ -229,15 +243,11 @@ static void Twice(struct CoreVProg *p)
     ULONG n;
     ULONG i;
 
+    p->ps2_add = 0;
     p->ps2_serial = p->serial;
     t = p->ntemps;
-    instr = p->instr;
-    max = VP_MAX_INST;
-    if (p->lg != NULL && p->lg->instr != instr)
-    {
-        instr = p->lg->instr;       /* more than 64 instructions (vplarge.c) */
-        max = VPL_MAX_INST;
-    }
+    instr = Code(p);
+    max = (instr != p->instr) ? VPL_MAX_INST : VP_MAX_INST;
     if (p->ninstr >= max || t >= R2PVS_MAX_TEMPS)
         return;
     n = 0;
@@ -259,11 +269,33 @@ static void Twice(struct CoreVProg *p)
     w[2] = src;
     w[3] = R2PVS_UNUSED(src);
     p->ninstr++;
+    p->ps2_add = p->ninstr;
     p->ntemps = t + 1;
-    p->serial++;                    /* the code again (vprog.c Send) */
-    if (p->serial == 0)
-        p->serial = 1;
-    p->ps2_serial = p->serial;
+    NewCode(p);
+}
+
+/* The program's sizes for the target of now: twice as many of its pixels in
+ * a 2 x 2 back buffer, the program's own in a framebuffer object, in another
+ * context, after a resize without supersampling: the ADD of nothing then */
+static void Sizes(struct CoreVProg *p, ULONG twice)
+{
+    ULONG *w;
+    ULONG v;
+
+    if (p->ps2_serial != p->serial)
+    {
+        if (twice)
+            Twice(p);               /* a load not seen yet */
+        return;
+    }
+    if (p->ps2_add == 0)
+        return;
+    w = Code(p) + (p->ps2_add - 1) * 4;
+    v = twice ? w[1] : (ULONG) R2PVS_ZERO(w[1]);
+    if (w[2] == v)
+        return;
+    w[2] = v;
+    NewCode(p);
 }
 
 /* Before a draw: the output format and SE_TCL_POINT_SPRITE_CNTL follow the
@@ -285,8 +317,7 @@ void Sprite_Sync(struct Core *c)
     if (ProgramSize(c, s))
     {
         bit = R_VTX_POINT_SIZE;
-        if (s->twice && c->vp->prog->ps2_serial != c->vp->prog->serial)
-            Twice(c->vp->prog);
+        Sizes(c->vp->prog, s->twice && Core31_FboBound(c) == 0);
     }
     if ((c->x_out0 & R_VTX_POINT_SIZE) != bit)
     {

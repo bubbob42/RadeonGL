@@ -907,7 +907,7 @@ void *Hook_MGLGetInputWindowHandle(GLcontext context)
  * stay, so textures and static arrays survive. The client asks for the
  * window again (mglGetWindowHandle). GL_FALSE: the size stayed (the log
  * says why). The null card: only its target changes. */
-GLboolean Rgl_ResizeContext(GLcontext context, GLsizei width, GLsizei height)
+GLboolean Rgl_ResizeContextBase(GLcontext context, GLsizei width, GLsizei height)
 {
     struct CoreTarget t;
     char why[sizeof(rgl->resize_why)];

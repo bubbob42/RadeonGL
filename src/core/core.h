@@ -310,10 +310,11 @@ struct CoreVProg                    /* a program object (lib/rglprog.c owns it) 
     float local[VP_MAX_PARAM][4];   /* program.local[n] */
     ULONG nlive;                    /* the first nlive bindings are no constants */
     ULONG naddr;                    /* 1: it uses the address register (ARL) */
-    ULONG ps2_serial;               /* the load whose point size sprite.c has doubled */
+    ULONG ps2_serial;               /* the load whose point size sprite.c has seen to */
     /* 2026-12-27, vplarge.c */
     struct CoreVProgL *lg;          /* NULL: a small program */
     float (*local2)[4];             /* program.local[96..191], NULL: never set, all 0 */
+    ULONG ps2_add;                  /* sprite.c's own last instruction in that load: its number + 1, 0 none */
 };
 
 struct CoreVPState                  /* per context: Core.vp */
@@ -1147,6 +1148,8 @@ void Pm_EdgeFlag(struct Core *c);               /* compat.c: glEdgeFlag inside s
 void Pm_Free(struct Core *c);                   /* Compat_Free */
 LONG Core_Build2DMipmaps(struct Core *c, ULONG target, LONG internal, LONG w, LONG h,
                          ULONG format, ULONG type, const void *data);   /* 0 or a GLU error */
+LONG Core_Build2DMipmapsBase(struct Core *c, ULONG target, LONG internal, LONG w, LONG h,
+                             ULONG format, ULONG type, const void *data);
 
 /* A GLU quadric's settings (GLU's values: GLU_SMOOTH 100000 ...) */
 #define GLU_SMOOTH_Q    100000UL

@@ -1233,8 +1233,9 @@ static void Box(const UBYTE *src, ULONG w, ULONG h, UBYTE *dst, ULONG dw, ULONG 
     }
 }
 
-LONG Core_Build2DMipmaps(struct Core *c, ULONG target, LONG internal, LONG w, LONG h,
-                         ULONG format, ULONG type, const void *data)
+/* (Core_Build2DMipmaps: core31.c. The name alone changed: this object keeps its bytes) */
+LONG Core_Build2DMipmapsBase(struct Core *c, ULONG target, LONG internal, LONG w, LONG h,
+                             ULONG format, ULONG type, const void *data)
 {
     const void *src;
     void *tmp;

@@ -17,11 +17,15 @@
  *
  * What the program sets in pixels is doubled on its way in (viewport,
  * scissor, and with 2x2 line width and point size) and halved again in
- * glGet; glReadPixels reads the doubled area and averages it.
+ * glGet; glReadPixels, the copies into textures and mglWriteShotPPM read the
+ * doubled area and average it. A framebuffer object is not doubled: nothing
+ * of this while one is bound (2026-12-27). The factors of now are Ss_Units';
+ * rgl31.c and core31.c ask for them where they speak window pixels (raster
+ * position, pixel rectangles, stipple, accumulation buffer).
  *
  * Every function here wraps one of the same name that was renamed where it
  * lives (frame.c, cardflip.c, rgl.c, rgllight.c, rglcompat.c, rglread.c,
- * cardview.c: names alone, those objects keep their bytes), and the file
+ * rglglut.c, cardview.c: names alone, those objects keep their bytes), and the file
  * is linked LAST (Makefile LIB_LAST): GLQuake's code stays where 0.24 has
  * it. Without supersampling each wrapper costs one test.
  */
@@ -42,11 +46,15 @@
 #include "backend.h"
 #include "core.h"
 #include "coreint.h"
+#include "core31.h"
+#include "sprite.h"
 #include "r2ring.h"
 #include "nullcard.h"
 #include "card.h"
 #include "cardflip.h"
 #include "rglint.h"
+#include "rglglut.h"
+#include <mgl/glut.h>
 
 extern struct Library *P96Base;
 
@@ -184,6 +192,17 @@ void CardFlip_Open(struct Card *k)
     n->ry = ry;
 }
 
+/* Asked where the size wished for is the target's already (rgl.c's and
+ * card.c's resize): nothing to do unless the screen would come out another.
+ * A supersampled one is half of its target or less: up to 0.76 a resize from
+ * 640 x 480 to 1280 x 960 under 2 x 2 answered GL_TRUE and changed nothing. */
+BOOL CardFlip_Changed(struct Card *k)
+{
+    if (k->width == 2 * k->show_w || k->height == 2 * k->show_h)
+        return TRUE;
+    return CardFlip_ChangedBase(k);
+}
+
 /* The back buffer's factors over the screen: 1 x 1 without supersampling */
 static void Factors(const struct Rgl *r, ULONG *rx, ULONG *ry)
 {
@@ -200,6 +219,45 @@ static void Factors(const struct Rgl *r, ULONG *rx, ULONG *ry)
         *rx = 2;
     if (k->height == 2 * k->show_h)
         *ry = 2;
+}
+
+/* --- the window's size ----------------------------------------------------------------------- */
+
+/* The context's window or screen in the program's pixels. glutGet and
+ * glutGameModeGet gave the target's until 0.76: twice the screen's, and a
+ * framebuffer object's while one was bound. */
+static int ShowSize(const struct Rgl *r, ULONG high)
+{
+    ULONG rx;
+    ULONG ry;
+
+    if (r == NULL)
+        return 0;
+    if (!r->real)                   /* the null card has no buffer of its own */
+        return (int) (high ? r->core.target.height : r->core.target.width);
+    Factors(r, &rx, &ry);
+    return (int) (high ? r->rad.height / ry : r->rad.width / rx);
+}
+
+int Hook_GLUTGet(GLenum state)
+{
+    struct Glut *g;
+
+    if (state != GLUT_WINDOW_WIDTH && state != GLUT_WINDOW_HEIGHT)
+        return RglHook_GLUTGet(state);
+    if ((g = Rglg_Me()) == NULL)
+        return -1;
+    return ShowSize((struct Rgl *) g->ctx, (ULONG) (state == GLUT_WINDOW_HEIGHT));
+}
+
+int Hook_GLUTGameModeGet(GLenum query)
+{
+    struct Glut *g;
+
+    if ((query == GLUT_GAME_MODE_WIDTH || query == GLUT_GAME_MODE_HEIGHT) && (g = Rglg_Me()) != NULL
+        && g->game && g->ctx != NULL)
+        return ShowSize((struct Rgl *) g->ctx, (ULONG) (query == GLUT_GAME_MODE_HEIGHT));
+    return RglHook_GLUTGameModeGet(query);
 }
 
 /* --- the log ----------------------------------------------------------------------------- */
@@ -257,12 +315,30 @@ void CardFlip_Log(struct LogOut *f, struct Card *k)
 
 /* --- what the program sets in pixels ------------------------------------------------------- */
 
+void Ss_Window(struct Core *c, ULONG *rx, ULONG *ry)
+{
+    Factors((struct Rgl *) c, rx, ry);
+}
+
+/* The factors of the target drawn into now: 1 x 1 in a framebuffer object,
+ * whose pixels are the program's own (core31.c FboUnits converts what is set
+ * already when one is bound or left) */
+void Ss_Units(GLcontext context, ULONG *rx, ULONG *ry)
+{
+    Factors((struct Rgl *) context, rx, ry);
+    if (*rx * *ry > 1 && Core31_FboBound((struct Core *) context) != 0)
+    {
+        *rx = 1;
+        *ry = 1;
+    }
+}
+
 void Hook_GLViewport(GLcontext context, GLint x, GLint y, GLsizei width, GLsizei height)
 {
     ULONG rx;
     ULONG ry;
 
-    Factors((struct Rgl *) context, &rx, &ry);
+    Ss_Units(context, &rx, &ry);
     RglHook_GLViewport(context, x * (GLint) rx, y * (GLint) ry, width * (GLsizei) rx, height * (GLsizei) ry);
 }
 
@@ -271,8 +347,37 @@ void Hook_GLScissor(GLcontext context, GLint x, GLint y, GLsizei width, GLsizei 
     ULONG rx;
     ULONG ry;
 
-    Factors((struct Rgl *) context, &rx, &ry);
+    Ss_Units(context, &rx, &ry);
     RglHook_GLScissor(context, x * (GLint) rx, y * (GLint) ry, width * (GLsizei) rx, height * (GLsizei) ry);
+}
+
+/* The new screen may be supersampled another way than the old one: switched
+ * by RadeonGLSupersample in between, or with no room at the new size. What
+ * the program had set follows (GL: a new size changes no state) -- up to 0.76
+ * it kept the old factors: glGet(GL_LINE_WIDTH) 0.5 where it had set 1, and
+ * the viewport half or twice its own. In a framebuffer object it is in the
+ * object's pixels, and the unbind takes the new factors. */
+GLboolean Rgl_ResizeContext(GLcontext context, GLsizei width, GLsizei height)
+{
+    struct Rgl *r;
+    ULONG ox;
+    ULONG oy;
+    ULONG nx;
+    ULONG ny;
+    GLboolean ok;
+
+    r = (struct Rgl *) context;
+    Factors(r, &ox, &oy);
+    ok = Rgl_ResizeContextBase(context, width, height);
+    Factors(r, &nx, &ny);
+    if (ox != nx || oy != ny)
+    {
+        if (Core31_FboBound(&r->core) == 0)
+            Core31_Rescale(&r->core, ox, oy, nx, ny);
+        if (Core31_Sprite(&r->core, 0) != NULL && sprite_tell != NULL)
+            sprite_tell(&r->core);          /* a vertex program's sizes: doubled now, or no more */
+    }
+    return ok;
 }
 
 /* widths and sizes: doubled with 2x2 only (1x2 would stretch them one way) */
@@ -281,7 +386,7 @@ static float Wide(GLcontext context)
     ULONG rx;
     ULONG ry;
 
-    Factors((struct Rgl *) context, &rx, &ry);
+    Ss_Units(context, &rx, &ry);
     return (rx == ry) ? (float) rx : 1.0f;
 }
 
@@ -315,7 +420,7 @@ static float Unit(GLcontext context, ULONG pname, ULONG i)
     ULONG rx;
     ULONG ry;
 
-    Factors((struct Rgl *) context, &rx, &ry);
+    Ss_Units(context, &rx, &ry);
     switch (pname)
     {
         case GL_VIEWPORT:
@@ -359,7 +464,7 @@ void Rglc_GetIntegerv(struct Core *c, ULONG pname, LONG *out)
 
     n = (pname == GL_VIEWPORT || pname == GL_SCISSOR_BOX) ? 4UL
       : (pname == GL_LINE_WIDTH || pname == GL_POINT_SIZE) ? 1UL : 0UL;
-    Factors((struct Rgl *) c, &rx, &ry);
+    Ss_Units((GLcontext) c, &rx, &ry);
     if (n == 0 || rx * ry == 1)
     {
         Rglc_GetIntegervBase(c, pname, out);
@@ -469,8 +574,10 @@ void SsHook_GLReadPixels(GLcontext context, GLint x, GLint y, GLsizei width, GLs
     const UBYTE *src;
     ULONG rx, ry, bpp, comp, sw, sh, srow, rowlen, ostride, start;
     ULONG i, j, k, a, b, sum, e0, e1;
-    ULONG align, prow, pspx, psrow;
+    ULONG align, prow, pspx, psrow, swap;
+    LONG x1, y1;
     float fs;
+    UBYTE sb[4];
 
     r = (struct Rgl *) context;
     Factors(r, &rx, &ry);
@@ -495,10 +602,13 @@ void SsHook_GLReadPixels(GLcontext context, GLint x, GLint y, GLsizei width, GLs
     prow = c->pack_row;
     pspx = c->pack_skip_px;
     psrow = c->pack_skip_rows;
+    swap = c->pack_swap;
     c->pack_align = 1;
     c->pack_row = 0;
     c->pack_skip_px = 0;
     c->pack_skip_rows = 0;
+    if (type == GL_FLOAT)
+        c->pack_swap = 0;           /* a mean needs numbers: turned over below */
     e0 = c->error;
     c->error = GL_NO_ERROR;
     RglHook_GLReadPixels(context, x * (GLint) rx, y * (GLint) ry, (GLsizei) sw, (GLsizei) sh, format, type, tmp);
@@ -508,22 +618,32 @@ void SsHook_GLReadPixels(GLcontext context, GLint x, GLint y, GLsizei width, GLs
     c->pack_row = prow;
     c->pack_skip_px = pspx;
     c->pack_skip_rows = psrow;
+    c->pack_swap = swap;
     if (e1 != GL_NO_ERROR)
     {
         FreeVec(tmp);
         return;
     }
     /* into the program's memory, its packing: each pixel the mean of its
-     * samples (bytes and floats), or the first sample (other types) */
+     * samples (bytes and floats), or the first sample (other types). Only
+     * those inside the window: the rest was not read, and the program's
+     * memory stays as it is there (rglread.c) */
+    x1 = (LONG) (c->target.width / rx) - x;
+    y1 = (LONG) (c->target.height / ry) - y;
+    if (x1 > (LONG) width)
+        x1 = (LONG) width;
+    if (y1 > (LONG) height)
+        y1 = (LONG) height;
     rowlen = (prow != 0) ? prow : (ULONG) width;
     if (align == 0)
         align = 1;
     ostride = ((rowlen * bpp + align - 1) / align) * align;
     start = psrow * ostride + pspx * bpp;
-    for (j = 0; j < (ULONG) height; j++)
+    for (j = (y < 0) ? (ULONG) -y : 0; (LONG) j < y1; j++)
     {
-        dst = (UBYTE *) pixels + start + j * ostride;
-        for (i = 0; i < (ULONG) width; i++, dst += bpp)
+        i = (x < 0) ? (ULONG) -x : 0;
+        dst = (UBYTE *) pixels + start + j * ostride + i * bpp;
+        for (; (LONG) i < x1; i++, dst += bpp)
         {
             src = tmp + (j * ry) * srow + (i * rx) * bpp;
             if (comp == 1)
@@ -546,6 +666,13 @@ void SsHook_GLReadPixels(GLcontext context, GLint x, GLint y, GLsizei width, GLs
                         for (a = 0; a < rx; a++)
                             fs += *(const float *) (src + b * srow + a * bpp + k);
                     *(float *) (dst + k) = fs / (float) (rx * ry);
+                    if (swap)
+                    {
+                        for (a = 0; a < 4; a++)
+                            sb[a] = dst[k + a];
+                        for (a = 0; a < 4; a++)
+                            dst[k + a] = sb[3 - a];
+                    }
                 }
             }
             else
@@ -554,6 +681,122 @@ void SsHook_GLReadPixels(GLcontext context, GLint x, GLint y, GLsizei width, GLs
         }
     }
     FreeVec(tmp);
+}
+
+/* The w x h rectangle of the window at (x, y) in the program's pixels, each
+ * the mean of its samples, as RGBA bytes from the bottom row (AllocVec;
+ * outside the window black); NULL with the GL error raised. For the copies
+ * into textures (rgl31.c), whose sizes were checked, and the shot below. */
+#define SS_BAND 64
+UBYTE *Ss_CopyRect(struct Rgl *r, LONG x, LONG y, LONG w, LONG h)
+{
+    LONG j;
+    struct Core *c;
+    UBYTE *buf;
+    struct CoreStore st;
+    ULONG before, now;
+
+    c = &r->core;
+    buf = (UBYTE *) AllocVec((ULONG) w * (ULONG) h * 4, MEMF_ANY | MEMF_CLEAR);
+    if (buf == NULL)
+    {
+        Core_Error(c, GL_OUT_OF_MEMORY);
+        return NULL;
+    }
+    Core31_StorePlain(c, &st);
+    before = c->error;
+    c->error = GL_NO_ERROR;
+    for (j = 0; j < h && c->error == GL_NO_ERROR; j += SS_BAND)     /* (the samples' buffer stays small) */
+        SsHook_GLReadPixels((GLcontext) r, x, y + j, (GLsizei) w, (GLsizei) (h - j < SS_BAND ? h - j : SS_BAND),
+                            GL_RGBA, GL_UNSIGNED_BYTE, buf + (ULONG) j * (ULONG) w * 4);
+    now = c->error;
+    c->error = (before != GL_NO_ERROR) ? before : now;
+    Core31_StoreBack(c, &st);
+    if (now != GL_NO_ERROR)
+    {
+        FreeVec(buf);
+        return NULL;
+    }
+    return buf;
+}
+
+/* --- mglWriteShotPPM: the picture the screen shows ------------------------------------------- */
+
+static char *PutDec(char *p, ULONG v)
+{
+    if (v >= 10)
+        p = PutDec(p, v / 10);
+    *p++ = (char) ('0' + v % 10);
+    return p;
+}
+
+/* Up to 0.76 the back buffer went into the file as it is, twice as tall as
+ * the screen with 1 x 2 and twice as large with 2 x 2 */
+void Hook_MGLWriteShotPPM(GLcontext context, char *filename)
+{
+    struct Rgl *r;
+    UBYTE *buf;
+    UBYTE *a;
+    UBYTE *b;
+    const UBYTE *src;
+    char head[32];
+    char *p;
+    UBYTE t;
+    ULONG rx, ry, w, h, i, j, error;
+    BPTR f;
+
+    Ss_Units(context, &rx, &ry);
+    if (rx * ry == 1 || filename == NULL)
+    {
+        RglHook_MGLWriteShotPPM(context, filename);
+        return;
+    }
+    r = (struct Rgl *) context;
+    w = r->core.target.width / rx;
+    h = r->core.target.height / ry;
+    error = r->core.error;
+    buf = Ss_CopyRect(r, 0, 0, (LONG) w, (LONG) h);
+    r->core.error = error;                  /* no shot, no GL error: as rglread.c */
+    if (buf == NULL)
+        return;
+    /* RGBA to RGB in place, then the top row first */
+    a = buf;
+    src = buf;
+    for (i = 0; i < w * h; i++, src += 4)
+    {
+        *a++ = src[0];
+        *a++ = src[1];
+        *a++ = src[2];
+    }
+    for (j = 0; j < h / 2; j++)
+    {
+        a = buf + j * w * 3;
+        b = buf + (h - 1 - j) * w * 3;
+        for (i = 0; i < w * 3; i++)
+        {
+            t = a[i];
+            a[i] = b[i];
+            b[i] = t;
+        }
+    }
+    p = head;
+    *p++ = 'P';
+    *p++ = '6';
+    *p++ = '\n';
+    p = PutDec(p, w);
+    *p++ = ' ';
+    p = PutDec(p, h);
+    *p++ = '\n';
+    p = PutDec(p, 255);
+    *p++ = '\n';
+    f = Open((STRPTR) filename, MODE_NEWFILE);
+    if (f != 0)
+    {
+        Write(f, head, (LONG) (p - head));
+        Write(f, buf, (LONG) (w * h * 3));
+        Close(f);
+    }
+    FreeVec(buf);
 }
 
 /* --- glGetString: GL_RGL_supersample (2026-11-30) ------------------------------------------ */
@@ -619,3 +862,9 @@ const GLubyte *SsHook_GLGetString(GLcontext context, GLenum name)
     }
     return s;
 }
+
+/* A filler, no code: this object grew by 2056 bytes on the way to 0.77, and
+ * what is linked behind it (rglprog.o, clrfinal.o, vpparam.o: the vertex
+ * program path) keeps its 68060 cache sets, which repeat every 2 KB.
+ * tools/hot_layout.py warns when this number is wrong. */
+const unsigned char Rglss_Pad[2048 - 8] = { 0x52 };

@@ -1328,7 +1328,8 @@ BOOL CardFlip_Csb(struct Card *k)
     return (BOOL) (f->mode == CARD_FLIP_CSB);
 }
 
-BOOL CardFlip_Changed(struct Card *k)
+/* (CardFlip_Changed: rglss.c, a supersampled screen first) */
+BOOL CardFlip_ChangedBase(struct Card *k)
 {
     ULONG w;
     ULONG want;

@@ -19,6 +19,29 @@ void  Core31_ColorSubTable(struct Core *c, ULONG target, LONG start, LONG count,
 void  Core31_GetColorTable(struct Core *c, ULONG target, ULONG format, ULONG type, void *table);
 ULONG Core31_GetColorTableParameter(struct Core *c, ULONG target, ULONG pname, float *v);
 
+/* The pixel store (glPixelStorei) describes the program's images. For an
+ * image of the library's own Core31_StorePlain sets GL's defaults, but rows
+ * without padding, both ways, and Core31_StoreBack the program's again. */
+struct CoreStore
+{
+    ULONG v[13];
+};
+void  Core31_StorePlain(struct Core *c, struct CoreStore *s);
+void  Core31_StoreBack(struct Core *c, const struct CoreStore *s);
+/* A bit image (glBitmap, glPolygonStipple) w wide at p as the pixel store's
+ * values lay it out: where its first row is, the bytes to the next and the
+ * first pixel's place in it, for CORE31_BIT (GL 1.1 3.6.3, 3.6.4) */
+const UBYTE *Core31_BitRows(const UBYTE *p, ULONG w, ULONG align, ULONG row, ULONG skip_px, ULONG skip_rows,
+                            ULONG *stride, ULONG *bit);
+#define CORE31_BIT(row, x, lsb) \
+    (((ULONG) (row)[(x) >> 3] >> ((lsb) ? ((x) & 7) : 7 - ((x) & 7))) & 1)
+/* The program's image as the unpack state lays it out, w x h pixels of bpp
+ * bytes in elements of s bytes, copied into rows of a multiple of pad bytes
+ * (1, 4), GL_UNPACK_SWAP_BYTES applied: a buffer of *size bytes for
+ * c->env.free, NULL without memory (no GL error said) */
+UBYTE *Core31_Rows(struct Core *c, ULONG w, ULONG h, ULONG bpp, ULONG s, ULONG pad, const void *pixels,
+                   ULONG *size);
+
 /* M3: the logic op, the polygon stipple, user clip planes (their state in a
  * side list, freed by Core31_Free). Core31_Enable / _IsEnabled: 1 when the
  * cap is theirs (glEnable's unknown-cap path, tex13.c), 0 to say nothing.
@@ -106,6 +129,14 @@ ULONG Core31_FboFormat(struct Core *c, ULONG tex, ULONG level, ULONG *w, ULONG *
 ULONG Core31_FboOn(struct Core *c, ULONG tex, ULONG level, ULONG zoff, ULONG zpitch);
 void  Core31_FboOff(struct Core *c);
 ULONG Core31_FboBound(struct Core *c);
+/* The window target's pixels a program's pixel in x and y (lib/rglss.c's
+ * supersampling; set at the library's start, NULL: 1 and 1). Viewport,
+ * scissor box, line width and point size are kept in the target's pixels: an
+ * object's are the program's own, so FboOn and FboOff convert them. */
+extern void (*core31_units)(struct Core *c, ULONG *rx, ULONG *ry);
+/* Those four, from a target with ox x oy pixels a program's to one with
+ * nx x ny (rglss.c: a resize that changed the supersampling) */
+void  Core31_Rescale(struct Core *c, ULONG ox, ULONG oy, ULONG nx, ULONG ny);
 void  Core31_ClearFbo(struct Core *c);
 /* Core31_FboRead: glReadPixels and the copies into textures read the bound
  * framebuffer object, not the window (EXT_framebuffer_object 4.3). Rows
@@ -119,8 +150,8 @@ ULONG Core31_FboRead(struct Core *c, LONG x0, LONG x1, LONG y0, LONG y1, ULONG *
                      void (*fn)(APTR ud, LONG row, const ULONG *argb), APTR ud);
 
 /* M10: the accumulation buffer, in fast RAM: 16 bits a channel, 1.0 =
- * CORE31_ACC_ONE (values -2 .. 2), the window target's size (made anew for
- * another size, zeros). Core31_AccumArea: the pixels an operation touches
+ * CORE31_ACC_ONE (values -2 .. 2), the window's size in the program's pixels
+ * (made anew for another size, zeros). Core31_AccumArea: the pixels an operation touches
  * -- the scissor box when on, else the target -- 0 when none. glClear's
  * GL_ACCUM_BUFFER_BIT: clrfinal.c calls Core31_AccumClear. */
 #define CORE31_ACC_ONE 16384

@@ -431,7 +431,7 @@ struct V31Tex;
 struct V31Glyph
 {
     const UBYTE *bits;          /* the bitmap's first row (unpack skips applied) */
-    ULONG w, h, stride, lsb, sum;   /* its size, rows, bit order, a checksum of its bytes */
+    ULONG w, h, stride, how, sum;   /* its size, rows, bit order and first bit, a checksum of its bytes */
     ULONG tw, th;               /* the texture's size (0: an empty entry) */
 };
 /* The scratch textures' names: the top of the range, which programs hand
@@ -1552,40 +1552,6 @@ static const UBYTE *PalSrc(struct Core *c, const UBYTE *pixels, ULONG w, ULONG *
     return pixels + c->unpack_skip_rows * *stride + c->unpack_skip_px;
 }
 
-/* the unpack state as GL's defaults for our own upload of tight rows, and back */
-struct PalUnpack
-{
-    ULONG align, row, skip_px, skip_rows;
-};
-
-static void PalUnpackPlain(GLcontext ctx, struct Core *c, struct PalUnpack *u)
-{
-    u->align = c->unpack_align;
-    u->row = c->unpack_row;
-    u->skip_px = c->unpack_skip_px;
-    u->skip_rows = c->unpack_skip_rows;
-    if (u->align != 1)
-        MiniGLDispatchTable.GLPixelStorei(ctx, GL_UNPACK_ALIGNMENT, 1);
-    if (u->row != 0)
-        MiniGLDispatchTable.GLPixelStorei(ctx, GL_UNPACK_ROW_LENGTH, 0);
-    if (u->skip_px != 0)
-        MiniGLDispatchTable.GLPixelStorei(ctx, GL_UNPACK_SKIP_PIXELS, 0);
-    if (u->skip_rows != 0)
-        MiniGLDispatchTable.GLPixelStorei(ctx, GL_UNPACK_SKIP_ROWS, 0);
-}
-
-static void PalUnpackBack(GLcontext ctx, const struct PalUnpack *u)
-{
-    if (u->align != 1)
-        MiniGLDispatchTable.GLPixelStorei(ctx, GL_UNPACK_ALIGNMENT, (GLint) u->align);
-    if (u->row != 0)
-        MiniGLDispatchTable.GLPixelStorei(ctx, GL_UNPACK_ROW_LENGTH, (GLint) u->row);
-    if (u->skip_px != 0)
-        MiniGLDispatchTable.GLPixelStorei(ctx, GL_UNPACK_SKIP_PIXELS, (GLint) u->skip_px);
-    if (u->skip_rows != 0)
-        MiniGLDispatchTable.GLPixelStorei(ctx, GL_UNPACK_SKIP_ROWS, (GLint) u->skip_rows);
-}
-
 /* One level of t again, through the library's own glTexSubImage2D with the
  * palette it shows in the context's place for the call */
 static void PalExpand(struct V31Ctx *v, struct V31Tex *t, ULONG l)
@@ -1594,7 +1560,7 @@ static void PalExpand(struct V31Ctx *v, struct V31Tex *t, ULONG l)
     GLcontext ctx;
     struct V31Pal *p;
     struct V31Pal save;
-    struct PalUnpack u;
+    struct CoreStore u;
     ULONG bound;
 
     c = &v->r->core;
@@ -1611,11 +1577,11 @@ static void PalExpand(struct V31Ctx *v, struct V31Tex *t, ULONG l)
     CopyMem(p->e, c->pal, 256 * 4);
     if (bound != t->name)
         MiniGLDispatchTable.GLBindTexture(ctx, GL_TEXTURE_2D, t->name);
-    PalUnpackPlain(ctx, c, &u);
+    Core31_StorePlain(c, &u);
     MiniGLDispatchTable.GLTexSubImage2D(ctx, GL_TEXTURE_2D, (GLint) l, 0, 0, (GLsizei) t->lev[l].w,
                                         (GLsizei) t->lev[l].h, GL_COLOR_INDEX, GL_UNSIGNED_BYTE,
                                         t->lev[l].idx);
-    PalUnpackBack(ctx, &u);
+    Core31_StoreBack(c, &u);
     /* the units that draw it take TXOFFSET again at the next draw: writing it
      * drops the R200's texel cache (ATI's __R200FlushTexelCache), which a
      * glTexSubImage2D alone leaves holding the old colours (GLBench
@@ -1901,6 +1867,60 @@ void Rgl_HeapLoss(struct Core *c, BOOL another)
             v->glyph[k].tw = 0;
 }
 
+/* --- The program's image where the unpack state would not reach it ---------------- *
+ * texture.c takes GL_BGRA with GL_UNSIGNED_INT_8_8_8_8_REV as it lies, in
+ * rows of w pixels: up to 0.76 a row length, skips or GL_UNPACK_SWAP_BYTES
+ * did nothing to it. tex13.c does not swap MiniGL's two 16-bit layouts, which
+ * matters to 3D textures alone (compat.c swaps the others). Those are laid
+ * out here first, and the pixel store is plain for the call. */
+struct OwnRows
+{
+    struct CoreStore st;
+    UBYTE *rows;
+    ULONG size;
+};
+
+/* 0: nothing of that, go on; 1: o->rows instead, then RowsEnd; 2: no memory,
+ * said. d: a 3D image's slices, 0 for a 2D one. Asked while the unpack
+ * state is not GL's default. */
+static ULONG RowsBegin(struct Core *c, struct OwnRows *o, LONG w, LONG h, LONG d, GLenum format, GLenum type,
+                       const GLvoid *pixels)
+{
+    ULONG bpp;
+
+    if (d != 0)
+        bpp = (c->unpack_swap
+               && (format == MGL_UNSIGNED_SHORT_4_4_4_4 || type == MGL_UNSIGNED_SHORT_4_4_4_4
+                   || format == MGL_UNSIGNED_SHORT_5_6_5 || type == MGL_UNSIGNED_SHORT_5_6_5)) ? 2 : 0;
+    else
+        bpp = (format == GL_BGRA && type == GL_UNSIGNED_INT_8_8_8_8_REV) ? 4 : 0;
+    if (bpp == 0 || pixels == NULL || IN_BEGIN(c) || w < 1 || h < 1 || w > CORE_MAX_TEXSIZE
+        || h > CORE_MAX_TEXSIZE || d < 0 || d > CORE31_MAX_3D)
+        return 0;                           /* (an error: said behind) */
+    if (c->unpack_swap == 0 && c->unpack_skip_px == 0 && c->unpack_skip_rows == 0
+        && (c->unpack_row == 0 || c->unpack_row == (ULONG) w)
+        && (c->unpack_align <= 4 || ((ULONG) w * 4) % c->unpack_align == 0))
+        return 0;                           /* as it is read: no copy (alignment 1, a game's frame) */
+    if ((o->rows = Core31_Rows(c, (ULONG) w, (ULONG) (d != 0 ? h * d : h), bpp, bpp, 1, pixels, &o->size)) == NULL)
+    {
+        Core_Error(c, GL_OUT_OF_MEMORY);
+        return 2;
+    }
+    Core31_StorePlain(c, &o->st);
+    if (bpp == 4)
+    {
+        c->unpack_align = 4;                /* GL's default: the same rows */
+        c->unpack_plain = 1;
+    }
+    return 1;
+}
+
+static void RowsEnd(struct Core *c, struct OwnRows *o)
+{
+    Core31_StoreBack(c, &o->st);
+    c->env.free(c->env.env, o->rows, o->size);
+}
+
 /* --- The texel cache after a 2D sub-image (core31.c's Core31_SubImaged) ----------- *
  * rgl.c's and rglread.c's hooks renamed alone: their objects keep their bytes and
  * GLQuake's hot code its place; the slots point here, linked behind everything. */
@@ -1909,10 +1929,21 @@ void Hook_GLTexSubImage2D(GLcontext context, GLenum target, GLint level, GLint x
 {
     struct Rgl *r;
     struct CoreTexLoad s;
+    struct OwnRows o;
+    ULONG k;
 
     if ((r = (struct Rgl *) context) == NULL)
     {
         RglHook_GLTexSubImage2D(context, target, level, xoffset, yoffset, width, height, format, type, pixels);
+        return;
+    }
+    if (!r->core.unpack_plain && (k = RowsBegin(&r->core, &o, width, height, 0, format, type, pixels)) != 0)
+    {
+        if (k == 1)
+        {
+            Hook_GLTexSubImage2D(context, target, level, xoffset, yoffset, width, height, format, type, o.rows);
+            RowsEnd(&r->core, &o);
+        }
         return;
     }
     Core_TexLoadBegin(&r->core, &s);
@@ -1928,10 +1959,21 @@ void Hook_GLTexImage2D(GLcontext context, GLenum target, GLint level, GLint inte
 {
     struct Rgl *r;
     struct CoreTexLoad s;
+    struct OwnRows o;
+    ULONG k;
 
     if ((r = (struct Rgl *) context) == NULL)
     {
         RglHook_GLTexImage2D(context, target, level, internalformat, width, height, border, format, type, pixels);
+        return;
+    }
+    if (!r->core.unpack_plain && (k = RowsBegin(&r->core, &o, width, height, 0, format, type, pixels)) != 0)
+    {
+        if (k == 1)
+        {
+            Hook_GLTexImage2D(context, target, level, internalformat, width, height, border, format, type, o.rows);
+            RowsEnd(&r->core, &o);
+        }
         return;
     }
     Core_TexLoadBegin(&r->core, &s);
@@ -2273,6 +2315,25 @@ static UBYTE *FboRect(struct Rgl *r, LONG x, LONG y, LONG w, LONG h)
     return buf;
 }
 
+/* 1: the copies into textures read what they need here -- a framebuffer
+ * object, or a supersampled window (rglss.c) in the program's pixels: up to
+ * 0.76 they took the back buffer's, the lower left quarter of the area
+ * enlarged with 2 x 2; 0: rglread.c's way */
+static ULONG OwnRect(struct Rgl *r)
+{
+    ULONG rx, ry;
+
+    if (Core31_FboBound(&r->core) != 0)
+        return 1;
+    Ss_Units((GLcontext) r, &rx, &ry);
+    return (rx * ry > 1) ? 1UL : 0UL;
+}
+
+static UBYTE *TheRect(struct Rgl *r, LONG x, LONG y, LONG w, LONG h)
+{
+    return (Core31_FboBound(&r->core) != 0) ? FboRect(r, x, y, w, h) : Ss_CopyRect(r, x, y, w, h);
+}
+
 static void CopyTexImage(GLcontext context, GLenum target, GLint level, GLenum internalformat,
                          GLint x, GLint y, GLsizei width, GLsizei height, GLint border)
 {
@@ -2280,7 +2341,7 @@ static void CopyTexImage(GLcontext context, GLenum target, GLint level, GLenum i
     UBYTE *buf;
 
     r = (struct Rgl *) context;
-    if (r == NULL || Core31_FboBound(&r->core) == 0)
+    if (!OwnRect(r))
     {
         RglHook_GLCopyTexImage2D(context, target, level, internalformat, x, y, width, height, border);
         return;
@@ -2292,7 +2353,7 @@ static void CopyTexImage(GLcontext context, GLenum target, GLint level, GLenum i
         Core_Error(&r->core, GL_INVALID_VALUE);
         return;
     }
-    if ((buf = FboRect(r, x, y, width, height)) == NULL)
+    if ((buf = TheRect(r, x, y, width, height)) == NULL)
         return;
     Core_TexImage2D(&r->core, target, level, (LONG) internalformat, width, height, 0, GL_RGBA,
                     GL_UNSIGNED_BYTE, buf);
@@ -2305,11 +2366,16 @@ void Hook_GLCopyTexImage2D(GLcontext context, GLenum target, GLint level, GLenum
     struct Rgl *r;
     struct CoreTexLoad s;
 
-    if ((r = (struct Rgl *) context) != NULL)
-        Core_TexLoadBegin(&r->core, &s);
+    if ((r = (struct Rgl *) context) == NULL)
+        return;
+    Core_TexLoadBegin(&r->core, &s);
+    /* the rectangle read is the library's, its rows laid out: the program's
+     * unpack state is not for it (up to 0.76 tex13.c, which stores
+     * GL_RGB5_A1 and more, read it through that) */
+    r->core.unpack_done = 1;
     CopyTexImage(context, target, level, internalformat, x, y, width, height, border);
-    if (r != NULL)
-        LoadEnd(r, &s, target, LEVEL(level), 1);
+    r->core.unpack_done = 0;
+    LoadEnd(r, &s, target, LEVEL(level), 1);
 }
 
 void Hook_GLCopyTexSubImage2D(GLcontext context, GLenum target, GLint level, GLint xoffset,
@@ -2323,14 +2389,16 @@ void Hook_GLCopyTexSubImage2D(GLcontext context, GLenum target, GLint level, GLi
     if (r == NULL)
         return;
     Core_TexLoadBegin(&r->core, &s);
-    if (Core31_FboBound(&r->core) == 0)
+    r->core.unpack_done = 1;                /* (as above) */
+    if (!OwnRect(r))
         RglHook_GLCopyTexSubImage2D(context, target, level, xoffset, yoffset, x, y, width, height);
-    else if (FboCopyArgs(r, target, width, height) && (buf = FboRect(r, x, y, width, height)) != NULL)
+    else if (FboCopyArgs(r, target, width, height) && (buf = TheRect(r, x, y, width, height)) != NULL)
     {
         Core_TexSubImage2D(&r->core, target, level, xoffset, yoffset, width, height, GL_RGBA,
                            GL_UNSIGNED_BYTE, buf);
         FreeVec(buf);
     }
+    r->core.unpack_done = 0;
     Core31_SubImaged(&r->core);
     LoadEnd(r, &s, target, SubLevels(r, target, level, xoffset, yoffset, 0, width, height, 1, r), 1);
 }
@@ -2438,9 +2506,21 @@ void Hook_GLTexImage3D(GLcontext context, GLenum target, GLint level, GLint inte
 {
     struct Rgl *r;
     struct CoreTexLoad s;
+    struct OwnRows o;
+    ULONG k;
 
     if ((r = (struct Rgl *) context) == NULL)
         return;
+    if (!r->core.unpack_plain && (k = RowsBegin(&r->core, &o, width, height, depth, format, type, pixels)) != 0)
+    {
+        if (k == 1)
+        {
+            Hook_GLTexImage3D(context, target, level, internalformat, width, height, depth, border, format,
+                              type, o.rows);
+            RowsEnd(&r->core, &o);
+        }
+        return;
+    }
     Core_TexLoadBegin(&r->core, &s);
     Core31_TexImage3D(&r->core, target, level, internalformat, width, height, depth, border, format, type,
                       pixels);
@@ -2454,9 +2534,21 @@ void Hook_GLTexSubImage3D(GLcontext context, GLenum target, GLint level, GLint x
 {
     struct Rgl *r;
     struct CoreTexLoad s;
+    struct OwnRows o;
+    ULONG k;
 
     if ((r = (struct Rgl *) context) == NULL)
         return;
+    if (!r->core.unpack_plain && (k = RowsBegin(&r->core, &o, width, height, depth, format, type, pixels)) != 0)
+    {
+        if (k == 1)
+        {
+            Hook_GLTexSubImage3D(context, target, level, xoffset, yoffset, zoffset, width, height, depth, format,
+                                 type, o.rows);
+            RowsEnd(&r->core, &o);
+        }
+        return;
+    }
     Core_TexLoadBegin(&r->core, &s);
     Core31_TexSubImage3D(&r->core, target, level, xoffset, yoffset, zoffset, width, height, depth, format,
                          type, pixels);
@@ -2476,7 +2568,8 @@ void Hook_GLTexSubImage3D(GLcontext context, GLenum target, GLint level, GLint x
  * rectangle's own eye z, which is in -1..1 (PxZ), not from the raster
  * position's distance. A vertex program and a fragment shader are off for the
  * rectangle (VProg_Aside, 2026-12-27). A raster position is transformed here,
- * on the CPU (GL 1.1 2.12). Depth and stencil pixels: GL_INVALID_OPERATION
+ * on the CPU (GL 1.1 2.12), and kept in the program's pixels: supersampling's
+ * factors come in at the quad alone (PxRect). Depth and stencil pixels: GL_INVALID_OPERATION
  * (no such buffers to draw into here). */
 
 static void MulV(const float *m, const float *in, float *out)
@@ -2492,7 +2585,7 @@ void Hook_GLRasterPos4f(GLcontext context, GLfloat x, GLfloat y, GLfloat z, GLfl
     struct V31Ctx *v;
     struct Core *c;
     float obj[4], eye[4], clip[4];
-    ULONG col;
+    ULONG col, rx, ry;
 
     if ((v = Ctx31(context)) == NULL)
         return;
@@ -2514,6 +2607,12 @@ void Hook_GLRasterPos4f(GLcontext context, GLfloat x, GLfloat y, GLfloat z, GLfl
     }
     v->rp[0] = (float) c->vp_x + (clip[0] / clip[3] + 1.0f) * (float) c->vp_w * 0.5f;
     v->rp[1] = (float) c->vp_y + (clip[1] / clip[3] + 1.0f) * (float) c->vp_h * 0.5f;
+    Ss_Units(context, &rx, &ry);
+    if (rx * ry > 1)                /* the viewport is the back buffer's (rglss.c) */
+    {
+        v->rp[0] /= (float) rx;
+        v->rp[1] /= (float) ry;
+    }
     v->rp[2] = c->depth_near + (clip[2] / clip[3] + 1.0f) * 0.5f * (c->depth_far - c->depth_near);
     v->rp[3] = clip[3];
     col = c->cur_color;             /* a << 24 | b << 16 | g << 8 | r */
@@ -2669,6 +2768,24 @@ static void PxQuad(GLcontext ctx, float x0, float y0, float x1, float y1, float 
     V31_Post((struct Rgl *) ctx);
 }
 
+/* PxQuad for a rectangle in the program's window pixels. With supersampling
+ * its corners go to the pixels' edges first, the ones it covers without: a
+ * pixel is the picture's, not half of two. */
+static void PxRect(GLcontext ctx, float x0, float y0, float x1, float y1, float z, float s, float t)
+{
+    ULONG rx, ry;
+
+    Ss_Units(ctx, &rx, &ry);
+    if (rx * ry > 1)
+    {
+        x0 = (float) (-(LONG) rx * Core_Floor(0.5f - x0));
+        x1 = (float) (-(LONG) rx * Core_Floor(0.5f - x1));
+        y0 = (float) ((LONG) ry * Core_Floor(y0 + 0.5f));
+        y1 = (float) ((LONG) ry * Core_Floor(y1 + 0.5f));
+    }
+    PxQuad(ctx, x0, y0, x1, y1, z, s, t);
+}
+
 /* the raster position's window z as the eye z of glOrtho(.., -1, 1): back
  * through the depth range to -1..1, then GL's sign (eye -1 is window near) */
 static float PxZ(struct Core *c, float wz)
@@ -2778,7 +2895,7 @@ void Hook_GLDrawPixels(GLcontext context, GLsizei width, GLsizei height, GLenum 
     MiniGLDispatchTable.GLTexSubImage2D(ctx, GL_TEXTURE_2D, 0, 0, 0, width, height, format, type, pixels);
     MiniGLDispatchTable.GLBindTexture(ctx, GL_TEXTURE_2D, bound);
     PxBegin(v, v->px_tex, GL_REPLACE, &s);
-    PxQuad(ctx, v->rp[0], v->rp[1], v->rp[0] + (float) width * v->zoom_x, v->rp[1] + (float) height * v->zoom_y,
+    PxRect(ctx, v->rp[0], v->rp[1], v->rp[0] + (float) width * v->zoom_x, v->rp[1] + (float) height * v->zoom_y,
            PxZ(c, v->rp[2]), (float) width / (float) v->px_w, (float) height / (float) v->px_h);
     PxEnd(v, &s);
 }
@@ -2790,12 +2907,12 @@ void Hook_GLBitmap(GLcontext context, GLsizei width, GLsizei height, GLfloat xor
     struct Core *c;
     GLcontext ctx;
     struct PxState s;
-    struct PalUnpack u;
+    struct CoreStore u;
     struct V31Glyph *g;
     struct CoreTex *t;
     UBYTE *a;
     const UBYTE *row;
-    ULONG x, y, stride, bound, alpha_on, func, sum, k, gi, name, tw, th;
+    ULONG x, y, stride, bit, how, bound, alpha_on, func, sum, k, gi, name, tw, th;
     float ref;
 
     if ((v = Ctx31(context)) == NULL)
@@ -2818,11 +2935,11 @@ void Hook_GLBitmap(GLcontext context, GLsizei width, GLsizei height, GLfloat xor
     {
         /* the bits as the unpack state lays them out (GL_UNPACK_ALIGNMENT,
          * the row length, the skips; MSB first unless GL_UNPACK_LSB_FIRST) */
-        row = PalSrc(c, (const UBYTE *) bitmap, ((ULONG) width + 7) / 8, &stride);
-        if (c->unpack_row != 0)
-            stride = ((c->unpack_row + 7) / 8 + c->unpack_align - 1) & ~(c->unpack_align - 1);
+        row = Core31_BitRows((const UBYTE *) bitmap, (ULONG) width, c->unpack_align, c->unpack_row,
+                             c->unpack_skip_px, c->unpack_skip_rows, &stride, &bit);
+        how = c->unpack_lsb + 2 * bit;
         sum = 0;
-        for (k = 0; k < (ULONG) (height - 1) * stride + ((ULONG) width + 7) / 8; k++)
+        for (k = 0; k < (ULONG) (height - 1) * stride + (bit + (ULONG) width + 7) / 8; k++)
             sum = sum * 31 + row[k];
         /* a glyph drawn before (GLUT's fonts: the same bitmaps again and
          * again) keeps its texture: no upload, so no wait for the card to
@@ -2834,7 +2951,7 @@ void Hook_GLBitmap(GLcontext context, GLsizei width, GLsizei height, GLfloat xor
         for (k = 0; k < V31_GLYPHS; k++)
             if (v->glyph[k].tw != 0 && v->glyph[k].bits == row && v->glyph[k].w == (ULONG) width
                 && v->glyph[k].h == (ULONG) height && v->glyph[k].stride == stride
-                && v->glyph[k].lsb == c->unpack_lsb && v->glyph[k].sum == sum)
+                && v->glyph[k].how == how && v->glyph[k].sum == sum)
             {
                 gi = k;
                 t = c->tex[V31_GLYPH_NAME0 - k];
@@ -2860,14 +2977,13 @@ void Hook_GLBitmap(GLcontext context, GLsizei width, GLsizei height, GLfloat xor
             {
                 for (y = 0; y < (ULONG) height; y++)
                     for (x = 0; x < (ULONG) width; x++)
-                        a[y * tw + x] = (UBYTE) (((row[y * stride + x / 8] >> (c->unpack_lsb ? (x & 7) : (7 - (x & 7))))
-                                                  & 1) ? 255 : 0);
+                        a[y * tw + x] = CORE31_BIT(row + y * stride, bit + x, c->unpack_lsb) ? 255 : 0;
                 bound = c->x_route ? c->bound_2d[c->active_unit] : c->bound[c->active_unit];
                 MiniGLDispatchTable.GLBindTexture(ctx, GL_TEXTURE_2D, V31_GLYPH_NAME0 - gi);
-                PalUnpackPlain(ctx, c, &u);
+                Core31_StorePlain(c, &u);
                 MiniGLDispatchTable.GLTexImage2D(ctx, GL_TEXTURE_2D, 0, GL_ALPHA, (GLsizei) tw, (GLsizei) th, 0,
                                                  GL_ALPHA, GL_UNSIGNED_BYTE, a);
-                PalUnpackBack(ctx, &u);
+                Core31_StoreBack(c, &u);
                 MiniGLDispatchTable.GLTexParameteri(ctx, GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
                 MiniGLDispatchTable.GLTexParameteri(ctx, GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
                 MiniGLDispatchTable.GLTexParameteri(ctx, GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP);
@@ -2881,7 +2997,7 @@ void Hook_GLBitmap(GLcontext context, GLsizei width, GLsizei height, GLfloat xor
                     g->w = (ULONG) width;
                     g->h = (ULONG) height;
                     g->stride = stride;
-                    g->lsb = c->unpack_lsb;
+                    g->how = how;
                     g->sum = sum;
                     g->tw = tw;
                     g->th = th;
@@ -2905,7 +3021,7 @@ void Hook_GLBitmap(GLcontext context, GLsizei width, GLsizei height, GLfloat xor
         MiniGLDispatchTable.GLAlphaFunc(ctx, GL_GREATER, 0.0f);
         if (!alpha_on)
             MiniGLDispatchTable.MGLSetState(ctx, GL_ALPHA_TEST, GL_TRUE);
-        PxQuad(ctx, (float) Core_Floor(v->rp[0] - xorig + 0.5f), (float) Core_Floor(v->rp[1] - yorig + 0.5f),
+        PxRect(ctx, (float) Core_Floor(v->rp[0] - xorig + 0.5f), (float) Core_Floor(v->rp[1] - yorig + 0.5f),
                (float) Core_Floor(v->rp[0] - xorig + 0.5f) + (float) width,
                (float) Core_Floor(v->rp[1] - yorig + 0.5f) + (float) height,
                PxZ(c, v->rp[2]), (float) width / (float) g->tw, (float) height / (float) g->th);
@@ -3592,7 +3708,9 @@ void Hook_GLGenerateMipmap(GLcontext context, GLenum target)
     cmask = c->color_mask;
     if (cmask != 0xf)
         MiniGLDispatchTable.GLColorMask(context, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-    vp[0] = c->vp_x; vp[1] = c->vp_y; vp[2] = c->vp_w; vp[3] = c->vp_h;
+    /* in the program's pixels, as glViewport takes it back below (the core's
+     * are the back buffer's: supersampling, rglss.c) */
+    MiniGLDispatchTable.GLGetIntegerv(context, GL_VIEWPORT, vp);
     base = (GLint) t->base_level;
     minf = (GLint) t->min_filter;
     magf = (GLint) t->mag_filter;
@@ -3680,7 +3798,7 @@ void Hook_GLAccum(GLcontext context, GLenum op, GLfloat value)
 {
     struct V31Ctx *v;
     struct Core *c;
-    struct PalUnpack u;
+    struct CoreStore u;
     GLboolean on[ACC_CAPS];
     UBYTE *px;
     WORD *a, *row;
@@ -3718,13 +3836,18 @@ void Hook_GLAccum(GLcontext context, GLenum op, GLfloat value)
         NOTE31(v->r, "glAccum", op);
         return;
     }
-    px = (UBYTE *) AllocVec(n * 4, MEMF_ANY);
+    /* zeros for the read: refused (no memory, the card another program's), it
+     * leaves px as it was, and what lay in memory went into the sums */
+    px = (UBYTE *) AllocVec(n * 4, (op == GL_RETURN) ? MEMF_ANY : (MEMF_ANY | MEMF_CLEAR));
     if (px == NULL)
     {
         Err(v->r, GL_OUT_OF_MEMORY, "glAccum");
         return;
     }
-    PalUnpackPlain(context, c, &u);     /* (pack: the library's read takes GL's defaults the same way) */
+    /* px is the library's: rows of aw pixels both ways. Up to 0.76 GL_LOAD and
+     * GL_ACCUM read into it as the program's GL_PACK_ values said, past its
+     * end with a row length or skips. */
+    Core31_StorePlain(c, &u);
     if (op == GL_LOAD || op == GL_ACCUM)
     {
         MiniGLDispatchTable.GLReadPixels(context, ax, ay, aw, ah, GL_RGBA, GL_UNSIGNED_BYTE, px);
@@ -3777,7 +3900,7 @@ void Hook_GLAccum(GLcontext context, GLenum op, GLfloat value)
             if (on[k])
                 MiniGLDispatchTable.MGLSetState(context, acc_caps[k], GL_TRUE);
     }
-    PalUnpackBack(context, &u);
+    Core31_StoreBack(c, &u);
     FreeVec(px);
     NOTE31(v->r, "glAccum", op);
 }
@@ -4778,10 +4901,12 @@ static ULONG AutoElementsCost(ULONG def)
 }
 
 /* rglport.c's Port_Add, once at the library's start: rglprog.c's calls,
- * sprite.c told how to reach the table, autolock.c how to ask for its switch */
+ * sprite.c told how to reach the table, core31.c how supersampling counts
+ * pixels, autolock.c how to ask for its switch */
 const struct RglProgIface *RglProg_Iface(void)
 {
     sprite_tell = SpriteTell;
+    core31_units = Ss_Window;
     core_auto_ask = AutoLockMin;
     core_autoix_ask = AutoElementsCost;
     return RglProg_IfaceBase();

@@ -2131,8 +2131,8 @@ static ULONG CardResize(struct Card *k, ULONG w, ULONG h, char *why, ULONG whyle
         return CARD_FAILED;
     }
     oldid = GetVPModeID(&k->scr->ViewPort);
-    oldw = k->width;
-    oldh = k->height;
+    oldw = k->show_w;               /* the screen's: supersampling's back buffer is larger */
+    oldh = k->show_h;
 
     /* 1. the last frame drawn, nothing locked */
     UnlockAll(k);
