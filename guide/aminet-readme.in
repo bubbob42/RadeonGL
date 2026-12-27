@@ -201,6 +201,12 @@ HISTORY
     fragment shader that was on (0.70 to 0.76)
   - fixed: glutSwapBuffers with a vertex program on could have stopped the
     card (0.70 to 0.76, never reported)
+  - fixed, with supersampling: the program's own pixels count everywhere
+    (glGetIntegerv of the viewport, glDrawPixels, glBitmap, glCopyTexImage2D,
+    framebuffer objects, glutGet and more took the doubled picture's)
+  - fixed: a part of a bigger ARGB32 picture (GL_UNPACK_ROW_LENGTH) as a
+    texture; glPixelStore for glBitmap, glPolygonStipple, gluBuild2DMipmaps
+    and glAccum
 
 0.76 (24.12.2026)
   - saves fast RAM: no Picasso96 copy of the GL screen and its buffers (7 MB

@@ -797,6 +797,11 @@ editor's Use sets a default over a saved value.
     0.26); GLQuake for R200 68k 1.8 sets it under Video Options >
     Supersampling and shows the answer.
 
+    Its limits: mglLockBack hands out the bigger picture, with its own
+    width and height; with 1x2 lines and points keep their width in the
+    bigger picture, so they look flatter; and a glPolygonStipple pattern
+    that repeats only every 32 pixels comes out at half its size.
+
         SetEnv SAVE RadeonGLSupersample 2x2
 
 @{b}RadeonGLNoMemory@{ub}  (default: not set, the same as 3: safe parts)
@@ -1296,6 +1301,25 @@ was tested on real hardware.
     * fixed: glutSwapBuffers with a vertex program on shows the frame in
       the same order as mglSwitchDisplay does; the old order could have
       stopped the card (none was reported). It was so since 0.70
+    * fixed, with supersampling: a program gives and gets window
+      coordinates in its own pixels everywhere now. Up to 0.76 these took
+      the bigger picture's: glGetIntegerv of the viewport, the scissor
+      box, the line width and the point size; glRasterPos, glDrawPixels
+      and glBitmap (pictures at half the size); glCopyTexImage2D and
+      glCopyTexSubImage2D (a quarter of the area); glViewport, glScissor
+      and glLineWidth in a framebuffer object; glutGet and
+      glutGameModeGet; glAccum, glPolygonStipple, glReadPixels over the
+      window's edge, mglWriteShotPPM and mglResizeContext
+    * fixed: a part of a bigger ARGB32 picture (GL_BGRA with
+      GL_UNSIGNED_INT_8_8_8_8_REV, GL_UNPACK_ROW_LENGTH and the skips)
+      arrived as the picture's first pixels, sheared, in glTexImage2D,
+      glTexSubImage2D and glDrawPixels
+    * fixed: glPixelStore's values counted wrongly or not at all for
+      glBitmap (skips), glPolygonStipple and glGetPolygonStipple, and for
+      gluBuild2DMipmaps from pictures wider or higher than 2048; and they
+      reached pictures of the library's own: the smaller levels of
+      gluBuild2DMipmaps, glCopyTexImage2D into formats such as GL_RGB5_A1,
+      and glAccum, which could write past its buffer
     * fixed: a glDisable for cube maps or 3D textures that were never on
       made every glTexCoord2f and glMultiTexCoord2f after it 0.6
       microseconds slower, since 0.74

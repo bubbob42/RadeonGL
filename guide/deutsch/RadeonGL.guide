@@ -866,6 +866,12 @@ durchscheinen lässt, setzt der Einsteller mit Use so eine Vorgabe
     0.26); GLQuake for R200 68k 1.8 stellt es unter Video Options >
     Supersampling ein und zeigt die Antwort.
 
+    Die Grenzen: mglLockBack gibt das größere Bild heraus, mit dessen
+    Breite und Höhe; mit 1x2 behalten Linien und Punkte ihre Breite im
+    größeren Bild und wirken deshalb flacher; und ein Muster von
+    glPolygonStipple, das sich erst nach 32 Pixeln wiederholt, kommt in
+    halber Größe heraus.
+
         SetEnv SAVE RadeonGLSupersample 2x2
 
 @{b}RadeonGLNoMemory@{ub}  (Vorgabe: nicht gesetzt, wie 3: sichere Teile)
@@ -1413,6 +1419,26 @@ Hardware getestet.
       Vertex-Programm in derselben Reihenfolge wie mglSwitchDisplay; die
       alte hätte die Karte anhalten können (gemeldet wurde das nie). So
       war es seit 0.70
+    * Behoben, mit Supersampling: Ein Programm gibt und bekommt
+      Fensterkoordinaten jetzt überall in seinen eigenen Pixeln. Bis 0.76
+      galten die des größeren Bildes für: glGetIntegerv von Viewport,
+      Scissor-Rechteck, Linienbreite und Punktgröße; glRasterPos,
+      glDrawPixels und glBitmap (Bilder in halber Größe); glCopyTexImage2D
+      und glCopyTexSubImage2D (ein Viertel der Fläche); glViewport,
+      glScissor und glLineWidth in einem Framebuffer-Objekt; glutGet und
+      glutGameModeGet; glAccum, glPolygonStipple, glReadPixels über den
+      Fensterrand hinaus, mglWriteShotPPM und mglResizeContext
+    * Behoben: Ein Teil eines größeren ARGB32-Bildes (GL_BGRA mit
+      GL_UNSIGNED_INT_8_8_8_8_REV, GL_UNPACK_ROW_LENGTH und den
+      Skip-Werten) kam in glTexImage2D, glTexSubImage2D und glDrawPixels
+      als die ersten Pixel des Bildes an, schräg verzogen
+    * Behoben: Die Werte von glPixelStore galten falsch oder gar nicht für
+      glBitmap (Skip-Werte), glPolygonStipple und glGetPolygonStipple und
+      für gluBuild2DMipmaps mit Bildern, die breiter oder höher als 2048
+      sind; und sie wirkten auf Bilder, die der Bibliothek selbst gehören:
+      die kleineren Stufen von gluBuild2DMipmaps, glCopyTexImage2D in
+      Formate wie GL_RGB5_A1 und glAccum, das über seinen Puffer hinaus
+      schreiben konnte
     * Behoben: Ein glDisable für Cube-Maps oder 3D-Texturen, die nie an
       waren, machte jedes folgende glTexCoord2f und glMultiTexCoord2f
       0,6 Mikrosekunden langsamer, seit 0.74
