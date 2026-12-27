@@ -18,11 +18,14 @@
  * What the program sets in pixels is doubled on its way in (viewport,
  * scissor, and with 2x2 line width and point size) and halved again in
  * glGet; glReadPixels, the copies into textures and mglWriteShotPPM read the
- * doubled area and average it. A framebuffer object is not doubled: nothing of this while one is bound (2026-12-27).
+ * doubled area and average it. A framebuffer object is not doubled: nothing
+ * of this while one is bound (2026-12-27). The factors of now are Ss_Units';
+ * rgl31.c and core31.c ask for them where they speak window pixels (raster
+ * position, pixel rectangles, stipple, accumulation buffer).
  *
  * Every function here wraps one of the same name that was renamed where it
  * lives (frame.c, cardflip.c, rgl.c, rgllight.c, rglcompat.c, rglread.c,
- * cardview.c: names alone, those objects keep their bytes), and the file
+ * rglglut.c, cardview.c: names alone, those objects keep their bytes), and the file
  * is linked LAST (Makefile LIB_LAST): GLQuake's code stays where 0.24 has
  * it. Without supersampling each wrapper costs one test.
  */

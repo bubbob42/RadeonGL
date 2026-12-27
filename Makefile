@@ -1213,7 +1213,7 @@ build/host/vpr_%.h: shaders/vp/largerows.vp tools/vpcompile.py
 build/host/vpr_code.h: test/host/rowscode.vp tools/vpcompile.py
 	@mkdir -p build/host
 	$(PYTHON) -I tools/vpcompile.py $< -o $@ --large --c-array vpr_code
-build/host/test_vplarge.o: test/host/test_vplarge.c test/host/vaprule.h test/host/fogrule.h $(VPLARGE_H) build/host/vp_long.h \
+build/host/test_vplarge.o: test/host/test_vplarge.c src/core/core.h test/host/vaprule.h test/host/fogrule.h $(VPLARGE_H) build/host/vp_long.h \
                            build/host/vp_palette.h build/host/vp_transform.h $(VPROWS_H) build/host/vpr_code.h
 	@mkdir -p build/host
 	$(HOSTCC) $(HOST_TST_CFLAGS) $(HOST_INC) -Isrc/core -Ibuild/host -c $< -o $@
