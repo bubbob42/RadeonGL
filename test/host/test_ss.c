@@ -17,6 +17,7 @@
  *   shot     mglWriteShotPPM's file
  *   stipple  glPolygonStipple's pattern on the card
  *   resize   mglResizeContext to twice the size, to another supersampling
+ *   sprites  a vertex program's point sizes: window, object, resize
  *   accum    glAccum, the accumulation buffer's clear, both in a scissor box
  *
  * The card is r200sim.c: the back buffer sits at the start of the pretended
@@ -47,6 +48,7 @@
 #include "texlost.h"
 #include "r200reg.h"
 #include "r200sim.h"
+#include "vp_sprite.h"
 
 #define W_          64              /* the screen, and what the program knows */
 #define H_          48
@@ -311,6 +313,7 @@ static void HostFree(APTR env, APTR mem, ULONG size) { (void) env; (void) size; 
 static LONG HostIdle(APTR env) { (void) env; Draw(); return 0; }
 
 static GLuint fbo;
+static struct CoreVProg prog;               /* vp_sprite.h's */
 
 /* the back buffer of a W_ x H_ screen at rx x ry, as card.c makes it */
 static void Buffer(struct CoreTarget *t)
@@ -1031,6 +1034,72 @@ static void test_resize(void)
     }
 }
 
+/* one point, its size its alpha times 255 of the program's pixels */
+static void Dot(float x, float y, ULONG size)
+{
+    tab.GLColor4f(X, 1.0f, 0.5f, 0.0f, (float) size / 255.0f);
+    tab.GLBegin(X, GL_POINTS);
+    tab.GLVertex4f(X, x, y, 0.0f, 1.0f);
+    tab.GLEnd(X);
+}
+
+static void test_sprites(void)
+{
+    static const float scale[4] = { 255.0f, 0.0f, 0.0f, 0.0f };
+    const char *why;
+    ULONG m, from, i;
+
+    for (m = 0; m < NMODE; m++)
+    {
+        if (m == 1)
+            continue;                       /* (1 x 2: the back buffer's sizes) */
+        Fresh(m);
+        CHECK_INT(VProg_Load(&prog, vp_sprite, sizeof(vp_sprite), &why), 0);
+        VProg_Local(&prog, 0, scale);
+        tab.MGLSetState(X, GL_VERTEX_PROGRAM_POINT_SIZE_ARB, GL_TRUE);
+        VProg_Bind(&core, &prog);
+        VProg_Enable(&core, 1);
+        Rgltab_Arm(&core);                  /* (rglprog.c's) */
+        Ortho((double) W_, (double) H_);
+        Dot(12.0f, 14.0f, 8);
+        Same(m, "a program's point in the window");
+        Bind(1);
+        tab.GLViewport(X, 0, 0, F_, F_);
+        Ortho((double) F_, (double) F_);
+        Dot(10.0f, 9.0f, 6);
+        SameObject(m, "a program's point in an object");
+        Bind(0);
+        tab.GLViewport(X, 0, 0, W_, H_);
+        Ortho((double) W_, (double) H_);
+        Dot(40.0f, 30.0f, 10);
+        Same(m, "a program's point in the window again");
+        VProg_Enable(&core, 0);
+    }
+    /* supersampling off, on and off again by a resize: the size on the card */
+    Fresh(0);
+    CHECK_INT(VProg_Load(&prog, vp_sprite, sizeof(vp_sprite), &why), 0);
+    VProg_Local(&prog, 0, scale);
+    tab.MGLSetState(X, GL_VERTEX_PROGRAM_POINT_SIZE_ARB, GL_TRUE);
+    VProg_Bind(&core, &prog);
+    VProg_Enable(&core, 1);
+    Rgltab_Arm(&core);
+    Ortho((double) W_, (double) H_);
+    for (i = 0; i < 3; i++)
+    {
+        next_rx = next_ry = (i == 1) ? 2 : 1;
+        CHECK_INT(Hook_MGLResizeContext(X, W_ - 16 * i, H_), GL_TRUE);
+        rx = next_rx;
+        ry = next_ry;
+        tab.GLClear(X, GL_COLOR_BUFFER_BIT);
+        Draw();
+        from = sim.pixels;
+        Dot(12.0f, 14.0f, 8);
+        Draw();
+        CHECK_INT(sim.pixels - from, 64 * rx * ry);
+    }
+    VProg_Enable(&core, 0);
+}
+
 int main(int argc, char **argv)
 {
     (void) argv;
@@ -1049,5 +1118,6 @@ int main(int argc, char **argv)
     test_accum();
     test_stipple();
     test_resize();
+    test_sprites();
     return tk_done("test_ss");
 }

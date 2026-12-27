@@ -44,6 +44,7 @@
 #include "core.h"
 #include "coreint.h"
 #include "core31.h"
+#include "sprite.h"
 #include "r2ring.h"
 #include "nullcard.h"
 #include "card.h"
@@ -366,8 +367,13 @@ GLboolean Rgl_ResizeContext(GLcontext context, GLsizei width, GLsizei height)
     Factors(r, &ox, &oy);
     ok = Rgl_ResizeContextBase(context, width, height);
     Factors(r, &nx, &ny);
-    if ((ox != nx || oy != ny) && Core31_FboBound(&r->core) == 0)
-        Core31_Rescale(&r->core, ox, oy, nx, ny);
+    if (ox != nx || oy != ny)
+    {
+        if (Core31_FboBound(&r->core) == 0)
+            Core31_Rescale(&r->core, ox, oy, nx, ny);
+        if (Core31_Sprite(&r->core, 0) != NULL && sprite_tell != NULL)
+            sprite_tell(&r->core);          /* a vertex program's sizes: doubled now, or no more */
+    }
     return ok;
 }
 

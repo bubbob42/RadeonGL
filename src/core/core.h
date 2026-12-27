@@ -310,10 +310,11 @@ struct CoreVProg                    /* a program object (lib/rglprog.c owns it) 
     float local[VP_MAX_PARAM][4];   /* program.local[n] */
     ULONG nlive;                    /* the first nlive bindings are no constants */
     ULONG naddr;                    /* 1: it uses the address register (ARL) */
-    ULONG ps2_serial;               /* the load whose point size sprite.c has doubled */
+    ULONG ps2_serial;               /* the load whose point size sprite.c has seen to */
     /* 2026-12-27, vplarge.c */
     struct CoreVProgL *lg;          /* NULL: a small program */
     float (*local2)[4];             /* program.local[96..191], NULL: never set, all 0 */
+    ULONG ps2_add;                  /* sprite.c's own last instruction in that load: its number + 1, 0 none */
 };
 
 struct CoreVPState                  /* per context: Core.vp */
