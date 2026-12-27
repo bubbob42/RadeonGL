@@ -391,6 +391,39 @@ neuen Aufrufe schalten sich erst bei ihrer ersten Verwendung zu.
       das, und ein Programm, das auf diesen Versionen laufen soll, sollte
       es weiter tun. 0.77 zeichnet ihn richtig herum.
 
+@{b}Vertex-Arrays ohne Sperre@{ub} (seit 0.77)
+
+glDrawArrays und glDrawElements ohne glLockArraysEXT legen für den
+Zeichenaufruf selbst eine Sperre an, wo es sich lohnt: Die Karte liest die
+Eckpunkte dann in einem Zug, statt dass der Prozessor sie einzeln schickt.
+Programme brauchen keine Änderung, und ein Programm, das seine Arrays
+selbst sperrt, läuft genau wie bisher. Auf dem Testrechner, Mikrosekunden
+je Zeichenaufruf:
+
+    glDrawArrays, ab 12 Eckpunkten
+        Eckpunkte       16      64     256    2000
+        0.76           195     741    3003  23.810
+        0.77           165     311    1000    8475
+
+    glDrawElements, ab etwa 15 Indizes
+        Indizes         24      48      96     384    3000
+        0.76           291     568    1126    4566  35.700
+        0.77           173     226     333    1155    9350
+
+Kurze Aufrufe (glDrawArrays unter 12 Eckpunkten, glDrawElements unter etwa
+15 Indizes, etwa die 6 eines Vierecks) und Listen von glDrawElements mit
+wenigen Indizes, die über viele Eckpunkte verstreut sind, gehen den alten
+Weg, mit der alten Geschwindigkeit. Den alten Weg gehen auch Aufrufe mit
+Beleuchtung, Kugelkarte oder einem Vertex-Programm, das Normalen liest,
+mit einer dritten Textureinheit oder einer Cube-Map, mit anderen Arrays
+als Gleitkomma-Positionen (2 oder 3 Zahlen), Farben in Bytes und
+Gleitkomma-Texturkoordinaten, und Linienschleifen. Eine Sperre des
+Programms selbst bleibt die schnellste, wo mehrere Zeichenaufrufe
+dieselben Arrays benutzen: Eine einzige Sperre gilt für alle (siehe die
+Notiz zur Geschwindigkeit unter Punkt-Sprites, unten). RadeonGLAutoLock
+und RadeonGLAutoElements schalten die Sperren ab, die RadeonGL selbst
+anlegt, nur zum Testen (siehe @{" Einstellungen " link Settings}).
+
 @{b}Punkt-Sprites@{ub} (seit 0.77)
 
 Ein Punkt kann ein Bild tragen. Mit GL_ARB_point_sprite legt ein
@@ -432,11 +465,12 @@ Für Programmierer:
     * Geschwindigkeit: Alle Sprites einer Art gehören in EINEN
       Zeichenaufruf. Ein Zeichenaufruf mit Sprites, deren Koordinaten
       ersetzt sind, wartet zweimal auf die 3D-Einheit, davor und danach,
-      solange Blending oder der Alphatest an ist. Aus Arrays zwischen
-      glLockArraysEXT und glUnlockArraysEXT zeichnen, und eine Sperre um
-      mehrere Zeichenaufrufe legen, wenn die Ecken bleiben. 500 Sprites
-      zu 8 Pixeln in einem Vertex-Puffer, ein Zeichenaufruf für alle
-      500, auf dem Testrechner, gegen dieselben Quadrate als GL_QUADS:
+      solange Blending oder der Alphatest an ist. Ein Zeichenaufruf aus
+      Arrays legt seit 0.77 selbst eine Sperre an (siehe oben), und eine
+      einzige Sperre mit glLockArraysEXT um mehrere Zeichenaufrufe, wenn
+      die Ecken bleiben, ist weiter die schnellste. 500 Sprites zu 8
+      Pixeln in einem Vertex-Puffer, ein Zeichenaufruf für alle 500, auf
+      dem Testrechner mit 0.76, gegen dieselben Quadrate als GL_QUADS:
 
                                        Sprites       Vierecke
           glDrawArrays allein           6,4 ms        25,0 ms
@@ -482,22 +516,27 @@ r200shaders.library. Das Installationsprogramm legt sie nach LIBS:.
       minigl.library (der von PiStorm3D, der von Warp3D) öffnet sie sich
       nicht, und ein solches Programm zeichnet ohne Shader: Es läuft
       überall und sieht auf der Radeon besser aus.
-    * @{b}Grenzen@{ub} dieser ersten Version: Vertex-Programme mit bis zu
-      64 Befehlen, 96 Parametern und 12 Zwischenregistern, auf dem
-      Entwicklungsrechner übersetzt (tools/vpcompile.py) und von der
-      Bibliothek noch einmal geprüft, bevor sie sie annimmt. Ein
-      Adressregister (ARL, array[a.x + n]): Ein Zeichenaufruf kann viele
-      Teile enthalten, die sich einzeln bewegen; shaders/vp/palette.vp
-      zeigt, wie. Fragment-Shader: zwei Durchgänge mit bis zu 8 Befehlen,
-      2D-Texturen und Cube-Maps, Konstanten mit 8 Bit je Komponente.
+    * @{b}Grenzen@{ub}: Vertex-Programme mit bis zu 64 Befehlen, 96
+      Parametern und 12 Zwischenregistern (bis zu 128 und 192 als großes
+      Programm, unten), auf dem Entwicklungsrechner übersetzt
+      (tools/vpcompile.py) und von der Bibliothek noch einmal geprüft,
+      bevor sie sie annimmt. Ein Adressregister (ARL, array[a.x + n]): Ein
+      Zeichenaufruf kann viele Teile enthalten, die sich einzeln bewegen;
+      shaders/vp/palette.vp zeigt, wie. Fragment-Shader: zwei Durchgänge
+      mit bis zu 8 Befehlen, 2D-Texturen und Cube-Maps, Konstanten mit 8
+      Bit je Komponente.
     * @{b}Geschwindigkeit@{ub}: Zeichnen Sie Modelle aus gesperrten Arrays
       (glLockArraysEXT), und wenn sich ihre Arrays nie ändern, sagen Sie
       es mit GL_RGL_STATIC_ARRAYS_HINT. Ein Modell mit Normalen bleibt nur
-      dann im Speicher der Karte; ohne den Hinweis gehen seine
-      Eckpunkte jedes Bild erneut über den Bus. Eine Inselszene im
-      Cel-Look (Lichtstufen, Tuschekonturen, Nebel; 2500 Dreiecke bei
-      640 x 480) lief ohne den Hinweis mit 8 Bildern in der Sekunde, mit
-      ihm mit 56.
+      dann im Speicher der Karte; ohne den Hinweis gehen seine Eckpunkte
+      jedes Bild erneut über den Bus. Die Sperren, die RadeonGL seit 0.77
+      selbst anlegt, behalten keine Eckpunkte auf der Karte und lassen
+      Zeichenaufrufe mit Normalen aus (siehe
+      @{" Welche Programme laufen " link Programs}): Ein Modell mit
+      Normalen will weiter die eigene Sperre des Programms. Eine
+      Inselszene im Cel-Look (Lichtstufen, Tuschekonturen, Nebel; 2500
+      Dreiecke bei 640 x 480) lief ohne den Hinweis mit 8 Bildern in der
+      Sekunde, mit ihm mit 56.
     * @{b}Punktgrößen@{ub} (seit 0.77): Ist
       GL_VERTEX_PROGRAM_POINT_SIZE_ARB an (glEnable oder r2sEnable;
       glIsEnabled liest es), gibt ein Programm, das result.pointsize
@@ -513,6 +552,23 @@ r200shaders.library. Das Installationsprogramm legt sie nach LIBS:.
       Schalter ist neu: r2sEnable meldet in älteren Versionen
       GL_INVALID_ENUM, und GL_EXTENSIONS nennt ihn mit
       GL_ARB_point_sprite: Ein Programm findet dort beides.
+    * @{b}Große Programme@{ub} (seit 0.77): bis zu 128 Befehle und 192
+      Parameter, mit vpcompile.py --large übersetzt; ein Programm, das in
+      die kleinen Grenzen passt, kommt mit und ohne die Option gleich
+      heraus. Eine ältere Version lehnt ein großes Programm ab
+      (GL_INVALID_OPERATION), darum fragt ein Programm zuerst:
+      r2sGetProgramivARB mit GL_MAX_PROGRAM_NATIVE_INSTRUCTIONS_ARB nennt
+      128 (in einer älteren Version 64), mit
+      GL_MAX_PROGRAM_NATIVE_PARAMETERS_ARB 192 (96). Ein großes Programm
+      liegt in dem Speicher, der die Matrizen, Lichter und Materialien der
+      festen Funktion hält; darum geht es ganz, Befehle und Parameter, in
+      jedem Bild einmal zur Karte, nach einem glClear und nach jedem
+      Zeichenaufruf der festen Funktion oder eines anderen Programms.
+      Kleine Programme kosten, was sie vorher kosteten. Der Wechsel zu
+      einem großen kostet mehr: Ein Wechsel mit einem kleinen Viereck
+      braucht 0,37 ms zwischen kleinen Programmen, 0,5 ms mit einem von
+      128 Befehlen, 1,3 ms mit 192 Parametern. Alles, was ein großes
+      Programm zeichnet, gehört also zusammen.
 
 Für Programmierer: Die Aufrufe, ein Beispiel und die Grenzen im
 Einzelnen stehen in der Schublade Source des Pakets, in
@@ -675,7 +731,24 @@ durchscheinen lässt, setzt der Einsteller mit Use so eine Vorgabe
 @{b}RadeonGLLocked@{ub}  (Vorgabe: an)
     0 zeichnet die Eckpunkt-Felder eines Programms auf dem langsamen,
     direkten Weg (zum Vergleichen, oder falls indiziertes Zeichnen
-    Probleme macht).
+    Probleme macht). Auch die Sperren, die RadeonGL seit 0.77 selbst
+    anlegt, entfallen dann.
+
+@{b}RadeonGLAutoLock@{ub}  (Vorgabe: 12)
+    Zum Testen. Die wenigsten Eckpunkte, für die ein glDrawArrays ohne
+    glLockArraysEXT eine eigene Sperre anlegt (seit 0.77, siehe
+    @{" Welche Programme laufen " link Programs}). 0 schaltet das ab, dann
+    geht ein solcher Aufruf wie in 0.76. glDrawElements hat einen eigenen
+    Schalter, RadeonGLAutoElements. Gelesen beim ersten solchen Aufruf
+    eines Programms.
+
+@{b}RadeonGLAutoElements@{ub}  (Vorgabe: 121)
+    Zum Testen. Wie viele Mikrosekunden die eigene Sperre glDrawElements
+    kostet, bevor sie den ersten Eckpunkt zeichnet: Der Aufruf legt die
+    Sperre an, wo sie mehr einspart. Eine kleinere Zahl legt sie für mehr
+    Aufrufe an (1: fast immer), eine größere für weniger. 0 schaltet das
+    ab, dann geht glDrawElements wie in 0.76. Gelesen beim ersten solchen
+    Aufruf eines Programms.
 
 @{b}RadeonGLOverlap@{ub}  (Vorgabe: an)
     0 lässt jedes Bild warten, bis die Radeon es gezeichnet hat, bevor
@@ -1275,6 +1348,34 @@ Hardware getestet.
       behält sie, und seine Punkte kommen halb so groß heraus.
       shaders/vp/sprite.vp ist ein Beispiel. Siehe
       @{" Shader " link Shaders}
+    * glDrawArrays und glDrawElements ohne glLockArraysEXT legen für den
+      Zeichenaufruf selbst eine Sperre an, wo es sich lohnt: Die Karte
+      liest die Eckpunkte in einem Zug, statt dass der Prozessor sie
+      einzeln schickt. Programme brauchen keine Änderung, und ein
+      Programm, das seine Arrays selbst sperrt, läuft genau wie bisher.
+      glDrawArrays ab 12 Eckpunkten, Mikrosekunden je Aufruf
+      (0.76 -> 0.77): 16 Eckpunkte 195 -> 165, 64: 741 -> 311, 256:
+      3003 -> 1000, 2000: 23.810 -> 8475 (2,8-mal so schnell).
+      glDrawElements ab etwa 15 Indizes, wo sie einen kleinen Bereich von
+      Eckpunkten benutzen: 24 Indizes 291 -> 173, 48: 568 -> 226, 96:
+      1126 -> 333, 384: 4566 -> 1155, 3000: 35.700 -> 9350 (3,8-mal so
+      schnell). Kurze Listen (die 6 Indizes eines Vierecks) und Listen mit
+      wenigen Indizes, die über viele Eckpunkte verstreut sind, gehen den
+      alten Weg, mit der alten Geschwindigkeit. Eine Sperre des Programms
+      selbst bleibt die schnellste, wo mehrere Aufrufe dieselben Arrays
+      benutzen. RadeonGLAutoLock und RadeonGLAutoElements schalten es ab,
+      zum Testen. Siehe @{" Welche Programme laufen " link Programs} und
+      @{" Einstellungen " link Settings}
+    * Vertex-Programme mit bis zu 128 Befehlen und 192 Parametern (0.76:
+      64 und 96), über die r200shaders.library. Ein Programm fragt zuerst,
+      ob sie gehen (GL_MAX_PROGRAM_NATIVE_INSTRUCTIONS_ARB nennt 128, in
+      einer älteren Version 64), und vpcompile.py braucht --large, um
+      eines zu übersetzen. Kleine Programme kosten, was sie vorher
+      kosteten; der Wechsel zu einem großen kostet mehr (ein Wechsel mit
+      einem kleinen Viereck braucht 0,37 ms zwischen kleinen Programmen,
+      0,5 ms mit einem von 128 Befehlen, 1,3 ms mit 192 Parametern), darum
+      alles, was ein großes Programm zeichnet, zusammen zeichnen. Siehe
+      @{" Shader " link Shaders}
     * Behoben: Der Zeichenaufruf eines Vertex-Programms oder
       Fragment-Shaders, der als erster in ein Framebuffer-Objekt ging
       (nach glBindFramebufferEXT oder als erster eines Bildes), zeichnete
@@ -1292,6 +1393,12 @@ Hardware getestet.
       GL_FRONT) wurde gar nichts in ein Framebuffer-Objekt gezeichnet,
       weder von der festen Funktion noch von Vertex-Programmen und
       Fragment-Shadern. So war es seit 0.70
+    * Behoben: glEnable(GL_FOG) oder glDisable(GL_FOG) zwischen zwei
+      kleinen Zeichenaufrufen, oder eine neue Nebelfarbe, ging ab und zu
+      verloren (etwa jeder zwanzigste Wechsel): Die Objekte bis zum
+      nächsten Wechsel hatten Nebel, wo keiner sein sollte, oder die
+      falsche Farbe. So war es in jeder Version bis 0.76. Ohne Nebel
+      kostet die Behebung nichts
 
 0.76 (24.12.2026)
     * Fast-RAM gespart: Picasso96 hält im Fast-RAM eine Kopie von

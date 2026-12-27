@@ -182,6 +182,11 @@ HISTORY
     2047 pixels, one vertex where a quad takes four (500 sprites of 8
     pixels: 0.3 ms a draw, as quads 0.5 ms); a vertex program can give each
     point a size of its own (GL_VERTEX_PROGRAM_POINT_SIZE_ARB)
+  - glDrawArrays and glDrawElements without glLockArraysEXT take a lock of
+    their own where it pays (2.8 times as fast at 2000 vertices, 3.8 times
+    at 3000 indices); programs need no change
+  - vertex programs of up to 128 instructions and 192 parameters (were 64
+    and 96): vpcompile.py --large
   - fixed: a vertex program or fragment shader whose draw was the first
     into a framebuffer object drew the picture upside down (0.70 to 0.76;
     a glClear before it avoided that)
@@ -190,6 +195,8 @@ HISTORY
     the polygon stipple and the clip planes
   - fixed: with GL_CULL_FACE on, nothing at all was drawn into a
     framebuffer object
+  - fixed: glEnable(GL_FOG), glDisable(GL_FOG) or a new fog colour between
+    two small draws was lost now and then (every version before 0.77)
 
 0.76 (24.12.2026)
   - saves fast RAM: no Picasso96 copy of the GL screen and its buffers (7 MB
