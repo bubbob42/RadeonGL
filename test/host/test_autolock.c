@@ -526,9 +526,10 @@ static struct After after[2];
 static ULONG *old_cmd;
 
 /* What GLBench measured for glDrawElements (autolock.c), us: 17 and 11 an
- * index unlocked, 150 and 4 a vertex of the range with a lock of its own */
-#define IX_FIXED 133
-static ULONG Worth(ULONG n, ULONG range) { return 150 + 4 * range < 17 + 11 * n; }
+ * index unlocked, 120 (and 18 for the lock's bad days) and 4 a vertex of the
+ * range with a lock of its own */
+#define IX_FIXED 121
+static ULONG Worth(ULONG n, ULONG range) { return 138 + 4 * range < 17 + 11 * n; }
 static ULONG Widest(ULONG n)
 {
     ULONG w;
@@ -1822,6 +1823,8 @@ static void test_ixmemory(void)
 
 static void test_ixswitch(void)
 {
+    ULONG n;
+
     what = "switch, elements";
     salt = 0;
     Fill(&layouts[1], 0, 1100);
@@ -1833,10 +1836,10 @@ static void test_ixswitch(void)
     Arrays(&layouts[1]);
     CHECK_INT(core_autoix_fixed, 0);
     CHECK_INT(core_autoix_least, 0);                    /* the hook asks here until then */
-    CHECK_INT(DrawIx(GL_POINTS, 19, GL_UNSIGNED_SHORT, ix_mem), 0);
+    CHECK_INT(DrawIx(GL_POINTS, 17, GL_UNSIGNED_SHORT, ix_mem), 0);
     CHECK_INT(core_autoix_fixed, IX_FIXED);
-    CHECK_INT(core_autoix_least, 13);                   /* 143, a vertex or two; 132 none */
-    CHECK_INT(DrawIx(GL_POINTS, 20, GL_UNSIGNED_SHORT, ix_mem), 1);
+    CHECK_INT(core_autoix_least, 13);                   /* 143, five vertices; 132 two */
+    CHECK_INT(DrawIx(GL_POINTS, 18, GL_UNSIGNED_SHORT, ix_mem), 1);
     core_autoix_ask = Ask;
     asked = 0;
     answer = 0;                                         /* never, and glDrawArrays as ever */
@@ -1861,12 +1864,24 @@ static void test_ixswitch(void)
     Arrays(&layouts[1]);
     CHECK_INT(DrawIx(GL_POINTS, 101, GL_UNSIGNED_SHORT, ix_mem), 1);
     CHECK_INT(DrawIx(GL_POINTS, 100, GL_UNSIGNED_SHORT, ix_mem), 0);
-    CHECK_INT(core_autoix_least, 64);                   /* 704 */
+    CHECK_INT(core_autoix_least, 65);                   /* 715, three vertices */
     answer = 1100;                                      /* what 100 indices cost: nothing left for a range */
     Fresh();
     Arrays(&layouts[1]);
     CHECK_INT(DrawIx(GL_POINTS, 100, GL_UNSIGNED_SHORT, ix_mem), 0);
-    CHECK_INT(core_autoix_least, 101);
+    CHECK_INT(core_autoix_least, 102);
+    /* whatever it is: the least shuts out no 3 vertices a lock is worth, and
+     * lets in no list of 2 but the one below the first of 3 */
+    for (answer = 1; answer < 160; answer++)
+    {
+        Fresh();
+        Arrays(&layouts[1]);
+        (void) DrawIx(GL_POINTS, 4, GL_UNSIGNED_SHORT, ix_mem);
+        for (n = 4; answer + 4 * 3 >= 11 * n; n++)
+            ;                                           /* the first count worth 3 vertices */
+        CHECK(core_autoix_least <= n && core_autoix_least + 1 >= n);
+    }
+    asked = 4;
     answer = 0xfffffffeUL;
     Fresh();
     Arrays(&layouts[1]);

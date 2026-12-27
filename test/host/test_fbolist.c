@@ -1969,7 +1969,7 @@ static void EStart(ULONG state, ULONG in_fb, ULONG on)
     with_depth = 1;
     Fresh();
     core_autoix_ask = NULL;
-    core_autoix_fixed = (on == 1) ? 133 : 0xffffffffUL;
+    core_autoix_fixed = (on == 1) ? 121 : 0xffffffffUL;
     CHECK_INT(core_autoix_least, 0);                    /* the context before ended */
     core_autoix_least = (on == 2) ? EN + 1 : 0;
     EArrays();
