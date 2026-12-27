@@ -494,6 +494,7 @@ struct V31Ctx
 #define TAB_VB  64UL                /* rgltable.c's groups: blending on (V31_Want, V31_Aim) */
 #define TAB_R   128UL               /* ... glTexCoord2f and glMultiTexCoord2f set r to 0 */
 #define TAB_VB_VP 4UL               /* ... and its TAB_VP: a vertex program runs */
+#define TAB_VERTEX (1UL | TAB_R)    /* TAB_LIT, TAB_R: single vertices' slots only, no array draw's */
 
 static struct V31Ctx *v31_list = NULL;
 
@@ -4566,7 +4567,7 @@ static __attribute__((noinline)) void AutoDraw(struct Rgl *r, GLenum mode, GLsiz
     if (r == NULL)
         return;
     own = Core_AutoElements(&r->core, &a, mode, (LONG) count, type, indices);
-    if (r->tab_table != NULL && r->tab_hooks != 0)
+    if (r->tab_table != NULL && (r->tab_hooks & ~TAB_VERTEX) != 0)
         Rgltab_DrawElementsNoEbo((GLcontext) r, mode, count, type, indices);    /* a group of rgltable.c's */
     else
         RglHook_GLDrawElements((GLcontext) r, mode, count, type, indices);
@@ -4574,10 +4575,18 @@ static __attribute__((noinline)) void AutoDraw(struct Rgl *r, GLenum mode, GLsiz
         Core_AutoDone(&r->core, &a);
 }
 
-/* few indices (a quad's 6): nothing to decide, straight on */
+/* few indices (a quad's 6): nothing to decide, straight on. TAB_VERTEX is
+ * no reason to ask Rgltab_DrawElementsNoEbo: its walk is 225 instructions and
+ * 61 cache lines. MEASURED in GLBench, which switches cube maps off before
+ * each test (TAB_R): 6 indices 96 -> 85.5 us (0.76: 85), 24 with a lock
+ * 202 -> 173, 96 365 -> 333.
+ * 688 bytes in front of this object give every cache set of the locked way
+ * room: 24 indices 173 -> 168 us, 48 226 -> 223, 96 333 -> 328. Not done, the
+ * next change in here would undo it. */
 void Hook_GLDrawElements(GLcontext context, GLenum mode, GLsizei count, GLenum type, const GLvoid *indices)
 {
-    if ((ULONG) count < core_autoix_least && context != NULL && ((struct Rgl *) context)->tab_hooks == 0)
+    if ((ULONG) count < core_autoix_least && context != NULL
+        && (((struct Rgl *) context)->tab_hooks & ~TAB_VERTEX) == 0)
         RglHook_GLDrawElements(context, mode, count, type, indices);
     else
         AutoDraw((struct Rgl *) context, mode, count, type, indices);
@@ -4624,7 +4633,7 @@ ULONG V31_FirstLock(struct Core *c)
     groups = FALSE;
     Forbid();
     for (o = rgl_list; o != NULL; o = o->next)
-        if (o->tab_armed && o->tab_table == t && o->tab_hooks != 0)
+        if (o->tab_armed && o->tab_table == t && (o->tab_hooks & ~TAB_VERTEX) != 0)
             groups = TRUE;
     Permit();
     /* (another context's groups: the way that asks each context) */

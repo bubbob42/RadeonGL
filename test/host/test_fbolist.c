@@ -105,7 +105,8 @@ APTR AllocVec(ULONG size, ULONG flags) { return (flags & MEMF_CLEAR) ? calloc(1,
 void FreeVec(APTR mem) { free(mem); }
 APTR AllocMem(ULONG size, ULONG flags) { return AllocVec(size, flags); }
 void CopyMem(const void *from, void *to, ULONG size) { memcpy(to, from, size); }
-void Forbid(void) { }
+static ULONG forbids;
+void Forbid(void) { forbids++; }
 void Permit(void) { }
 static char task_me, task_other;
 struct Task *FindTask(STRPTR name) { (void) name; return (struct Task *) (void *) &task_me; }
@@ -1892,7 +1893,7 @@ static GLushort ei[EN];
 typedef void (*SlotFn)(GLcontext, GLenum, GLsizei, GLenum, const GLvoid *);
 
 enum { E_NONE, E_LOGICOP, E_STIPPLE, E_PLANE, E_SELECTED, E_BLENDED, E_VP, E_FS, E_BOTH, E_REFUSED, E_LINES,
-       E_BUFFER, E_LIGHT, NESTATE };
+       E_BUFFER, E_LIGHT, E_TEXR, E_LIT, NESTATE };
 
 static void EState(ULONG i)
 {
@@ -1917,6 +1918,26 @@ static void EState(ULONG i)
     }
     else if (i == E_LIGHT)
         Rgltab_Arm(&core);                  /* armed, nothing on */
+    else if (i == E_TEXR)
+    {
+        core31_tex_r = V31_TexR;            /* GLBench's reset, with no cube map anywhere */
+        tab.MGLSetState(X, GL_TEXTURE_CUBE_MAP, 0);
+        core31_tex_r = NULL;
+        CHECK_INT(rgl.tab_hooks & ~0x20UL, 128);        /* (32: the framebuffer object) */
+    }
+    else if (i == E_LIT)
+    {
+        Rgltab_Arm(&core);
+        tab.MGLSetState(X, GL_LIGHTING, 1);
+        tab.MGLSetState(X, GL_LIGHT0, 1);
+        CHECK_INT(rgl.tab_hooks & ~0x20UL, 1);
+    }
+}
+
+/* single vertices' groups, or none: an array draw goes as with none of them */
+static ULONG EPlain(ULONG state)
+{
+    return state == E_NONE || state == E_LIGHT || state == E_TEXR || state == E_LIT;
 }
 
 static void EArrays(void)
@@ -2001,7 +2022,7 @@ static void EOld(ULONG state, ULONG in_fb, const char *name)
         CHECK(f != RglHook_GLDrawElements && f != Rgltab_DrawElementsNoEbo);
     else if (in_fb || (state >= E_LOGICOP && state <= E_SELECTED))   /* (core31.c ActiveOf) */
         CHECK(f == Rgltab_DrawElementsNoEbo);
-    else if (state == E_NONE || state == E_LIGHT)
+    else if (EPlain(state))
         CHECK(f == RglHook_GLDrawElements);
     else
         CHECK(f != RglHook_GLDrawElements && f != Rgltab_DrawElementsNoEbo);    /* the VP or the PM group's */
@@ -2011,7 +2032,7 @@ static void test_elements(void)
 {
     static struct Rgl two;
     static const char *const ename[NESTATE] = { "none", "logicop", "stipple", "plane", "selected", "blended", "vp",
-                                                "fs", "both", "refused", "lines", "buffer", "armed" };
+                                                "fs", "both", "refused", "lines", "buffer", "armed", "texr", "lit" };
     ULONG state, in_fb, n, own, when;
     char name[96];
 
@@ -2029,15 +2050,22 @@ static void test_elements(void)
             EStart(state, in_fb, 1);
             own = state != E_BLENDED && state != E_BUFFER;
             CHECK((tab.GLDrawElements == Hook_GLDrawElements) == own);
+            n = forbids;
             EDraw(state);
-            CHECK_INT(core.stat_lock_draws, state != E_BLENDED && state != E_REFUSED && state != E_LINES);
+            CHECK_INT(core.stat_lock_draws, state != E_BLENDED && state != E_REFUSED && state != E_LINES
+                                            && state != E_LIT);
+            if (EPlain(state) && !in_fb)
+                CHECK_INT(forbids, n);                  /* no group of rgltable.c's asked for */
             EShoot(&got, state, name);
             Same(&got, &ref, name);
             /* too short to ask: the same draw, whatever is on */
             EStart(state, in_fb, 2);
             CHECK((tab.GLDrawElements == Hook_GLDrawElements) == own);
+            n = forbids;
             EDraw(state);
             CHECK_INT(core.stat_lock_draws, state == E_BUFFER);
+            if (own)
+                CHECK((forbids == n) == (EPlain(state) && !in_fb));
             EShoot(&got, state, name);
             Same(&got, &ref, name);
             Hook_GLDrawElements(NULL, GL_TRIANGLES, 3, GL_UNSIGNED_SHORT, ei);  /* no context: nothing */
@@ -2087,16 +2115,16 @@ static void test_elements(void)
         }
     /* two contexts of the task: the other one's locks keep the hook out, its
      * groups stay in; another task's do neither */
-    for (when = 0; when < 3; when++)
+    for (when = 0; when < 4; when++)
     {
         EStart(E_NONE, 0, 1);
         memset(&two, 0, sizeof(two));
         two.owner = (when == 1) ? (struct Task *) (void *) &task_other : FindTask(NULL);
         two.split_min = (when < 2) ? 5 : 0;
         ((struct Core *) (void *) &two)->pm_mask = (when == 2);
-        two.tab_armed = (when == 2);
-        two.tab_table = (when == 2) ? &tab : NULL;
-        two.tab_hooks = (when == 2);
+        two.tab_armed = (when >= 2);
+        two.tab_table = (when >= 2) ? &tab : NULL;
+        two.tab_hooks = (when == 2) ? 2 : (when == 3) ? 129 : 0;     /* 3: lit, single vertices' groups */
         rgl.next = &two;
         if (when < 2)
         {
@@ -2112,7 +2140,7 @@ static void test_elements(void)
         {
             CHECK(tab.GLDrawElements == Hook_GLDrawElements);
             tab.GLLockArrays(X, 0, 40);                 /* not armed itself */
-            CHECK(tab.GLDrawElements == Rgltab_DrawElementsNoEbo);
+            CHECK(tab.GLDrawElements == (when == 2 ? Rgltab_DrawElementsNoEbo : RglHook_GLDrawElements));
             tab.GLUnlockArrays(X);
             VProg_Free(&core);
             Hook_MGLDeleteContext(X);
