@@ -15,6 +15,7 @@
  *   read     glReadPixels, partly outside the window too
  *   copy     glCopyTexImage2D, glCopyTexSubImage2D
  *   shot     mglWriteShotPPM's file
+ *   stipple  glPolygonStipple's pattern on the card
  *   accum    glAccum, the accumulation buffer's clear, both in a scissor box
  *
  * The card is r200sim.c: the back buffer sits at the start of the pretended
@@ -257,6 +258,7 @@ const MGLDispatchTable MiniGLDispatchTable =
     .GLCheckFramebufferStatus = Hook_GLCheckFramebufferStatus, .GLGenerateMipmap = Hook_GLGenerateMipmap,
     .GLRasterPos4f = Hook_GLRasterPos4f, .GLPixelZoom = Hook_GLPixelZoom, .GLDrawPixels = Hook_GLDrawPixels,
     .GLBitmap = Hook_GLBitmap, .GLReadPixels = Hook_GLReadPixels,
+    .GLPolygonStipple = Hook_GLPolygonStipple, .GLGetPolygonStipple = Hook_GLGetPolygonStipple,
     .GLAccum = Hook_GLAccum, .GLClearAccum = Hook_GLClearAccum,
     .MGLWriteShotPPM = Hook_MGLWriteShotPPM,
     .GLCopyTexImage2D = Hook_GLCopyTexImage2D, .GLCopyTexSubImage2D = Hook_GLCopyTexSubImage2D
@@ -838,6 +840,112 @@ static void test_accum(void)
     }
 }
 
+/* the rows the card's stipple memory has (the rasteriser knows none of it):
+ * 32 writes of RE_STIPPLE_DATA behind one of RE_STIPPLE_ADDR */
+static ULONG StippleSent(const ULONG *from, ULONG *rows)
+{
+    ULONG h, v, reg, sent, at;
+
+    for (sent = at = 0; from < cs.ptr; )
+    {
+        h = R2Cs_Swap32(from[0]);
+        if ((h >> 30) != 0)
+        {
+            from += ((h >> 30) == 3) ? 2 + ((h >> 16) & 0x3fffUL) : 1;
+            continue;
+        }
+        reg = (h & 0x7fffUL) << 2;
+        v = R2Cs_Swap32(from[1]);
+        if (reg == 0x1cc8UL)
+            at = v;
+        if (reg == 0x1cccUL)
+        {
+            CHECK(at < 32);
+            rows[at++ & 31UL] = v;
+            sent++;
+        }
+        from += 2 + ((h >> 16) & 0x3fffUL);
+    }
+    return sent;
+}
+
+/* the picture's pixels a pattern lets through: how many samples of each.
+ * The card's row is the line from the top, bit 31 its column 0 */
+static void Through(const ULONG *rows, ULONG *out)
+{
+    ULONG x, y, line;
+
+    memset(out, 0, W_ * H_ * sizeof(ULONG));
+    for (line = 0; line < H_ * ry; line++)
+        for (x = 0; x < W_ * rx; x++)
+        {
+            y = H_ * ry - 1 - line;
+            out[(y / ry) * W_ + x / rx] += (rows[line & 31UL] >> (31 - (x & 31UL))) & 1UL;
+        }
+}
+
+static void Pattern(ULONG which, GLubyte *p)
+{
+    ULONG x, y, on;
+
+    memset(p, 0, 128);
+    for (y = 0; y < 32; y++)
+        for (x = 0; x < 32; x++)
+        {
+            switch (which)
+            {
+                case 0:  on = ((x + y) % 2) == 0; break;            /* the checkerboard */
+                case 1:  on = (y % 4) == 1 || (x % 8) == 3; break;  /* lines, not the same both ways */
+                case 2:  on = ((x * 3 + y * 5) % 16) < 6; break;    /* one of 16 x 16 */
+                default: on = x >= 20 && (y % 16) < 3; break;       /* 32 across: only the rows can be doubled */
+            }
+            if (on)
+                p[4 * y + x / 8] |= (GLubyte) (0x80 >> (x % 8));
+        }
+}
+
+static void test_stipple(void)
+{
+    static ULONG out[W_ * H_];
+    GLubyte p[128], back[128];
+    ULONG m, k, i, bad, rows[32];
+    ULONG *from;
+
+    for (m = 0; m < NMODE; m++)
+        for (k = 0; k < 4; k++)
+        {
+            Fresh(m);
+            Pattern(k, p);
+            tab.GLPolygonStipple(X, p);
+            tab.MGLSetState(X, GL_POLYGON_STIPPLE, GL_TRUE);
+            from = cs.ptr;
+            Rect(0xffffffUL, -1.0f, -1.0f, 1.0f, 1.0f);
+            CHECK_INT(StippleSent(from, rows), 32);
+            Through(rows, out);
+            for (i = bad = 0; i < W_ * H_; i++)
+                bad += out[i] != (((p[4 * ((i / W_) % 32) + (i % 32) / 8] >> (7 - i % 8)) & 1) ? rx * ry : 0);
+            if (k == 3 && rx == 2)
+                CHECK(bad != 0);                    /* the limit: half as wide, as up to 0.76 */
+            else
+                CHECK_INT(bad, 0);
+            tab.GLGetPolygonStipple(X, back);       /* the program's own */
+            CHECK(memcmp(back, p, 128) == 0);
+            from = cs.ptr;                          /* sent once */
+            Rect(0xffffffUL, -1.0f, -1.0f, 1.0f, 1.0f);
+            CHECK_INT(StippleSent(from, rows), 0);
+            /* an object's pixels are the program's: rows from the bottom up */
+            Bind(1);
+            from = cs.ptr;
+            Rect(0xffffffUL, -1.0f, -1.0f, 1.0f, 1.0f);
+            CHECK_INT(StippleSent(from, rows), 32);
+            for (i = bad = 0; i < 32; i++)
+                bad += rows[i] != (((ULONG) p[4 * i] << 24) | ((ULONG) p[4 * i + 1] << 16)
+                                   | ((ULONG) p[4 * i + 2] << 8) | p[4 * i + 3]);
+            CHECK_INT(bad, 0);
+            CHECK_INT(Core_GetError(&core), GL_NO_ERROR);
+        }
+}
+
 int main(int argc, char **argv)
 {
     (void) argv;
@@ -854,5 +962,6 @@ int main(int argc, char **argv)
     test_copy();
     test_shot();
     test_accum();
+    test_stipple();
     return tk_done("test_ss");
 }

@@ -502,6 +502,7 @@ struct Core31X
     struct CoreTarget fbo_last;     /* the target we set */
     struct CoreTarget win;          /* the window's, to come back to */
     ULONG stip_up;                  /* the stipple's rows went out upright (an FBO's) */
+    ULONG stip_rx, stip_ry;         /* ... for a window of so many pixels a program's (supersampling) */
     /* M10: the accumulation buffer */
     WORD *acc;
     ULONG acc_w, acc_h;
@@ -574,6 +575,7 @@ static struct Core31X *X31(struct Core *c, ULONG make)
     x->fbo_zoff = 0xffffffffUL;
     x->fbo_zpitch = x->fbo_zown = x->fbo_zbytes = 0;
     x->stip_up = 0;
+    x->stip_rx = x->stip_ry = 1;
     x->acc = NULL;
     x->acc_w = x->acc_h = 0;
     x->acc_clear[0] = x->acc_clear[1] = x->acc_clear[2] = x->acc_clear[3] = 0;
@@ -1230,6 +1232,38 @@ static void WinUnits(struct Core *c, ULONG *rx, ULONG *ry)
         core31_units(c, rx, ry);
 }
 
+/* The stipple's 32 rows for a window whose pixels are 1 x 2 or 2 x 2 of the
+ * target's (rows[0] at the bottom). The card's pattern is 32 x 32 of the
+ * target's pixels: a program's bit fits into it as two only where the
+ * pattern comes again after 16 -- checkerboards, screen-door patterns, lines
+ * do. In a direction in which one does not, it stays as it was up to 0.76:
+ * half the size. */
+static void StipRows(const struct Core31X *x, ULONG rx, ULONG ry, ULONG *rows)
+{
+    ULONG i, k, v, out;
+
+    if (ry == 2)
+        for (k = 0; k < 16; k++)
+            if (x->stip[k] != x->stip[k + 16])
+                ry = 1;
+    if (rx == 2)
+        for (k = 0; k < 32; k++)
+            if ((x->stip[k] >> 16) != (x->stip[k] & 0xffffUL))
+                rx = 1;
+    for (k = 0; k < 32; k++)
+    {
+        v = x->stip[ry == 2 ? k / 2 : k];
+        if (rx == 2)
+        {
+            out = 0;
+            for (i = 0; i < 16; i++)
+                out |= ((v >> (15 - i)) & 1UL) * (3UL << (30 - 2 * i));
+            v = out;
+        }
+        rows[k] = v;
+    }
+}
+
 /* The target changes between the window and a framebuffer object: what the
  * program set in its pixels, from the one's into the other's. With
  * supersampling the window's are 1 x 2 or 2 x 2 of the program's, and up to
@@ -1856,8 +1890,8 @@ LONG Core31_Prep(struct Core *c)
 {
     struct Core31X *x;
     LONG e;
-    ULONG i, j, k;
-    ULONG vals[4];
+    ULONG i, j, k, rx, ry;
+    ULONG vals[4], rows[32];
     float inv[16], p[4];
 
     if (IN_BEGIN(c))
@@ -1919,18 +1953,24 @@ LONG Core31_Prep(struct Core *c)
     }
     if (x->stip_used && (c->enables & EN_POLY_STIPPLE))
     {
+        rx = ry = 1;
+        if (!x->fbo_on)
+            WinUnits(c, &rx, &ry);
         if (!x->stip_sent || x->stip_gen != c->rebase_gen || x->stip_h != c->target.height
-            || x->stip_up != x->fbo_on)
+            || x->stip_up != x->fbo_on || x->stip_rx != rx || x->stip_ry != ry)
         {
             /* the card's row k is the screen's line k from the top: GL's
              * pattern is window-aligned from the bottom, so line k takes
              * row (height - 1 - k) mod 32 -- in an FBO (drawn upright)
              * row k mod 32 */
+            StipRows(x, rx, ry, rows);
             (void) R2E_Reg(c->cs, R31_RE_STIPPLE_ADDR, 0);
             for (k = 0; k < 32; k++)
                 (void) R2E_Reg(c->cs, R31_RE_STIPPLE_DATA,
-                               x->stip[(x->fbo_on ? k : c->target.height - 1 - k) & 31UL]);
+                               rows[(x->fbo_on ? k : c->target.height - 1 - k) & 31UL]);
             x->stip_up = x->fbo_on;
+            x->stip_rx = rx;
+            x->stip_ry = ry;
             x->stip_sent = 1;
             x->stip_gen = c->rebase_gen;
             x->stip_h = c->target.height;
