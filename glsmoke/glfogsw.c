@@ -29,8 +29,8 @@
  * and which draw behind the switch it was. Scene b tells a lost switch (all
  * four draws) from a late one (the 1st or 2nd) and an early one (the 4th).
  * MEASURED 2026-12-27, 0.76 on Hamiller: lost, in a 88 + 127 of 2000 + 2000,
- * k 207 + 0, c 7 + 174, b 5 of 1000, l, e, f, x like a; g, d, m, t, u, w all
- * right. The fix: src/core/fogfinal.c.
+ * k 207 + 0, c 7 + 174, b 5 of 1000, l, e, f, x like a; g, y, d, m, t, u, w
+ * all right. With the fix, src/core/fogfinal.c, all 15 are right.
  *
  * PROBE=n is for a library built with RGL_FOGPROBE (src/r200/r2emit.h has
  * the numbers): it sets RadeonGLFogProbe for this process alone, before the

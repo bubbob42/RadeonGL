@@ -171,20 +171,24 @@ LONG R2E_VapCntl(struct R2Cs *cs, ULONG val);
  *   512  and all this at every change of PP_CNTL, not only the fog's (128 and
  *        256 need a new vertex format: the alpha test brings none)
  *  1024  WAIT_UNTIL 3D_IDLE and PP_CNTL again behind the fog vector
- * The second round, one of them at a time. At a change of the fog's colour
- * while the fog stays on (PP_FOG_COLOR alone is lost just so):
- *  2001  PP_MISC, PP_FOG_COLOR, PP_CNTL
- *  2002  PP_MISC, PP_FOG_COLOR
- *  2003  PP_FOG_COLOR, PP_CNTL
- *  2004  PP_FOG_COLOR twice
- * at the switch:
- *  2005  PP_MISC, PP_CNTL
- *  2006  PP_FOG_COLOR, PP_CNTL
+ * The second round, one of them at a time, and what was wrong with it. At a
+ * change of the fog's colour while the fog stays on (GLFogSw c, of 4000; the
+ * release, PP_FOG_COLOR alone: 181 and 175):
+ *  2001  PP_MISC, PP_FOG_COLOR, PP_CNTL      none
+ *  2002  PP_MISC, PP_FOG_COLOR               159
+ *  2003  PP_FOG_COLOR, PP_CNTL               some (GLFogSw's text was lost)
+ *  2004  PP_FOG_COLOR twice                  173
+ * at the switch (a, b, x; the release: 300):
+ *  2005  PP_MISC, PP_CNTL                    333
+ *  2006  PP_FOG_COLOR, PP_CNTL               283
  *  2008  PP_CNTL, then PP_MISC, PP_CNTL behind the block (the fix's place)
+ *                                            none
  *  2009  PP_CNTL, then PP_FOG_COLOR, PP_CNTL behind the block
+ *                                            none
  * at both:
- *  2007  the fix itself, clears included
- *  2010  four empty packets ahead: is it only the time? */
+ *  2007  the fix itself, clears included     none
+ *  2010  four empty packets ahead: is it only the time?
+ *                                            297 and 143, it is not */
 #ifdef RGL_FOGPROBE
 #define FOGP_FLUSH_UCP  1UL
 #define FOGP_VECTOR     2UL

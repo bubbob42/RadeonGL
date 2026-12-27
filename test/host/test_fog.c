@@ -1,13 +1,14 @@
 /*
  * test_fog.c -- the fog's registers go out as one group (src/core/fogfinal.c,
  * 2026-12-27; the rule: fogrule.h). The simulator draws no fog: what counts
- * here is the stream.
+ * here is the stream; that the card shows it right GLFogSw has measured.
  *
  *   switch     glEnable and glDisable(GL_FOG) between draws, the block's own
  *              PP_CNTL ahead of the group, the values the state's
  *   color      a new colour, the fog staying on; the end, the mode, the line
  *              width bring no group
- *   clear      the clear's own PP_CNTL has the group too, the draw behind it
+ *   clear      the clear's own PP_CNTL has the group too, though none of these
+ *              was ever lost, and the draw behind it
  *   frame      behind a present, a rebase, another context's turn
  *   untouched  a program without fog: no PP_FOG_COLOR at all, PP_MISC and
  *              PP_CNTL only where they always were; a clear adds nothing

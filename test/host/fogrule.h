@@ -2,13 +2,15 @@
  * fogrule.h -- the card's rule for the fog, over a command stream
  * (test_fog.c, test_fbolist.c).
  *
- * MEASURED 2026-12-27 (GLFogSw, Hamiller; src/core/fogfinal.c): PP_CNTL's
- * FOG_ENABLE or PP_FOG_COLOR changed by itself is lost now and then; PP_MISC,
- * PP_FOG_COLOR and PP_CNTL in this order, nothing between them, never was.
+ * MEASURED 2026-12-27 (GLFogSw, Hamiller; the numbers: src/core/fogfinal.c):
+ * PP_CNTL's FOG_ENABLE or PP_FOG_COLOR changed by itself is lost now and then,
+ * with one other register of the three as well; PP_MISC, PP_FOG_COLOR and
+ * PP_CNTL in this order, nothing between them, never was, for the switch and
+ * for the colour, a PP_CNTL ahead of them or not.
  * So no draw may have another fog than the draw before it without the three
  * in between, with what the registers hold at the draw. A PP_CNTL behind them
- * with the same fog bit does no harm (a fragment shader's image), and the bit
- * alone behind WAIT_UNTIL 3D_IDLE was never lost either (a present's).
+ * with the same fog bit is let through (a fragment shader's image), and so is
+ * the bit alone behind WAIT_UNTIL 3D_IDLE, never lost either (a present's).
  *
  * The answer is how many draws break it. The state goes from one stream to
  * the next; all zero is a card without fog.

@@ -1,28 +1,35 @@
 /*
  * fogfinal.c -- the fog's registers as one group (2026-12-27)
  *
- * MEASURED on Hamiller (Radeon 9200, GLFogSw, 0.76, 2026-12-27): the R200
- * loses a switch of the fog now and then, up to 10 of 100 with one small draw
- * between two of them. Not late: every draw up to the next switch kept the
- * old state.
- *   PP_CNTL's FOG_ENABLE written alone      lost
- *   PP_CNTL twice, or again before the draw lost
- *   PP_FOG_COLOR alone, the fog staying on  lost (181 of 4000)
- *   PP_CNTL behind a WAIT_UNTIL 3D_IDLE     never lost
- *   PP_MISC, PP_FOG_COLOR, PP_CNTL          never lost, without a wait
- * PP_CNTL's alpha test and texture bits, the TCL's fog mode and the fog
- * vector were never lost. Mesa's r200 and ATI's driver always send PP_MISC
- * and PP_FOG_COLOR ahead of PP_CNTL; we sent each only when it changed.
+ * MEASURED on Hamiller (Radeon 9200, GLFogSw, 2026-12-27): 0.76 loses a
+ * switch of the fog now and then, up to 10 of 100 with one small draw between
+ * two of them. Not late: every draw up to the next switch kept the old state.
+ * The switch, wrong of 7031 (scenes a, b, x: 300 in 0.76):
+ *   PP_CNTL twice, or again before the draw as bad
+ *   four empty packets ahead of PP_CNTL     297
+ *   PP_MISC, PP_CNTL                        333
+ *   PP_FOG_COLOR, PP_CNTL                   283
+ *   PP_CNTL, then either of these pairs     none
+ *   PP_CNTL behind a WAIT_UNTIL 3D_IDLE     none
+ *   PP_MISC, PP_FOG_COLOR, PP_CNTL          none, a PP_CNTL ahead of it or not
+ * The colour, the fog staying on, of 4000 (scene c: 181 and 175 in 0.76):
+ *   PP_FOG_COLOR twice                      173
+ *   PP_MISC, PP_FOG_COLOR                   159
+ *   PP_FOG_COLOR, PP_CNTL                   lost as well (the count is not known)
+ *   PP_MISC, PP_FOG_COLOR, PP_CNTL          none
+ * Why the chip wants it so is not known. Never lost: PP_CNTL's alpha test and
+ * texture bits, the TCL's fog mode, the fog vector, and the switches at
+ * a clear (scene y, 0 of 4000 in 0.76). Mesa's r200 and ATI's driver always
+ * send PP_MISC and PP_FOG_COLOR ahead of PP_CNTL; we sent each only when it
+ * changed.
  *
  * So whatever changes the fog on the card -- the switch, the colour, a
  * clear while it is on -- ends with these three registers in this order,
  * all from the state and the shadows. They go out at the end of the fog's
  * part of the state block (Hw_Rare, D_FOG), behind the block's own PP_CNTL:
- * that one is in ValidateOnce, GLQuake's hot code, which stays as it is.
- * Measured so far is the group at the switch, with a single PP_CNTL. That it
- * cures the colour too, and that a PP_CNTL lost ahead of it does no harm,
- * is what RadeonGLFogProbe=2001 and 2007 (r2emit.h) ask the card. A clear writes a PP_CNTL of its own, with the
- * two others ahead of it.
+ * that one is in ValidateOnce, GLQuake's hot code, which stays as it is. A
+ * clear writes a PP_CNTL of its own, with the two others ahead of it.
+ * MEASURED with this module: all 15 scenes of GLFogSw right.
  *
  * hw_fog[0] tells what the card has:
  *   0xffffffff  no fog
