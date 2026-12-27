@@ -71,6 +71,15 @@ void Permit(void) { }
 static MGLDispatchTable table;          /* the task's own: it may enable a program */
 MGLDispatchTable *Shell_TaskTable(void) { return &table; }
 void Rgltab_Arm(struct Core *c) { (void) c; }
+static ULONG size_on = 2;               /* lib/rgl31.c's: the other cap, glEnable's too */
+ULONG V31_ProgCap(struct Rgl *r, ULONG cap, ULONG on)
+{
+    (void) r;
+    if (cap != RGLP_VERTEX_PROGRAM_POINT_SIZE_ARB)
+        return GL_INVALID_ENUM;
+    size_on = on;
+    return 0;
+}
 const char *Back_IdString(void) { return "test"; }
 LONG GetVar(STRPTR name, STRPTR to, LONG size, LONG flags)
 {
@@ -333,6 +342,55 @@ static void test_memory(void)
     Away();                                     /* the rest with the context */
 }
 
+/* r2sEnable of the caps that are not rglprog.c's own, and glDeletePrograms'
+ * list: 0, a name never made, one twice, the bound one */
+static void test_caps_delete(void)
+{
+    ULONG id[4], del[6];
+    ULONG i;
+
+    Context();
+    gl->EnableCap(RGLP_VERTEX_PROGRAM_POINT_SIZE_ARB, 1);
+    Err(GL_NO_ERROR);
+    CHECK_INT(size_on, 1);
+    gl->EnableCap(RGLP_VERTEX_PROGRAM_POINT_SIZE_ARB, 0);
+    Err(GL_NO_ERROR);
+    CHECK_INT(size_on, 0);
+    gl->EnableCap(GL_BLEND, 1);
+    Err(GL_INVALID_ENUM);
+    gl->EnableCap(GL_BLEND, 0);
+    Err(GL_INVALID_ENUM);
+    gl->GenPrograms(-1, id);
+    Err(GL_INVALID_VALUE);
+    gl->DeletePrograms(-1, id);
+    Err(GL_INVALID_VALUE);
+    gl->GenPrograms(4, id);
+    for (i = 0; i < 4; i++)
+        Load(id[i], vp_transform, sizeof(vp_transform));
+    CHECK(rgl.core.vp->prog != NULL);
+    del[0] = 0;
+    del[1] = 9999;
+    del[2] = id[1];
+    del[3] = id[1];
+    del[4] = id[3];                             /* the bound one, the table's last */
+    del[5] = id[2];
+    gl->DeletePrograms(5, del);
+    Err(GL_NO_ERROR);
+    CHECK(rgl.core.vp->prog == NULL);
+    CHECK_INT(gl->IsProgram(id[0]), 1);
+    CHECK_INT(gl->IsProgram(id[1]), 0);
+    CHECK_INT(gl->IsProgram(id[2]), 1);
+    CHECK_INT(gl->IsProgram(id[3]), 0);
+    gl->BindProgram(VP, id[2]);
+    CHECK(rgl.core.vp->prog != NULL);
+    gl->DeletePrograms(0, NULL);
+    gl->DeletePrograms(1, del + 5);
+    Err(GL_NO_ERROR);
+    CHECK(rgl.core.vp->prog == NULL);
+    CHECK_INT(gl->IsProgram(id[0]), 1);
+    Away();
+}
+
 int main(void)
 {
     setvbuf(stdout, NULL, _IOLBF, 0);
@@ -342,5 +400,6 @@ int main(void)
     test_rows();
     test_errors();
     test_memory();
+    test_caps_delete();
     return tk_done("test_vplib");
 }

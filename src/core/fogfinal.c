@@ -44,7 +44,7 @@
 #include "core.h"
 #include "coreint.h"
 #include "r200reg.h"
-#include "sprite.h"                 /* Sprite_Emit */
+#include "sprite.h"                 /* Sprite_Emit, PS_BASE */
 #include "r2pm4.h"                  /* R2_PKT0, R2_PKT2 */
 
 #define FOG_USE_SPEC_ALPHA (3UL << 25)
@@ -186,7 +186,10 @@ static FOG_APART void Again(struct Core *c, ULONG on)
     l = &c->fog_last;
     if (c->hw_linew == FORGOTTEN)
     {
-        Sprite_Emit(c);
+        if (sprite_used)
+            Sprite_Emit(c);
+        else
+            R2E_Reg(c->cs, R_SE_TCL_POINT_SPRITE_CNTL, PS_BASE);
         R2E_Reg(c->cs, R_SE_LINE_WIDTH, l->linew);
         c->hw_linew = l->linew;
     }

@@ -214,6 +214,7 @@ void V31_Post(struct Rgl *r);        /* TAB_X31: after the draw, M4's Z16 regist
  * front until the task's first glLockArraysEXT (V31_FirstLock) */
 void RglHook_GLDrawElements(GLcontext context, GLenum mode, GLsizei count, GLenum type, const GLvoid *indices);
 ULONG V31_FirstLock(struct Core *c);
+ULONG V31_ProgCap(struct Rgl *r, ULONG cap, ULONG on);     /* r2sEnable of a cap rglprog.c does not know */
 void V31_Ebo_GLDrawElements(GLcontext context, GLenum mode, GLsizei count, GLenum type, const GLvoid *indices);
 void Rgltab_DrawElementsNoEbo(GLcontext context, GLenum mode, GLsizei count, GLenum type, const GLvoid *indices);
 void Rglc_GetIntegerv(struct Core *c, ULONG pname, LONG *out);

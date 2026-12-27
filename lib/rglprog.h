@@ -91,7 +91,7 @@ struct RglProgIface
 
 /* minigl.library's side (lib/rglprog.c) */
 const struct RglProgIface *RglProg_IfaceBase(void);
-const struct RglProgIface *RglProg_Iface(void);     /* rgl31.c: the same, one cap more */
+const struct RglProgIface *RglProg_Iface(void);     /* rgl31.c: the same, asked once at the start */
 void RglProg_Free(void *rgl);       /* the context goes (rgldlfix.c Rgldl_Free) */
 
 #endif /* RADEONGL_RGLPROG_H */

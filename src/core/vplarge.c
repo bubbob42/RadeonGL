@@ -525,7 +525,3 @@ LONG VProgL_Send(struct Core *c, struct CoreVPState *s)
         ls->gen = c->rebase_gen;
     return c->cs->error;
 }
-
-/* 2026-12-27, VP_FOG_ROW (88 bytes shorter), and rgl31.c 64 longer, then 12
- * more (locks_table): autolock.o and fogfinal.o, linked behind, keep their places */
-const unsigned char VpLarge_Pad[12] = { 0x52 };
