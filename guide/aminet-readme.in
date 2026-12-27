@@ -185,6 +185,11 @@ HISTORY
   - fixed: a vertex program or fragment shader whose draw was the first
     into a framebuffer object drew the picture upside down (0.70 to 0.76;
     a glClear before it avoided that)
+  - fixed: display lists and GLU's spheres, cylinders and disks drawn into
+    a framebuffer object were upside down and ignored the logic operation,
+    the polygon stipple and the clip planes
+  - fixed: with GL_CULL_FACE on, nothing at all was drawn into a
+    framebuffer object
 
 0.76 (24.12.2026)
   - saves fast RAM: no Picasso96 copy of the GL screen and its buffers (7 MB

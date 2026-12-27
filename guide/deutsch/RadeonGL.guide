@@ -1283,6 +1283,15 @@ Hardware getestet.
       mit einem Tiefentest gegen den Tiefenpuffer des Fensters. So war es
       seit 0.70. Ein glClear davor vermied das; ein Programm für 0.70 bis
       0.76 tut weiter gut daran, eines zu machen
+    * Behoben: Display-Listen, gluSphere, gluCylinder und gluDisk, in ein
+      Framebuffer-Objekt gezeichnet, kamen auf dem Kopf in die Textur,
+      mit dem Scissor-Rechteck des Fensters und ohne die logische
+      Verknüpfung, das Flächenmuster und die Clip-Ebenen. So war es seit
+      0.70
+    * Behoben: Mit eingeschaltetem GL_CULL_FACE (glCullFace GL_BACK oder
+      GL_FRONT) wurde gar nichts in ein Framebuffer-Objekt gezeichnet,
+      weder von der festen Funktion noch von Vertex-Programmen und
+      Fragment-Shadern. So war es seit 0.70
 
 0.76 (24.12.2026)
     * Fast-RAM gespart: Picasso96 hält im Fast-RAM eine Kopie von

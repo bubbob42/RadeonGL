@@ -1182,6 +1182,14 @@ was tested on real hardware.
       depth, a depth test against the window's depth buffer. It was so
       since 0.70. A glClear before it avoided this; a program for 0.70
       to 0.76 still does well to make one
+    * fixed: display lists, gluSphere, gluCylinder and gluDisk drawn into
+      a framebuffer object came out upside down in the texture, with the
+      window's scissor box, and without the logic operation, the polygon
+      stipple and the clip planes. It was so since 0.70
+    * fixed: with GL_CULL_FACE on (glCullFace GL_BACK or GL_FRONT) nothing
+      at all was drawn into a framebuffer object, by the fixed function
+      and by vertex programs and fragment shaders alike. It was so since
+      0.70
 
 0.76 (24.12.2026)
     * fast RAM saved: Picasso96 keeps a copy in fast RAM of a GL program's
