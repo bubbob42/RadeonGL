@@ -2,14 +2,14 @@ Short:        minigl.library for R200 Radeons on P96
 Uploader:     marcus.gerards@googlemail.com (Marcus Gerards)
 Author:       marcus.gerards@googlemail.com (Marcus Gerards)
 Type:         driver/video
-Version:      0.76
+Version:      0.77
 Architecture: m68k-amigaos >= 3.1
 Distribution: Aminet
 Replaces:     driver/video/RadeonGL.lha
 Requires:     R200 Radeon, Picasso96 3.6+, 68020+ FPU
 Kurz:         minigl.library fuer R200-Radeons an P96
 
-RadeonGL 0.76  --  24.12.2026
+RadeonGL 0.77  --  27.12.2026
 
 
 WHAT IT IS
@@ -58,6 +58,9 @@ FEATURES
     map), texture matrices, fog, wide lines, glReadPixels
   * Blending, alpha test, depth test, polygon offset, culling, scissor,
     colour mask, flat and smooth shading, point size, smooth lines
+  * Point sprites (GL_ARB_point_sprite): a texture over every point, 1 to
+    2047 pixels, one vertex where a quad takes four; a vertex program can
+    give each point a size of its own (GL_VERTEX_PROGRAM_POINT_SIZE_ARB)
   * Supersampling (RadeonGLSupersample): smooth edges, drawn by the Radeon
   * The rest of MiniGL 29.1's calls: GLU (gluPerspective, gluLookAt,
     gluBuild2DMipmaps, spheres, cylinders, disks), glArrayElement,
@@ -173,6 +176,37 @@ the package (the installed drawer's Licences, and Source/LICENSE).
 
 
 HISTORY
+
+0.77 (27.12.2026)
+  - point sprites (GL_ARB_point_sprite): a texture over every point, 1 to
+    2047 pixels, one vertex where a quad takes four (500 sprites of 8
+    pixels: 0.3 ms a draw, as quads 0.5 ms); a vertex program can give each
+    point a size of its own (GL_VERTEX_PROGRAM_POINT_SIZE_ARB)
+  - glDrawArrays and glDrawElements without glLockArraysEXT take a lock of
+    their own where it pays (2.8 times as fast at 2000 vertices, 3.8 times
+    at 3000 indices); programs need no change
+  - vertex programs of up to 128 instructions and 192 parameters (were 64
+    and 96): vpcompile.py --large
+  - fixed: a vertex program or fragment shader whose draw was the first
+    into a framebuffer object drew the picture upside down (0.70 to 0.76;
+    a glClear before it avoided that)
+  - fixed: display lists and GLU's spheres, cylinders and disks drawn into
+    a framebuffer object were upside down and ignored the logic operation,
+    the polygon stipple and the clip planes
+  - fixed: with GL_CULL_FACE on, nothing at all was drawn into a
+    framebuffer object
+  - fixed: glEnable(GL_FOG), glDisable(GL_FOG) or a new fog colour between
+    two small draws was lost now and then (every version before 0.77)
+  - fixed: glDrawPixels and glBitmap were drawn through a vertex program or
+    fragment shader that was on (0.70 to 0.76)
+  - fixed: glutSwapBuffers with a vertex program on could have stopped the
+    card (0.70 to 0.76, never reported)
+  - fixed, with supersampling: the program's own pixels count everywhere
+    (glGetIntegerv of the viewport, glDrawPixels, glBitmap, glCopyTexImage2D,
+    framebuffer objects, glutGet and more took the doubled picture's)
+  - fixed: a part of a bigger ARGB32 picture (GL_UNPACK_ROW_LENGTH) as a
+    texture; glPixelStore for glBitmap, glPolygonStipple, gluBuild2DMipmaps
+    and glAccum
 
 0.76 (24.12.2026)
   - saves fast RAM: no Picasso96 copy of the GL screen and its buffers (7 MB

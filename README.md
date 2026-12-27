@@ -49,6 +49,8 @@ needs.
   Since 0.70 a locked range bigger than the 512 KB the card's stream holds
   goes to the card in pieces; before, it was drawn vertex by vertex (a
   14,586-vertex model under a vertex program: 3.2 -> 19.2 fps).
+  Since 0.77 `glDrawArrays` and `glDrawElements` without a lock take one of
+  their own where it pays (2000 vertices: 23.8 -> 8.5 ms).
 - **Static arrays (`GL_RGL_static_arrays`, RadeonGL's own extension):** a
   program whose arrays never change says so with
   `glHint(GL_RGL_STATIC_ARRAYS_HINT, GL_NICEST)` (`0x52474C01`); the upload
@@ -146,7 +148,9 @@ needs.
   depth mask, polygon offset and `mglSetZOffset`, back-face culling,
   scissor, colour mask, flat and smooth shading, point size, antialiased
   lines (`GL_LINE_SMOOTH`, since 0.24); polygons drawn
-  as lines or points (`glPolygonMode`).
+  as lines or points (`glPolygonMode`); point sprites
+  (`GL_ARB_point_sprite`, since 0.77): a texture over every point, up to
+  2047 pixels, and a size of its own for each from a vertex program.
 - **MiniGL 29.1 contexts:** a Picasso96 screen of its own, 16 or 32 bit, up
   to 2048 x 2048, with MiniGL's lock modes; every mode of the card
   (`mglGetSupportedScreenModes`), a context in a chosen mode, the size
@@ -236,7 +240,8 @@ needs.
 - **Shaders (0.60):** `r200shaders.library`, a second library beside
   `minigl.library`, gives programs the R200's two programmable stages under
   the calls of the extensions the chip was made for: vertex programs
-  (`ARB_vertex_program`: up to 64 instructions, 96 parameters, 12
+  (`ARB_vertex_program`: up to 128 instructions and 192 parameters since
+  0.77, 64 and 96 before, 12
   temporaries and, since 0.74, an address register, so that one draw can
   hold many parts that move by themselves; compiled on the host by
   `tools/vpcompile.py` and checked again by the library) and fragment shaders (`ATI_fragment_shader`: two
