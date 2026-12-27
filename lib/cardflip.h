@@ -181,7 +181,8 @@ void CardFlip_CsbFailed(struct Card *k, const char *why);
 /* The program's buffering wish (RadeonGLBuffers or mglChooseNumberOfBuffers,
  * RadeonGLFlip) differs from what the GL screen does now: a resize to the
  * same size reopens it (2026-11-12, a live switch from the program's menu) */
-BOOL CardFlip_Changed(struct Card *k);
+BOOL CardFlip_Changed(struct Card *k);          /* rglss.c: a supersampled screen too */
+BOOL CardFlip_ChangedBase(struct Card *k);
 
 /* ChangeScreenBuffer buffers on the GL screen now: card.c frees them
  * (CardFlip_Unbuffer) after the input window and before the screen closes */

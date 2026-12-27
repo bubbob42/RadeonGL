@@ -188,6 +188,17 @@ void CardFlip_Open(struct Card *k)
     n->ry = ry;
 }
 
+/* Asked where the size wished for is the target's already (rgl.c's and
+ * card.c's resize): nothing to do unless the screen would come out another.
+ * A supersampled one is half of its target or less: up to 0.76 a resize from
+ * 640 x 480 to 1280 x 960 under 2 x 2 answered GL_TRUE and changed nothing. */
+BOOL CardFlip_Changed(struct Card *k)
+{
+    if (k->width == 2 * k->show_w || k->height == 2 * k->show_h)
+        return TRUE;
+    return CardFlip_ChangedBase(k);
+}
+
 /* The back buffer's factors over the screen: 1 x 1 without supersampling */
 static void Factors(const struct Rgl *r, ULONG *rx, ULONG *ry)
 {

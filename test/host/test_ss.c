@@ -16,6 +16,7 @@
  *   copy     glCopyTexImage2D, glCopyTexSubImage2D
  *   shot     mglWriteShotPPM's file
  *   stipple  glPolygonStipple's pattern on the card
+ *   resize   mglResizeContext to twice the size
  *   accum    glAccum, the accumulation buffer's clear, both in a scissor box
  *
  * The card is r200sim.c: the back buffer sits at the start of the pretended
@@ -177,6 +178,9 @@ MGLDispatchTable *Shell_TaskTable(void) { return &tab; }
 struct Core *Rglc_TaskCore(void) { return &core; }
 void Rgl_ViewsAttachBase(struct Rgl *r) { (void) r; }
 ULONG GetVPModeID(struct ViewPort *vp) { (void) vp; return 0; }
+void CardFlip_LogBase(struct LogOut *f, struct Card *k) { (void) f; (void) k; }
+void CardFlip_OpenBase(struct Card *k) { (void) k; }
+BOOL CardFlip_ChangedBase(struct Card *k) { (void) k; return FALSE; }     /* the buffering wish: the same */
 void Port_Refused(struct Rgl *r, ULONG n) { (void) r; (void) n; }
 ULONG Port_List(char *out, ULONG len, ULONG *other) { (void) out; (void) len; *other = 0; return 0; }
 void Rgl_VramLine(struct Rgl *r) { (void) r; }
@@ -264,6 +268,42 @@ const MGLDispatchTable MiniGLDispatchTable =
     .GLCopyTexImage2D = Hook_GLCopyTexImage2D, .GLCopyTexSubImage2D = Hook_GLCopyTexSubImage2D
 };
 
+/* --- the resize: rgl.c Rgl_ResizeContext and card.c CardResize, as far as sizes go --------- */
+
+static ULONG next_rx, next_ry;              /* RadeonGLSupersample at the next open */
+static ULONG reopened;
+
+static void Open_(struct Card *k, ULONG w, ULONG h)     /* OpenGLScreen, CardFlip_Open, AllocTarget */
+{
+    k->show_w = w;
+    k->show_h = h;
+    k->width = w * next_rx;
+    k->height = h * next_ry;
+    k->pitch = (k->width + 15) & ~15UL;
+    k->depth_pitch = (k->width + 63) & ~63UL;
+    reopened++;
+}
+
+GLboolean Rgl_ResizeContext(GLcontext context, GLsizei width, GLsizei height)
+{
+    struct CoreTarget t;
+    struct Card *k;
+
+    (void) context;
+    k = &rgl.rad;
+    if ((ULONG) width == k->width && (ULONG) height == k->height && !CardFlip_Changed(k))
+        return GL_TRUE;
+    Draw();
+    Open_(k, (ULONG) width, (ULONG) height);
+    t = core.target;
+    t.width = k->width;
+    t.height = k->height;
+    t.color_pitch = k->pitch;
+    t.depth_pitch = k->depth_pitch;
+    Core_Retarget(&core, &t);
+    return GL_TRUE;
+}
+
 /* --- the context ---------------------------------------------------------------------- */
 
 static APTR HostAlloc(APTR env, ULONG size) { (void) env; return calloc(1, size); }
@@ -315,6 +355,8 @@ static void Fresh(ULONG mode)
     }
     rx = mode_rx[mode];
     ry = mode_ry[mode];
+    next_rx = rx;
+    next_ry = ry;
     if (mode != setup)
         shots = 0;
     setup = mode;
@@ -946,6 +988,24 @@ static void test_stipple(void)
         }
 }
 
+static void test_resize(void)
+{
+    ULONG m;
+
+    for (m = 0; m < NMODE; m++)
+    {
+        /* to what the back buffer has already */
+        Fresh(m);
+        reopened = 0;
+        CHECK_INT(Hook_MGLResizeContext(X, W_ * rx, H_ * ry), GL_TRUE);
+        CHECK_INT(rgl.rad.show_w, W_ * rx);
+        CHECK_INT(rgl.rad.show_h, H_ * ry);
+        CHECK_INT(core.target.width, W_ * rx * rx);
+        CHECK_INT(core.target.height, H_ * ry * ry);
+        CHECK_INT(reopened, m != 0);
+    }
+}
+
 int main(int argc, char **argv)
 {
     (void) argv;
@@ -963,5 +1023,6 @@ int main(int argc, char **argv)
     test_shot();
     test_accum();
     test_stipple();
+    test_resize();
     return tk_done("test_ss");
 }
