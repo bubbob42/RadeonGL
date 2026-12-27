@@ -849,12 +849,18 @@ LONG Core_Build2DMipmaps(struct Core *c, ULONG target, LONG internal, LONG w, LO
     return e;
 }
 
-/* glPolygonStipple's 32 x 32 bits, as the default unpack lays them: four
- * bytes a row from the bottom row up, the leftmost pixel in a byte's MSB */
+/* glPolygonStipple's 32 x 32 bits as the unpack state lays them out (up to
+ * 0.76 as GL's default does, whatever was set): by default four bytes a row
+ * from the bottom row up, the leftmost pixel in a byte's MSB */
 void Core31_PolygonStipple(struct Core *c, const UBYTE *mask)
 {
     struct Core31X *x;
+    const UBYTE *p;
+    ULONG stride;
+    ULONG bit;
     ULONG r;
+    ULONG k;
+    ULONG v;
 
     if (IN_BEGIN(c))
     {
@@ -863,9 +869,17 @@ void Core31_PolygonStipple(struct Core *c, const UBYTE *mask)
     }
     if (mask == NULL || (x = X31(c, 1)) == NULL)
         return;
-    for (r = 0; r < 32; r++)
-        x->stip[r] = ((ULONG) mask[4 * r] << 24) | ((ULONG) mask[4 * r + 1] << 16)
-                   | ((ULONG) mask[4 * r + 2] << 8) | mask[4 * r + 3];
+    p = Core31_BitRows(mask, 32, c->unpack_align, c->unpack_row, c->unpack_skip_px, c->unpack_skip_rows,
+                       &stride, &bit);
+    for (r = 0; r < 32; r++, p += stride)
+        if (bit == 0 && c->unpack_lsb == 0)
+            x->stip[r] = ((ULONG) p[0] << 24) | ((ULONG) p[1] << 16) | ((ULONG) p[2] << 8) | p[3];
+        else
+        {
+            for (k = v = 0; k < 32; k++)
+                v = (v << 1) | CORE31_BIT(p, bit + k, c->unpack_lsb);
+            x->stip[r] = v;
+        }
     x->stip_sent = 0;
     if (!x->stip_used)
     {
@@ -877,8 +891,13 @@ void Core31_PolygonStipple(struct Core *c, const UBYTE *mask)
 void Core31_GetPolygonStipple(struct Core *c, UBYTE *mask)
 {
     struct Core31X *x;
+    UBYTE *p;
+    ULONG stride;
+    ULONG bit;
     ULONG r;
+    ULONG k;
     ULONG v;
+    ULONG m;
 
     if (IN_BEGIN(c))
     {
@@ -888,13 +907,19 @@ void Core31_GetPolygonStipple(struct Core *c, UBYTE *mask)
     if (mask == NULL)
         return;
     x = X31(c, 0);
-    for (r = 0; r < 32; r++)
+    p = mask + (Core31_BitRows(mask, 32, c->pack_align, c->pack_row, c->pack_skip_px, c->pack_skip_rows,
+                               &stride, &bit) - mask);
+    for (r = 0; r < 32; r++, p += stride)
     {
         v = (x != NULL) ? x->stip[r] : 0xffffffffUL;
-        mask[4 * r] = (UBYTE) (v >> 24);
-        mask[4 * r + 1] = (UBYTE) (v >> 16);
-        mask[4 * r + 2] = (UBYTE) (v >> 8);
-        mask[4 * r + 3] = (UBYTE) v;
+        for (k = bit; k < bit + 32; k++, v <<= 1)       /* the program's other bits stay */
+        {
+            m = c->pack_lsb ? 1UL << (k & 7) : 0x80UL >> (k & 7);
+            if ((LONG) v < 0)
+                p[k >> 3] = (UBYTE) (p[k >> 3] | m);
+            else
+                p[k >> 3] = (UBYTE) (p[k >> 3] & ~m);
+        }
     }
 }
 

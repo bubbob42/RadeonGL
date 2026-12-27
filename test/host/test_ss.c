@@ -30,7 +30,7 @@
  *            glTexSubImage3D, glDrawPixels: the program's image once
  *   mipstore gluBuild2DMipmaps: the program's image once, its own levels not; an image
  *            larger than any texture too
- *   bitstore glBitmap
+ *   bitstore glBitmap; glPolygonStipple and glGetPolygonStipple
  *
  * The card is r200sim.c: the back buffer sits at the start of the pretended
  * video RAM, and p96LockBitMap gives a copy of it in the chip's byte order.
@@ -1436,7 +1436,7 @@ static void SetBits(ULONG first, const GLint *st)
 
 static void test_bitstore(void)
 {
-    static UBYTE mem[2000];
+    static UBYTE mem[2000], was[2000], back[128];
     ULONG m, i, k, bad;
 
     for (m = 0; m < NMODE; m++)
@@ -1459,6 +1459,30 @@ static void test_bitstore(void)
                 printf("  glBitmap, unpack state %lu: %lu bits differ\n", (unsigned long) i, (unsigned long) bad);
             CHECK_INT(Core_GetError(&core), GL_NO_ERROR);
         }
+    for (i = 0; i < 7; i++)
+    {
+        Fresh(0);
+        memset(mem, 0x5a, sizeof(mem));
+        Bits(bit_store[i], mem, noise + 500, 32, 32);
+        SetBits(6, bit_store[i]);
+        tab.GLPolygonStipple(X, mem);
+        tab.GLGetPolygonStipple(X, back);               /* the pack state is GL's default */
+        bad = memcmp(back, noise + 500, 128) != 0;
+        CHECK_INT(bad, 0);
+        if (bad)
+            printf("  glPolygonStipple, unpack state %lu\n", (unsigned long) i);
+        /* and out again, the rest of the program's memory as it was */
+        memset(mem, 0x5a, sizeof(mem));
+        memcpy(was, mem, sizeof(mem));
+        Bits(bit_store[i], was, back, 32, 32);
+        SetBits(0, bit_store[i]);
+        tab.GLGetPolygonStipple(X, mem);
+        bad = memcmp(mem, was, sizeof(mem)) != 0;
+        CHECK_INT(bad, 0);
+        if (bad)
+            printf("  glGetPolygonStipple, pack state %lu\n", (unsigned long) i);
+        CHECK_INT(Core_GetError(&core), GL_NO_ERROR);
+    }
 }
 
 static void test_stipple(void)
