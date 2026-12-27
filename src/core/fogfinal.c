@@ -51,31 +51,31 @@
 #define NO_FOG             0xffffffffUL
 
 /* PP_FOG_COLOR for the program's colour */
-static ULONG FogColor(struct Core *c)
+ULONG Fog_UnusedColor(struct Core *c)
 {
     return (Core_Unit255(c->fog_color[0]) << 16) | (Core_Unit255(c->fog_color[1]) << 8)
          | Core_Unit255(c->fog_color[2]) | FOG_USE_SPEC_ALPHA;
 }
 
 /* PP_MISC: the alpha test's reference and function, as hwvalid.h (D_ALPHA) */
-static ULONG Misc(struct Core *c)
+ULONG Fog_UnusedMisc(struct Core *c)
 {
     return Core_Unit255(c->alpha_ref) | (Hw_DepthFunc(c->alpha_func) << R_ALPHA_TEST_SHIFT);
 }
 
 /* PP_MISC and PP_FOG_COLOR, neighbours: one packet */
-static void Lead(struct Core *c, ULONG col)
+void Fog_UnusedLead(struct Core *c, ULONG col)
 {
     ULONG v[2];
 
-    v[0] = Misc(c);
+    v[0] = Fog_UnusedMisc(c);
     v[1] = col;
     R2E_Regs(c->cs, R_PP_MISC, 2, v);
 }
 
 /* PP_CNTL as the state block just wrote it, or as a fragment shader's image
  * left it (FsSend keeps the shadow) */
-static void Cntl(struct Core *c)
+void Fog_UnusedCntl(struct Core *c)
 {
     if (c->hw_ppcntl != 0xffffffffUL)       /* (forgotten: the tests' no_shadow only) */
         R2E_Reg(c->cs, R_PP_CNTL, c->hw_ppcntl);
@@ -85,69 +85,22 @@ static void Cntl(struct Core *c)
 static void ProbeEmit(struct Core *c);
 #endif
 
-/* D_INIT: the registers are the defaults', but PP_CNTL's fog bit is what it was */
+/* NEVER TO SHIP. The fog as 0.76 sent it, without the group, for one
+ * measurement: what the group costs a program (2026-12-27). It loses a switch
+ * of the fog now and then (above). */
 void Fog_Forget(struct Core *c)
 {
-    ULONG had;
-
-    had = c->hw_fog[0];
-    Fog_ForgetBase(c);                      /* fog.c */
-#ifdef RGL_FOGPROBE
-    if (R2E_FogMode != FOGM_FIX)
-        return;
-#endif
-    if (had != NO_FOG)
-        c->hw_fog[0] = 0;
+    Fog_ForgetBase(c);
 }
 
 void Fog_Emit(struct Core *c)
 {
-    ULONG had;
-    ULONG col;
-
-#ifdef RGL_FOGPROBE
-    if (R2E_FogMode != FOGM_FIX)
-    {
-        ProbeEmit(c);
-        return;
-    }
-#endif
-    had = c->hw_fog[0];
-    if (c->enables & EN_FOG)
-    {
-        col = FogColor(c);
-        c->hw_fog[0] = col;                 /* the group's: fog.c finds it there already */
-        Fog_EmitBase(c);
-        if (col == had)
-            return;                         /* the vector, the line width: nothing of the group */
-    }
-    else
-    {
-        Fog_EmitBase(c);
-        if (had == NO_FOG)
-            return;
-        col = FogColor(c);
-        c->hw_fog[0] = NO_FOG;
-    }
-    Lead(c, col);
-    Cntl(c);
-#ifdef RGL_FOGPROBE
-    R2E_FogExtra += 2;
-#endif
+    Fog_EmitBase(c);
 }
 
-/* A clear while the card has the fog on, right ahead of its own PP_CNTL
- * without it (clrfinal.c); the next draw brings the fog back */
 void Fog_Lead(struct Core *c)
 {
-#ifdef RGL_FOGPROBE
-    if (R2E_FogMode != FOGM_FIX)
-        return;
-    R2E_FogExtra++;
-#endif
-    Lead(c, FogColor(c));
-    c->hw_fog[0] = NO_FOG;
-    c->dirty |= D_FOG;
+    (void) c;
 }
 
 #ifdef RGL_FOGPROBE
