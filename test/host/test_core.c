@@ -4306,9 +4306,13 @@ static void test_drawarrays_run(void)
     Core_DrawArraysRun(&core, GL_LINE_LOOP, 0, 8);
     CHECK_INT(core.stat_lock_draws, draws);
     Core_UnlockArrays(&core);
-    /* no lock: the immediate way */
-    Core_DrawArraysRun(&core, GL_TRIANGLES, 0, 30);
+    /* no lock: the immediate way for a few vertices, a lock of the draw's own
+     * for more (autolock.c, 2026-12-27; test_autolock.c) */
+    Core_DrawArraysRun(&core, GL_TRIANGLES, 0, 9);
     CHECK_INT(core.stat_lock_draws, draws);
+    Core_DrawArraysRun(&core, GL_TRIANGLES, 0, 30);
+    CHECK_INT(core.stat_lock_draws, draws + 1);
+    CHECK_INT(core.lock_count, 0);
     /* the errors are Core_DrawArrays' */
     Core_DrawArraysRun(&core, GL_TRIANGLES, -1, 3);
     CHECK_INT(Core_GetError(&core), GL_INVALID_VALUE);

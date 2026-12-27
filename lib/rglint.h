@@ -210,6 +210,10 @@ void RglHook_GLCopyTexImage2D(GLcontext context, GLenum target, GLint level, GLe
 ULONG V31_Want(struct Rgl *r);       /* rgltable.c's TAB_EBO (16) and TAB_X31 (32) for r */
 void V31_Prep(struct Rgl *r, ULONG mode);   /* TAB_X31: validate, then core31.c's and sprite.c's registers */
 void V31_Post(struct Rgl *r);        /* TAB_X31: after the draw, M4's Z16 registers back */
+/* rgl.c's glDrawElements, renamed alone (2026-12-27): rgl31.c's hook goes in
+ * front until the task's first glLockArraysEXT (V31_FirstLock) */
+void RglHook_GLDrawElements(GLcontext context, GLenum mode, GLsizei count, GLenum type, const GLvoid *indices);
+ULONG V31_FirstLock(struct Core *c);
 void V31_Ebo_GLDrawElements(GLcontext context, GLenum mode, GLsizei count, GLenum type, const GLvoid *indices);
 void Rgltab_DrawElementsNoEbo(GLcontext context, GLenum mode, GLsizei count, GLenum type, const GLvoid *indices);
 void Rglc_GetIntegerv(struct Core *c, ULONG pname, LONG *out);

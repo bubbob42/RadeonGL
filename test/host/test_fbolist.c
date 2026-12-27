@@ -28,6 +28,10 @@
  *   inbegin  lists and quadrics inside glBegin / glEnd
  *   room     the command buffer ending at every place in the replay
  *   pixels   glDrawPixels, glBitmap, glGenerateMipmapEXT into a framebuffer
+ *   elements glDrawElements without a lock (rgl31.c Hook_GLDrawElements): the
+ *            same picture with and without its own lock in every state of the
+ *            table, and the table without the hook from the first glLockArrays
+ *            to the context's end
  *
  * A list keeps its functions in longwords, as the Amiga does: this program is
  * linked to run below 4 GB (Makefile, -no-pie), and says so where it is not.
@@ -103,6 +107,8 @@ APTR AllocMem(ULONG size, ULONG flags) { return AllocVec(size, flags); }
 void CopyMem(const void *from, void *to, ULONG size) { memcpy(to, from, size); }
 void Forbid(void) { }
 void Permit(void) { }
+static char task_me, task_other;
+struct Task *FindTask(STRPTR name) { (void) name; return (struct Task *) (void *) &task_me; }
 struct MsgPort *FindPort(STRPTR name) { (void) name; return NULL; }
 LONG EasyRequest(struct Window *w, struct EasyStruct *es, ULONG *idcmp, ...) { (void) w; (void) es; (void) idcmp; return 0; }
 
@@ -123,7 +129,16 @@ void RglHook_GLNewList(GLcontext context, GLuint list, GLenum mode);
 GLuint RglHook_GLGenLists(GLcontext context, GLsizei range);
 void Rgldl_FreeBase(struct Rgl *r);
 void FixHook_GLNewList(GLcontext context, GLuint list, GLenum mode) { RglHook_GLNewList(context, list, mode); }
-void RglHook_MGLDeleteContext(GLcontext context) { Rgldl_FreeBase((struct Rgl *) context); }
+void RglHook_MGLDeleteContext(GLcontext context)
+{
+    struct Rgl **pp;
+
+    for (pp = &rgl_list; *pp != NULL && *pp != (struct Rgl *) context; pp = &(*pp)->next)
+        ;
+    if (*pp != NULL)
+        *pp = (*pp)->next;                  /* rgl.c: off the list, then freed */
+    Rgldl_FreeBase((struct Rgl *) context);
+}
 
 /* --- the slots rgl.c, rglread.c, rglsmooth.c and rglcompat.c fill ------------------- */
 
@@ -158,11 +173,17 @@ static void T_GLPolygonMode(GLcontext x, GLenum f, GLenum m) { (void) x; Rgltab_
 static void T_GLClear(GLcontext x, GLbitfield m) { (void) x; Core_Clear(&core, (ULONG) m); }
 static void T_GLClearColor(GLcontext x, GLclampf r, GLclampf g, GLclampf b, GLclampf a) { (void) x; Core_ClearColor(&core, r, g, b, a); }
 static void T_GLDrawArrays(GLcontext x, GLenum m, GLint f, GLsizei n) { (void) x; Core_DrawArrays(&core, m, f, (LONG) n); }
-static void T_GLDrawElements(GLcontext x, GLenum m, GLsizei n, GLenum t, const GLvoid *i) { (void) x; Core_DrawElements(&core, m, (LONG) n, t, i); }
+void RglHook_GLDrawElements(GLcontext x, GLenum m, GLsizei n, GLenum t, const GLvoid *i) { (void) x; Core_DrawElements(&core, m, (LONG) n, t, i); }
 static void T_GLEnableClientState(GLcontext x, GLenum c) { (void) x; Core_EnableClientState(&core, c, 1); }
 static void T_GLDisableClientState(GLcontext x, GLenum c) { (void) x; Core_EnableClientState(&core, c, 0); }
-static void T_GLVertexPointer(GLcontext x, GLint n, GLenum t, GLsizei s, const GLvoid *p) { (void) x; Core_VertexPointer(&core, n, t, (LONG) s, p); }
-static void T_GLLockArrays(GLcontext x, GLuint f, GLsizei n) { (void) x; Core_LockArrays(&core, (LONG) f, (LONG) n); }
+void Hook_GLVertexPointer(GLcontext x, GLint n, GLenum t, GLsizei s, const GLvoid *p) { (void) x; Core_VertexPointer(&core, n, t, (LONG) s, p); }
+void Hook_GLColorPointer(GLcontext x, GLint n, GLenum t, GLsizei s, const GLvoid *p) { (void) x; Core_ColorPointer(&core, n, t, (LONG) s, p); }
+/* (the buffer objects' other pointers: nothing here sets them) */
+void Hook_GLTexCoordPointer(GLcontext x, GLint n, GLenum t, GLsizei s, const GLvoid *p) { (void) x; (void) n; (void) t; (void) s; (void) p; }
+void Hook_GLNormalPointer(GLcontext x, GLenum t, GLsizei s, const GLvoid *p) { (void) x; (void) t; (void) s; (void) p; }
+void Hook_GLIndexPointer(GLcontext x, GLenum t, GLsizei s, const GLvoid *p) { (void) x; (void) t; (void) s; (void) p; }
+void Hook_GLEdgeFlagPointer(GLcontext x, GLsizei s, const GLvoid *p) { (void) x; (void) s; (void) p; }
+void Hook_GLInterleavedArrays(GLcontext x, GLenum f, GLsizei s, const GLvoid *p) { (void) x; (void) f; (void) s; (void) p; }
 static void T_GLUnlockArrays(GLcontext x) { (void) x; Core_UnlockArrays(&core); }
 static void T_GLPointSize(GLcontext x, GLfloat s) { (void) x; Core_PointSize(&core, s); }
 static void T_GLDeleteTextures(GLcontext x, GLsizei n, const GLuint *t) { (void) x; Core_DeleteTextures(&core, (LONG) n, (const ULONG *) t); }
@@ -222,9 +243,10 @@ const MGLDispatchTable MiniGLDispatchTable =
     .GLActiveTextureARB = T_GLActiveTextureARB, .GLAlphaFunc = T_GLAlphaFunc, .GLColorMask = T_GLColorMask,
     .GLPixelStorei = T_GLPixelStorei, .GLIsEnabled = T_GLIsEnabled, .MGLSetState = T_MGLSetState,
     .GLPolygonMode = T_GLPolygonMode, .GLClear = T_GLClear, .GLClearColor = T_GLClearColor,
-    .GLDrawArrays = T_GLDrawArrays, .GLDrawElements = T_GLDrawElements,
+    .GLDrawArrays = T_GLDrawArrays, .GLDrawElements = Hook_GLDrawElements,
     .GLEnableClientState = T_GLEnableClientState, .GLDisableClientState = T_GLDisableClientState,
-    .GLVertexPointer = T_GLVertexPointer, .GLLockArrays = T_GLLockArrays, .GLUnlockArrays = T_GLUnlockArrays,
+    .GLVertexPointer = Hook_GLVertexPointer, .GLColorPointer = Hook_GLColorPointer,
+    .GLLockArrays = Hook_GLLockArrays, .GLUnlockArrays = T_GLUnlockArrays,
     .GLPointSize = T_GLPointSize, .GLDeleteTextures = T_GLDeleteTextures, .GLTexImage2D = T_GLTexImage2D,
     .GLTexSubImage2D = T_GLTexSubImage2D, .GLUSphere = T_GLUSphere, .GLUCylinder = T_GLUCylinder,
     .GLUDisk = T_GLUDisk,
@@ -238,7 +260,8 @@ const MGLDispatchTable MiniGLDispatchTable =
     .GLPolygonStipple = Hook_GLPolygonStipple, .GLClipPlane = Hook_GLClipPlane,
     .GLVertexBlendARB = Hook_GLVertexBlendARB, .GLWeightfvARB = Hook_GLWeightfvARB,
     .GLRasterPos4f = Hook_GLRasterPos4f, .GLDrawPixels = Hook_GLDrawPixels, .GLBitmap = Hook_GLBitmap,
-    .GLGenerateMipmap = Hook_GLGenerateMipmap
+    .GLGenerateMipmap = Hook_GLGenerateMipmap, .GLGenBuffers = Hook_GLGenBuffers,
+    .GLBindBuffer = Hook_GLBindBuffer, .GLBufferData = Hook_GLBufferData
 };
 
 /* --- the context ---------------------------------------------------------------------- */
@@ -293,6 +316,7 @@ static void Fresh(void)
     e.env = NULL;
     CHECK_INT(Core_Init(&core, &cs, &e, &t, TEX_GPU, vram + TEX_GPU / 4, TEX_SIZE), GL_NO_ERROR);
     rgl_list = &rgl;
+    rgl.owner = FindTask(NULL);
     Rgl_CurrentContext = X;
     Core_Enable(&core, GL_DITHER, 0);
     for (i = 0; i < 64; i++)
@@ -1858,6 +1882,248 @@ static void Run(const char *name, void (*test)(void))
         printf("  %s: %d checks failed\n", name, tk_fail - failed);
 }
 
+/* --- glDrawElements without a lock ------------------------------------------------- */
+
+#define EN 90
+static GLfloat ev[40][3];
+static GLubyte ec[40][4];
+static GLushort ei[EN];
+
+typedef void (*SlotFn)(GLcontext, GLenum, GLsizei, GLenum, const GLvoid *);
+
+enum { E_NONE, E_LOGICOP, E_STIPPLE, E_PLANE, E_SELECTED, E_BLENDED, E_VP, E_FS, E_BOTH, E_REFUSED, E_LINES,
+       E_BUFFER, E_LIGHT, NESTATE };
+
+static void EState(ULONG i)
+{
+    GLuint b;
+
+    if (i >= E_LOGICOP && i <= E_BLENDED)
+        Other(i - E_LOGICOP);
+    else if (i >= E_VP && i <= E_BOTH)
+        Use(i == E_VP ? VP : i == E_FS ? FS : BOTH);
+    else if (i == E_REFUSED)
+    {
+        Use(VP);
+        VProg_Bind(&core, NULL);
+    }
+    else if (i == E_LINES)
+        tab.GLPolygonMode(X, GL_FRONT_AND_BACK, GL_LINE);
+    else if (i == E_BUFFER)
+    {
+        tab.GLGenBuffers(X, 1, &b);
+        tab.GLBindBuffer(X, GL_ELEMENT_ARRAY_BUFFER, b);
+        tab.GLBufferData(X, GL_ELEMENT_ARRAY_BUFFER, sizeof(ei), ei, GL_STATIC_DRAW);
+    }
+    else if (i == E_LIGHT)
+        Rgltab_Arm(&core);                  /* armed, nothing on */
+}
+
+static void EArrays(void)
+{
+    ULONG i;
+
+    for (i = 0; i < 40; i++)
+    {
+        ev[i][0] = (float) ((i * 23) % 60) + 1.0f;
+        ev[i][1] = (float) ((i * 37) % 57) + 2.0f;
+        ev[i][2] = (float) (i % 5) * 2.0f;
+        ec[i][0] = (GLubyte) (i * 40);
+        ec[i][1] = (GLubyte) (255 - i * 6);
+        ec[i][2] = (GLubyte) (i * 91);
+        ec[i][3] = 255;
+    }
+    for (i = 0; i < EN; i++)
+        ei[i] = (GLushort) ((i * 17 + i / 7) % 40);
+    tab.GLVertexPointer(X, 3, GL_FLOAT, 0, ev);
+    tab.GLEnableClientState(X, GL_VERTEX_ARRAY);
+    tab.GLColorPointer(X, 4, GL_UNSIGNED_BYTE, 0, ec);
+    tab.GLEnableClientState(X, GL_COLOR_ARRAY);
+}
+
+/* the context, a state, the framebuffer or the window. on 1: locks of its
+ * own; 2: a list too short for one, which the hook sends straight on */
+static void EStart(ULONG state, ULONG in_fb, ULONG on)
+{
+    with_depth = 1;
+    Fresh();
+    core_autoix_ask = NULL;
+    core_autoix_fixed = (on == 1) ? 133 : 0xffffffffUL;
+    CHECK_INT(core_autoix_least, 0);                    /* the context before ended */
+    core_autoix_least = (on == 2) ? EN + 1 : 0;
+    EArrays();
+    MakeFb();
+    if (in_fb)
+        Bind(1);
+    EState(state);
+    CHECK_INT(Core_GetError(&core), GL_NO_ERROR);
+}
+
+static void EDraw(ULONG state)
+{
+    tab.GLDrawElements(X, GL_TRIANGLES, EN, GL_UNSIGNED_SHORT, state == E_BUFFER ? NULL : (const GLvoid *) ei);
+    CHECK_INT(Core_GetError(&core), state == E_REFUSED ? GL_INVALID_OPERATION : GL_NO_ERROR);
+    CHECK_INT(core.lock_count, 0);
+    /* on from the last index's colour */
+    tab.GLDisableClientState(X, GL_COLOR_ARRAY);
+    if (state != E_REFUSED && state != E_BLENDED)
+    {
+        tab.GLBegin(X, GL_TRIANGLES);
+        tab.GLVertex4f(X, 30.0f, 30.0f, 9.0f, 1.0f);
+        tab.GLVertex4f(X, 60.0f, 30.0f, 9.0f, 1.0f);
+        tab.GLVertex4f(X, 30.0f, 60.0f, 9.0f, 1.0f);
+        tab.GLEnd(X);
+    }
+    tab.GLEnableClientState(X, GL_COLOR_ARRAY);
+}
+
+static void EShoot(struct Shot *s, ULONG state, const char *name)
+{
+    unlisted = state == E_STIPPLE;
+    Render(name);
+    unlisted = 0;
+    Keep(s);
+}
+
+/* the slot up to 0.76: what the table holds while the program has its locks */
+static void EOld(ULONG state, ULONG in_fb, const char *name)
+{
+    SlotFn f;
+
+    f = tab.GLDrawElements;
+    if (f == Hook_GLDrawElements || verbose)
+        printf("  %s: the table has %s\n", name, f == Hook_GLDrawElements ? "still the hook"
+               : f == RglHook_GLDrawElements ? "the library's" : f == Rgltab_DrawElementsNoEbo ? "X31's" : "another");
+    CHECK(f != Hook_GLDrawElements);
+    if (state == E_BUFFER)
+        CHECK(f == V31_Ebo_GLDrawElements);
+    else if (state == E_BLENDED)
+        CHECK(f != RglHook_GLDrawElements && f != Rgltab_DrawElementsNoEbo);
+    else if (in_fb || (state >= E_LOGICOP && state <= E_SELECTED))   /* (core31.c ActiveOf) */
+        CHECK(f == Rgltab_DrawElementsNoEbo);
+    else if (state == E_NONE || state == E_LIGHT)
+        CHECK(f == RglHook_GLDrawElements);
+    else
+        CHECK(f != RglHook_GLDrawElements && f != Rgltab_DrawElementsNoEbo);    /* the VP or the PM group's */
+}
+
+static void test_elements(void)
+{
+    static struct Rgl two;
+    static const char *const ename[NESTATE] = { "none", "logicop", "stipple", "plane", "selected", "blended", "vp",
+                                                "fs", "both", "refused", "lines", "buffer", "armed" };
+    ULONG state, in_fb, n, own, when;
+    char name[96];
+
+    for (state = 0; state < NESTATE; state++)
+        for (in_fb = 0; in_fb < 2; in_fb++)
+        {
+            snprintf(name, sizeof(name), "elements-%s%s", ename[state], in_fb ? "-fb" : "");
+            EStart(state, in_fb, 0);
+            EDraw(state);
+            CHECK_INT(core.stat_lock_draws, state == E_BUFFER);
+            EShoot(&ref, state, name);
+            if (state != E_REFUSED)
+                CHECK(Lit(in_fb ? ref.pic : ref.win, in_fb ? F_ * F_ : W_ * H_) > 100);
+            /* its own lock, wherever a lock is worth one */
+            EStart(state, in_fb, 1);
+            own = state != E_BLENDED && state != E_BUFFER;
+            CHECK((tab.GLDrawElements == Hook_GLDrawElements) == own);
+            EDraw(state);
+            CHECK_INT(core.stat_lock_draws, state != E_BLENDED && state != E_REFUSED && state != E_LINES);
+            EShoot(&got, state, name);
+            Same(&got, &ref, name);
+            /* too short to ask: the same draw, whatever is on */
+            EStart(state, in_fb, 2);
+            CHECK((tab.GLDrawElements == Hook_GLDrawElements) == own);
+            EDraw(state);
+            CHECK_INT(core.stat_lock_draws, state == E_BUFFER);
+            EShoot(&got, state, name);
+            Same(&got, &ref, name);
+            Hook_GLDrawElements(NULL, GL_TRIANGLES, 3, GL_UNSIGNED_SHORT, ei);  /* no context: nothing */
+            Hook_GLDrawElements(NULL, GL_TRIANGLES, EN + 1, GL_UNSIGNED_SHORT, ei);
+            /* the first glLockArrays, before the state or in it: the hook is
+             * gone and stays away, the locked draw is what it was */
+            for (when = 0; when < 2; when++)
+            {
+                EStart(when ? state : E_NONE, when ? in_fb : 0, 1);
+                tab.GLLockArrays(X, 0, 40);
+                if (when)
+                    EOld(state, in_fb, name);
+                tab.GLUnlockArrays(X);
+                if (!when)
+                {
+                    if (in_fb)
+                        Bind(1);
+                    EState(state);
+                }
+                EOld(state, in_fb, name);
+                n = core.stat_lock_draws;
+                EDraw(state);
+                CHECK_INT(core.stat_lock_draws, n + (state == E_BUFFER));   /* unlocked: the old way */
+                EShoot(&got, state, name);
+                Same(&got, &ref, name);
+                /* the states away again */
+                VProg_Enable(&core, 0);
+                VProg_FsEnable(&core, 0);
+                tab.GLPolygonMode(X, GL_FRONT_AND_BACK, GL_FILL);
+                Bind(0);
+                CHECK(tab.GLDrawElements != Hook_GLDrawElements);
+                /* the context's end */
+                VProg_Free(&core);
+                Hook_MGLDeleteContext(X);
+                CHECK(rgl_list == NULL);
+                CHECK(tab.GLDrawElements == Hook_GLDrawElements);
+                Core_Free(&core);
+            }
+            /* a list being made: array draws run at once, as ever */
+            EStart(state, in_fb, 1);
+            tab.GLNewList(X, 7, GL_COMPILE);
+            tab.GLLockArrays(X, 0, 40);
+            CHECK(tab.GLDrawElements != Hook_GLDrawElements);
+            tab.GLUnlockArrays(X);
+            tab.GLEndList(X);
+            EOld(state, in_fb, name);
+        }
+    /* two contexts of the task: the other one's locks keep the hook out, its
+     * groups stay in; another task's do neither */
+    for (when = 0; when < 3; when++)
+    {
+        EStart(E_NONE, 0, 1);
+        memset(&two, 0, sizeof(two));
+        two.owner = (when == 1) ? (struct Task *) (void *) &task_other : FindTask(NULL);
+        two.split_min = (when < 2) ? 5 : 0;
+        ((struct Core *) (void *) &two)->pm_mask = (when == 2);
+        two.tab_armed = (when == 2);
+        two.tab_table = (when == 2) ? &tab : NULL;
+        two.tab_hooks = (when == 2);
+        rgl.next = &two;
+        if (when < 2)
+        {
+            Use(VP);                                    /* arms, asks */
+            VProg_Enable(&core, 0);
+            CHECK(tab.GLDrawElements == (when ? Hook_GLDrawElements : RglHook_GLDrawElements));
+            VProg_Free(&core);
+            Hook_MGLDeleteContext(X);
+            CHECK(tab.GLDrawElements == (when ? Hook_GLDrawElements : RglHook_GLDrawElements));
+            Core_Free(&core);
+        }
+        else
+        {
+            CHECK(tab.GLDrawElements == Hook_GLDrawElements);
+            tab.GLLockArrays(X, 0, 40);                 /* not armed itself */
+            CHECK(tab.GLDrawElements == Rgltab_DrawElementsNoEbo);
+            tab.GLUnlockArrays(X);
+            VProg_Free(&core);
+            Hook_MGLDeleteContext(X);
+            Core_Free(&core);
+        }
+        rgl_list = NULL;
+    }
+    core_autoix_fixed = 0;
+    core_autoix_least = 0;
+}
+
 int main(int argc, char **argv)
 {
     (void) argv;
@@ -1884,6 +2150,7 @@ int main(int argc, char **argv)
     Run("pixels", test_pixels);
     Run("binds", test_binds);
     Run("inside", test_inside);
+    Run("elements", test_elements);
     free(vram);
     return tk_done("test_fbolist");
 }

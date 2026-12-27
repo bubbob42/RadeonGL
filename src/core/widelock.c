@@ -184,7 +184,7 @@ void Tex13_DrawArrays(struct Core *c, ULONG mode, LONG first, LONG count)
         n = (ULONG) count;
         if (n > c->da_ix_n)
         {
-            Core_DrawArraysRunFree(c);
+            Core_DrawArraysRunFreeBase(c);
             c->da_ix = (UWORD *) c->env.alloc(c->env.env, ((n + 255) & ~255UL) * 2);
             if (c->da_ix != NULL)
                 c->da_ix_n = (n + 255) & ~255UL;
