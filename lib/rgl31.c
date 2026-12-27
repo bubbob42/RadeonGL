@@ -4601,6 +4601,13 @@ void Hook_GLDrawElements(GLcontext context, GLenum mode, GLsizei count, GLenum t
         AutoDraw((struct Rgl *) context, mode, count, type, indices);
 }
 
+/* the table of a task with a context that has locked arrays itself, NULL: not
+ * known, ask TaskLocks. Set at a context's first lock, forgotten at every
+ * context's end. It saves AimElements the walk over the contexts, 25
+ * instructions and FindTask, Forbid and Permit, at each switch of a vertex
+ * program or fragment shader (2026-12-27) */
+static MGLDispatchTable *locks_table = NULL;
+
 /* a context of the calling task has locked arrays (split_min: rglsplit.c) */
 static BOOL TaskLocks(void)
 {
@@ -4622,7 +4629,7 @@ static BOOL TaskLocks(void)
  * buffer's draws (16: TAB_EBO) take a lock themselves. */
 static void AimElements(MGLDispatchTable *t, ULONG want)
 {
-    if (!(want & 16UL) && !TaskLocks())
+    if (t != locks_table && !(want & 16UL) && !TaskLocks())
         t->GLDrawElements = Hook_GLDrawElements;
 }
 
@@ -4637,6 +4644,7 @@ ULONG V31_FirstLock(struct Core *c)
     r = (struct Rgl *) c;
     r->split_min = Core_SplitMin(c);
     t = Shell_TaskTable();
+    locks_table = t;
     if (t == NULL || t->GLDrawElements != Hook_GLDrawElements)
         return r->split_min;
     groups = FALSE;
@@ -4657,6 +4665,7 @@ static void AutoBack(void)
 {
     MGLDispatchTable *t;
 
+    locks_table = NULL;
     t = Shell_TaskTable();
     if (t != NULL && t->GLDrawElements == RglHook_GLDrawElements && !TaskLocks())
         t->GLDrawElements = Hook_GLDrawElements;
