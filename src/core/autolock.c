@@ -55,17 +55,18 @@
  * one by the vertex of the range, used or not, and by its indices, which go
  * over the bus with each draw. MEASURED as above (2026-12-27, quads of 4
  * vertices and 6 indices, RadeonGLDirect=1: a Picasso96 lock a draw, which a
- * staged stream does not take): 17 us and 11.3 us an index unlocked, 150 us
- * and 3.5 (small draws) to 4.7 us (3000 indices) a vertex with this file's
+ * staged stream does not take): 17 us and 11.4 us an index unlocked, 120 us
+ * and 3.3 (small draws) to 4.6 us (3000 indices) a vertex with this file's
  * lock. A lock where
  *     AUTOLOCK_IX_FIXED + AUTOLOCK_IX_VERTEX * range < AUTOLOCK_IX_INDEX * count:
- * no range at 12 indices, 10 vertices at 16, 16 at 18, 32 at 24, 241 at 100.
- * The numbers are those of the first version of 2026-12-27; what the draw
- * lost since is the margin. A vertex counts 4: a shift, no division.
+ * 10 vertices at 15 indices, 13 at 16, 19 at 18, 35 at 24, 244 at 100. The
+ * margin of 18 us is for the lock itself, which read up to 15 us dearer in
+ * other runs of the same library. So 12 indices (two quads: 154 us, about 147
+ * with a lock) stay the old way. A vertex counts 4: a shift, no division.
  * RadeonGLAutoElements (lib/rgl31.c) takes another AUTOLOCK_IX_FIXED: 1
  * nearly always, 0 never. */
 #ifndef AUTOLOCK_IX_FIXED
-#define AUTOLOCK_IX_FIXED   133UL   /* 150 - 17 */
+#define AUTOLOCK_IX_FIXED   121UL   /* 120 - 17, and the margin */
 #endif
 #ifndef AUTOLOCK_IX_INDEX
 #define AUTOLOCK_IX_INDEX   11UL
@@ -262,9 +263,11 @@ ULONG Core_AutoElements(struct Core *c, struct CoreAuto *a, ULONG mode, LONG cou
     {
         n = (core_autoix_ask != NULL) ? core_autoix_ask(AUTOLOCK_IX_FIXED) : AUTOLOCK_IX_FIXED;
         core_autoix_fixed = (n != 0) ? n : NEVER;
-        /* (fewer than 4 never: 4 make a primitive in every mode, and one that
+        /* (worth it for a range of 3 at least: 12 indices need not be read.
+         * Fewer than 4 never: 4 make a primitive in every mode, and one that
          * draws nothing would not tell Core_AutoDone from one refused) */
-        n = (n != 0) ? core_autoix_fixed / AUTOLOCK_IX_INDEX + 1 : NEVER;
+        n = (n != 0) ? core_autoix_fixed / AUTOLOCK_IX_INDEX + 1
+                       + 3 * AUTOLOCK_IX_VERTEX / AUTOLOCK_IX_INDEX : NEVER;
         core_autoix_least = (n < 4) ? 4 : n;
     }
     if (count < 4 || count > 0xffffL)
