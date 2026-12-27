@@ -76,7 +76,7 @@ r2sDisable(GL_VERTEX_PROGRAM_ARB);
 v1 limits:
 - 64 instructions, 96 parameters and 12 temporaries. Each parameter
   source after the first in one instruction costs a copy, so in practice
-  the instructions run out first.
+  the instructions run out first. A large program has more of both (below).
 - Inputs are what MiniGL's vertices carry: `vertex.position` (xyz),
   `vertex.normal`, `vertex.color` (primary), and `vertex.texcoord[n].xy`
   of texture units that are enabled. A unit without an enabled texture
@@ -130,9 +130,34 @@ fog colour while fog is on. Measured on the card with RadeonGL 0.61
 `shaders/alerpf.vp` is a worked example.
 
 `tools/vpcompile.py` refuses anything outside this, and gives the line
-number. (`--full-banks` lets it use the hardware's 128 instructions and 192
-parameters, for a later loader; v1 refuses such a program.) The library
-checks every blob again before it takes it, instruction by instruction.
+number. The library checks every blob again before it takes it, instruction
+by instruction.
+
+**Large programs.** `vpcompile.py --large` takes the hardware's 128
+instructions and 192 parameters, with `program.local[0..191]` and
+`program.env[0..191]`. A program over 64 instructions or over 96 parameters
+is a large one. One that fits the smaller limits comes out the same with and
+without the option. An older RadeonGL refuses a large program with
+`GL_INVALID_OPERATION`, so a game asks first and brings a small one for the
+other case:
+
+```c
+LONG instr, par;
+
+r2sGetProgramivARB(GL_VERTEX_PROGRAM_ARB,
+                   GL_MAX_PROGRAM_NATIVE_INSTRUCTIONS_ARB, &instr);
+r2sGetProgramivARB(GL_VERTEX_PROGRAM_ARB,
+                   GL_MAX_PROGRAM_NATIVE_PARAMETERS_ARB, &par);
+if (instr >= 128 && par >= 192)
+    /* large programs work */
+```
+
+A large program lies in the memory the fixed function keeps its own values
+in. So its code and its parameters go to the card again in every frame,
+after a `glClear` and after each draw of the fixed function or of another
+program: some 1300 longwords for the largest. Draws in a row with the same
+program send only the parameters that changed. Draw everything that uses it
+in one go, and leave the option out where a program would fit without it.
 
 **What a draw costs.** Since 0.74 only the parameters whose value changed
 go to the card with a draw; all of them go after a clear, a buffer swap or
@@ -144,6 +169,7 @@ Examples are in `shaders/vp/`:
 - `light1.vp`, one directional light
 - `keyblend.vp`, GLQuake's keyframe blend done on the card
 - `palette.vp`, 28 parts with a matrix each in one draw (needs 0.74)
+- `largerows.vp`, a large program: 187 rows, one named by each vertex
 
 ### Fragment shaders
 
@@ -218,14 +244,17 @@ unlocked or locked without the hint, and at 55.8 fps locked with it.
 - The contracts between the parts are `src/r200/r2pvs.h` (vertex) and
   `src/r200/r2afs.h` (pixel).
 - A bound vertex program lives in the second banks of the PVS memory
-  (instructions from 0x180, parameters from 0x100). The instruction
-  store is one, though: instruction i at 0x180 + i is the fixed
-  function's vector 0x080 + i (matrices 0x080-0x0a3, materials
-  0x0b0-0x0b7), so a program of more than 8 instructions overwrites the
-  MVP (measured with GLBench's shader toggle on the card). Every
+  (instructions from 0x180, parameters from 0x100). The two banks are two
+  stores, but what is written to the first (0x080, 0x000) lands in the
+  second as well, at the same place (measured on the card). The fixed
+  function writes its vectors to the first (matrices 0x080-0x0a3, materials
+  0x0b0-0x0b7, lights and fog 0x028-0x05e) and reads the MVP at least from
+  the second: a program of more than 8 instructions spoils it. Every
   activation therefore sends the code again, and a disable forgets the
   fixed function's vectors so the next fixed-function draw sends them
-  (0.61). Whether the parameter bank aliases 0x000 is untested.
+  (0.61).
+- A large program (`src/core/vplarge.c`) uses both banks of what it needs
+  more of, the first one written first.
 
 Tests:
 - Host (`gmake test`):
@@ -233,10 +262,13 @@ Tests:
   - `test_vprog` drives the library's own path (VProg_Load, the hooks'
     VProg_Prepare, the core's stream in the reference rasteriser and the
     checker), with a check for every fix of the 2026-12-03 audit.
+  - `test_vplarge` runs large programs, small ones and the fixed function in
+    turn, and `test_vplib` the calls and their limits.
   - `test_fshader` checks the fragment shader compiler.
   - `test_r200` checks the command checker.
   - `tools/test_vpcompile.py` checks the vertex program compiler.
 - On the card: `glsmoke/glvprog.c` (GLVProg) and `glsmoke/glfprog.c`
-  (GLFProg). On the Radeon, no pixels read back is a failure.
+  (GLFProg); `glsmoke/glvplarge.c` (GLVPLarge) for large programs. On the
+  Radeon, no pixels read back is a failure.
 - On the null card: `test/auto/GLVProgNull` and `test/auto/GLFProgNull`,
   whose frame dumps `build/host/r200view` renders.
