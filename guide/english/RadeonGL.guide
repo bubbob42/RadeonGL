@@ -351,6 +351,70 @@ Programs that use none of these run almost as fast as with 0.61
 (GLQuake's demo1 0.3 % slower, GLBench's Car Showroom 1.5 %): the new
 calls switch in at their first use.
 
+@{b}Drawing into a texture: for programmers@{ub}
+
+    * On a 16-bit screen, make a texture that is drawn into and then
+      shown an RGBA8 one (GL_RGBA8 in glTexImage2D). An RGB565 texture
+      cuts the colours to 5, 6 and 5 bits twice: when it is drawn into
+      and again when it is shown. An RGBA8 one keeps 8 bits a component
+      while it is drawn into, and the screen cuts them once. It takes
+      twice the card's memory (see @{" Limits " link Limits}).
+    * With RadeonGL 0.70 to 0.76 the draw of a vertex program or a
+      fragment shader that was the first into a framebuffer object
+      (after glBindFramebufferEXT, or the first of a frame) came out
+      upside down. A glClear before it avoids that, and a program that
+      is to run on those versions should keep doing so. 0.77 draws it
+      upright.
+
+@{b}Point sprites@{ub} (since 0.77)
+
+A point can carry a picture. With GL_ARB_point_sprite a program draws a
+texture over every point it sends: a spark, a puff of smoke, a star,
+with one vertex where a textured square takes four. A point can be 1 to
+2047 pixels across, and a vertex program can give each point a size of
+its own, so that particles of every size go out in one draw (see
+@{" Shaders " link Shaders}). A program that does not ask for sprites
+draws its points as before. glGetString(GL_EXTENSIONS) lists
+GL_ARB_point_sprite; a program should look for it before it relies on
+sprites.
+
+For programmers:
+
+    * glEnable(GL_POINT_SPRITE_ARB), and for each texture unit that is
+      to show the picture, with that unit active (glActiveTextureARB):
+      glTexEnvi(GL_POINT_SPRITE_ARB, GL_COORD_REPLACE_ARB, GL_TRUE). A
+      replaced unit whose texturing is on gets the point's own texture
+      coordinates, whatever the vertex carries: s from 0 at the left
+      edge to 1 at the right, t from 0 at the top to 1 at the bottom, so
+      such a draw needs no glTexCoord and no coordinate array. The other
+      units keep theirs. A projection with perspective does not change
+      the picture. It works in immediate mode, from vertex arrays and
+      buffer objects, and in display lists. Polygons drawn with
+      glPolygonMode GL_POINT are sprites too, as the extension says.
+      glIsEnabled and glGetIntegerv read the enable; the errors are the
+      usual ones (GL_INVALID_ENUM for another name, GL_INVALID_OPERATION
+      between glBegin and glEnd).
+    * Sizes: glGetFloatv gives GL_ALIASED_POINT_SIZE_RANGE and
+      GL_POINT_SIZE_RANGE (GL 1.2's GL_SMOOTH_POINT_SIZE_RANGE, the same
+      value) as 1 and 2047 pixels, the largest point the Radeon draws.
+      Keep sizes inside it: a size of 0 or below was not tested on the
+      card. On a screen supersampled 2 x 2 (see
+      @{" Settings " link Settings}) RadeonGL doubles glPointSize's
+      values for the bigger picture, and the range says 1 and 1023
+      there.
+    * Speed: put all the sprites of one kind into ONE draw. A draw of
+      sprites with replaced coordinates waits twice for the 3D engine,
+      before and after it, while blending or the alpha test is on. Draw
+      from arrays inside glLockArraysEXT, and put one lock around
+      several draws when the vertices stay. 500 sprites of 8 pixels in a
+      vertex buffer, one draw of all 500, on the test machine, against
+      the same squares drawn as GL_QUADS:
+
+                                       sprites         quads
+          glDrawArrays alone            6.4 ms        25.0 ms
+          a lock around each draw       2.0 ms         7.2 ms
+          one lock around several       0.3 ms         0.5 ms
+
 Several programs can draw through RadeonGL at the same time, each on a
 screen of its own, in a window or into a bitmap (see
 @{" Limits of this version " link Limits}).
@@ -400,6 +464,20 @@ Installer puts it into LIBS:.
       every frame. A cel-shaded island scene (banded light, ink outlines,
       fog; 2500 triangles at 640 x 480) ran at 8 frames a second without
       the hint and at 56 with it.
+    * @{b}Point sizes@{ub} (since 0.77): with
+      GL_VERTEX_PROGRAM_POINT_SIZE_ARB enabled (glEnable or r2sEnable;
+      glIsEnabled reads it) a program that writes result.pointsize gives
+      each point a size of its own, in window pixels, in place of
+      glPointSize's: sparks and smoke of every size in one draw, one
+      vertex each. shaders/vp/sprite.vp is an example. Textured sprites
+      need no program (see @{" Which programs work " link Programs}).
+      Under 2 x 2 supersampling RadeonGL appends one instruction to such
+      a program that doubles its sizes, when the program has an
+      instruction and a temporary to spare (GL_PROGRAM_INSTRUCTIONS_ARB
+      counts it); one without room draws its points at half the size
+      there. The enable is new: r2sEnable gives GL_INVALID_ENUM in older
+      versions, and GL_EXTENSIONS names it with GL_ARB_point_sprite: a
+      program finds both there.
 
 For programmers: the calls, an example and the limits in detail are in
 the package's Source drawer, in Source/lib/r2s/README.md; example vertex
@@ -920,6 +998,12 @@ them accepted without effect, see below). Not there yet:
       vertices a second); no Amiga program needs them yet. Since 0.73
       they work in display lists and with glPolygonMode GL_LINE and
       GL_POINT too.
+    * Point sprites have no GL_ARB_point_parameters: a point's size does
+      not fall with its distance (a vertex program can set each point's
+      size itself, see @{" Shaders " link Shaders}). In a framebuffer
+      object a sprite's t runs from the bottom up. Polygons are sprites
+      under glPolygonMode GL_POINT only when every face that is drawn is
+      in that mode.
 
 Accepted but without effect: edge flags and colour-index values,
 GL_POINT_SMOOTH and GL_POLYGON_SMOOTH (GL_LINE_SMOOTH works since 0.24),
@@ -1068,6 +1152,36 @@ was tested on real hardware.
 @prev Licences
 
 @{b}History@{ub}
+
+0.77 (27.12.2026)
+    * point sprites: GL_ARB_point_sprite, named in GL_EXTENSIONS.
+      glEnable(GL_POINT_SPRITE_ARB) and, for each texture unit that is to
+      show the picture, glTexEnvi(GL_POINT_SPRITE_ARB,
+      GL_COORD_REPLACE_ARB, GL_TRUE) put the unit's texture over every
+      point, s to the right and t down, whatever coordinates the vertex
+      carries. Sizes from 1 to 2047 pixels (GL_ALIASED_POINT_SIZE_RANGE
+      and GL_POINT_SIZE_RANGE say so; 1023 on a screen supersampled
+      2 x 2, where glPointSize's sizes are doubled for the bigger
+      picture). One vertex where a quad takes four: 500 sprites of 8
+      pixels in a vertex buffer take 0.3 ms a draw with one
+      glLockArraysEXT around several draws, the same squares as quads
+      0.5 ms (a plain glDrawArrays: 6.4 against 25.0 ms). See
+      @{" Which programs work " link Programs}
+    * a vertex program can give each point a size of its own: with
+      GL_VERTEX_PROGRAM_POINT_SIZE_ARB enabled (glEnable or r2sEnable),
+      its result.pointsize counts instead of glPointSize. Under 2 x 2
+      supersampling the library appends an instruction that doubles the
+      sizes; a program with no instruction or temporary to spare keeps
+      them, and its points come out at half the size.
+      shaders/vp/sprite.vp is an example. See
+      @{" Shaders " link Shaders}
+    * fixed: a vertex program or fragment shader whose draw was the first
+      into a framebuffer object (after glBindFramebufferEXT, or the first
+      of a frame) drew the picture upside down in the texture, with the
+      window's scissor box and front face and, where the object has no
+      depth, a depth test against the window's depth buffer. It was so
+      since 0.70. A glClear before it avoided this; a program for 0.70
+      to 0.76 still does well to make one
 
 0.76 (24.12.2026)
     * fast RAM saved: Picasso96 keeps a copy in fast RAM of a GL program's

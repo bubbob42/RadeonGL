@@ -374,6 +374,75 @@ Programme, die nichts davon verwenden, laufen fast so schnell wie mit
 0.61 (GLQuakes demo1 0,3 % langsamer, GLBenchs Car Showroom 1,5 %): Die
 neuen Aufrufe schalten sich erst bei ihrer ersten Verwendung zu.
 
+@{b}Zeichnen in eine Textur: für Programmierer@{ub}
+
+    * Auf einem 16-Bit-Bildschirm sollte eine Textur, in die gezeichnet
+      wird und die dann angezeigt wird, eine RGBA8-Textur sein (GL_RGBA8
+      in glTexImage2D). Eine RGB565-Textur schneidet die Farben zweimal
+      auf 5, 6 und 5 Bit ab: beim Zeichnen in sie und noch einmal beim
+      Anzeigen. Eine RGBA8-Textur behält beim Zeichnen 8 Bit je
+      Komponente, und der Bildschirm schneidet sie einmal ab. Sie
+      braucht doppelt so viel Kartenspeicher (siehe
+      @{" Grenzen dieser Version " link Limits}).
+    * Mit RadeonGL 0.70 bis 0.76 kam der Zeichenaufruf eines
+      Vertex-Programms oder Fragment-Shaders, der als erster in ein
+      Framebuffer-Objekt ging (nach glBindFramebufferEXT oder als erster
+      eines Bildes), auf dem Kopf heraus. Ein glClear davor vermeidet
+      das, und ein Programm, das auf diesen Versionen laufen soll, sollte
+      es weiter tun. 0.77 zeichnet ihn richtig herum.
+
+@{b}Punkt-Sprites@{ub} (seit 0.77)
+
+Ein Punkt kann ein Bild tragen. Mit GL_ARB_point_sprite legt ein
+Programm eine Textur über jeden Punkt, den es schickt: einen Funken, ein
+Rauchwölkchen, einen Stern, mit einer Ecke, wo ein texturiertes Quadrat
+vier braucht. Ein Punkt kann 1 bis 2047 Pixel breit sein, und ein
+Vertex-Programm kann jedem Punkt eine eigene Größe geben, sodass
+Teilchen aller Größen in einem Zeichenaufruf hinausgehen (siehe
+@{" Shader " link Shaders}). Ein Programm, das keine Sprites verlangt,
+zeichnet seine Punkte wie bisher. glGetString(GL_EXTENSIONS) nennt
+GL_ARB_point_sprite; ein Programm sollte danach suchen, bevor es sich
+auf Sprites verlässt.
+
+Für Programmierer:
+
+    * glEnable(GL_POINT_SPRITE_ARB), und für jede Textureinheit, die das
+      Bild zeigen soll, bei aktiver Einheit (glActiveTextureARB):
+      glTexEnvi(GL_POINT_SPRITE_ARB, GL_COORD_REPLACE_ARB, GL_TRUE). Eine
+      ersetzte Einheit mit eingeschaltetem Texturieren bekommt die
+      eigenen Texturkoordinaten des Punktes, was immer die Ecke
+      mitbringt: s von 0 am linken Rand bis 1 am rechten, t von 0 oben
+      bis 1 unten; ein solcher Zeichenaufruf braucht also kein
+      glTexCoord und kein Koordinaten-Array. Die anderen Einheiten
+      behalten ihre. Eine Projektion mit Perspektive ändert das Bild
+      nicht. Es wirkt im Sofortmodus, aus Vertex-Arrays und
+      Pufferobjekten und in Display-Listen. Mit glPolygonMode GL_POINT
+      gezeichnete Polygone sind ebenfalls Sprites, wie die Erweiterung
+      es vorsieht. glIsEnabled und glGetIntegerv lesen den Zustand; die
+      Fehler sind die üblichen (GL_INVALID_ENUM für einen anderen Namen,
+      GL_INVALID_OPERATION zwischen glBegin und glEnd).
+    * Größen: glGetFloatv liefert GL_ALIASED_POINT_SIZE_RANGE und
+      GL_POINT_SIZE_RANGE (GL_SMOOTH_POINT_SIZE_RANGE in GL 1.2, derselbe
+      Wert) als 1 und 2047 Pixel, den größten Punkt, den die Radeon
+      zeichnet. Größen sollten darin bleiben: Eine Größe von 0 oder
+      darunter wurde auf der Karte nicht getestet. Auf einem Bildschirm
+      mit Supersampling 2x2 (siehe @{" Einstellungen " link Settings})
+      verdoppelt RadeonGL die Werte von glPointSize für das größere
+      Bild, und der Bereich nennt dort 1 und 1023.
+    * Geschwindigkeit: Alle Sprites einer Art gehören in EINEN
+      Zeichenaufruf. Ein Zeichenaufruf mit Sprites, deren Koordinaten
+      ersetzt sind, wartet zweimal auf die 3D-Einheit, davor und danach,
+      solange Blending oder der Alphatest an ist. Aus Arrays zwischen
+      glLockArraysEXT und glUnlockArraysEXT zeichnen, und eine Sperre um
+      mehrere Zeichenaufrufe legen, wenn die Ecken bleiben. 500 Sprites
+      zu 8 Pixeln in einem Vertex-Puffer, ein Zeichenaufruf für alle
+      500, auf dem Testrechner, gegen dieselben Quadrate als GL_QUADS:
+
+                                       Sprites       Vierecke
+          glDrawArrays allein           6,4 ms        25,0 ms
+          eine Sperre je Aufruf         2,0 ms         7,2 ms
+          eine Sperre um mehrere        0,3 ms         0,5 ms
+
 Mehrere Programme können gleichzeitig über RadeonGL zeichnen, jedes auf
 einem eigenen Bildschirm, in einem Fenster oder in eine Bitmap (siehe
 @{" Grenzen dieser Version " link Limits}).
@@ -429,6 +498,21 @@ r200shaders.library. Das Installationsprogramm legt sie nach LIBS:.
       Cel-Look (Lichtstufen, Tuschekonturen, Nebel; 2500 Dreiecke bei
       640 x 480) lief ohne den Hinweis mit 8 Bildern in der Sekunde, mit
       ihm mit 56.
+    * @{b}Punktgrößen@{ub} (seit 0.77): Ist
+      GL_VERTEX_PROGRAM_POINT_SIZE_ARB an (glEnable oder r2sEnable;
+      glIsEnabled liest es), gibt ein Programm, das result.pointsize
+      schreibt, jedem Punkt eine eigene Größe in Fensterpixeln, anstelle
+      der von glPointSize: Funken und Rauch aller Größen in einem
+      Zeichenaufruf, eine Ecke je Punkt. shaders/vp/sprite.vp ist ein
+      Beispiel. Sprites mit Textur brauchen kein Programm (siehe
+      @{" Welche Programme laufen " link Programs}). Mit Supersampling
+      2x2 hängt RadeonGL einem solchen Programm einen Befehl an, der
+      seine Größen verdoppelt, wenn das Programm einen Befehl und ein
+      Zwischenregister übrig hat (GL_PROGRAM_INSTRUCTIONS_ARB zählt ihn
+      mit); eines ohne Platz zeichnet seine Punkte dort halb so groß. Der
+      Schalter ist neu: r2sEnable meldet in älteren Versionen
+      GL_INVALID_ENUM, und GL_EXTENSIONS nennt ihn mit
+      GL_ARB_point_sprite: Ein Programm findet dort beides.
 
 Für Programmierer: Die Aufrufe, ein Beispiel und die Grenzen im
 Einzelnen stehen in der Schublade Source des Pakets, in
@@ -1001,6 +1085,13 @@ RadeonGL beantwortet alle 275 Funktionen der minigl.library 31.0
       38.000 Ecken pro Sekunde); noch braucht sie kein Amiga-Programm.
       Seit 0.73 wirken sie auch in Display-Listen und mit glPolygonMode
       GL_LINE und GL_POINT.
+    * Punkt-Sprites haben kein GL_ARB_point_parameters: Die Größe eines
+      Punktes nimmt mit der Entfernung nicht ab (ein Vertex-Programm kann
+      die Größe jedes Punktes selbst setzen, siehe
+      @{" Shader " link Shaders}). In einem Framebuffer-Objekt läuft t
+      eines Sprites von unten nach oben. Polygone sind unter
+      glPolygonMode GL_POINT nur dann Sprites, wenn jede Seite, die
+      gezeichnet wird, in diesem Modus ist.
 
 Angenommen, aber ohne Wirkung: Kantenmarken und Farbindex-Werte,
 GL_POINT_SMOOTH und GL_POLYGON_SMOOTH (GL_LINE_SMOOTH wirkt seit 0.24),
@@ -1160,6 +1251,38 @@ Hardware getestet.
 @prev Licences
 
 @{b}Versionen@{ub}
+
+0.77 (27.12.2026)
+    * Punkt-Sprites: GL_ARB_point_sprite, in GL_EXTENSIONS genannt.
+      glEnable(GL_POINT_SPRITE_ARB) und, für jede Textureinheit, die das
+      Bild zeigen soll, glTexEnvi(GL_POINT_SPRITE_ARB,
+      GL_COORD_REPLACE_ARB, GL_TRUE) legen die Textur der Einheit über
+      jeden Punkt, s nach rechts und t nach unten, was immer die Ecke an
+      Koordinaten mitbringt. Größen von 1 bis 2047 Pixel
+      (GL_ALIASED_POINT_SIZE_RANGE und GL_POINT_SIZE_RANGE nennen sie;
+      1023 auf einem Bildschirm mit Supersampling 2x2, wo die Größen von
+      glPointSize für das größere Bild verdoppelt werden). Eine Ecke statt
+      der vier eines Vierecks: 500 Sprites zu 8 Pixeln in einem
+      Vertex-Puffer brauchen 0,3 ms je Aufruf, mit einer Sperre
+      (glLockArraysEXT) um mehrere Aufrufe, dieselben Quadrate als
+      Vierecke 0,5 ms (ein einfaches glDrawArrays: 6,4 gegen 25,0 ms).
+      Siehe @{" Welche Programme laufen " link Programs}
+    * Ein Vertex-Programm kann jedem Punkt eine eigene Größe geben: Ist
+      GL_VERTEX_PROGRAM_POINT_SIZE_ARB an (glEnable oder r2sEnable),
+      zählt sein result.pointsize statt glPointSize. Mit Supersampling
+      2x2 hängt die Bibliothek einen Befehl an, der die Größen
+      verdoppelt; ein Programm ohne Befehl oder Zwischenregister übrig
+      behält sie, und seine Punkte kommen halb so groß heraus.
+      shaders/vp/sprite.vp ist ein Beispiel. Siehe
+      @{" Shader " link Shaders}
+    * Behoben: Der Zeichenaufruf eines Vertex-Programms oder
+      Fragment-Shaders, der als erster in ein Framebuffer-Objekt ging
+      (nach glBindFramebufferEXT oder als erster eines Bildes), zeichnete
+      das Bild auf dem Kopf in die Textur, mit dem Scissor-Rechteck und
+      der Vorderseite des Fensters und, wo das Objekt keine Tiefe hat,
+      mit einem Tiefentest gegen den Tiefenpuffer des Fensters. So war es
+      seit 0.70. Ein glClear davor vermied das; ein Programm für 0.70 bis
+      0.76 tut weiter gut daran, eines zu machen
 
 0.76 (24.12.2026)
     * Fast-RAM gespart: Picasso96 hält im Fast-RAM eine Kopie von
