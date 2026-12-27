@@ -149,6 +149,47 @@ LONG R2E_VapCntl(struct R2Cs *cs, ULONG val);
 #define R2E_VapCntl(cs, val) R2E_Reg((cs), R_SE_VAP_CNTL, (val))
 #endif
 
+/* 2026-12-27, branch fog-switch: glEnable or glDisable(GL_FOG) between two
+ * small draws reached the card a draw or two late (GLVPLarge scene x on
+ * Hamiller, 15 of 369 switches: the fog stayed or was missing, clip planes,
+ * light and colours were right). Probes, only with RGL_DEFS=-DRGL_FOGPROBE;
+ * RadeonGLFogProbe=n, a sum, read at the context's open (cardwait.c). They
+ * act when PP_CNTL's FOG_ENABLE changes, except the two marked:
+ *     1  SE_TCL_STATE_FLUSH ahead of UCP_VERT_BLEND_CTL (any fog bits' change)
+ *     2  the fog vector again with every switch on (R2E_Vectors flushes
+ *        ahead of each vector anyway, as Mesa does)
+ *     4  WAIT_UNTIL 3D_IDLE ahead of the whole state block
+ *     8  UCP_VERT_BLEND_CTL again behind the vectors (any fog bits' change)
+ *    16  PP_CNTL twice
+ *    32  PP_MISC and PP_FOG_COLOR ahead of PP_CNTL, as Mesa and ATI send them
+ *    64  RB3D_CNTL behind PP_CNTL, as Mesa and ATI
+ *   128  PP_CNTL again as the last register ahead of the draw
+ *   256  SE_TCL_STATE_FLUSH ahead of the vertex format
+ *   512  and all this at every change of PP_CNTL, not only the fog's (128 and
+ *        256 need a new vertex format: the alpha test brings none)
+ *  1024  WAIT_UNTIL 3D_IDLE and PP_CNTL again behind the fog vector: where a
+ *        fix can stand without moving hot code (the fog's switch only) */
+#ifdef RGL_FOGPROBE
+#define FOGP_FLUSH_UCP  1UL
+#define FOGP_VECTOR     2UL
+#define FOGP_WAIT       4UL
+#define FOGP_UCP_AGAIN  8UL
+#define FOGP_PP_TWICE   16UL
+#define FOGP_PP_GROUP   32UL
+#define FOGP_PP_RB3D    64UL
+#define FOGP_PP_LAST    128UL
+#define FOGP_FLUSH_FMT  256UL
+#define FOGP_ANY_PP     512UL
+#define FOGP_FIX        1024UL
+#define FOGP_FOG_ENABLE 0x00400000UL    /* PP_CNTL */
+#define FOGP_UCP_FOG    (3UL << 8)      /* UCP_VERT_BLEND_CTL: the fog mode */
+extern ULONG R2E_FogProbe;
+extern ULONG R2E_FogUcp;                /* the fog mode as last written */
+extern ULONG R2E_FogPend;               /* the fog switched since the last vertex format */
+extern ULONG R2E_FogSwitches;           /* how often it did, for the log (512: PP_CNTL) */
+extern ULONG R2E_FogExtra;              /* what the probes wrote */
+#endif
+
 /* Rasteriser, pixel pipe and render backend: GL defaults (depth LESS +
  * write, blend ONE/ZERO, alpha test off, no culling, scissor on,
  * perspective-correct texturing, all planes written), combiner stages 0

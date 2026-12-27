@@ -141,6 +141,14 @@ void Core_LineWidth(struct Core *c, float w)
     c->dirty |= D_FOG | D_SECNTL;
 }
 
+#ifdef RGL_FOGPROBE
+ULONG Fog_Color(struct Core *c)
+{
+    return (Core_Unit255(c->fog_color[0]) << 16) | (Core_Unit255(c->fog_color[1]) << 8)
+         | Core_Unit255(c->fog_color[2]) | FOG_USE_SPEC_ALPHA;
+}
+#endif
+
 void Fog_Emit(struct Core *c)
 {
     ULONG v[4];

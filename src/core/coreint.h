@@ -88,6 +88,9 @@ ULONG Texgen_Update(struct Core *c);
 void  Fog_Defaults(struct Core *c);
 void  Fog_Forget(struct Core *c);
 void  Fog_Emit(struct Core *c);
+#ifdef RGL_FOGPROBE
+ULONG Fog_Color(struct Core *c);    /* PP_FOG_COLOR's value (hwvalid.h, FOGP_PP_GROUP) */
+#endif
 /* c->vnorm from lighting and the sphere maps (texgen.c) */
 void  Core_UpdateVnorm(struct Core *c);
 /* Core_SetStateHook's function, or NULL (texgen.c) */
