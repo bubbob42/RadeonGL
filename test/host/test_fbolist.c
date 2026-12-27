@@ -68,6 +68,7 @@
 #include "fogrule.h"
 #include "vp_sprite.h"
 #include "vp_transform.h"
+#include "vp_long.h"
 
 #define W_          160
 #define H_          120
@@ -95,7 +96,7 @@ static struct Rgl rgl;              /* the context: its core first */
 #define X ((GLcontext) &rgl)
 static struct R2Cs cs;
 static struct Sim sim;
-static struct CoreVProg prog, prog_size;
+static struct CoreVProg prog, prog_size, prog_long;
 static struct CoreFShader fs;
 static ULONG fbtex_gpu;
 static MGLDispatchTable tab;        /* the task's table: every call of a body */
@@ -451,6 +452,7 @@ static void LoadPrograms(void)
 
     CHECK_INT(VProg_Load(&prog, vp_transform, sizeof(vp_transform), &why), 0);
     CHECK_INT(VProg_Load(&prog_size, vp_sprite, sizeof(vp_sprite), &why), 0);
+    CHECK_INT(VProg_Load(&prog_long, vp_long, sizeof(vp_long), &why), 0);
     a.index = GL_PRIMARY_COLOR;
     a.rep = GL_NONE;
     a.mod = 0;
@@ -1743,11 +1745,12 @@ static void test_pixels(void)
  * fragment shader, a matrix changed in between. Up to 0.76 their quad went
  * through both: the program's transformation of window coordinates, the
  * shader's colour, and PxBegin's own matrices written while the program's bit
- * was on (HeldRule). Now the fixed function draws it as with neither on, the
+ * was on (HeldRule) and over the program's code: its next draw was wrong as
+ * well when it had more than 8 instructions, or with fog or lighting. Now the fixed function draws it as with neither on, the
  * draws around it are what they are without it, and program, shader, table,
  * lock and matrix mode come back as they were. r200sim.c draws no fog: there
  * the registers behind a quad that comes last are the fixed function's */
-#define NPX 11
+#define NPX 12
 #define PX_PLAIN    0
 #define PX_FOG      1
 #define PX_SPRITES  2
@@ -1758,9 +1761,11 @@ static void test_pixels(void)
 #define PX_COMPILE  7               /* a list being made: neither call goes into one, both draw at once */
 #define PX_AT_ONCE  8
 #define PX_LIT      9
-#define PX_INVALID  10              /* enabled, nothing bound */
+#define PX_LONG     10              /* a program of 64 instructions */
+#define PX_INVALID  11              /* enabled, nothing bound */
 static const char *const px_name[NPX] = {
-    "plain", "fog", "sprites", "blended", "blended-cpu", "selected", "locked", "compile", "at-once", "lit", "invalid"
+    "plain", "fog", "sprites", "blended", "blended-cpu", "selected", "locked", "compile", "at-once", "lit", "long",
+    "invalid"
 };
 
 static void PxState(ULONG with, ULONG kind)
@@ -1813,6 +1818,10 @@ static void PxState(ULONG with, ULONG kind)
             Rgltab_Arm(&core);
             tab.MGLSetState(X, GL_LIGHTING, 1);
             tab.MGLSetState(X, GL_LIGHT0, 1);
+            break;
+        case PX_LONG:
+            if (kind & VP)
+                VProg_Bind(&core, &prog_long);
             break;
         case PX_INVALID:
             if (kind & VP)

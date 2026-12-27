@@ -1273,7 +1273,7 @@ build/host/lib_%.o: lib/%.c $(LIBSHIM_DEPS)
 build/host/lib_rglsplit.o: LIBSHIM_CFLAGS += -include test/host/libmock.h
 build/host/lib_rglglut.o: LIBSHIM_CFLAGS += -DLIBMOCK_NO_DOS
 build/host/test_fbolist.o: test/host/test_fbolist.c test/host/testkit.h test/host/vaprule.h test/host/fogrule.h $(LIBSHIM_DEPS) \
-                           build/host/vp_sprite.h build/host/vp_transform.h
+                           build/host/vp_sprite.h build/host/vp_transform.h build/host/vp_long.h
 	$(HOSTCC) $(LIBSHIM_CFLAGS) $(LIBSHIM_INC) -c $< -o $@
 build/host/test_fbolist: build/host/test_fbolist.o build/host/lib_rgldlist.o build/host/lib_rgltable.o \
                          build/host/lib_rgl31.o build/host/lib_rglsplit.o build/host/lib_rglglut.o build/host/r200sim.o \

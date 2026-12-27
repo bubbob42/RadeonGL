@@ -6,9 +6,11 @@
  * textured rectangle (rgl31.c PxQuad), and it is the fixed function's
  * whatever the program has on: the pixels are the picture. Up to 0.76 the
  * two stayed on. The rectangle came in the shader's colours and wherever the
- * vertex program put window coordinates, and the rectangle's own matrices
- * were written while the program's bit was on, which can stop the CP
- * (vprog.c HoldFixed, MEASURED 2026-12-03).
+ * vertex program put window coordinates. Its own matrices were written while
+ * the program's bit was on, which can stop the CP (vprog.c HoldFixed,
+ * MEASURED 2026-12-03), and over the program's code, which is the same
+ * memory (vpfinal.c): the program's next draws ran a spoilt program when it
+ * has more than 8 instructions, with fog or lighting on any program.
  *
  * Aside is glDisable's way for both, back is glEnable's: off flushes the
  * TCL's state behind the program's last draw, takes the shader's first pass
