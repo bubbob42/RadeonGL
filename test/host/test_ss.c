@@ -28,7 +28,8 @@
  *   cpystore glCopyTexImage2D, glCopyTexSubImage2D into every way a texture is stored
  *   imgstore every format and type glTexImage2D takes, glTexSubImage2D, glTexImage3D and
  *            glTexSubImage3D, glDrawPixels: the program's image once
- *   mipstore gluBuild2DMipmaps: the program's image once, its own levels not
+ *   mipstore gluBuild2DMipmaps: the program's image once, its own levels not; an image
+ *            larger than any texture too
  *
  * The card is r200sim.c: the back buffer sits at the start of the pretended
  * video RAM, and p96LockBitMap gives a copy of it in the chip's byte order.
@@ -329,7 +330,17 @@ GLboolean Rgl_ResizeContextBase(GLcontext context, GLsizei width, GLsizei height
 
 /* --- the context ---------------------------------------------------------------------- */
 
-static APTR HostAlloc(APTR env, ULONG size) { (void) env; return calloc(1, size); }
+static ULONG no_alloc;                      /* 1: the core's next allocation has no memory */
+static APTR HostAlloc(APTR env, ULONG size)
+{
+    (void) env;
+    if (no_alloc)
+    {
+        no_alloc = 0;
+        return NULL;
+    }
+    return calloc(1, size);
+}
 static void HostFree(APTR env, APTR mem, ULONG size) { (void) env; (void) size; free(mem); }
 static LONG HostIdle(APTR env) { (void) env; Draw(); return 0; }
 
@@ -1160,6 +1171,32 @@ static const GLvoid *Lay(ULONG on, const UBYTE *in, ULONG w, ULONG h, ULONG n, U
 
 static UBYTE noise[IMAGE];
 
+/* the same for an image larger than any texture, bytes alone */
+#define BIG 200000
+static UBYTE big[BIG], ref2[BIG], out2[BIG];
+
+static void Big(const UBYTE *in, ULONG w, ULONG h, ULONG n, ULONG a, ULONG row, ULONG px, ULONG rows)
+{
+    ULONG stride, j;
+
+    stride = ((row ? row : w) * n + a - 1) / a * a;
+    CHECK((h + rows) * stride <= BIG);
+    memset(big, 0xee, BIG);
+    for (j = 0; j < h; j++)
+        memcpy(big + (j + rows) * stride + px * n, in + j * w * n, w * n);
+}
+
+static ULONG BigTexels(ULONG name, UBYTE *out)
+{
+    const struct CoreTex *t;
+
+    Draw();
+    t = core.tex[name];
+    CHECK(t->gpu != 0 && t->bytes <= BIG);
+    memcpy(out, (const UBYTE *) vram + t->gpu, t->bytes);
+    return t->bytes;
+}
+
 static void Noise(void)
 {
     ULONG i, v;
@@ -1298,6 +1335,7 @@ static void test_imgstore(void)
 
 static void test_mipstore(void)
 {
+    static const ULONG large[2][2] = { { 3001, 5 }, { 6, 3001 } };
     static const GLenum format[] = { GL_RGBA, GL_RGB, GL_LUMINANCE, GL_LUMINANCE_ALPHA };
     static const ULONG comps[] = { 4, 3, 1, 2 };
     static UBYTE ref[TEXELS], out[TEXELS];
@@ -1322,6 +1360,42 @@ static void test_mipstore(void)
                     CHECK(0);
                     printf("  gluBuild2DMipmaps, %lu components into %s: not as with GL's default pixel store\n",
                            (unsigned long) comps[f], way[k].name);
+                }
+            }
+    for (k = 0; k < 2; k++)
+        for (f = 0; f < 4; f++)
+            for (i = 0; i < 4; i++)
+            {
+                /* default, hostile, hostile without memory, a skip alone */
+                Fresh(0);
+                tab.GLBindTexture(X, GL_TEXTURE_2D, COPYTEX);
+                if (i == 3)
+                    tab.GLPixelStorei(X, GL_UNPACK_SKIP_PIXELS, 2);
+                else
+                {
+                    Hostile(i != 0);
+                    if (i != 0)
+                        tab.GLPixelStorei(X, GL_UNPACK_ROW_LENGTH, (GLint) large[k][0] + 9);
+                }
+                Big(noise, large[k][0], large[k][1], comps[f], i == 3 ? 4 : i ? 8 : 4, i == 3 || i == 0 ? 0 : large[k][0] + 9,
+                    i == 3 ? 2 : i ? 5 : 0, i == 3 || i == 0 ? 0 : 4);
+                no_alloc = (i == 2);
+                CHECK_INT(tab.GLUBuild2DMipmaps(X, GL_TEXTURE_2D, GL_RGBA8, (GLsizei) large[k][0], (GLsizei) large[k][1],
+                                                format[f], GL_UNSIGNED_BYTE, big), i == 2 ? GLU_OUT_OF_MEMORY : 0);
+                CHECK_INT(no_alloc, 0);
+                CHECK_INT(core.unpack_done, 0);
+                CHECK_INT(Core_GetError(&core), GL_NO_ERROR);
+                if (i == 2)
+                    continue;
+                CHECK_INT(core.tex[COPYTEX]->w, k ? 8 : 2048);
+                CHECK_INT(core.tex[COPYTEX]->h, k ? 2048 : 4);
+                n = BigTexels(COPYTEX, i ? out2 : ref2);
+                if (i && (n == 0 || memcmp(ref2, out2, n) != 0))
+                {
+                    CHECK(0);
+                    printf("  gluBuild2DMipmaps, %lu x %lu, %lu components, %s: not as with GL's default pixel store\n",
+                           (unsigned long) large[k][0], (unsigned long) large[k][1], (unsigned long) comps[f],
+                           i == 3 ? "GL_UNPACK_SKIP_PIXELS" : "all set");
                 }
             }
 }

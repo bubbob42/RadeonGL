@@ -785,6 +785,8 @@ UBYTE *Core31_Rows(struct Core *c, ULONG w, ULONG h, ULONG bpp, ULONG s, ULONG p
     ULONG i;
     ULONG k;
 
+    if (w > 0x0fffffffUL)
+        return NULL;
     /* GL 1.1 3.6.3: rows aligned when an element is smaller than that */
     stride = (c->unpack_row ? c->unpack_row : w) * bpp;
     a = c->unpack_align;
@@ -816,11 +818,26 @@ UBYTE *Core31_Rows(struct Core *c, ULONG w, ULONG h, ULONG bpp, ULONG s, ULONG p
 LONG Core_Build2DMipmaps(struct Core *c, ULONG target, LONG internal, LONG w, LONG h,
                          ULONG format, ULONG type, const void *data)
 {
+    UBYTE *rows;
+    ULONG size;
     LONG e;
 
+    /* compat.c lays out no image larger than a texture can be, and read one
+     * as GL's default has it, whatever the program had set (up to 0.76) */
+    rows = NULL;
+    size = 0;
+    if ((w > CORE_MAX_TEXSIZE || h > CORE_MAX_TEXSIZE) && w > 0 && h > 0 && !c->unpack_plain
+        && target == GL_TEXTURE_2D && type == GL_UNSIGNED_BYTE && Comps(format) != 0 && data != NULL)
+    {
+        if ((rows = Core31_Rows(c, (ULONG) w, (ULONG) h, Comps(format), 1, 4, data, &size)) == NULL)
+            return 100902L;                 /* GLU_OUT_OF_MEMORY */
+        data = rows;
+    }
     c->unpack_done = 1;
     e = Core_Build2DMipmapsBase(c, target, internal, w, h, format, type, data);
     c->unpack_done = 0;
+    if (rows != NULL)
+        c->env.free(c->env.env, rows, size);
     return e;
 }
 
