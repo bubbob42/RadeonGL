@@ -1396,9 +1396,13 @@ build/core-gcc/%.o: src/core/%.c $(CORE_HDRS) $(R200_HDRS)
 	@mkdir -p build/core-gcc
 	$(GCC_CC) $(R200_GCC_CFLAGS) -Isrc/core -c $< -o $@
 
+# core31.c passed 32 KB of code (2026-12-27): its calls into other modules need
+# CODE=FAR, or slink ends with "Error 502 ... Distance for Reloc16 > 32768"
+build/core-sasc/core31.o: SC_CODE := CODE=FAR
+
 build/core-sasc/%.o: src/core/%.c $(CORE_HDRS) $(R200_HDRS) | $(VAMOSRC)
 	@mkdir -p build/core-sasc
-	$(VAMOS_SC) sc $(SC_OPTS) CPU=68020 OPTIMIZE NOLINK IDIR=include: IDIR=proj:src/r200/ IDIR=proj:src/core/ OBJNAME=proj:$@ proj:$<
+	$(VAMOS_SC) sc $(SC_OPTS) CPU=68020 $(SC_CODE) OPTIMIZE NOLINK IDIR=include: IDIR=proj:src/r200/ IDIR=proj:src/core/ OBJNAME=proj:$@ proj:$<
 
 # --- minigl.library, RadeonGL back end (docs/core.md, lib/rgl.c) -------------
 # Milestone 2: the real core, emitter and ring writer behind the dispatch
