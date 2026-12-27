@@ -26,6 +26,8 @@
  *
  *   accstore glAccum
  *   cpystore glCopyTexImage2D, glCopyTexSubImage2D into every way a texture is stored
+ *   imgstore every format and type glTexImage2D takes, glTexSubImage2D, glTexImage3D and
+ *            glTexSubImage3D, glDrawPixels: the program's image once
  *   mipstore gluBuild2DMipmaps: the program's image once, its own levels not
  *
  * The card is r200sim.c: the back buffer sits at the start of the pretended
@@ -1169,6 +1171,129 @@ static void Noise(void)
     }
 }
 
+static const struct { GLenum format, type; ULONG n, s; ULONG vol; const char *name; } img[] = {
+    { GL_RGBA, GL_UNSIGNED_BYTE, 4, 1, 1, "RGBA" },
+    { GL_RGB, GL_UNSIGNED_BYTE, 3, 1, 1, "RGB" },
+    { GL_LUMINANCE, GL_UNSIGNED_BYTE, 1, 1, 1, "LUMINANCE" },
+    { GL_ALPHA, GL_UNSIGNED_BYTE, 1, 1, 1, "ALPHA" },
+    { GL_LUMINANCE_ALPHA, GL_UNSIGNED_BYTE, 2, 1, 1, "LUMINANCE_ALPHA" },
+    { GL_GREEN, GL_UNSIGNED_BYTE, 1, 1, 0, "GREEN" },
+    { GL_RGBA, GL_BYTE, 4, 1, 0, "RGBA, BYTE" },
+    { GL_RGB, GL_UNSIGNED_SHORT, 3, 2, 0, "RGB, UNSIGNED_SHORT" },
+    { GL_LUMINANCE, GL_SHORT, 1, 2, 0, "LUMINANCE, SHORT" },
+    { GL_RGBA, GL_UNSIGNED_INT, 4, 4, 0, "RGBA, UNSIGNED_INT" },
+    { GL_RGB, GL_FLOAT, 3, 4, 0, "RGB, FLOAT" },
+    { GL_BGRA, GL_UNSIGNED_BYTE, 4, 1, 1, "BGRA" },
+    { GL_BGR, GL_UNSIGNED_BYTE, 3, 1, 0, "BGR" },
+    { GL_RGB, MGL_UNSIGNED_SHORT_5_6_5, 1, 2, 0, "MiniGL's 5_6_5" },
+    { GL_RGBA, MGL_UNSIGNED_SHORT_4_4_4_4, 1, 2, 0, "MiniGL's 4_4_4_4" },
+    { GL_RGB, GL_UNSIGNED_BYTE_3_3_2, 1, 1, 0, "3_3_2" },
+    { GL_RGB, GL_UNSIGNED_SHORT_5_6_5, 1, 2, 1, "5_6_5" },
+    { GL_BGRA, GL_UNSIGNED_SHORT_1_5_5_5_REV, 1, 2, 1, "BGRA, 1_5_5_5_REV" },
+    { GL_RGBA, GL_UNSIGNED_INT_8_8_8_8, 1, 4, 1, "8_8_8_8" },
+    { GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, 1, 4, 1, "BGRA, 8_8_8_8_REV" }
+};
+#define NIMG (sizeof(img) / sizeof(img[0]))
+
+static void Two(const UBYTE *a, const UBYTE *b, ULONG n, const char *call, ULONG f, const char *into)
+{
+    if (n != 0 && memcmp(a, b, n) == 0)
+        return;
+    CHECK(0);
+    printf("  %s, %s into %s: not as with GL's default pixel store\n", call, img[f].name, into);
+}
+
+static void test_imgstore(void)
+{
+    static UBYTE ref[TEXELS], out[TEXELS], empty[TEXELS];
+    ULONG k, f, i, n, s, part;
+
+    for (f = 0; f < NIMG; f++)
+    {
+        s = img[f].s;
+        for (k = 0; k < NWAY; k++)
+            for (part = 0; part < 2; part++)
+                for (i = 0; i < 2; i++)
+                {
+                    Fresh(0);
+                    tab.GLActiveTextureARB(X, GL_TEXTURE0_ARB + way[k].unit);
+                    tab.GLBindTexture(X, GL_TEXTURE_2D, COPYTEX);
+                    tab.GLTexImage2D(X, GL_TEXTURE_2D, 0, way[k].internal, 32, 16, 0, GL_RGBA, GL_UNSIGNED_BYTE, noise + 999);
+                    (void) Texels(COPYTEX, empty);
+                    Hostile(i);
+                    if (part)
+                        tab.GLTexSubImage2D(X, GL_TEXTURE_2D, 0, 3, 2, 21, 13, img[f].format, img[f].type,
+                                            Lay(i, noise, 21, 13, img[f].n, s));
+                    else
+                        tab.GLTexImage2D(X, GL_TEXTURE_2D, 0, way[k].internal, 32, 16, 0, img[f].format, img[f].type,
+                                         Lay(i, noise, 32, 16, img[f].n, s));
+                    Kept(i);
+                    n = Texels(COPYTEX, i ? out : ref);
+                    CHECK(memcmp(i ? out : ref, empty, n) != 0);
+                    if (i)
+                        Two(ref, out, n, part ? "glTexSubImage2D" : "glTexImage2D", f, way[k].name);
+                }
+        /* alignments alone, odd and even widths */
+        for (k = 0; k < 8; k++)
+        {
+            static const GLint align[4] = { 1, 2, 4, 8 };
+            ULONG w, stride;
+
+            w = 20 + (k >> 2);
+            for (i = 0; i < 2; i++)
+            {
+                Fresh(0);
+                tab.GLBindTexture(X, GL_TEXTURE_2D, COPYTEX);
+                tab.GLPixelStorei(X, GL_UNPACK_ALIGNMENT, i ? align[k % 4] : 4);
+                stride = w * img[f].n * s;
+                if (s < (ULONG) (i ? align[k % 4] : 4))
+                    stride = (stride + (ULONG) (i ? align[k % 4] : 4) - 1) & ~((ULONG) (i ? align[k % 4] : 4) - 1);
+                for (part = 0; part < 9; part++)
+                    memcpy(image[0] + part * stride, noise + part * w * img[f].n * s, w * img[f].n * s);
+                tab.GLTexImage2D(X, GL_TEXTURE_2D, 0, GL_RGBA8, (GLsizei) w, 9, 0, img[f].format, img[f].type, image[0]);
+                CHECK_INT(Core_GetError(&core), GL_NO_ERROR);
+                n = Texels(COPYTEX, i ? out : ref);
+                if (i)
+                    Two(ref, out, n, "glTexImage2D, an alignment", f, "RGBA8");
+            }
+        }
+        /* 8 x 8 x 4: whole, then a part of two slices */
+        for (part = 0; img[f].vol && part < 2; part++)
+            for (i = 0; i < 2; i++)
+            {
+                Fresh(0);
+                tab.GLBindTexture(X, GL_TEXTURE_3D, COPYTEX);
+                tab.GLTexImage3D(X, GL_TEXTURE_3D, 0, GL_RGBA8, 8, 8, 4, 0, GL_RGBA, GL_UNSIGNED_BYTE, noise + 999);
+                Hostile(i);
+                if (part)
+                    tab.GLTexSubImage3D(X, GL_TEXTURE_3D, 0, 1, 2, 1, 5, 3, 2, img[f].format, img[f].type,
+                                        Lay(i, noise, 5, 6, img[f].n, s));
+                else
+                    tab.GLTexImage3D(X, GL_TEXTURE_3D, 0, GL_RGBA8, 8, 8, 4, 0, img[f].format, img[f].type,
+                                     Lay(i, noise, 8, 32, img[f].n, s));
+                Kept(i);
+                n = Texels(COPYTEX, i ? out : ref);
+                if (i)
+                    Two(ref, out, n, part ? "glTexSubImage3D" : "glTexImage3D", f, "RGBA8");
+            }
+        for (i = 0; i < 2; i++)
+        {
+            Fresh(0);
+            Ortho((double) W_, (double) H_);
+            tab.GLRasterPos4f(X, 7.0f, 5.0f, 0.0f, 1.0f);
+            Hostile(i);
+            tab.GLDrawPixels(X, 21, 13, img[f].format, img[f].type, Lay(i, noise, 21, 13, img[f].n, s));
+            Kept(i);
+            Draw();
+            for (k = 0; k < W_ * H_; k++)
+                ((ULONG *) (void *) (i ? out : ref))[k] = Pixel(k % W_, k / W_);
+            CHECK(Lit((ULONG *) (void *) (i ? out : ref), W_ * H_) > 20);
+            if (i)
+                Two(ref, out, W_ * H_ * 4, "glDrawPixels", f, "the window");
+        }
+    }
+}
+
 static void test_mipstore(void)
 {
     static const GLenum format[] = { GL_RGBA, GL_RGB, GL_LUMINANCE, GL_LUMINANCE_ALPHA };
@@ -1369,6 +1494,7 @@ int main(int argc, char **argv)
     test_accum();
     test_accstore();
     test_cpystore();
+    test_imgstore();
     test_mipstore();
     test_stipple();
     test_resize();

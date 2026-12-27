@@ -1867,6 +1867,47 @@ void Rgl_HeapLoss(struct Core *c, BOOL another)
             v->glyph[k].tw = 0;
 }
 
+/* --- The program's image where the unpack state would not reach it ---------------- *
+ * texture.c takes GL_BGRA with GL_UNSIGNED_INT_8_8_8_8_REV as it lies, in
+ * rows of w pixels: up to 0.76 a row length, skips or GL_UNPACK_SWAP_BYTES
+ * did nothing to it. It is laid out here first, and the pixel store is
+ * plain for the call. */
+struct OwnRows
+{
+    struct CoreStore st;
+    UBYTE *rows;
+    ULONG size;
+};
+
+/* 0: nothing of that, go on; 1: o->rows instead, then RowsEnd; 2: no memory,
+ * said. Asked while the unpack state is not GL's default. */
+static ULONG RowsBegin(struct Core *c, struct OwnRows *o, LONG w, LONG h, GLenum format, GLenum type,
+                       const GLvoid *pixels)
+{
+    if (format != GL_BGRA || type != GL_UNSIGNED_INT_8_8_8_8_REV || pixels == NULL || IN_BEGIN(c)
+        || w < 1 || h < 1 || w > CORE_MAX_TEXSIZE || h > CORE_MAX_TEXSIZE)
+        return 0;                           /* (an error: said behind) */
+    if (c->unpack_swap == 0 && c->unpack_skip_px == 0 && c->unpack_skip_rows == 0
+        && (c->unpack_row == 0 || c->unpack_row == (ULONG) w)
+        && (c->unpack_align <= 4 || ((ULONG) w * 4) % c->unpack_align == 0))
+        return 0;                           /* as it is read: no copy (alignment 1, a game's frame) */
+    if ((o->rows = Core31_Rows(c, (ULONG) w, (ULONG) h, 4, 4, 1, pixels, &o->size)) == NULL)
+    {
+        Core_Error(c, GL_OUT_OF_MEMORY);
+        return 2;
+    }
+    Core31_StorePlain(c, &o->st);
+    c->unpack_align = 4;                    /* GL's default: the same rows */
+    c->unpack_plain = 1;
+    return 1;
+}
+
+static void RowsEnd(struct Core *c, struct OwnRows *o)
+{
+    Core31_StoreBack(c, &o->st);
+    c->env.free(c->env.env, o->rows, o->size);
+}
+
 /* --- The texel cache after a 2D sub-image (core31.c's Core31_SubImaged) ----------- *
  * rgl.c's and rglread.c's hooks renamed alone: their objects keep their bytes and
  * GLQuake's hot code its place; the slots point here, linked behind everything. */
@@ -1875,10 +1916,21 @@ void Hook_GLTexSubImage2D(GLcontext context, GLenum target, GLint level, GLint x
 {
     struct Rgl *r;
     struct CoreTexLoad s;
+    struct OwnRows o;
+    ULONG k;
 
     if ((r = (struct Rgl *) context) == NULL)
     {
         RglHook_GLTexSubImage2D(context, target, level, xoffset, yoffset, width, height, format, type, pixels);
+        return;
+    }
+    if (!r->core.unpack_plain && (k = RowsBegin(&r->core, &o, width, height, format, type, pixels)) != 0)
+    {
+        if (k == 1)
+        {
+            Hook_GLTexSubImage2D(context, target, level, xoffset, yoffset, width, height, format, type, o.rows);
+            RowsEnd(&r->core, &o);
+        }
         return;
     }
     Core_TexLoadBegin(&r->core, &s);
@@ -1894,10 +1946,21 @@ void Hook_GLTexImage2D(GLcontext context, GLenum target, GLint level, GLint inte
 {
     struct Rgl *r;
     struct CoreTexLoad s;
+    struct OwnRows o;
+    ULONG k;
 
     if ((r = (struct Rgl *) context) == NULL)
     {
         RglHook_GLTexImage2D(context, target, level, internalformat, width, height, border, format, type, pixels);
+        return;
+    }
+    if (!r->core.unpack_plain && (k = RowsBegin(&r->core, &o, width, height, format, type, pixels)) != 0)
+    {
+        if (k == 1)
+        {
+            Hook_GLTexImage2D(context, target, level, internalformat, width, height, border, format, type, o.rows);
+            RowsEnd(&r->core, &o);
+        }
         return;
     }
     Core_TexLoadBegin(&r->core, &s);

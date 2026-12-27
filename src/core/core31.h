@@ -28,6 +28,12 @@ struct CoreStore
 };
 void  Core31_StorePlain(struct Core *c, struct CoreStore *s);
 void  Core31_StoreBack(struct Core *c, const struct CoreStore *s);
+/* The program's image as the unpack state lays it out, w x h pixels of bpp
+ * bytes in elements of s bytes, copied into rows of a multiple of pad bytes
+ * (1, 4), GL_UNPACK_SWAP_BYTES applied: a buffer of *size bytes for
+ * c->env.free, NULL without memory (no GL error said) */
+UBYTE *Core31_Rows(struct Core *c, ULONG w, ULONG h, ULONG bpp, ULONG s, ULONG pad, const void *pixels,
+                   ULONG *size);
 
 /* M3: the logic op, the polygon stipple, user clip planes (their state in a
  * side list, freed by Core31_Free). Core31_Enable / _IsEnabled: 1 when the

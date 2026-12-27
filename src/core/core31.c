@@ -772,6 +772,44 @@ void Core31_StoreBack(struct Core *c, const struct CoreStore *s)
         *StoreField(c, i) = s->v[i];
 }
 
+UBYTE *Core31_Rows(struct Core *c, ULONG w, ULONG h, ULONG bpp, ULONG s, ULONG pad, const void *pixels,
+                   ULONG *size)
+{
+    const UBYTE *in;
+    const UBYTE *p;
+    UBYTE *out;
+    UBYTE *o;
+    ULONG stride;
+    ULONG row;
+    ULONG a;
+    ULONG i;
+    ULONG k;
+
+    /* GL 1.1 3.6.3: rows aligned when an element is smaller than that */
+    stride = (c->unpack_row ? c->unpack_row : w) * bpp;
+    a = c->unpack_align;
+    if (s < a)
+        stride = (stride + a - 1) & ~(a - 1);
+    row = (w * bpp + pad - 1) & ~(pad - 1);
+    if (h > 0x7fffffffUL / row)
+        return NULL;
+    *size = row * h;
+    if ((out = (UBYTE *) c->env.alloc(c->env.env, *size)) == NULL)
+        return NULL;
+    in = (const UBYTE *) pixels + c->unpack_skip_rows * stride + c->unpack_skip_px * bpp;
+    for (o = out; h != 0; h--, in += stride, o += row)
+        if (c->unpack_swap && s > 1)
+        {
+            for (i = 0, p = in; i < w * bpp; i += s, p += s)
+                for (k = 0; k < s; k++)
+                    o[i + k] = p[s - 1 - k];
+        }
+        else
+            for (i = 0; i < w * bpp; i++)
+                o[i] = in[i];
+    return out;
+}
+
 /* gluBuild2DMipmaps. The levels compat.c makes have rows as texture.c reads
  * them; the program's unpack state is for its image alone. Up to 0.76 tex13.c,
  * which stores GL_RGB5_A1 and more, read the levels through it too. */
