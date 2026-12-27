@@ -526,6 +526,6 @@ LONG VProgL_Send(struct Core *c, struct CoreVPState *s)
     return c->cs->error;
 }
 
-/* 2026-12-27, VP_FOG_ROW (88 bytes shorter), and rgl31.c 32 longer: autolock.o
+/* 2026-12-27, VP_FOG_ROW (88 bytes shorter), and rgl31.c 64 longer: autolock.o
  * and fogfinal.o, linked behind, keep their places */
-const unsigned char VpLarge_Pad[56] = { 0x52 };
+const unsigned char VpLarge_Pad[24] = { 0x52 };

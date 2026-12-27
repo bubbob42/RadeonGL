@@ -28,6 +28,8 @@
  *   inbegin  lists and quadrics inside glBegin / glEnd
  *   room     the command buffer ending at every place in the replay
  *   pixels   glDrawPixels, glBitmap, glGenerateMipmapEXT into a framebuffer
+ *   pxprog   glDrawPixels and glBitmap between a program's and a shader's
+ *            draws (2026-12-27)
  *   swap     glutSwapBuffers (rglglut.c, 2026-12-27) against the table's
  *            mglSwitchDisplay: the same dwords, whatever is on
  *   texr     glTexCoord2f's slot: a cube map's glDisable alone, its glEnable
@@ -1700,10 +1702,7 @@ static void test_pixels(void)
             for (x = 0; x < F_; x++)
                 bad += got.pic[y * F_ + x] != ((x >= 5 && x < 9 && y >= 7 && y < 11)
                                                ? ((y < 9) ? 0xff0000UL : 0x0000ffUL) : 0UL);
-        if (kind == FF)
-            CHECK_INT(bad, 0);
-        else                            /* (a program or a shader: the colour is its own) */
-            CHECK_INT(Lit(got.pic + 7 * F_, 4 * F_), Lit(got.pic, F_ * F_));
+        CHECK_INT(bad, 0);              /* (whatever is on: the pixels are the program's picture) */
 
         Fresh();
         MakeFb();
@@ -1715,11 +1714,8 @@ static void test_pixels(void)
         tab.GLBitmap(X, 4, 4, 0.0f, 0.0f, 0.0f, 0.0f, bits);
         Render("bitmap");
         Keep(&got);
-        if (kind == FF)
-        {
-            CHECK_INT(Lit(got.pic + 7 * F_, 2 * F_), 8);    /* the low rows whole, the high ones a pixel */
-            CHECK_INT(Lit(got.pic + 9 * F_, 2 * F_), 2);
-        }
+        CHECK_INT(Lit(got.pic + 7 * F_, 2 * F_), 8);        /* the low rows whole, the high ones a pixel */
+        CHECK_INT(Lit(got.pic + 9 * F_, 2 * F_), 2);
         CHECK_INT(Lit(got.pic + 7 * F_, 4 * F_), Lit(got.pic, F_ * F_));
     }
     /* level 1 of red low, blue high, with a framebuffer bound and none */
@@ -1741,6 +1737,292 @@ static void test_pixels(void)
         CHECK_INT(bad, 0);
         CHECK_INT(Core31_FboBound(&core), i ? FBTEX : 0);
     }
+}
+
+/* glDrawPixels and glBitmap between the draws of a vertex program and a
+ * fragment shader, a matrix changed in between. Up to 0.76 their quad went
+ * through both: the program's transformation of window coordinates, the
+ * shader's colour, and PxBegin's own matrices written while the program's bit
+ * was on (HeldRule). Now the fixed function draws it as with neither on, the
+ * draws around it are what they are without it, and program, shader, table,
+ * lock and matrix mode come back as they were. r200sim.c draws no fog: there
+ * the registers behind a quad that comes last are the fixed function's */
+#define NPX 11
+#define PX_PLAIN    0
+#define PX_FOG      1
+#define PX_SPRITES  2
+#define PX_BLEND    3               /* the TCL's vertex blending */
+#define PX_BLENDCPU 4
+#define PX_SELECTED 5               /* GL_MODELVIEW1_ARB the matrix mode */
+#define PX_LOCKED   6
+#define PX_COMPILE  7               /* a list being made: neither call goes into one, both draw at once */
+#define PX_AT_ONCE  8
+#define PX_LIT      9
+#define PX_INVALID  10              /* enabled, nothing bound */
+static const char *const px_name[NPX] = {
+    "plain", "fog", "sprites", "blended", "blended-cpu", "selected", "locked", "compile", "at-once", "lit", "invalid"
+};
+
+static void PxState(ULONG with, ULONG kind)
+{
+    static const GLfloat half[2] = { 0.5f, 0.5f };
+    static GLfloat col[4] = { 0.0f, 0.0f, 1.0f, 1.0f };
+    static GLfloat v[12][3];
+    ULONG i;
+
+    switch (with)
+    {
+        case PX_FOG:
+            tab.GLFogfv(X, GL_FOG_COLOR, col);
+            tab.MGLSetState(X, GL_FOG, 1);
+            break;
+        case PX_SPRITES:
+            tab.MGLSetState(X, GL_TEXTURE_2D, 1);
+            tab.GLBindTexture(X, GL_TEXTURE_2D, SPRTEX);
+            tab.MGLSetState(X, GL_POINT_SPRITE_ARB, 1);
+            tab.GLTexEnvi(X, GL_POINT_SPRITE_ARB, GL_COORD_REPLACE_ARB, GL_TRUE);
+            tab.GLPointSize(X, 10.0f);
+            Rgltab_Arm(&core);                  /* rgl31.c SpriteTell's */
+            Rgltab_TableReset(&rgl);
+            break;
+        case PX_BLEND:
+        case PX_BLENDCPU:
+        case PX_SELECTED:
+            blend_probe = (with == PX_BLENDCPU) ? "8" : NULL;
+            tab.GLMatrixMode(X, GL_MODELVIEW1_ARB);
+            tab.GLLoadIdentity(X);
+            tab.GLTranslatef(X, 9.0f, -4.0f, 0.0f);
+            if (with == PX_SELECTED)
+                break;
+            tab.GLMatrixMode(X, GL_MODELVIEW);
+            tab.GLVertexBlendARB(X, 2);
+            tab.GLWeightfvARB(X, 2, half);
+            tab.MGLSetState(X, GL_VERTEX_BLEND_ARB, 1);
+            break;
+        case PX_LOCKED:
+            for (i = 0; i < 12; i++)
+            {
+                v[i][0] = 4.0f + 18.0f * (float) (i / 4) + (((i + 1) & 2) ? 12.0f : 0.0f);
+                v[i][1] = 20.0f + ((i & 2) ? 12.0f : 0.0f);
+                v[i][2] = 0.0f;
+            }
+            tab.GLVertexPointer(X, 3, GL_FLOAT, 0, v);
+            tab.GLEnableClientState(X, GL_VERTEX_ARRAY);
+            break;
+        case PX_LIT:
+            Rgltab_Arm(&core);
+            tab.MGLSetState(X, GL_LIGHTING, 1);
+            tab.MGLSetState(X, GL_LIGHT0, 1);
+            break;
+        case PX_INVALID:
+            if (kind & VP)
+                VProg_Bind(&core, NULL);
+            if (kind & FS)
+                VProg_FsBind(&core, NULL);
+            break;
+        default:
+            break;
+    }
+}
+
+/* the i-th of the draws around the two: at (4 + 18 i, 20), 12 x 12 */
+static void PxDraw(ULONG with, ULONG i)
+{
+    static const GLushort ix[12] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 };
+    static const ULONG rgb[3] = { 0xff0000UL, 0x00ff00UL, 0x00ffffUL };
+    float x;
+
+    if (with == PX_INVALID)
+        return;                                 /* (refused: test_refused) */
+    Color(rgb[i]);
+    x = 4.0f + 18.0f * (float) i;
+    if (with == PX_LOCKED)
+    {
+        tab.GLDrawElements(X, GL_QUADS, 4, GL_UNSIGNED_SHORT, ix + 4 * i);
+        return;
+    }
+    tab.GLBegin(X, (with == PX_SPRITES && i != 1) ? GL_POINTS : GL_QUADS);
+    if (with == PX_SPRITES && i != 1)
+        tab.GLVertex4f(X, x + 6.0f, 26.0f, 0.0f, 1.0f);
+    else
+        Quad4(x, 20.0f, x + 12.0f, 32.0f, 1);
+    tab.GLEnd(X);
+}
+
+/* the whole of it; calls 0: without the two, 2: they come last */
+static void PxShoot(struct Shot *s, ULONG with, ULONG kind, ULONG in_fb, ULONG calls, const char *name)
+{
+    static GLubyte px[4 * 4 * 4];
+    static const GLubyte bits[4] = { 0xf0, 0xf0, 0x80, 0x80 };
+    static MGLDispatchTable before;
+    struct CoreVPState was;
+    ULONG i, mode, color, hooks;
+
+    for (i = 0; i < 16; i++)
+    {
+        px[4 * i] = (GLubyte) (i < 8 ? 255 : 0);
+        px[4 * i + 2] = (GLubyte) (i < 8 ? 0 : 255);
+        px[4 * i + 3] = 255;
+    }
+    with_depth = 1;
+    Fresh();
+    MakeFb();
+    tab.GLPixelStorei(X, GL_UNPACK_ALIGNMENT, 1);
+    Color(0xffff00UL);
+    tab.GLRasterPos4f(X, 30.0f, 7.0f, 0.0f, 1.0f);
+    Use(kind);
+    PxState(with, kind);
+    if (in_fb)
+        Bind(1);
+    if (with == PX_LOCKED)
+        tab.GLLockArrays(X, 0, 12);
+    PxDraw(with, 0);
+    tab.GLTranslatef(X, 1.0f, 2.0f, 0.0f);
+    if (calls)
+    {
+        Color(0xffffffUL);                      /* (not the raster position's) */
+        color = core.cur_color;
+        if (with == PX_COMPILE || with == PX_AT_ONCE)
+            tab.GLNewList(X, 4, with == PX_COMPILE ? GL_COMPILE : GL_COMPILE_AND_EXECUTE);
+        memset(&was, 0, sizeof(was));
+        if (core.vp != NULL)
+            was = *core.vp;
+        memcpy(&before, &tab, sizeof(tab));
+        hooks = rgl.tab_hooks;
+        mode = Core31_VbMatrixModeOf(&core);
+        tab.GLDrawPixels(X, 4, 4, GL_RGBA, GL_UNSIGNED_BYTE, px);
+        CHECK_INT(memcmp(&before, &tab, sizeof(tab)), 0);
+        tab.GLBitmap(X, 4, 4, -10.0f, 0.0f, 0.0f, 0.0f, bits);
+        CHECK_INT(memcmp(&before, &tab, sizeof(tab)), 0);
+        if (with != PX_COMPILE && with != PX_AT_ONCE)
+            CHECK_INT(rgl.tab_hooks, hooks);
+        CHECK_HEX(Core31_VbMatrixModeOf(&core), mode);
+        CHECK_HEX(core.cur_color, color);
+        CHECK_INT(core.lock_count, with == PX_LOCKED ? 12 : 0);
+        CHECK_INT(Core_GetError(&core), GL_NO_ERROR);
+        if (core.vp != NULL)
+        {
+            CHECK_INT(core.vp->enabled, was.enabled);
+            CHECK_INT(core.vp->active, was.active);
+            CHECK(core.vp->prog == was.prog);
+            CHECK_INT(core.vp->fs_enabled, was.fs_enabled);
+            CHECK_INT(core.vp->fs_active, was.fs_active);
+            CHECK(core.vp->fs_src == was.fs_src);
+        }
+        if (with == PX_COMPILE || with == PX_AT_ONCE)
+            tab.GLEndList(X);
+    }
+    if (calls != 2)
+    {
+        PxDraw(with, 1);
+        tab.GLTranslatef(X, -2.0f, 1.0f, 0.0f);
+        PxDraw(with, 2);
+    }
+    if (with == PX_LOCKED)
+        tab.GLUnlockArrays(X);
+    unseen = with == PX_BLEND;
+    Render(name);
+    unseen = 0;
+    blend_probe = NULL;
+    Keep(s);
+}
+
+static void test_pxprog(void)
+{
+    static ULONG lit[4 * F_];
+    static float fogvec[4];
+    static ULONG ffreg[NREGS];
+    static GLubyte px[4 * 4 * 4];
+    ULONG with, kind, in_fb, i, bad, want, have, r, left;
+    ULONG *p;
+    LONG x, y, w;
+    char name[96];
+
+    for (i = 0; i < 16; i++)
+        px[4 * i + 1] = px[4 * i + 3] = 255;
+    for (with = 0; with < NPX; with++)
+        for (in_fb = 0; in_fb < 2; in_fb++)
+            for (kind = 0; kind < 4; kind++)
+            {
+                snprintf(name, sizeof(name), "pxprog-%s-%s-%s", px_name[with], in_fb ? "texture" : "window",
+                         kind_name[kind]);
+                PxShoot(&ref, with, kind, in_fb, 0, name);
+                CHECK(with == PX_INVALID || with == PX_BLEND || Lit(in_fb ? ref.pic : ref.win, in_fb ? F_ * F_ : W_ * H_) > 150);
+                PxShoot(&got, with, kind, in_fb, 1, name);
+                /* the two over the picture without them, by GL's rule: rows
+                 * going up, red low and blue high; the bits yellow */
+                p = in_fb ? ref.pic : ref.win;
+                w = in_fb ? F_ : W_;
+                bad = 0;
+                for (y = 0; y < 4; y++)
+                    for (x = 0; x < 14; x++)
+                    {
+                        i = (ULONG) ((in_fb ? 7 + y : H_ - 1 - 7 - y) * w + 30 + x);
+                        have = (in_fb ? got.pic : got.win)[i];
+                        want = (x < 4) ? ((y < 2) ? 0xff0000UL : 0x0000ffUL)
+                             : (x >= 10 && (y < 2 || x == 10)) ? 0xffff00UL : p[i];
+                        if (with == PX_LIT && x >= 10 && want != p[i])
+                        {
+                            /* (the raster colour is lit like any vertex's) */
+                            if (kind == FF)
+                                lit[y * 14 + x] = have;
+                            want = lit[y * 14 + x];
+                        }
+                        bad += have != want;
+                        p[i] = have;
+                    }
+                CHECK_INT(bad, 0);
+                if (bad != 0 && (tk_fail < 40 || verbose))
+                    printf("  %s: %lu of the pixels wrong\n", name, (unsigned long) bad);
+                memcpy(ref.reg, got.reg, sizeof(ref.reg));      /* (each picture's last draw is the same) */
+                Same(&got, &ref, name);
+                /* what the quad was drawn with */
+                PxShoot(&got, with, kind, in_fb, 2, name);
+                CHECK_HEX(sim.reg[R_SE_VAP_CNTL / 4] & R2PVS_VAP_PROG_VTX_SHADER_ENABLE, 0);
+                CHECK_HEX(sim.reg[R200_PP_CNTL_X / 4], 0);
+                if (kind == FF)
+                {
+                    memcpy(ffreg, got.reg, sizeof(ffreg));
+                    memcpy(fogvec, sim.vec + 4 * 0x5d, sizeof(fogvec));
+                }
+                for (i = r = 0; i < NREGS; i++)
+                    r += got.reg[i] != ffreg[i];
+                CHECK_INT(r, 0);
+                CHECK_INT(memcmp(fogvec, sim.vec + 4 * 0x5d, sizeof(fogvec)), 0);
+            }
+    /* the command buffer ending at every place in the call (test_room) */
+    for (kind = 0; kind < 4; kind++)
+        for (need_how = 0; need_how < 2; need_how++)
+        {
+            needs = 0;
+            for (left = 0; left < 1500; left += 7)
+            {
+                with_depth = 1;
+                Fresh();
+                MakeFb();
+                tab.GLRasterPos4f(X, 30.0f, 7.0f, 0.0f, 1.0f);
+                Use(kind);
+                Bind(1);
+                PxDraw(PX_PLAIN, 0);
+                tab.GLTranslatef(X, 1.0f, 2.0f, 0.0f);
+                cs.need = Need;
+                cs.owner = NULL;
+                cs.end = cs.ptr + left;
+                tab.GLDrawPixels(X, 4, 4, GL_RGBA, GL_UNSIGNED_BYTE, px);
+                PxDraw(PX_PLAIN, 1);
+                cs.need = NULL;
+                Render("pxprog-room");
+                Keep(&got);
+                bad = 0;
+                for (y = 0; y < 4; y++)
+                    for (x = 0; x < 4; x++)
+                        bad += got.pic[(7 + y) * F_ + 30 + x] != 0x00ff00UL;
+                CHECK(bad == 0 || Lit(got.pic + 7 * F_, 4 * F_) == 0);  /* (all of it, or gone with the frame) */
+                CHECK_INT(Lit(got.pic + 22 * F_, 12 * F_), 12 * 12
+                          + ((got.pic[22 * F_ + 4] != 0) ? 10 * 12 : 0));
+            }
+            CHECK(needs > 50);
+        }
 }
 
 /* A program's draw, then the target changed, then a draw again, all in one
@@ -2430,6 +2712,7 @@ int main(int argc, char **argv)
     Run("inbegin", test_inbegin);
     Run("room", test_room);
     Run("pixels", test_pixels);
+    Run("pxprog", test_pxprog);
     Run("binds", test_binds);
     Run("inside", test_inside);
     Run("swap", test_swap);

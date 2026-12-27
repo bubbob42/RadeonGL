@@ -764,6 +764,8 @@ void  VProg_FsBind(struct Core *c, const struct CoreFShader *f);  /* NULL: none 
 void  VProg_FsEnable(struct Core *c, ULONG on);
 void  VProg_FsChanged(struct Core *c);                     /* the bound shader was redefined */
 void  VProg_Quiet(struct Core *c, ULONG on);               /* around a clear or present (lib/rgltable.c) */
+ULONG VProg_Aside(struct Core *c);                         /* both off for a draw of the library's own (vpaside.c) */
+void  VProg_AsideEnd(struct Core *c, ULONG was);           /* ... and on again, was Aside's answer */
 ULONG VProg_Prepare(struct Core *c);                       /* before a draw; nonzero: refused, skip it */
 ULONG VProg_Rare(struct Core *c, ULONG d);                 /* Hw_Rare's end (light.c) */
 void  VProg_Extras(struct Core *c);                        /* Core_Extras' end (extras.c) */

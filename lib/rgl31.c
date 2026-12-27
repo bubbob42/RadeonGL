@@ -2472,9 +2472,12 @@ void Hook_GLTexSubImage3D(GLcontext context, GLenum target, GLint level, GLint x
  * colour with the alpha test, then the raster position moved. Both go
  * through the library's own calls with the state they need set for them
  * and put back afterwards; the program's fog, blending, depth, alpha and
- * scissor tests apply to their fragments, as GL says. A raster position is
- * transformed here, on the CPU (GL 1.1 2.12). Depth and stencil pixels:
- * GL_INVALID_OPERATION (no such buffers to draw into here). */
+ * scissor tests apply to their fragments, as GL says -- the fog from the
+ * rectangle's own eye z, which is in -1..1 (PxZ), not from the raster
+ * position's distance. A vertex program and a fragment shader are off for the
+ * rectangle (VProg_Aside, 2026-12-27). A raster position is transformed here,
+ * on the CPU (GL 1.1 2.12). Depth and stencil pixels: GL_INVALID_OPERATION
+ * (no such buffers to draw into here). */
 
 static void MulV(const float *m, const float *in, float *out)
 {
@@ -2536,6 +2539,7 @@ struct PxState
 {
     ULONG au, en[CORE_UNITS], bound0, env0, gen_s, gen_t, cull, mode, color, colorf_set;
     float st[2], r0, colorf[4];
+    ULONG progs;                /* VProg_Aside's */
 };
 
 static ULONG UnitOn(struct Core *c, ULONG u)
@@ -2551,8 +2555,9 @@ static void PxBegin(struct V31Ctx *v, ULONG tex, ULONG env, struct PxState *s)
 
     c = &v->r->core;
     ctx = (GLcontext) v->r;
+    s->progs = VProg_Aside(c);
     s->au = c->active_unit;
-    s->mode = c->matrix_mode;
+    s->mode = Core31_VbMatrixModeOf(c);     /* (GL_MODELVIEW1_ARB on: selected again, 2026-12-27) */
     /* the current colour and unit 0's coordinate, kept as polymode.c keeps them */
     s->color = c->cur_color;
     s->colorf_set = c->colorf_set;
@@ -2644,6 +2649,7 @@ static void PxEnd(struct V31Ctx *v, const struct PxState *s)
     c->cur_st[0][0] = s->st[0];
     c->cur_st[0][1] = s->st[1];
     c->cur_r[0] = s->r0;
+    VProg_AsideEnd(c, s->progs);
 }
 
 /* the rectangle [x0, x1] x [y0, y1] at depth z (window), texture 0..s, 0..t */
@@ -4856,6 +4862,6 @@ void V31_TexR(struct Core *c)
     TexRSlots(c);
 }
 
-/* the two 32 bytes together: what is linked behind keeps its place in the
+/* the two 64 bytes together: what is linked behind keeps its place in the
  * 68060's cache lines (and autolock.o its address, vplarge.c VpLarge_Pad) */
-const unsigned char Rgl31_Pad[8] = { 0x52 };
+const unsigned char Rgl31_Pad[4] = { 0x52 };
