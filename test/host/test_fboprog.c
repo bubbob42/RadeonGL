@@ -1005,17 +1005,43 @@ static void test_room(void)
 }
 
 /* The buffer full in the bind itself (the flush of a program's last draw asks
- * for room there): the frame dropped by a rebase, or forgotten. The target is
- * the texture's, and behind it the window's at its new place. Inside glBegin
- * the bind sends nothing. */
+ * for room there) or in the way back: the frame dropped by a rebase, or
+ * forgotten. The target is the texture's, and behind it the window's at its
+ * new place. Inside glBegin the bind sends nothing. */
 static void test_bindroom(void)
 {
-    ULONG kind, how, left, hit, moved;
+    ULONG kind, how, left, hit, moved, stale;
     ULONG *at;
 
     for (how = 0; how < 2; how++)
         for (kind = 0; kind < 4; kind++)
         {
+            hit = stale = 0;
+            for (left = 0; left < 1200; left += 1 + (left > 12) * 60)
+            {
+                Fresh();
+                Use(kind);
+                On(0);
+                Draw();
+                cs.need = Need;
+                cs.owner = NULL;
+                needs = 0;
+                need_how = how;
+                cs.end = cs.ptr + left;
+                Core31_FboOff(&core);
+                cs.need = NULL;
+                cs.end = stream + sizeof(stream) / 4;
+                hit += needs;
+                CHECK(needs <= 1);
+                moved = (how == 0 && needs) ? 0x4000UL : 0UL;
+                stale += core.target.color_gpu != COLOR_GPU + moved || core.target.depth_gpu != DEPTH_GPU + moved;
+                CHECK(core.target.width == W_ && core.target.height == H_);
+            }
+            if (stale != 0)
+                printf("  bindroom: %s, %s: back to the window's old place %lu times\n", kind_name[kind],
+                       how ? "forgotten" : "dropped", (unsigned long) stale);
+            CHECK_INT(stale, 0);
+            CHECK(hit > 10);
             hit = 0;
             for (left = 0; left < 1200; left += 1 + (left > 12) * 60)
             {

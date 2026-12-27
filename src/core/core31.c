@@ -1262,11 +1262,11 @@ void Core31_FboOff(struct Core *c)
     x = X31(c, 0);
     if (x == NULL || !x->fbo_on)
         return;
+    CORE_ROOM(c, 8);                /* (first: a rebase in it moves the window's target) */
     FboCapture(c, x);
     /* what was drawn into the texture out of the destination cache before
      * anything samples it (the present's flush, frame.c), and the units
      * drawing it take TXOFFSET again (the texel cache, Retake) */
-    CORE_ROOM(c, 8);
     cs = c->cs;
     (void) R2E_Reg(cs, R_RB3D_DSTCACHE_CTLSTAT, R_RB3D_DC_FLUSH_ALL);
     (void) R2E_Reg(cs, R_WAIT_UNTIL, R_WAIT_3D_IDLECLEAN);
