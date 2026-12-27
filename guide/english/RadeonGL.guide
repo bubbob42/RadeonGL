@@ -1288,6 +1288,17 @@ was tested on real hardware.
       in twenty): the objects up to the next switch had fog where there
       should be none, or the wrong colour. It was so in every version up
       to 0.76. The fix costs nothing without fog
+    * fixed: glDrawPixels, glBitmap, glAccum's GL_RETURN and
+      glGenerateMipmapEXT drew their pixels through the vertex program or
+      fragment shader that was on, in its colours and in the wrong place,
+      and could spoil the program's next draw. Now it is set aside for
+      them. It was so since 0.70
+    * fixed: glutSwapBuffers with a vertex program on shows the frame in
+      the same order as mglSwitchDisplay does; the old order could have
+      stopped the card (none was reported). It was so since 0.70
+    * fixed: a glDisable for cube maps or 3D textures that were never on
+      made every glTexCoord2f and glMultiTexCoord2f after it 0.6
+      microseconds slower, since 0.74
 
 0.76 (24.12.2026)
     * fast RAM saved: Picasso96 keeps a copy in fast RAM of a GL program's

@@ -1403,6 +1403,19 @@ Hardware getestet.
       nächsten Wechsel hatten Nebel, wo keiner sein sollte, oder die
       falsche Farbe. So war es in jeder Version bis 0.76. Ohne Nebel
       kostet die Behebung nichts
+    * Behoben: glDrawPixels, glBitmap, GL_RETURN von glAccum und
+      glGenerateMipmapEXT zeichneten ihre Pixel durch das eingeschaltete
+      Vertex-Programm oder den Fragment-Shader, in dessen Farben und an
+      der falschen Stelle, und konnten den nächsten Zeichenaufruf des
+      Programms verderben. Jetzt wird es dafür beiseitegelegt. So war es
+      seit 0.70
+    * Behoben: glutSwapBuffers zeigt das Bild bei eingeschaltetem
+      Vertex-Programm in derselben Reihenfolge wie mglSwitchDisplay; die
+      alte hätte die Karte anhalten können (gemeldet wurde das nie). So
+      war es seit 0.70
+    * Behoben: Ein glDisable für Cube-Maps oder 3D-Texturen, die nie an
+      waren, machte jedes folgende glTexCoord2f und glMultiTexCoord2f
+      0,6 Mikrosekunden langsamer, seit 0.74
 
 0.76 (24.12.2026)
     * Fast-RAM gespart: Picasso96 hält im Fast-RAM eine Kopie von

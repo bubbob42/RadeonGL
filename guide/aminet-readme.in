@@ -197,6 +197,10 @@ HISTORY
     framebuffer object
   - fixed: glEnable(GL_FOG), glDisable(GL_FOG) or a new fog colour between
     two small draws was lost now and then (every version before 0.77)
+  - fixed: glDrawPixels and glBitmap were drawn through a vertex program or
+    fragment shader that was on (0.70 to 0.76)
+  - fixed: glutSwapBuffers with a vertex program on could have stopped the
+    card (0.70 to 0.76, never reported)
 
 0.76 (24.12.2026)
   - saves fast RAM: no Picasso96 copy of the GL screen and its buffers (7 MB
