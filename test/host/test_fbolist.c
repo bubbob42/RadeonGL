@@ -203,6 +203,7 @@ static void T_GLDeleteTextures(GLcontext x, GLsizei n, const GLuint *t) { (void)
 void RglHook_GLMatrixMode(GLcontext x, GLenum m) { (void) x; Core_MatrixMode(&core, m); }
 /* no supersampling here (test_ss.c) */
 void Ss_Units(GLcontext x, ULONG *rx, ULONG *ry) { (void) x; *rx = *ry = 1; }
+UBYTE *Ss_CopyRect(struct Rgl *r, LONG x, LONG y, LONG w, LONG h) { (void) r; (void) x; (void) y; (void) w; (void) h; return NULL; }
 /* the window's reads: these tests read a framebuffer object only */
 static ULONG window_reads;
 void SsHook_GLReadPixels(GLcontext x, GLint a, GLint b, GLsizei w, GLsizei h, GLenum f, GLenum t, GLvoid *p)

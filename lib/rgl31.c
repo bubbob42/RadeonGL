@@ -2273,6 +2273,25 @@ static UBYTE *FboRect(struct Rgl *r, LONG x, LONG y, LONG w, LONG h)
     return buf;
 }
 
+/* 1: the copies into textures read what they need here -- a framebuffer
+ * object, or a supersampled window (rglss.c) in the program's pixels: up to
+ * 0.76 they took the back buffer's, the lower left quarter of the area
+ * enlarged with 2 x 2; 0: rglread.c's way */
+static ULONG OwnRect(struct Rgl *r)
+{
+    ULONG rx, ry;
+
+    if (Core31_FboBound(&r->core) != 0)
+        return 1;
+    Ss_Units((GLcontext) r, &rx, &ry);
+    return (rx * ry > 1) ? 1UL : 0UL;
+}
+
+static UBYTE *TheRect(struct Rgl *r, LONG x, LONG y, LONG w, LONG h)
+{
+    return (Core31_FboBound(&r->core) != 0) ? FboRect(r, x, y, w, h) : Ss_CopyRect(r, x, y, w, h);
+}
+
 static void CopyTexImage(GLcontext context, GLenum target, GLint level, GLenum internalformat,
                          GLint x, GLint y, GLsizei width, GLsizei height, GLint border)
 {
@@ -2280,7 +2299,7 @@ static void CopyTexImage(GLcontext context, GLenum target, GLint level, GLenum i
     UBYTE *buf;
 
     r = (struct Rgl *) context;
-    if (r == NULL || Core31_FboBound(&r->core) == 0)
+    if (r == NULL || !OwnRect(r))
     {
         RglHook_GLCopyTexImage2D(context, target, level, internalformat, x, y, width, height, border);
         return;
@@ -2292,7 +2311,7 @@ static void CopyTexImage(GLcontext context, GLenum target, GLint level, GLenum i
         Core_Error(&r->core, GL_INVALID_VALUE);
         return;
     }
-    if ((buf = FboRect(r, x, y, width, height)) == NULL)
+    if ((buf = TheRect(r, x, y, width, height)) == NULL)
         return;
     Core_TexImage2D(&r->core, target, level, (LONG) internalformat, width, height, 0, GL_RGBA,
                     GL_UNSIGNED_BYTE, buf);
@@ -2323,9 +2342,9 @@ void Hook_GLCopyTexSubImage2D(GLcontext context, GLenum target, GLint level, GLi
     if (r == NULL)
         return;
     Core_TexLoadBegin(&r->core, &s);
-    if (Core31_FboBound(&r->core) == 0)
+    if (!OwnRect(r))
         RglHook_GLCopyTexSubImage2D(context, target, level, xoffset, yoffset, x, y, width, height);
-    else if (FboCopyArgs(r, target, width, height) && (buf = FboRect(r, x, y, width, height)) != NULL)
+    else if (FboCopyArgs(r, target, width, height) && (buf = TheRect(r, x, y, width, height)) != NULL)
     {
         Core_TexSubImage2D(&r->core, target, level, xoffset, yoffset, width, height, GL_RGBA,
                            GL_UNSIGNED_BYTE, buf);

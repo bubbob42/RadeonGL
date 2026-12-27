@@ -17,8 +17,8 @@
  *
  * What the program sets in pixels is doubled on its way in (viewport,
  * scissor, and with 2x2 line width and point size) and halved again in
- * glGet; glReadPixels reads the doubled area and averages it. A framebuffer
- * object is not doubled: nothing of this while one is bound (2026-12-27).
+ * glGet; glReadPixels and the copies into textures read the doubled area and
+ * average it. A framebuffer object is not doubled: nothing of this while one is bound (2026-12-27).
  *
  * Every function here wraps one of the same name that was renamed where it
  * lives (frame.c, cardflip.c, rgl.c, rgllight.c, rglcompat.c, rglread.c,
@@ -625,6 +625,48 @@ void SsHook_GLReadPixels(GLcontext context, GLint x, GLint y, GLsizei width, GLs
         }
     }
     FreeVec(tmp);
+}
+
+/* The w x h rectangle of the window at (x, y) in the program's pixels, each
+ * the mean of its samples, as RGBA bytes from the bottom row (AllocVec;
+ * outside the window black); NULL with the GL error raised. For the copies
+ * into textures (rgl31.c), whose sizes were checked. */
+UBYTE *Ss_CopyRect(struct Rgl *r, LONG x, LONG y, LONG w, LONG h)
+{
+    struct Core *c;
+    UBYTE *buf;
+    ULONG align, row, skip_px, skip_rows, before, now;
+
+    c = &r->core;
+    buf = (UBYTE *) AllocVec((ULONG) w * (ULONG) h * 4, MEMF_ANY | MEMF_CLEAR);
+    if (buf == NULL)
+    {
+        Core_Error(c, GL_OUT_OF_MEMORY);
+        return NULL;
+    }
+    align = c->pack_align;
+    row = c->pack_row;
+    skip_px = c->pack_skip_px;
+    skip_rows = c->pack_skip_rows;
+    c->pack_align = 1;
+    c->pack_row = 0;
+    c->pack_skip_px = 0;
+    c->pack_skip_rows = 0;
+    before = c->error;
+    c->error = GL_NO_ERROR;
+    SsHook_GLReadPixels((GLcontext) r, x, y, (GLsizei) w, (GLsizei) h, GL_RGBA, GL_UNSIGNED_BYTE, buf);
+    now = c->error;
+    c->error = (before != GL_NO_ERROR) ? before : now;
+    c->pack_align = align;
+    c->pack_row = row;
+    c->pack_skip_px = skip_px;
+    c->pack_skip_rows = skip_rows;
+    if (now != GL_NO_ERROR)
+    {
+        FreeVec(buf);
+        return NULL;
+    }
+    return buf;
 }
 
 /* --- glGetString: GL_RGL_supersample (2026-11-30) ------------------------------------------ */

@@ -13,6 +13,7 @@
  *   mipmaps  glGenerateMipmapEXT leaves the viewport as it was
  *   pixels   the raster position, glDrawPixels, glPixelZoom, glBitmap
  *   read     glReadPixels, partly outside the window too
+ *   copy     glCopyTexImage2D, glCopyTexSubImage2D
  *
  * The card is r200sim.c: the back buffer sits at the start of the pretended
  * video RAM, and p96LockBitMap gives a copy of it in the chip's byte order.
@@ -48,6 +49,7 @@
 #define F_          32              /* a framebuffer object's texture: 32 x 32 */
 #define FBTEX       40
 #define MIPTEX      41              /* 8 x 8, one colour */
+#define COPYTEX     42
 #define COLOR_GPU   0x00000000UL    /* (FrameBase: the bitmap's first 4 KB boundary) */
 #define DEPTH_GPU   0x00040000UL
 #define TEX_GPU     0x00100000UL
@@ -229,7 +231,8 @@ const MGLDispatchTable MiniGLDispatchTable =
     .GLFramebufferTexture2D = Hook_GLFramebufferTexture2D,
     .GLCheckFramebufferStatus = Hook_GLCheckFramebufferStatus, .GLGenerateMipmap = Hook_GLGenerateMipmap,
     .GLRasterPos4f = Hook_GLRasterPos4f, .GLPixelZoom = Hook_GLPixelZoom, .GLDrawPixels = Hook_GLDrawPixels,
-    .GLBitmap = Hook_GLBitmap, .GLReadPixels = Hook_GLReadPixels
+    .GLBitmap = Hook_GLBitmap, .GLReadPixels = Hook_GLReadPixels,
+    .GLCopyTexImage2D = Hook_GLCopyTexImage2D, .GLCopyTexSubImage2D = Hook_GLCopyTexSubImage2D
 };
 
 /* --- the context ---------------------------------------------------------------------- */
@@ -712,6 +715,46 @@ static void test_read(void)
     CHECK_INT(ref[4][0], 0x77);
 }
 
+static void SameTexture(ULONG mode, ULONG name, ULONG w, ULONG h, const char *what)
+{
+    const struct CoreTex *t;
+    ULONG i;
+
+    Draw();
+    t = core.tex[name];
+    for (i = 0; i < w * h; i++)
+        got[i] = Sim_Pixel(&sim, t->gpu, t->pitch[0] / 4, R_COLOR_FORMAT_ARGB8888, i % w, i / w);
+    CHECK(Lit(got, w * h) != 0);
+    Compare(mode, what, w, h);
+}
+
+static void test_copy(void)
+{
+    ULONG m;
+
+    for (m = 0; m < NMODE; m++)
+    {
+        Fresh(m);
+        Paint();
+        tab.GLBindTexture(X, GL_TEXTURE_2D, COPYTEX);
+        tab.GLPixelStorei(X, GL_PACK_ROW_LENGTH, 50);       /* (glReadPixels' alone) */
+        tab.GLPixelStorei(X, GL_PACK_SKIP_PIXELS, 3);
+        tab.GLCopyTexImage2D(X, GL_TEXTURE_2D, 0, GL_RGBA8, 9, 6, 32, 32, 0);
+        SameTexture(m, COPYTEX, 32, 32, "glCopyTexImage2D");
+        tab.GLCopyTexSubImage2D(X, GL_TEXTURE_2D, 0, 5, 7, 30, 21, 16, 9);
+        SameTexture(m, COPYTEX, 32, 32, "glCopyTexSubImage2D");
+        tab.GLCopyTexImage2D(X, GL_TEXTURE_2D, 0, GL_RGBA8, -4, 30, 32, 32, 0);     /* over two edges */
+        SameTexture(m, COPYTEX, 32, 32, "glCopyTexImage2D over the edge");
+        CHECK_INT(Core_GetError(&core), GL_NO_ERROR);
+        CHECK_INT(core.pack_row, 50);
+        CHECK_INT(core.pack_skip_px, 3);
+        tab.GLCopyTexImage2D(X, GL_TEXTURE_2D, 0, GL_RGBA8, 0, 0, 0, 32, 0);
+        CHECK_HEX(Core_GetError(&core), GL_INVALID_VALUE);
+        tab.GLCopyTexSubImage2D(X, GL_TEXTURE_3D, 0, 0, 0, 0, 0, 8, 8);
+        CHECK_HEX(Core_GetError(&core), GL_INVALID_ENUM);
+    }
+}
+
 int main(int argc, char **argv)
 {
     (void) argv;
@@ -725,5 +768,6 @@ int main(int argc, char **argv)
     test_mipmaps();
     test_pixels();
     test_read();
+    test_copy();
     return tk_done("test_ss");
 }
