@@ -30,7 +30,7 @@
  * before it draws: if the card stops, the last line names what stopped it. A
  * step or a frame of 0.4 seconds or more is counted as one the card stopped in
  * (the library waits 0.5 and starts it again; its log says so); a scene ends
- * at the third. The program ends itself after 40 seconds.
+ * at the third. The program ends itself after 90 seconds.
  *
  * rc 0 PASS, 5 stopped (Ctrl-C, the time), 10 FAIL, 20 no setup. GCC only: it
  * links the MiniGL SDK's import library.
@@ -104,7 +104,7 @@ static void Scene(const char *what)
     Flush(Output());                /* on paper before the card gets it */
 }
 
-/* Ctrl-C, or 40 seconds over: the scenes end */
+/* Ctrl-C, or 90 seconds over: the scenes end */
 static int Stop(void)
 {
     struct DateStamp now;
@@ -120,9 +120,9 @@ static int Stop(void)
     DateStamp(&now);
     ticks = (now.ds_Days - begun.ds_Days) * 1440L * 60L * TICKS_PER_SECOND
           + (now.ds_Minute - begun.ds_Minute) * 60L * TICKS_PER_SECOND + now.ds_Tick - begun.ds_Tick;
-    if (ticks > 40L * TICKS_PER_SECOND)
+    if (ticks > 90L * TICKS_PER_SECOND)
     {
-        Printf("*** 40 seconds over\n");
+        Printf("*** 90 seconds over\n");
         stopped = 1;
     }
     return stopped;
