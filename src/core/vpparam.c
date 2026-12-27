@@ -148,18 +148,16 @@ void VProg_SendParams(struct Core *c, struct CoreVPState *s, const struct CoreVP
             changed[prm >> 5] |= 1UL << (prm & 31);
     }
     base = VProg_Bank0 ? R2PVS_PARAM0 : R2PVS_PARAM1;
+    k = 0;                                  /* the run: first .. k - 1, none while k is 0 */
+    first = 0;
     if (full)
     {
-        R2E_Vectors(c->cs, base, p->nparams * 4, v);
-        if (p->nparams > VP_FOG_ROW)
+        k = p->nparams;                     /* all in one */
+        if (k > VP_FOG_ROW)
             s->b0_used |= D_FOG;
-        s->stat_param_vecs += p->nparams;
-        s->stat_param_uploads++;
     }
     else
     {
-        k = 0;                              /* the run: first .. k - 1, none while k is 0 */
-        first = 0;
         for (i = 0; i < p->nparams; i++)
         {
             if (changed[i >> 5] == 0)
@@ -179,12 +177,12 @@ void VProg_SendParams(struct Core *c, struct CoreVPState *s, const struct CoreVP
                 first = i;
             k = i + 1;
         }
-        if (k != 0)
-        {
-            R2E_Vectors(c->cs, base + first, (k - first) * 4, v + first * 4);
-            s->stat_param_vecs += k - first;
-            s->stat_param_uploads++;
-        }
+    }
+    if (k != 0)
+    {
+        R2E_Vectors(c->cs, base + first, (k - first) * 4, v + first * 4);
+        s->stat_param_vecs += k - first;
+        s->stat_param_uploads++;
     }
     s->p_serial = p->serial;
     s->p_local = p->local_ver;
@@ -197,7 +195,6 @@ void VProg_SendParams(struct Core *c, struct CoreVPState *s, const struct CoreVP
                 s->p_texm[i][k] = ((const ULONG *) (const void *) c->texm[i][c->tex_top[i]].m)[k];
 }
 
-/* 2026-12-27: with VP_FOG_ROW's test 32 bytes longer, not 20: what is linked
- * behind keeps its place in the 68060's cache lines, and vplarge.c's pad puts
- * autolock.o and fogfinal.o back where they were */
-const unsigned char VpParam_Pad[12] = { 0x52 };
+/* 2026-12-27: one R2E_Vectors for a full send and the last run, so VP_FOG_ROW's
+ * test left the object shorter: what is linked behind keeps its place */
+const unsigned char VpParam_Pad[72] = { 0x52 };

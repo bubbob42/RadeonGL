@@ -526,6 +526,5 @@ LONG VProgL_Send(struct Core *c, struct CoreVPState *s)
     return c->cs->error;
 }
 
-/* 2026-12-27: autolock.o and fogfinal.o, linked behind, keep their places
- * (vpparam.c's pad) */
-const unsigned char VpLarge_Pad[56] = { 0x52 };
+/* 2026-12-27, VP_FOG_ROW: what is linked behind keeps its place */
+const unsigned char VpLarge_Pad[88] = { 0x52 };
