@@ -38,6 +38,8 @@
 
 #include "core.h"
 #include "coreint.h"
+#define ARRAYFETCH_ATTRIBS
+#include "arrayfetch.h"
 
 /* The fewest vertices worth a lock: it costs more once, a vertex by itself
  * more each time. MEASURED on the A4000D (GLBench, 0.76, quads of x y z,
@@ -50,22 +52,26 @@
 #endif
 
 /* glDrawElements, in microseconds: the old way pays by the index, the locked
- * one by the vertex of the range, used or not (its indices are next to
- * nothing). MEASURED as above, 6 to 3000 indices, 4 vertices per 6 of them:
- * 17 us and 11.3 us an index unlocked, 95 us and 3.0 us a vertex locked; 30
- * indices spread over 20000 vertices 323 us and 50000 us. A lock where
+ * one by the vertex of the range, used or not, and by its indices, which go
+ * over the bus with each draw. MEASURED as above (2026-12-27, quads of 4
+ * vertices and 6 indices, RadeonGLDirect=1: a Picasso96 lock a draw, which a
+ * staged stream does not take): 17 us and 11.3 us an index unlocked, 150 us
+ * and 3.5 (small draws) to 4.7 us (3000 indices) a vertex with this file's
+ * lock. A lock where
  *     AUTOLOCK_IX_FIXED + AUTOLOCK_IX_VERTEX * range < AUTOLOCK_IX_INDEX * count:
- * a range of 17 vertices at 12 indices, 61 at 24, 340 at 100.
+ * no range at 12 indices, 10 vertices at 16, 16 at 18, 32 at 24, 241 at 100.
+ * The numbers are those of the first version of 2026-12-27; what the draw
+ * lost since is the margin. A vertex counts 4: a shift, no division.
  * RadeonGLAutoElements (lib/rgl31.c) takes another AUTOLOCK_IX_FIXED: 1
  * nearly always, 0 never. */
 #ifndef AUTOLOCK_IX_FIXED
-#define AUTOLOCK_IX_FIXED   78UL    /* 95 - 17 */
+#define AUTOLOCK_IX_FIXED   133UL   /* 150 - 17 */
 #endif
 #ifndef AUTOLOCK_IX_INDEX
 #define AUTOLOCK_IX_INDEX   11UL
 #endif
 #ifndef AUTOLOCK_IX_VERTEX
-#define AUTOLOCK_IX_VERTEX  3UL
+#define AUTOLOCK_IX_VERTEX  4UL
 #endif
 
 /* What of such a draw goes through the upload cache: 0 nothing, 1 the index
@@ -85,6 +91,7 @@
 ULONG core_auto_min = ASK;
 ULONG (*core_auto_ask)(ULONG def) = NULL;
 ULONG core_autoix_fixed = ASK;
+ULONG core_autoix_least = 0;        /* fewer indices never take a lock (rgl31.c's hook) */
 ULONG (*core_autoix_ask)(ULONG def) = NULL;
 
 /* how a draw goes */
@@ -152,25 +159,6 @@ static ULONG Way(struct Core *c, ULONG mode, LONG first, LONG count)
     return PIECES;
 }
 
-/* Element i's colour and coordinates into the current ones, for the arrays
- * that are on: glArrayElement without the vertex, the normal and the edge
- * flag, which Core_DrawArrays leaves alone as well */
-static void Current(struct Core *c, LONG i)
-{
-    ULONG va, na, ea;
-
-    va = c->va.enabled;
-    na = c->na.enabled;
-    ea = c->ea.enabled;
-    c->va.enabled = 0;
-    c->na.enabled = 0;
-    c->ea.enabled = 0;
-    Core_ArrayElement(c, i);
-    c->va.enabled = va;
-    c->na.enabled = na;
-    c->ea.enabled = ea;
-}
-
 /* The lock for one draw, and everything back as it was */
 static void Take(struct Core *c, struct CoreAuto *a, LONG first, LONG count)
 {
@@ -227,58 +215,38 @@ void Core_DrawArraysAuto(struct Core *c, ULONG mode, LONG first, LONG count)
         Core_SplitFree(c, &sp);
     }
     Back(c, &a);
-    Current(c, first + count - 1);
+    FetchAttribs(c, (ULONG) (first + count - 1));  /* the last vertex's are the current ones */
 }
 
-/* The smallest and the largest of n indices */
-static void Range(ULONG type, const void *idx, ULONG n, ULONG *min, ULONG *max)
-{
-    const UBYTE *p8;
-    const UWORD *p16;
-    const ULONG *p32;
-    ULONG lo, hi, x;
-
-    lo = 0xffffffffUL;
-    hi = 0;
-    if (type == GL_UNSIGNED_SHORT)
-    {
-        p16 = (const UWORD *) idx;
-        do
-        {
-            x = *p16++;
-            if (x < lo)
-                lo = x;
-            if (x > hi)
-                hi = x;
-        } while (--n != 0);
+/* The smallest and the largest index into l and h, eight at a time. A range
+ * of more than most shows after a few indices of a list spread over a big
+ * array: no lock, and the rest of it is not read. The largest first: in most
+ * lists it grows (COUNTED, gcc 6.5: 5.0 instructions an index for quads, 7.7
+ * the other way round, 8.7 one at a time). */
+#define SEE(k)  v = p[k]; if (v > h) h = v; else if (v < l) l = v;
+#define RANGE(T) \
+    { \
+        const T *p; \
+        T v, l, h; \
+        p = (const T *) idx; \
+        l = h = p[0]; \
+        while (n >= 8) \
+        { \
+            SEE(0) SEE(1) SEE(2) SEE(3) SEE(4) SEE(5) SEE(6) SEE(7) \
+            if ((ULONG) h - (ULONG) l >= most) \
+                return 0; \
+            p += 8; \
+            n -= 8; \
+        } \
+        for (; n != 0; n--) \
+        { \
+            SEE(0) \
+            p++; \
+        } \
+        lo = l; \
+        hi = h; \
+        last = p[-1]; \
     }
-    else if (type == GL_UNSIGNED_BYTE)
-    {
-        p8 = (const UBYTE *) idx;
-        do
-        {
-            x = *p8++;
-            if (x < lo)
-                lo = x;
-            if (x > hi)
-                hi = x;
-        } while (--n != 0);
-    }
-    else
-    {
-        p32 = (const ULONG *) idx;
-        do
-        {
-            x = *p32++;
-            if (x < lo)
-                lo = x;
-            if (x > hi)
-                hi = x;
-        } while (--n != 0);
-    }
-    *min = lo;
-    *max = hi;
-}
 
 /* glDrawElements without a lock: 1 with the lock taken for this draw, which
  * the caller makes now as with any lock, Core_AutoDone behind it; 0 to draw
@@ -287,34 +255,41 @@ static void Range(ULONG type, const void *idx, ULONG n, ULONG *min, ULONG *max)
 ULONG Core_AutoElements(struct Core *c, struct CoreAuto *a, ULONG mode, LONG count, ULONG type,
                         const void *idx)
 {
-    ULONG n, gain;
-    ULONG lo, hi;
+    ULONG n, most;
+    ULONG lo, hi, last;
 
     if (core_autoix_fixed == ASK)
     {
         n = (core_autoix_ask != NULL) ? core_autoix_ask(AUTOLOCK_IX_FIXED) : AUTOLOCK_IX_FIXED;
         core_autoix_fixed = (n != 0) ? n : NEVER;
+        /* (fewer than 4 never: 4 make a primitive in every mode, and one that
+         * draws nothing would not tell Core_AutoDone from one refused) */
+        n = (n != 0) ? core_autoix_fixed / AUTOLOCK_IX_INDEX + 1 : NEVER;
+        core_autoix_least = (n < 4) ? 4 : n;
     }
-    /* (4 make a primitive in every mode: one that draws nothing would not
-     * tell Core_AutoDone from one a program refused) */
     if (count < 4 || count > 0xffffL)
         return 0;
-    gain = (ULONG) count * AUTOLOCK_IX_INDEX;
-    if (gain <= core_autoix_fixed || idx == NULL
-        || (type != GL_UNSIGNED_SHORT && type != GL_UNSIGNED_BYTE && type != GL_UNSIGNED_INT)
-        || c->pm_mask != 0 || Not(c, mode))
-        return 0;
     n = (ULONG) count;
-    Range(type, idx, n, &lo, &hi);
-    if (hi > 0x7fffffffUL || hi - lo >= 0xffffUL)
+    most = n * AUTOLOCK_IX_INDEX;
+    if (most <= core_autoix_fixed || idx == NULL || c->pm_mask != 0 || Not(c, mode))
         return 0;
-    hi = hi - lo + 1;               /* the range */
-    if (hi * AUTOLOCK_IX_VERTEX >= gain - core_autoix_fixed)
+    /* a range below this many vertices + 1, and 16-bit indices in the lock */
+    most = (most - core_autoix_fixed - 1) / AUTOLOCK_IX_VERTEX;
+    if (most > 0xffffUL)
+        most = 0xffffUL;
+    if (type == GL_UNSIGNED_SHORT)
+        RANGE(UWORD)
+    else if (type == GL_UNSIGNED_INT)
+        RANGE(ULONG)
+    else if (type == GL_UNSIGNED_BYTE)
+        RANGE(UBYTE)
+    else
+        return 0;
+    if (hi - lo >= most || hi > 0x7fffffffUL)
         return 0;                   /* (too big for the stream: DrawLocked says so itself) */
-    a->last = (type == GL_UNSIGNED_SHORT) ? ((const UWORD *) idx)[n - 1]
-            : (type == GL_UNSIGNED_BYTE) ? ((const UBYTE *) idx)[n - 1] : ((const ULONG *) idx)[n - 1];
+    a->last = last;
     a->draws = c->stat_lock_draws;
-    Take(c, a, (LONG) lo, (LONG) hi);
+    Take(c, a, (LONG) lo, (LONG) (hi - lo + 1));
     return 1;
 }
 
@@ -324,7 +299,7 @@ void Core_AutoDone(struct Core *c, const struct CoreAuto *a)
     /* drawn from the lock: what the old way leaves. Else that way was taken
      * after all, or a vertex program refused the draw */
     if (c->stat_lock_draws != a->draws)
-        Current(c, (LONG) a->last);
+        FetchAttribs(c, a->last);
 }
 
 /* Compat_Free's call, at a context's end: what arrayrun.c keeps, and the
@@ -333,5 +308,6 @@ void Core_DrawArraysRunFree(struct Core *c)
 {
     core_auto_min = ASK;
     core_autoix_fixed = ASK;
+    core_autoix_least = 0;
     Core_DrawArraysRunFreeBase(c);
 }

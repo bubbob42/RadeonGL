@@ -1063,6 +1063,7 @@ ULONG Core_AutoElements(struct Core *c, struct CoreAuto *a, ULONG mode, LONG cou
                         const void *idx);
 void Core_AutoDone(struct Core *c, const struct CoreAuto *a);
 extern ULONG core_autoix_fixed;
+extern ULONG core_autoix_least;
 extern ULONG (*core_autoix_ask)(ULONG def);
 /* 2026-12-04, big locked draws in pieces (arraysplit.c,
  * docs/concept-locked-split-2026-12.md): a locked range the stream cannot

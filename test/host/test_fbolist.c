@@ -1941,13 +1941,16 @@ static void EArrays(void)
     tab.GLEnableClientState(X, GL_COLOR_ARRAY);
 }
 
-/* the context, a state, the framebuffer or the window */
+/* the context, a state, the framebuffer or the window. on 1: locks of its
+ * own; 2: a list too short for one, which the hook sends straight on */
 static void EStart(ULONG state, ULONG in_fb, ULONG on)
 {
     with_depth = 1;
     Fresh();
     core_autoix_ask = NULL;
-    core_autoix_fixed = on ? 78 : 0xffffffffUL;
+    core_autoix_fixed = (on == 1) ? 133 : 0xffffffffUL;
+    CHECK_INT(core_autoix_least, 0);                    /* the context before ended */
+    core_autoix_least = (on == 2) ? EN + 1 : 0;
     EArrays();
     MakeFb();
     if (in_fb)
@@ -2030,6 +2033,15 @@ static void test_elements(void)
             CHECK_INT(core.stat_lock_draws, state != E_BLENDED && state != E_REFUSED && state != E_LINES);
             EShoot(&got, state, name);
             Same(&got, &ref, name);
+            /* too short to ask: the same draw, whatever is on */
+            EStart(state, in_fb, 2);
+            CHECK((tab.GLDrawElements == Hook_GLDrawElements) == own);
+            EDraw(state);
+            CHECK_INT(core.stat_lock_draws, state == E_BUFFER);
+            EShoot(&got, state, name);
+            Same(&got, &ref, name);
+            Hook_GLDrawElements(NULL, GL_TRIANGLES, 3, GL_UNSIGNED_SHORT, ei);  /* no context: nothing */
+            Hook_GLDrawElements(NULL, GL_TRIANGLES, EN + 1, GL_UNSIGNED_SHORT, ei);
             /* the first glLockArrays, before the state or in it: the hook is
              * gone and stays away, the locked draw is what it was */
             for (when = 0; when < 2; when++)
@@ -2109,6 +2121,7 @@ static void test_elements(void)
         rgl_list = NULL;
     }
     core_autoix_fixed = 0;
+    core_autoix_least = 0;
 }
 
 int main(int argc, char **argv)

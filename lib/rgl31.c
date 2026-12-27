@@ -4556,28 +4556,31 @@ APTR V31_Replay(GLcontext x, APTR fn)
  * locked draws (GLQuake's hottest call) meet not one compare more than up to
  * 0.76. When that context ends the hook is back. */
 
-static void AutoOn(struct Rgl *r, GLenum mode, GLsizei count, GLenum type, const GLvoid *indices)
+/* (noinline: in the hook it saves its registers before the first compare) */
+static __attribute__((noinline)) void AutoDraw(struct Rgl *r, GLenum mode, GLsizei count, GLenum type,
+                                               const GLvoid *indices)
 {
+    struct CoreAuto a;
+    ULONG own;
+
+    if (r == NULL)
+        return;
+    own = Core_AutoElements(&r->core, &a, mode, (LONG) count, type, indices);
     if (r->tab_table != NULL && r->tab_hooks != 0)
         Rgltab_DrawElementsNoEbo((GLcontext) r, mode, count, type, indices);    /* a group of rgltable.c's */
     else
         RglHook_GLDrawElements((GLcontext) r, mode, count, type, indices);
+    if (own)
+        Core_AutoDone(&r->core, &a);
 }
 
+/* few indices (a quad's 6): nothing to decide, straight on */
 void Hook_GLDrawElements(GLcontext context, GLenum mode, GLsizei count, GLenum type, const GLvoid *indices)
 {
-    struct Rgl *r;
-    struct CoreAuto a;
-
-    if ((r = (struct Rgl *) context) == NULL)
-        return;
-    if (!Core_AutoElements(&r->core, &a, mode, (LONG) count, type, indices))
-    {
-        AutoOn(r, mode, count, type, indices);
-        return;
-    }
-    AutoOn(r, mode, count, type, indices);
-    Core_AutoDone(&r->core, &a);
+    if ((ULONG) count < core_autoix_least && context != NULL && ((struct Rgl *) context)->tab_hooks == 0)
+        RglHook_GLDrawElements(context, mode, count, type, indices);
+    else
+        AutoDraw((struct Rgl *) context, mode, count, type, indices);
 }
 
 /* a context of the calling task has locked arrays (split_min: rglsplit.c) */

@@ -526,9 +526,9 @@ static struct After after[2];
 static ULONG *old_cmd;
 
 /* What GLBench measured for glDrawElements (autolock.c), us: 17 and 11 an
- * index unlocked, 95 and 3 a vertex of the range locked */
-#define IX_FIXED 78
-static ULONG Worth(ULONG n, ULONG range) { return 95 + 3 * range < 17 + 11 * n; }
+ * index unlocked, 150 and 4 a vertex of the range with a lock of its own */
+#define IX_FIXED 133
+static ULONG Worth(ULONG n, ULONG range) { return 150 + 4 * range < 17 + 11 * n; }
 static ULONG Widest(ULONG n)
 {
     ULONG w;
@@ -1360,7 +1360,7 @@ static const ULONG ix_types[3] = { GL_UNSIGNED_SHORT, GL_UNSIGNED_BYTE, GL_UNSIG
 
 static void test_ixmodes(void)
 {
-    static const LONG counts[] = { 1, 2, 3, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 18, 36, 64, 100, 254, 255, 256, 257, 258, 259,
+    static const LONG counts[] = { 1, 2, 3, 7, 8, 9, 12, 13, 14, 15, 16, 17, 18, 19, 20, 24, 36, 64, 100, 254, 255, 256, 257, 258, 259,
                                    260, 511, 515, 1000 };
     ULONG mode, i, t, kind, n, range;
 
@@ -1404,7 +1404,7 @@ static void test_ixlayouts(void)
 
 static void test_ixrange(void)
 {
-    static const LONG counts[] = { 8, 9, 10, 12, 13, 24, 30, 100, 1000 };
+    static const LONG counts[] = { 13, 14, 16, 17, 19, 20, 24, 30, 100, 1000 };
     const struct Layout *l;
     struct CoreAuto a;
     ULONG i, n, w, mode, need;
@@ -1425,8 +1425,8 @@ static void test_ixrange(void)
             CHECK(w < 60000);
             List(GL_UNSIGNED_INT, 0, 0, 60000, n);
             Both(l, NULL, mode, 0, (LONG) n, 0, MIN);
-            if (n < 10)
-                continue;                               /* as many vertices as indices: from 10 on */
+            if (n < 20)
+                continue;                               /* as many vertices as indices: from 20 on */
             /* the last vertex a word can name */
             List(GL_UNSIGNED_SHORT, 2, 65536 - n, n, n);
             Both(l, NULL, mode, (LONG) (65536 - n), (LONG) n, mode != GL_LINE_LOOP, MIN);
@@ -1456,16 +1456,121 @@ static void test_ixrange(void)
     /* what no array reaches is not asked to: the answer alone */
     Begin(1, MIN);
     Arrays(l);
-    List(GL_UNSIGNED_INT, 0, 0x7ffffff0UL, 15, 15);
-    CHECK_INT(Core_AutoElements(&core, &a, GL_TRIANGLES, 15, GL_UNSIGNED_INT, ix_mem), 1);
-    CHECK_INT(core.lock_first, 0x7ffffff0L);
+    List(GL_UNSIGNED_INT, 0, 0x7fffffecUL, 20, 20);
+    CHECK_INT(Core_AutoElements(&core, &a, GL_TRIANGLES, 20, GL_UNSIGNED_INT, ix_mem), 1);
+    CHECK_INT(core.lock_first, 0x7fffffecL);
     Core_AutoDone(&core, &a);
-    List(GL_UNSIGNED_INT, 0, 0x7ffffff0UL, 17, 17);
-    CHECK_INT(Core_AutoElements(&core, &a, GL_TRIANGLES, 17, GL_UNSIGNED_INT, ix_mem), 0);
-    List(GL_UNSIGNED_INT, 0, 0xfffffff0UL, 15, 15);
-    CHECK_INT(Core_AutoElements(&core, &a, GL_TRIANGLES, 15, GL_UNSIGNED_INT, ix_mem), 0);
-    CHECK_INT(Core_AutoElements(&core, &a, GL_TRIANGLES, 15, GL_UNSIGNED_INT, NULL), 0);
+    List(GL_UNSIGNED_INT, 0, 0x7fffffedUL, 20, 20);
+    CHECK_INT(Core_AutoElements(&core, &a, GL_TRIANGLES, 20, GL_UNSIGNED_INT, ix_mem), 0);
+    List(GL_UNSIGNED_INT, 0, 0xffffffecUL, 20, 20);
+    CHECK_INT(Core_AutoElements(&core, &a, GL_TRIANGLES, 20, GL_UNSIGNED_INT, ix_mem), 0);
+    CHECK_INT(Core_AutoElements(&core, &a, GL_TRIANGLES, 20, GL_UNSIGNED_INT, NULL), 0);
     CHECK_INT(core.lock_count, 0);
+    ix_list = NULL;
+}
+
+/* The scan by itself, eight at a time: the smallest and the largest index at
+ * every place of lists of every length up to 41, from every alignment, and
+ * one index that makes the range too wide at every place */
+static void PutIx(ULONG type, ULONG at, ULONG v)
+{
+    if (type == GL_UNSIGNED_SHORT)
+        ((UWORD *) (void *) ix_mem)[at] = (UWORD) v;
+    else if (type == GL_UNSIGNED_BYTE)
+        ((UBYTE *) (void *) ix_mem)[at] = (UBYTE) v;
+    else
+        ix_mem[at] = v;
+}
+
+static ULONG Scan(ULONG type, ULONG from, ULONG n, ULONG lo, ULONG hi, ULONG last)
+{
+    const UBYTE *p;
+    struct CoreAuto a;
+    ULONG on;
+
+    p = (const UBYTE *) (const void *) ix_mem
+      + from * (type == GL_UNSIGNED_SHORT ? 2 : type == GL_UNSIGNED_BYTE ? 1 : sizeof(ULONG));
+    on = Core_AutoElements(&core, &a, GL_TRIANGLES, (LONG) n, type, p);
+    if (on)
+    {
+        if (core.lock_first != (LONG) lo || core.lock_count != (LONG) (hi - lo + 1) || a.last != last)
+            printf("  %lu indices of 0x%lx from %lu: %ld, %ld and %lu, not %lu, %lu and %lu\n", (unsigned long) n,
+                   (unsigned long) type, (unsigned long) from, (long) core.lock_first, (long) core.lock_count,
+                   (unsigned long) a.last, (unsigned long) lo, (unsigned long) (hi - lo + 1), (unsigned long) last);
+        CHECK_INT(core.lock_first, lo);
+        CHECK_INT(core.lock_count, hi - lo + 1);
+        CHECK_INT(a.last, last);
+        Core_AutoDone(&core, &a);
+    }
+    CHECK_INT(core.lock_count, 0);
+    return on;
+}
+
+static void test_ixscan(void)
+{
+    ULONG t, type, from, n, i, k, m, base;
+
+    what = "ixscan";
+    salt = 0;
+    Fill(&layouts[1], 0, 1100);
+    Begin(1, 1);                                        /* 1 + 4 * range < 11 * n */
+    Arrays(&layouts[1]);
+    for (t = 0; t < 3; t++)
+        for (from = 0; from < 4; from++)
+            for (n = 4; n <= 41; n++)
+            {
+                type = ix_types[t];
+                base = (type == GL_UNSIGNED_BYTE) ? 100 : 1000;
+                for (i = 0; i < n; i++)
+                    PutIx(type, from + i, base);
+                CHECK_INT(Scan(type, from, n, base, base, base), 1);
+                for (k = 0; k < n; k++)
+                    for (m = 0; m < n; m++)
+                        if (k != m)
+                        {
+                            PutIx(type, from + k, base - 3);
+                            PutIx(type, from + m, base + 5);
+                            CHECK_INT(Scan(type, from, n, base - 3, base + 5,
+                                           k == n - 1 ? base - 3 : m == n - 1 ? base + 5 : base), 1);
+                            PutIx(type, from + k, base);
+                            PutIx(type, from + m, base);
+                        }
+                for (k = 0; k < n; k++)
+                {
+                    /* the widest there may be, one more, up and down */
+                    m = (11 * n - 2) / 4;
+                    if (type == GL_UNSIGNED_BYTE && m > 100)
+                        m = 100;
+                    PutIx(type, from + k, base + m - 1);
+                    CHECK_INT(Scan(type, from, n, base, base + m - 1, k == n - 1 ? base + m - 1 : base), 1);
+                    PutIx(type, from + k, base - (m - 1));
+                    CHECK_INT(Scan(type, from, n, base - (m - 1), base, k == n - 1 ? base - (m - 1) : base), 1);
+                    if (type != GL_UNSIGNED_BYTE || m < 100)
+                    {
+                        PutIx(type, from + k, base + m);
+                        CHECK_INT(Scan(type, from, n, 0, 0, 0), 0);
+                        PutIx(type, from + k, base - m);
+                        CHECK_INT(Scan(type, from, n, 0, 0, 0), 0);
+                    }
+                    PutIx(type, from + k, base);
+                }
+            }
+    /* a word's ends, and longs whose distance does not fit a word: a long
+     * list is allowed that range, 16-bit indices are not */
+    for (i = 0; i < 30000; i++)
+        PutIx(GL_UNSIGNED_SHORT, i, 1 + i % 100);
+    PutIx(GL_UNSIGNED_SHORT, 29990, 0xffff);
+    CHECK_INT(Scan(GL_UNSIGNED_SHORT, 0, 30000, 1, 0xffff, 100), 1);
+    PutIx(GL_UNSIGNED_SHORT, 29991, 0);
+    CHECK_INT(Scan(GL_UNSIGNED_SHORT, 0, 30000, 0, 0, 0), 0);
+    for (i = 0; i < 30000; i++)
+        PutIx(GL_UNSIGNED_INT, i, 500 + i % 100);
+    PutIx(GL_UNSIGNED_INT, 29999, 500 + 0xfffe);
+    CHECK_INT(Scan(GL_UNSIGNED_INT, 0, 30000, 500, 500 + 0xfffe, 500 + 0xfffe), 1);
+    PutIx(GL_UNSIGNED_INT, 29999, 500 + 0xffff);
+    CHECK_INT(Scan(GL_UNSIGNED_INT, 0, 30000, 0, 0, 0), 0);
+    PutIx(GL_UNSIGNED_INT, 29999, 500 + 0x40000000UL);    /* four times that is little again */
+    CHECK_INT(Scan(GL_UNSIGNED_INT, 0, 30000, 0, 0, 0), 0);
     ix_list = NULL;
 }
 
@@ -1720,16 +1825,18 @@ static void test_ixswitch(void)
     what = "switch, elements";
     salt = 0;
     Fill(&layouts[1], 0, 1100);
-    List(GL_UNSIGNED_SHORT, 0, 0, 100, 100);
+    List(GL_UNSIGNED_SHORT, 0, 0, 200, 200);
     out = &rec[0];
     core_autoix_ask = NULL;
     core_auto_ask = NULL;
     Fresh();
     Arrays(&layouts[1]);
     CHECK_INT(core_autoix_fixed, 0);
-    CHECK_INT(DrawIx(GL_POINTS, 9, GL_UNSIGNED_SHORT, ix_mem), 0);
+    CHECK_INT(core_autoix_least, 0);                    /* the hook asks here until then */
+    CHECK_INT(DrawIx(GL_POINTS, 19, GL_UNSIGNED_SHORT, ix_mem), 0);
     CHECK_INT(core_autoix_fixed, IX_FIXED);
-    CHECK_INT(DrawIx(GL_POINTS, 10, GL_UNSIGNED_SHORT, ix_mem), 1);
+    CHECK_INT(core_autoix_least, 13);                   /* 143, a vertex or two; 132 none */
+    CHECK_INT(DrawIx(GL_POINTS, 20, GL_UNSIGNED_SHORT, ix_mem), 1);
     core_autoix_ask = Ask;
     asked = 0;
     answer = 0;                                         /* never, and glDrawArrays as ever */
@@ -1738,31 +1845,41 @@ static void test_ixswitch(void)
     CHECK_INT(DrawIx(GL_POINTS, 100, GL_UNSIGNED_SHORT, ix_mem), 0);
     CHECK_INT(DrawIx(GL_POINTS, 100, GL_UNSIGNED_SHORT, ix_mem), 0);
     CHECK_INT(asked, 1);
+    CHECK_HEX(core_autoix_least, NEVER);
     CHECK_INT(Locks(MIN), 1);
     answer = 1;                                         /* nearly always */
     Fresh();
+    CHECK_INT(core_autoix_fixed, 0);                    /* the next context asks again */
+    CHECK_INT(core_autoix_least, 0);
     Arrays(&layouts[1]);
     CHECK_INT(DrawIx(GL_POINTS, 3, GL_UNSIGNED_SHORT, ix_mem), 0);
     CHECK_INT(DrawIx(GL_POINTS, 4, GL_UNSIGNED_SHORT, ix_mem), 1);
+    CHECK_INT(core_autoix_least, 4);
     CHECK_INT(asked, 2);
-    answer = 700;                                       /* 1100 - 300 is more, 1089 - 297 too, 957 - 261 not */
+    answer = 700;                                       /* 1111 - 404 is more, 1100 - 400 not */
     Fresh();
     Arrays(&layouts[1]);
-    CHECK_INT(DrawIx(GL_POINTS, 99, GL_UNSIGNED_SHORT, ix_mem), 1);
-    CHECK_INT(DrawIx(GL_POINTS, 88, GL_UNSIGNED_SHORT, ix_mem), 1);
-    CHECK_INT(DrawIx(GL_POINTS, 87, GL_UNSIGNED_SHORT, ix_mem), 0);
-    answer = 0xfffffffeUL;
+    CHECK_INT(DrawIx(GL_POINTS, 101, GL_UNSIGNED_SHORT, ix_mem), 1);
+    CHECK_INT(DrawIx(GL_POINTS, 100, GL_UNSIGNED_SHORT, ix_mem), 0);
+    CHECK_INT(core_autoix_least, 64);                   /* 704 */
+    answer = 1100;                                      /* what 100 indices cost: nothing left for a range */
     Fresh();
     Arrays(&layouts[1]);
     CHECK_INT(DrawIx(GL_POINTS, 100, GL_UNSIGNED_SHORT, ix_mem), 0);
-    CHECK_INT(asked, 4);
+    CHECK_INT(core_autoix_least, 101);
+    answer = 0xfffffffeUL;
+    Fresh();
+    Arrays(&layouts[1]);
+    CHECK_INT(DrawIx(GL_POINTS, 200, GL_UNSIGNED_SHORT, ix_mem), 0);
+    CHECK(core_autoix_least > 65535);
+    CHECK_INT(asked, 5);
     core_auto_ask = Ask;                                /* and the other way round */
     core_autoix_ask = NULL;
     answer = 0;
     Fresh();
     Arrays(&layouts[1]);
     CHECK_INT(Locks(100), 0);
-    CHECK_INT(DrawIx(GL_POINTS, 10, GL_UNSIGNED_SHORT, ix_mem), 1);
+    CHECK_INT(DrawIx(GL_POINTS, 20, GL_UNSIGNED_SHORT, ix_mem), 1);
     core_auto_ask = NULL;
     ix_list = NULL;
 }
@@ -1776,7 +1893,7 @@ int main(int argc, char **argv)
         { "lock", test_lock }, { "dropped", test_dropped }, { "memory", test_memory },
         { "switch", test_switch },
         { "ixmodes", test_ixmodes }, { "ixlayouts", test_ixlayouts }, { "ixstates", test_ixstates },
-        { "ixrange", test_ixrange }, { "ixerrors", test_ixerrors }, { "ixchange", test_ixchange },
+        { "ixrange", test_ixrange }, { "ixscan", test_ixscan }, { "ixerrors", test_ixerrors }, { "ixchange", test_ixchange },
         { "ixlock", test_ixlock }, { "ixdropped", test_ixdropped }, { "ixmemory", test_ixmemory },
         { "ixswitch", test_ixswitch }
     };

@@ -47,6 +47,7 @@ static float Comp(const UBYTE *p, ULONG type, ULONG k)
     return 0.0f;
 }
 
+#ifndef ARRAYFETCH_ATTRIBS      /* autolock.c takes no more than FetchAttribs */
 /* A normal array's component k, the signed integer types mapped to
  * [-1, 1] as GL does */
 static float NormComp(const UBYTE *p, ULONG type, ULONG k)
@@ -62,6 +63,8 @@ static float NormComp(const UBYTE *p, ULONG type, ULONG k)
     }
     return Comp(p, type, k);
 }
+
+#endif
 
 static const UBYTE *Elem(const struct CoreArray *a, ULONG i)
 {
@@ -108,6 +111,7 @@ static void FetchAttribs(struct Core *c, ULONG i)
     }
 }
 
+#ifndef ARRAYFETCH_ATTRIBS
 static void Fetch(struct Core *c, ULONG i, float *pos)
 {
     const UBYTE *p;
@@ -147,5 +151,7 @@ static void FetchNormal(struct Core *c, ULONG i)
         c->cur_normal[2] = NormComp(p, c->na.type, 2);
     }
 }
+
+#endif
 
 #endif
