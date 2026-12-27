@@ -106,6 +106,11 @@ ULONG Core31_FboFormat(struct Core *c, ULONG tex, ULONG level, ULONG *w, ULONG *
 ULONG Core31_FboOn(struct Core *c, ULONG tex, ULONG level, ULONG zoff, ULONG zpitch);
 void  Core31_FboOff(struct Core *c);
 ULONG Core31_FboBound(struct Core *c);
+/* The window target's pixels a program's pixel in x and y (lib/rglss.c's
+ * supersampling; set at the library's start, NULL: 1 and 1). Viewport,
+ * scissor box, line width and point size are kept in the target's pixels: an
+ * object's are the program's own, so FboOn and FboOff convert them. */
+extern void (*core31_units)(struct Core *c, ULONG *rx, ULONG *ry);
 void  Core31_ClearFbo(struct Core *c);
 /* Core31_FboRead: glReadPixels and the copies into textures read the bound
  * framebuffer object, not the window (EXT_framebuffer_object 4.3). Rows

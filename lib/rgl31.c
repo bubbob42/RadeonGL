@@ -4771,7 +4771,8 @@ static ULONG AutoElementsCost(ULONG def)
 }
 
 /* rglport.c's Port_Add, once at the library's start: rglprog.c's calls,
- * sprite.c told how to reach the table, autolock.c how to ask for its switch */
+ * sprite.c told how to reach the table, core31.c how supersampling counts
+ * pixels, autolock.c how to ask for its switch */
 const struct RglProgIface *RglProg_Iface(void)
 {
     static struct RglProgIface door;
@@ -4780,6 +4781,7 @@ const struct RglProgIface *RglProg_Iface(void)
     prog_enable = door.EnableCap;
     door.EnableCap = SpriteEnableCap;
     sprite_tell = SpriteTell;
+    core31_units = Ss_Window;
     core_auto_ask = AutoLockMin;
     core_autoix_ask = AutoElementsCost;
     return &door;

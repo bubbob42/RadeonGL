@@ -1220,6 +1220,58 @@ static void FboProg(struct Core *c, struct Core31X *x)
     c->error = error;
 }
 
+void (*core31_units)(struct Core *c, ULONG *rx, ULONG *ry) = NULL;
+
+/* The target changes between the window and a framebuffer object: what the
+ * program set in its pixels, from the one's into the other's. With
+ * supersampling the window's are 1 x 2 or 2 x 2 of the program's, and up to
+ * 0.76 so were the object's: a glViewport of the whole texture, before or
+ * after the bind, covered twice its size. The widths are doubled with 2 x 2
+ * only (rglss.c Wide). */
+static void FboUnits(struct Core *c, ULONG on)
+{
+    ULONG rx, ry;
+
+    if (core31_units == NULL)
+        return;
+    rx = ry = 1;
+    core31_units(c, &rx, &ry);
+    if (rx * ry == 1)
+        return;
+    if (on)
+    {
+        c->vp_x /= (LONG) rx;           /* (whole: they came in doubled) */
+        c->vp_w /= (LONG) rx;
+        c->vp_y /= (LONG) ry;
+        c->vp_h /= (LONG) ry;
+        c->sc_x /= (LONG) rx;
+        c->sc_w /= (LONG) rx;
+        c->sc_y /= (LONG) ry;
+        c->sc_h /= (LONG) ry;
+    }
+    else
+    {
+        c->vp_x *= (LONG) rx;
+        c->vp_w *= (LONG) rx;
+        c->vp_y *= (LONG) ry;
+        c->vp_h *= (LONG) ry;
+        c->sc_x *= (LONG) rx;
+        c->sc_w *= (LONG) rx;
+        c->sc_y *= (LONG) ry;
+        c->sc_h *= (LONG) ry;
+    }
+    if (rx == ry)
+    {
+        c->point_size = on ? c->point_size / (float) rx : c->point_size * (float) rx;
+        c->line_width = on ? c->line_width / (float) rx : c->line_width * (float) rx;
+        if (c->line_width > 64.0f)
+            c->line_width = 64.0f;      /* U6.4 (fog.c Core_LineWidth) */
+        c->wide_line = (c->line_width > 1.0f) ? 1UL : 0UL;
+        Core_Extras(c);
+    }
+    c->dirty |= D_VIEWPORT | D_SCISSOR | D_POINTSIZE | D_FOG | D_SECNTL;
+}
+
 ULONG Core31_FboOn(struct Core *c, ULONG tex, ULONG level, ULONG zoff, ULONG zpitch)
 {
     struct Core31X *x;
@@ -1252,6 +1304,7 @@ ULONG Core31_FboOn(struct Core *c, ULONG tex, ULONG level, ULONG zoff, ULONG zpi
     x->fbo_zoff = zoff;
     x->fbo_zpitch = zpitch;
     x->fbo_on = 1;
+    FboUnits(c, 1);
     x->fbo_last = c->target;            /* (FboCapture: nothing changed by the card yet) */
     (void) FboRepoint(c, x);
     return GL_NO_ERROR;
@@ -1286,6 +1339,7 @@ void Core31_FboOff(struct Core *c)
     x->fbo_zown = 0;
     x->fbo_zoff = 0xffffffffUL;
     x->fbo_on = 0;
+    FboUnits(c, 0);
     Core_Retarget(c, &x->win);
     Tell(c);                            /* the X31 group off again (Core31_Active) */
 }

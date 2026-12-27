@@ -8,6 +8,8 @@
  *
  *   state    glViewport, glScissor, glLineWidth, glPointSize and what glGet says
  *   sizes    glutGet's and glutGameModeGet's window
+ *   object   a framebuffer object, whose pixels are never doubled: the state
+ *            set before the bind, in it, and after it
  *
  * The card is r200sim.c: the back buffer sits at the start of the pretended
  * video RAM, and p96LockBitMap gives a copy of it in the chip's byte order.
@@ -58,6 +60,7 @@ static struct Sim sim;
 static ULONG *ran;                  /* the stream the card has run so far */
 static MGLDispatchTable tab;
 static ULONG rx, ry;                /* the back buffer's factors now */
+static ULONG shots;                 /* pictures compared since Fresh */
 static int verbose;
 
 /* the three set-ups: off is what the other two must look like */
@@ -264,6 +267,7 @@ static void Fresh(ULONG mode)
         Core_Free(&core);
     rx = mode_rx[mode];
     ry = mode_ry[mode];
+    shots = 0;
     memset(&rgl, 0, sizeof(rgl));
     memset(vram, 0, VRAM_SIZE);
     memset(&target_bm, 0, sizeof(target_bm));
@@ -309,9 +313,43 @@ static void Bind(ULONG on)
 
 /* --- the picture ------------------------------------------------------------------------ */
 
-static ULONG pic[NMODE][W_ * H_];           /* the screen's after the present: 0xRRGGBB, y from the bottom */
+/* The n-th picture after Fresh is compared with the n-th without
+ * supersampling: 0xRRGGBB, row 0 GL's y 0 */
+#define NSHOT 24
+static ULONG want[NSHOT][W_ * H_], got[W_ * H_];
 
-static void Keep(ULONG *out)
+static ULONG Lit(const ULONG *p, ULONG n)
+{
+    ULONG i, lit;
+
+    for (i = lit = 0; i < n; i++)
+        lit += p[i] != 0;
+    return lit;
+}
+
+static void Compare(ULONG mode, const char *what, ULONG w, ULONG h)
+{
+    ULONG i, bad;
+
+    CHECK(shots < NSHOT);
+    if (mode == 0)
+        memcpy(want[shots], got, sizeof(got));
+    for (i = bad = 0; i < w * h; i++)
+        bad += got[i] != want[shots][i];
+    CHECK_INT(bad, 0);
+    if (bad != 0)
+        printf("  %s, %s: %lu pixels differ, %lu lit, without supersampling %lu\n", what, mode_name[mode],
+               (unsigned long) bad, (unsigned long) Lit(got, w * h), (unsigned long) Lit(want[shots], w * h));
+    if (verbose && bad != 0)
+        for (i = 0; i < w * h; i++)
+            if (got[i] != want[shots][i])
+                printf("    %lu,%lu 0x%06lx want 0x%06lx\n", (unsigned long) (i % w), (unsigned long) (i / w),
+                       (unsigned long) got[i], (unsigned long) want[shots][i]);
+    shots++;
+}
+
+/* the screen after the present */
+static void Same(ULONG mode, const char *what)
 {
     ULONG x, y, a, b, v, s[3];
 
@@ -327,36 +365,22 @@ static void Keep(ULONG *out)
                     s[0] += v >> 16; s[1] += (v >> 8) & 255; s[2] += v & 255;
                 }
             a = rx * ry;
-            out[y * W_ + x] = (((s[0] + a / 2) / a) << 16) | (((s[1] + a / 2) / a) << 8) | ((s[2] + a / 2) / a);
+            got[y * W_ + x] = (((s[0] + a / 2) / a) << 16) | (((s[1] + a / 2) / a) << 8) | ((s[2] + a / 2) / a);
         }
+    Compare(mode, what, W_, H_);
 }
 
-static ULONG Lit(const ULONG *p)
+/* the framebuffer object's texture */
+static void SameObject(ULONG mode, const char *what)
 {
-    ULONG i, n;
+    ULONG i;
 
-    for (i = n = 0; i < W_ * H_; i++)
-        n += p[i] != 0;
-    return n;
-}
-
-/* this mode's picture against the one without supersampling */
-static void Same(ULONG mode, const char *what)
-{
-    ULONG i, bad;
-
-    Keep(pic[mode]);
-    for (i = bad = 0; i < W_ * H_; i++)
-        bad += pic[mode][i] != pic[0][i];
-    CHECK_INT(bad, 0);
-    if (bad != 0)
-        printf("  %s, %s: %lu pixels differ, %lu lit, without supersampling %lu\n", what, mode_name[mode],
-               (unsigned long) bad, (unsigned long) Lit(pic[mode]), (unsigned long) Lit(pic[0]));
-    if (verbose && bad != 0)
-        for (i = 0; i < W_ * H_; i++)
-            if (pic[mode][i] != pic[0][i])
-                printf("    %lu,%lu 0x%06lx want 0x%06lx\n", (unsigned long) (i % W_), (unsigned long) (i / W_),
-                       (unsigned long) pic[mode][i], (unsigned long) pic[0][i]);
+    Draw();
+    for (i = 0; i < F_ * F_; i++)
+        got[i] = Sim_Pixel(&sim, core.tex[FBTEX]->gpu, core.tex[FBTEX]->pitch[0] / 4, R_COLOR_FORMAT_ARGB8888,
+                           i % F_, i / F_);
+    CHECK(Lit(got, F_ * F_) != 0);
+    Compare(mode, what, F_, F_);
 }
 
 /* --- the tests --------------------------------------------------------------------------- */
@@ -430,8 +454,7 @@ static void test_state(void)
         tab.GLClearColor(X, 0.0f, 0.0f, 1.0f, 1.0f);
         tab.GLClear(X, GL_COLOR_BUFFER_BIT);
         Same(m, "viewport, scissor, clear");
-        if (m == 0)
-            CHECK_INT(Lit(pic[0]), 19 * 27 + (33 * 8 - 16 * 8) + 50);
+        CHECK_INT(Lit(got, W_ * H_), 19 * 27 + (33 * 8 - 16 * 8) + 50);
     }
 }
 
@@ -466,6 +489,83 @@ static void test_sizes(void)
     g->ctx = NULL;
 }
 
+/* a rectangle, a wide line, a point, of the 32 x 32 set up. The rasteriser
+ * draws every line one pixel wide: the width is the register's */
+static void Marks(ULONG w16, ULONG p16)
+{
+    Rect(0xff0000UL, 2.0f, 2.0f, 12.0f, 9.0f);
+    tab.GLColor4f(X, 0.0f, 1.0f, 0.0f, 1.0f);
+    tab.GLBegin(X, GL_LINES);
+    tab.GLVertex4f(X, 40.0f, 20.5f, 0.0f, 1.0f);        /* (outside: only its registers) */
+    tab.GLVertex4f(X, 45.0f, 20.5f, 0.0f, 1.0f);
+    tab.GLEnd(X);
+    tab.GLColor4f(X, 0.0f, 0.0f, 1.0f, 1.0f);
+    tab.GLBegin(X, GL_POINTS);
+    tab.GLVertex4f(X, 24.0f, 8.0f, 0.0f, 1.0f);
+    tab.GLEnd(X);
+    Draw();
+    CHECK_INT(sim.reg[R_SE_LINE_WIDTH / 4] & 0xffff, w16);
+    CHECK_INT((sim.reg[R_SE_CNTL / 4] >> 20) & 1, 1);           /* WIDELINE_ENABLE */
+    CHECK_INT(sim.reg[R_RE_POINTSIZE / 4] & 0xffff, p16);
+}
+
+static void test_object(void)
+{
+    ULONG m, i;
+
+    for (m = 0; m < NMODE; m++)
+    {
+        Fresh(m);
+        /* set for the window, then the object bound with it */
+        tab.GLViewport(X, 0, 0, F_, F_);
+        tab.GLScissor(X, 1, 3, 30, 27);
+        tab.MGLSetState(X, GL_SCISSOR_TEST, GL_TRUE);
+        tab.GLLineWidth(X, 3.0f);
+        tab.GLPointSize(X, 6.0f);
+        Ortho((double) F_, (double) F_);
+        Bind(1);
+        for (i = 0; i < 2; i++)
+        {
+            Box(GL_VIEWPORT, 0, 0, F_, F_);
+            Box(GL_SCISSOR_BOX, 1, 3, 30, 27);
+            CHECK(Get1(GL_LINE_WIDTH) == 3.0f);
+            CHECK(Get1(GL_POINT_SIZE) == 6.0f);
+            if (i == 0)
+            {
+                Marks(3 * 16, 6 * 16);
+                SameObject(m, "set before the bind");
+                /* the same again, set in it */
+                tab.GLViewport(X, 0, 0, F_, F_);
+                tab.GLScissor(X, 1, 3, 30, 27);
+                tab.GLLineWidth(X, 3.0f);
+                tab.GLPointSize(X, 6.0f);
+            }
+        }
+        tab.GLClearColor(X, 1.0f, 1.0f, 1.0f, 1.0f);
+        tab.GLClear(X, GL_COLOR_BUFFER_BIT);
+        Marks(3 * 16, 6 * 16);
+        SameObject(m, "set in it");
+        /* others for the window, set while the object is bound */
+        tab.GLViewport(X, 10, 6, 32, 32);
+        tab.GLScissor(X, 11, 7, 30, 29);
+        tab.GLLineWidth(X, 5.0f);
+        tab.GLPointSize(X, 4.0f);
+        Bind(0);
+        Box(GL_VIEWPORT, 10, 6, 32, 32);
+        Box(GL_SCISSOR_BOX, 11, 7, 30, 29);
+        CHECK(Get1(GL_LINE_WIDTH) == 5.0f);
+        CHECK(Get1(GL_POINT_SIZE) == 4.0f);
+        tab.GLClear(X, GL_COLOR_BUFFER_BIT);
+        Rect(0xff0000UL, 2.0f, 2.0f, 12.0f, 9.0f);
+        Same(m, "the window after the object");
+        /* (1 x 2: widths and sizes are the back buffer's) */
+        Marks(5 * 16 * (rx == ry ? rx : 1), 4 * 16 * (rx == ry ? rx : 1));
+        if (rx == ry)
+            Same(m, "a point after the object");
+        CHECK_INT(Core_GetError(&core), GL_NO_ERROR);
+    }
+}
+
 int main(int argc, char **argv)
 {
     (void) argv;
@@ -475,5 +575,6 @@ int main(int argc, char **argv)
         return 1;
     test_state();
     test_sizes();
+    test_object();
     return tk_done("test_ss");
 }
