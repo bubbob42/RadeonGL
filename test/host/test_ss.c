@@ -20,6 +20,12 @@
  *   sprites  a vertex program's point sizes: window, object, resize
  *   accum    glAccum, the accumulation buffer's clear, both in a scissor box
  *
+ * And in the same three set-ups the pixel store (glPixelStorei), which
+ * describes the program's images: applied to those once, to the library's
+ * own never, and afterwards what the program set (Hostile, Kept).
+ *
+ *   accstore glAccum
+ *
  * The card is r200sim.c: the back buffer sits at the start of the pretended
  * video RAM, and p96LockBitMap gives a copy of it in the chip's byte order.
  */
@@ -141,10 +147,14 @@ GLcontext Rgl_CurrentContext;
 struct Rgl *rgl_list;
 const char Back_IdString[] = "";
 
+static ULONG no_mem;                        /* n: the n-th AllocVec from now has none */
+
 APTR AllocVec(ULONG size, ULONG flags)
 {
     APTR p;
 
+    if (no_mem != 0 && --no_mem == 0)
+        return NULL;
     p = malloc(size);
     if (p != NULL)
         memset(p, (flags & MEMF_CLEAR) ? 0 : 0xa5, size);   /* what it held before is seen */
@@ -979,6 +989,81 @@ static void Pattern(ULONG which, GLubyte *p)
         }
 }
 
+/* --- the pixel store ---------------------------------------------------------------------- */
+
+static const GLenum store_name[12] = {
+    GL_PACK_ALIGNMENT, GL_PACK_ROW_LENGTH, GL_PACK_SKIP_PIXELS, GL_PACK_SKIP_ROWS, GL_PACK_SWAP_BYTES,
+    GL_PACK_LSB_FIRST, GL_UNPACK_ALIGNMENT, GL_UNPACK_ROW_LENGTH, GL_UNPACK_SKIP_PIXELS, GL_UNPACK_SKIP_ROWS,
+    GL_UNPACK_SWAP_BYTES, GL_UNPACK_LSB_FIRST
+};
+static const GLint store_odd[12] = { 8, 77, 3, 2, 1, 1, 8, 79, 5, 4, 1, 1 };
+static const GLint store_def[12] = { 4, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0, 0 };
+
+/* everything other than GL's default, or the default again */
+static void Hostile(ULONG on)
+{
+    ULONG i;
+
+    for (i = 0; i < 12; i++)
+        tab.GLPixelStorei(X, store_name[i], on ? store_odd[i] : store_def[i]);
+}
+
+/* the program's values still there, and the core's note about them */
+static void Kept(ULONG on)
+{
+    GLint v;
+    ULONG i;
+
+    for (i = 0; i < 12; i++)
+    {
+        tab.GLGetIntegerv(X, store_name[i], &v);
+        CHECK_INT(v, on ? store_odd[i] : store_def[i]);
+    }
+    CHECK_INT(core.unpack_plain, !on);
+    CHECK_INT(core.unpack_done, 0);
+    CHECK_INT(Core_GetError(&core), GL_NO_ERROR);
+}
+
+static void test_accstore(void)
+{
+    ULONG m, i;
+
+    for (m = 0; m < NMODE; m++)
+        for (i = 0; i < 2; i++)
+        {
+            Fresh(m);
+            Paint();
+            Hostile(i);
+            tab.GLAccum(X, GL_LOAD, 0.5f);
+            Kept(i);
+            tab.GLAccum(X, GL_ACCUM, 0.25f);
+            Kept(i);
+            tab.GLScissor(X, 6, 9, 41, 25);             /* odd: alignment 8 pads it */
+            tab.MGLSetState(X, GL_SCISSOR_TEST, GL_TRUE);
+            tab.GLAccum(X, GL_ACCUM, 0.25f);
+            tab.GLAccum(X, GL_RETURN, 1.0f);
+            Kept(i);
+            tab.MGLSetState(X, GL_SCISSOR_TEST, GL_FALSE);
+            Same(m, "glAccum under the program's pixel store");
+            if (i)                                      /* and as with GL's default */
+                CHECK(memcmp(got, want[shots - 2], sizeof(got)) == 0);
+        }
+    /* no memory, at each allocation in turn: the values stay */
+    for (m = 0; m < NMODE; m++)
+        for (i = 1; i < 4; i++)
+        {
+            Fresh(m);
+            tab.GLAccum(X, GL_LOAD, 1.0f);
+            Hostile(1);
+            no_mem = i;
+            tab.GLAccum(X, GL_LOAD, 1.0f);
+            tab.GLAccum(X, GL_RETURN, 1.0f);
+            no_mem = 0;
+            (void) Core_GetError(&core);
+            Kept(1);
+        }
+}
+
 static void test_stipple(void)
 {
     static ULONG out[W_ * H_];
@@ -1146,6 +1231,7 @@ int main(int argc, char **argv)
     test_copy();
     test_shot();
     test_accum();
+    test_accstore();
     test_stipple();
     test_resize();
     test_sprites();

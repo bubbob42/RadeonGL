@@ -1552,40 +1552,6 @@ static const UBYTE *PalSrc(struct Core *c, const UBYTE *pixels, ULONG w, ULONG *
     return pixels + c->unpack_skip_rows * *stride + c->unpack_skip_px;
 }
 
-/* the unpack state as GL's defaults for our own upload of tight rows, and back */
-struct PalUnpack
-{
-    ULONG align, row, skip_px, skip_rows;
-};
-
-static void PalUnpackPlain(GLcontext ctx, struct Core *c, struct PalUnpack *u)
-{
-    u->align = c->unpack_align;
-    u->row = c->unpack_row;
-    u->skip_px = c->unpack_skip_px;
-    u->skip_rows = c->unpack_skip_rows;
-    if (u->align != 1)
-        MiniGLDispatchTable.GLPixelStorei(ctx, GL_UNPACK_ALIGNMENT, 1);
-    if (u->row != 0)
-        MiniGLDispatchTable.GLPixelStorei(ctx, GL_UNPACK_ROW_LENGTH, 0);
-    if (u->skip_px != 0)
-        MiniGLDispatchTable.GLPixelStorei(ctx, GL_UNPACK_SKIP_PIXELS, 0);
-    if (u->skip_rows != 0)
-        MiniGLDispatchTable.GLPixelStorei(ctx, GL_UNPACK_SKIP_ROWS, 0);
-}
-
-static void PalUnpackBack(GLcontext ctx, const struct PalUnpack *u)
-{
-    if (u->align != 1)
-        MiniGLDispatchTable.GLPixelStorei(ctx, GL_UNPACK_ALIGNMENT, (GLint) u->align);
-    if (u->row != 0)
-        MiniGLDispatchTable.GLPixelStorei(ctx, GL_UNPACK_ROW_LENGTH, (GLint) u->row);
-    if (u->skip_px != 0)
-        MiniGLDispatchTable.GLPixelStorei(ctx, GL_UNPACK_SKIP_PIXELS, (GLint) u->skip_px);
-    if (u->skip_rows != 0)
-        MiniGLDispatchTable.GLPixelStorei(ctx, GL_UNPACK_SKIP_ROWS, (GLint) u->skip_rows);
-}
-
 /* One level of t again, through the library's own glTexSubImage2D with the
  * palette it shows in the context's place for the call */
 static void PalExpand(struct V31Ctx *v, struct V31Tex *t, ULONG l)
@@ -1594,7 +1560,7 @@ static void PalExpand(struct V31Ctx *v, struct V31Tex *t, ULONG l)
     GLcontext ctx;
     struct V31Pal *p;
     struct V31Pal save;
-    struct PalUnpack u;
+    struct CoreStore u;
     ULONG bound;
 
     c = &v->r->core;
@@ -1611,11 +1577,11 @@ static void PalExpand(struct V31Ctx *v, struct V31Tex *t, ULONG l)
     CopyMem(p->e, c->pal, 256 * 4);
     if (bound != t->name)
         MiniGLDispatchTable.GLBindTexture(ctx, GL_TEXTURE_2D, t->name);
-    PalUnpackPlain(ctx, c, &u);
+    Core31_StorePlain(c, &u);
     MiniGLDispatchTable.GLTexSubImage2D(ctx, GL_TEXTURE_2D, (GLint) l, 0, 0, (GLsizei) t->lev[l].w,
                                         (GLsizei) t->lev[l].h, GL_COLOR_INDEX, GL_UNSIGNED_BYTE,
                                         t->lev[l].idx);
-    PalUnpackBack(ctx, &u);
+    Core31_StoreBack(c, &u);
     /* the units that draw it take TXOFFSET again at the next draw: writing it
      * drops the R200's texel cache (ATI's __R200FlushTexelCache), which a
      * glTexSubImage2D alone leaves holding the old colours (GLBench
@@ -2834,7 +2800,7 @@ void Hook_GLBitmap(GLcontext context, GLsizei width, GLsizei height, GLfloat xor
     struct Core *c;
     GLcontext ctx;
     struct PxState s;
-    struct PalUnpack u;
+    struct CoreStore u;
     struct V31Glyph *g;
     struct CoreTex *t;
     UBYTE *a;
@@ -2908,10 +2874,10 @@ void Hook_GLBitmap(GLcontext context, GLsizei width, GLsizei height, GLfloat xor
                                                   & 1) ? 255 : 0);
                 bound = c->x_route ? c->bound_2d[c->active_unit] : c->bound[c->active_unit];
                 MiniGLDispatchTable.GLBindTexture(ctx, GL_TEXTURE_2D, V31_GLYPH_NAME0 - gi);
-                PalUnpackPlain(ctx, c, &u);
+                Core31_StorePlain(c, &u);
                 MiniGLDispatchTable.GLTexImage2D(ctx, GL_TEXTURE_2D, 0, GL_ALPHA, (GLsizei) tw, (GLsizei) th, 0,
                                                  GL_ALPHA, GL_UNSIGNED_BYTE, a);
-                PalUnpackBack(ctx, &u);
+                Core31_StoreBack(c, &u);
                 MiniGLDispatchTable.GLTexParameteri(ctx, GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
                 MiniGLDispatchTable.GLTexParameteri(ctx, GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
                 MiniGLDispatchTable.GLTexParameteri(ctx, GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP);
@@ -3726,7 +3692,7 @@ void Hook_GLAccum(GLcontext context, GLenum op, GLfloat value)
 {
     struct V31Ctx *v;
     struct Core *c;
-    struct PalUnpack u;
+    struct CoreStore u;
     GLboolean on[ACC_CAPS];
     UBYTE *px;
     WORD *a, *row;
@@ -3770,7 +3736,10 @@ void Hook_GLAccum(GLcontext context, GLenum op, GLfloat value)
         Err(v->r, GL_OUT_OF_MEMORY, "glAccum");
         return;
     }
-    PalUnpackPlain(context, c, &u);     /* (pack: the library's read takes GL's defaults the same way) */
+    /* px is the library's: rows of aw pixels both ways. Up to 0.76 GL_LOAD and
+     * GL_ACCUM read into it as the program's GL_PACK_ values said, past its
+     * end with a row length or skips. */
+    Core31_StorePlain(c, &u);
     if (op == GL_LOAD || op == GL_ACCUM)
     {
         MiniGLDispatchTable.GLReadPixels(context, ax, ay, aw, ah, GL_RGBA, GL_UNSIGNED_BYTE, px);
@@ -3823,7 +3792,7 @@ void Hook_GLAccum(GLcontext context, GLenum op, GLfloat value)
             if (on[k])
                 MiniGLDispatchTable.MGLSetState(context, acc_caps[k], GL_TRUE);
     }
-    PalUnpackBack(context, &u);
+    Core31_StoreBack(c, &u);
     FreeVec(px);
     NOTE31(v->r, "glAccum", op);
 }

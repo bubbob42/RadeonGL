@@ -19,6 +19,16 @@ void  Core31_ColorSubTable(struct Core *c, ULONG target, LONG start, LONG count,
 void  Core31_GetColorTable(struct Core *c, ULONG target, ULONG format, ULONG type, void *table);
 ULONG Core31_GetColorTableParameter(struct Core *c, ULONG target, ULONG pname, float *v);
 
+/* The pixel store (glPixelStorei) describes the program's images. For an
+ * image of the library's own Core31_StorePlain sets GL's defaults, but rows
+ * without padding, both ways, and Core31_StoreBack the program's again. */
+struct CoreStore
+{
+    ULONG v[13];
+};
+void  Core31_StorePlain(struct Core *c, struct CoreStore *s);
+void  Core31_StoreBack(struct Core *c, const struct CoreStore *s);
+
 /* M3: the logic op, the polygon stipple, user clip planes (their state in a
  * side list, freed by Core31_Free). Core31_Enable / _IsEnabled: 1 when the
  * cap is theirs (glEnable's unknown-cap path, tex13.c), 0 to say nothing.

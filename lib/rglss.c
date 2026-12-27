@@ -693,7 +693,8 @@ UBYTE *Ss_CopyRect(struct Rgl *r, LONG x, LONG y, LONG w, LONG h)
     LONG j;
     struct Core *c;
     UBYTE *buf;
-    ULONG align, row, skip_px, skip_rows, before, now;
+    struct CoreStore st;
+    ULONG before, now;
 
     c = &r->core;
     buf = (UBYTE *) AllocVec((ULONG) w * (ULONG) h * 4, MEMF_ANY | MEMF_CLEAR);
@@ -702,14 +703,7 @@ UBYTE *Ss_CopyRect(struct Rgl *r, LONG x, LONG y, LONG w, LONG h)
         Core_Error(c, GL_OUT_OF_MEMORY);
         return NULL;
     }
-    align = c->pack_align;
-    row = c->pack_row;
-    skip_px = c->pack_skip_px;
-    skip_rows = c->pack_skip_rows;
-    c->pack_align = 1;
-    c->pack_row = 0;
-    c->pack_skip_px = 0;
-    c->pack_skip_rows = 0;
+    Core31_StorePlain(c, &st);
     before = c->error;
     c->error = GL_NO_ERROR;
     for (j = 0; j < h && c->error == GL_NO_ERROR; j += SS_BAND)     /* (the samples' buffer stays small) */
@@ -717,10 +711,7 @@ UBYTE *Ss_CopyRect(struct Rgl *r, LONG x, LONG y, LONG w, LONG h)
                             GL_RGBA, GL_UNSIGNED_BYTE, buf + (ULONG) j * (ULONG) w * 4);
     now = c->error;
     c->error = (before != GL_NO_ERROR) ? before : now;
-    c->pack_align = align;
-    c->pack_row = row;
-    c->pack_skip_px = skip_px;
-    c->pack_skip_rows = skip_rows;
+    Core31_StoreBack(c, &st);
     if (now != GL_NO_ERROR)
     {
         FreeVec(buf);

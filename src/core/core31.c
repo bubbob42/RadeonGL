@@ -729,6 +729,49 @@ ULONG Core31_LogicOpMode(struct Core *c)
     return (x != NULL) ? x->logic_op : (ULONG) GL_COPY;
 }
 
+/* --- The pixel store aside, for an image of the library's own (core31.h) --------- */
+
+static ULONG *StoreField(struct Core *c, ULONG i)
+{
+    switch (i)
+    {
+        case 0:     return &c->pack_align;
+        case 1:     return &c->pack_row;
+        case 2:     return &c->pack_skip_px;
+        case 3:     return &c->pack_skip_rows;
+        case 4:     return &c->pack_swap;
+        case 5:     return &c->pack_lsb;
+        case 6:     return &c->unpack_align;
+        case 7:     return &c->unpack_row;
+        case 8:     return &c->unpack_skip_px;
+        case 9:     return &c->unpack_skip_rows;
+        case 10:    return &c->unpack_swap;
+        case 11:    return &c->unpack_lsb;
+    }
+    return &c->unpack_plain;            /* (0 with alignment 1: compat.c PlainState) */
+}
+
+void Core31_StorePlain(struct Core *c, struct CoreStore *s)
+{
+    ULONG *f;
+    ULONG i;
+
+    for (i = 0; i < 13; i++)
+    {
+        f = StoreField(c, i);
+        s->v[i] = *f;
+        *f = (i == 0 || i == 6) ? 1UL : 0UL;
+    }
+}
+
+void Core31_StoreBack(struct Core *c, const struct CoreStore *s)
+{
+    ULONG i;
+
+    for (i = 0; i < 13; i++)
+        *StoreField(c, i) = s->v[i];
+}
+
 /* glPolygonStipple's 32 x 32 bits, as the default unpack lays them: four
  * bytes a row from the bottom row up, the leftmost pixel in a byte's MSB */
 void Core31_PolygonStipple(struct Core *c, const UBYTE *mask)
