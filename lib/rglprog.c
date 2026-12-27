@@ -294,6 +294,19 @@ static void I_DeletePrograms(LONG n, const ULONG *ids)
     }
 }
 
+/* Fillers (2026-12-27): what vplarge.c took out of here moved the calls behind
+ * by 30 to 62 bytes, off the lines and cache sets they had in 0.76. Functions
+ * of n bytes, never called, as vprog.c's: glBindProgramARB, the two parameter
+ * calls and all from r2sEnable on are back in them. */
+#ifdef __GNUC__
+#define PROG_FILL(name, n) \
+    static void __attribute__((used, noinline)) name(void) { __asm__ volatile (".skip " #n); }
+#else
+#define PROG_FILL(name, n)
+#endif
+
+PROG_FILL(Prog_Fill0, 2004)
+
 static void I_BindProgram(ULONG target, ULONG id)
 {
     struct Rgl *r;
@@ -343,6 +356,8 @@ static void I_BindProgram(ULONG target, ULONG id)
     t->bound = id;
     VProg_Bind(&r->core, n->p);
 }
+
+PROG_FILL(Prog_Fill1, 10)
 
 static void I_ProgramString(ULONG target, ULONG format, LONG len, const void *string)
 {
@@ -401,6 +416,8 @@ static void I_ProgramString(ULONG target, ULONG format, LONG len, const void *st
     VProg_Bind(&r->core, n->p);     /* new inputs and outputs: the format follows */
 }
 
+PROG_FILL(Prog_Fill2, 2020)
+
 static void High(struct Rgl *r, ULONG e, const char *where)
 {
     if (e != 0)
@@ -426,6 +443,8 @@ static void I_ProgramEnvParameter(ULONG target, ULONG index, const float *v)
     }
     VProg_Env(&r->core, index, v);
 }
+
+PROG_FILL(Prog_Fill3, 8)
 
 static void I_ProgramLocalParameter(ULONG target, ULONG index, const float *v)
 {
@@ -454,6 +473,8 @@ static void I_ProgramLocalParameter(ULONG target, ULONG index, const float *v)
     }
     VProg_Local(n->p, index, v);
 }
+
+PROG_FILL(Prog_Fill4, 2030)
 
 static void I_Enable(ULONG cap, ULONG on)
 {
@@ -1021,4 +1042,4 @@ void RglProg_Free(void *rgl)
 
 /* 2026-12-27: what is linked behind keeps its place (vplarge.c took more
  * out of here than its calls brought) */
-const unsigned char RglProg_Pad[16] = { 0x52 };
+const unsigned char RglProg_Pad[16 + 62] = { 0x52 };   /* the fillers and this: 6 KB, no cache set moves */
