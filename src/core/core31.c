@@ -1222,6 +1222,14 @@ static void FboProg(struct Core *c, struct Core31X *x)
 
 void (*core31_units)(struct Core *c, ULONG *rx, ULONG *ry) = NULL;
 
+static void WinUnits(struct Core *c, ULONG *rx, ULONG *ry)
+{
+    *rx = 1;
+    *ry = 1;
+    if (core31_units != NULL)
+        core31_units(c, rx, ry);
+}
+
 /* The target changes between the window and a framebuffer object: what the
  * program set in its pixels, from the one's into the other's. With
  * supersampling the window's are 1 x 2 or 2 x 2 of the program's, and up to
@@ -1232,10 +1240,7 @@ static void FboUnits(struct Core *c, ULONG on)
 {
     ULONG rx, ry;
 
-    if (core31_units == NULL)
-        return;
-    rx = ry = 1;
-    core31_units(c, &rx, &ry);
+    WinUnits(c, &rx, &ry);
     if (rx * ry == 1)
         return;
     if (on)
@@ -2453,16 +2458,19 @@ void Core31_ClearAccum(struct Core *c, float r, float g, float b, float a)
 WORD *Core31_AccumBuf(struct Core *c, ULONG *w, ULONG *h)
 {
     struct Core31X *x;
-    ULONG bytes;
+    ULONG bytes, W, H;
 
     if ((x = X31(c, 1)) == NULL)
         return NULL;
-    if (x->acc == NULL || x->acc_w != c->target.width || x->acc_h != c->target.height)
+    WinUnits(c, &W, &H);
+    W = c->target.width / W;                /* the program's pixels, supersampled or not */
+    H = c->target.height / H;
+    if (x->acc == NULL || x->acc_w != W || x->acc_h != H)
     {
         if (x->acc != NULL)
             c->env.free(c->env.env, x->acc, x->acc_w * x->acc_h * 4 * sizeof(WORD));
         x->acc = NULL;
-        bytes = c->target.width * c->target.height * 4 * sizeof(WORD);
+        bytes = W * H * 4 * sizeof(WORD);
         x->acc = (WORD *) c->env.alloc(c->env.env, bytes);     /* zeros (MEMF_CLEAR) */
         if (x->acc == NULL)
         {
@@ -2470,8 +2478,8 @@ WORD *Core31_AccumBuf(struct Core *c, ULONG *w, ULONG *h)
             Core_Error(c, GL_OUT_OF_MEMORY);
             return NULL;
         }
-        x->acc_w = c->target.width;
-        x->acc_h = c->target.height;
+        x->acc_w = W;
+        x->acc_h = H;
     }
     *w = x->acc_w;
     *h = x->acc_h;
@@ -2481,6 +2489,7 @@ WORD *Core31_AccumBuf(struct Core *c, ULONG *w, ULONG *h)
 ULONG Core31_AccumArea(struct Core *c, LONG *px, LONG *py, LONG *pw, LONG *ph)
 {
     LONG x0, y0, x1, y1;
+    ULONG rx, ry;
 
     x0 = 0;
     y0 = 0;
@@ -2495,10 +2504,11 @@ ULONG Core31_AccumArea(struct Core *c, LONG *px, LONG *py, LONG *pw, LONG *ph)
     }
     if (x1 <= x0 || y1 <= y0)
         return 0;
-    *px = x0;
-    *py = y0;
-    *pw = x1 - x0;
-    *ph = y1 - y0;
+    WinUnits(c, &rx, &ry);                  /* the buffer's: the program's (whole: x0 >= 0, */
+    *px = x0 / (LONG) rx;                   /* the scissor box came in doubled) */
+    *py = y0 / (LONG) ry;
+    *pw = (x1 - x0) / (LONG) rx;
+    *ph = (y1 - y0) / (LONG) ry;
     return 1;
 }
 

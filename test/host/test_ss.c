@@ -15,6 +15,7 @@
  *   read     glReadPixels, partly outside the window too
  *   copy     glCopyTexImage2D, glCopyTexSubImage2D
  *   shot     mglWriteShotPPM's file
+ *   accum    glAccum, the accumulation buffer's clear, both in a scissor box
  *
  * The card is r200sim.c: the back buffer sits at the start of the pretended
  * video RAM, and p96LockBitMap gives a copy of it in the chip's byte order.
@@ -256,6 +257,7 @@ const MGLDispatchTable MiniGLDispatchTable =
     .GLCheckFramebufferStatus = Hook_GLCheckFramebufferStatus, .GLGenerateMipmap = Hook_GLGenerateMipmap,
     .GLRasterPos4f = Hook_GLRasterPos4f, .GLPixelZoom = Hook_GLPixelZoom, .GLDrawPixels = Hook_GLDrawPixels,
     .GLBitmap = Hook_GLBitmap, .GLReadPixels = Hook_GLReadPixels,
+    .GLAccum = Hook_GLAccum, .GLClearAccum = Hook_GLClearAccum,
     .MGLWriteShotPPM = Hook_MGLWriteShotPPM,
     .GLCopyTexImage2D = Hook_GLCopyTexImage2D, .GLCopyTexSubImage2D = Hook_GLCopyTexSubImage2D
 };
@@ -808,6 +810,34 @@ static void test_shot(void)
     }
 }
 
+static void test_accum(void)
+{
+    ULONG m;
+
+    for (m = 0; m < NMODE; m++)
+    {
+        Fresh(m);
+        Paint();
+        tab.GLClearAccum(X, 0.0f, 0.25f, 0.0f, 0.0f);
+        tab.GLClear(X, GL_ACCUM_BUFFER_BIT);
+        tab.GLAccum(X, GL_ACCUM, 0.5f);
+        tab.GLClear(X, GL_COLOR_BUFFER_BIT);
+        tab.GLAccum(X, GL_RETURN, 1.0f);
+        Same(m, "glAccum, the whole window");
+        /* a part: the load, the sum and the return in the scissor box */
+        tab.GLScissor(X, 6, 9, 40, 25);
+        tab.MGLSetState(X, GL_SCISSOR_TEST, GL_TRUE);
+        tab.GLAccum(X, GL_LOAD, 1.0f);
+        tab.GLAccum(X, GL_MULT, 0.5f);
+        tab.GLScissor(X, 10, 9, 20, 50);
+        tab.GLClear(X, GL_ACCUM_BUFFER_BIT);
+        tab.GLScissor(X, 0, 0, 40, 20);
+        tab.GLAccum(X, GL_RETURN, 2.0f);
+        Same(m, "glAccum in a scissor box");
+        CHECK_INT(Core_GetError(&core), GL_NO_ERROR);
+    }
+}
+
 int main(int argc, char **argv)
 {
     (void) argv;
@@ -823,5 +853,6 @@ int main(int argc, char **argv)
     test_read();
     test_copy();
     test_shot();
+    test_accum();
     return tk_done("test_ss");
 }
