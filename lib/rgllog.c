@@ -362,6 +362,11 @@ static void WriteCardLog(struct Rgl *r, struct LogOut *f)
             Put(f, ", stage 3 needed: "); PutU(f, k->wd_stage3);
         }
     }
+#ifdef RGL_FOGPROBE
+    Put(f, "\nfog probe (RadeonGLFogProbe, r2emit.h): "); PutU(f, R2E_FogMode ? R2E_FogMode + FOGP_MODES : R2E_FogProbe);
+    Put(f, "; PP_CNTL's fog switched: "); PutU(f, R2E_FogSwitches);
+    Put(f, ", writes the probe added: "); PutU(f, R2E_FogExtra);
+#endif
     /* the R200 hang's fix (compat.c Compat_HangWait), and with RGL_PROBES
      * the night's variants in ValidateOnce and probes */
 #ifndef RGL_PROBES

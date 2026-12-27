@@ -717,6 +717,14 @@ ULONG Hw_Rare(struct Core *c, ULONG d)
     }
     if (d & D_FOG)
         Fog_Emit(c);
+#ifdef RGL_FOGPROBE
+    if ((d & D_FOG) && R2E_FogPend && (R2E_FogProbe & FOGP_FIX) && c->hw_ppcntl != 0xffffffffUL)
+    {
+        R2E_Reg(c->cs, R_WAIT_UNTIL, R_WAIT_3D_IDLE);
+        R2E_Reg(c->cs, R_PP_CNTL, c->hw_ppcntl);
+        R2E_FogExtra += 2;
+    }
+#endif
     if (c->vp != NULL)
         d = VProg_Rare(c, d);       /* r200shaders: a running program back after a rebase (vprog.c) */
     return d;

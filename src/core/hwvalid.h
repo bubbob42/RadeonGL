@@ -313,6 +313,9 @@ static LONG HWV(ValidateOnce)(struct Core *c)
     ULONG v[2];
     float mvp[16];
     float k;
+#ifdef RGL_FOGPROBE
+    ULONG fog;                      /* 1: this block switches PP_CNTL's fog, 2: the TCL's fog mode */
+#endif
 
     d = c->dirty;
     if ((d & ~D_VTXFMT) == 0)
@@ -355,6 +358,29 @@ static LONG HWV(ValidateOnce)(struct Core *c)
         c->blend_since = 0;
         c->stat_unit_waits++;
     }
+#endif
+#ifdef RGL_FOGPROBE
+    fog = 0;                        /* r2emit.h; the defaults (D_INIT) are no switch */
+    if ((d & D_PPCNTL) && c->hw_ppcntl != 0xffffffffUL
+        && ((HWV(PpCntl)(c, units) ^ c->hw_ppcntl)
+            & ((R2E_FogProbe & FOGP_ANY_PP) ? 0xffffffffUL : FOGP_FOG_ENABLE)))
+    {
+        fog = 1;
+        R2E_FogPend = 1;
+        R2E_FogSwitches++;
+        if (R2E_FogProbe & FOGP_WAIT)
+        {
+            R2E_Reg(cs, R_WAIT_UNTIL, R_WAIT_3D_IDLE);
+            R2E_FogExtra++;
+        }
+        if ((R2E_FogProbe & FOGP_VECTOR) && (c->enables & EN_FOG))
+        {
+            c->hw_fog[1] = 0xffffffffUL;    /* Fog_Emit sends it (D_FOG came with the switch) */
+            R2E_FogExtra++;
+        }
+    }
+    if (d == D_ALL)
+        R2E_FogUcp = 0;             /* the defaults' */
 #endif
     if (d & D_VAP)
     {
@@ -443,6 +469,18 @@ static LONG HWV(ValidateOnce)(struct Core *c)
     if (d & D_SECNTL)
     {
         R2E_Reg(cs, R_SE_CNTL, HWV(SeCntl)(c));
+#ifdef RGL_FOGPROBE
+        if ((UcpCtl(c) ^ R2E_FogUcp) & FOGP_UCP_FOG)
+        {
+            fog |= 2;
+            R2E_FogUcp = UcpCtl(c);
+            if (R2E_FogProbe & FOGP_FLUSH_UCP)
+            {
+                R2E_Reg(cs, R_SE_TCL_STATE_FLUSH, 0);
+                R2E_FogExtra++;
+            }
+        }
+#endif
         R2E_Reg(cs, R_SE_TCL_UCP_VERT_BLEND_CTL, UcpCtl(c));
     }
     if (d & D_ZBIAS)
@@ -517,7 +555,31 @@ static LONG HWV(ValidateOnce)(struct Core *c)
             }
 #endif
             c->hw_ppcntl = v[0];
+#ifdef RGL_FOGPROBE
+            if ((fog & 1) && (R2E_FogProbe & FOGP_PP_GROUP))
+            {
+                v[0] = Core_Unit255(c->alpha_ref) | (Hw_DepthFunc(c->alpha_func) << R_ALPHA_TEST_SHIFT);
+                v[1] = Fog_Color(c);
+                R2E_Regs(cs, R_PP_MISC, 2, v);
+                R2E_FogExtra++;
+                v[0] = c->hw_ppcntl;
+            }
+            if ((fog & 1) && R2E_FogMode != 0)
+                Fog_Ahead(c);
+#endif
             R2E_Reg(cs, R_PP_CNTL, v[0]);
+#ifdef RGL_FOGPROBE
+            if ((fog & 1) && (R2E_FogProbe & FOGP_PP_TWICE))
+            {
+                R2E_Reg(cs, R_PP_CNTL, v[0]);
+                R2E_FogExtra++;
+            }
+            if ((fog & 1) && (R2E_FogProbe & FOGP_PP_RB3D) && !(c->comb_x & COMB_X_Z24))
+            {
+                R2E_Reg(cs, R_RB3D_CNTL, HWV(Rb3dCntl)(c));
+                R2E_FogExtra++;
+            }
+#endif
         }
     }
     if ((d & D_MATRIX) && (c->mv[c->mv_top].ver != c->hw_mv_ver
@@ -532,6 +594,13 @@ static LONG HWV(ValidateOnce)(struct Core *c)
         Light_Matrices(c);          /* lighting, fog, eye texgen: MV and its inverse transpose */
     if (d & (D_LIGHT | D_TEXGEN | D_FOG))
         d = Hw_Rare(c, d);          /* light.c */
+#ifdef RGL_FOGPROBE
+    if ((fog & 2) && (R2E_FogProbe & FOGP_UCP_AGAIN))
+    {
+        R2E_Reg(cs, R_SE_TCL_UCP_VERT_BLEND_CTL, UcpCtl(c));
+        R2E_FogExtra++;
+    }
+#endif
     /* a frame dropped while this was written (a flush in one of the
      * emitters): it went with the frame, and the rebase asked for all */
     c->dirty = (c->rebase_gen == gen) ? (d & D_VTXFMT) : D_ALL;

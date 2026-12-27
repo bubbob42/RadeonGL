@@ -59,6 +59,7 @@
 #include "fshader.h"
 #include "r200sim.h"
 #include "vaprule.h"
+#include "fogrule.h"
 #include "vp_sprite.h"
 #include "vp_transform.h"
 
@@ -167,6 +168,7 @@ static void T_GLTexParameteri(GLcontext x, GLenum t, GLenum p, GLint v) { (void)
 static void T_GLActiveTextureARB(GLcontext x, GLenum u) { (void) x; Core_ActiveTexture(&core, u); }
 static void T_GLAlphaFunc(GLcontext x, GLenum f, GLclampf r) { (void) x; Core_AlphaFunc(&core, f, r); }
 static void T_GLColorMask(GLcontext x, GLboolean r, GLboolean g, GLboolean b, GLboolean a) { (void) x; Core_ColorMask(&core, r, g, b, a); }
+static void T_GLFogfv(GLcontext x, GLenum p, GLfloat *v) { (void) x; Core_Fogfv(&core, p, v, 4); }
 static void T_GLPixelStorei(GLcontext x, GLenum p, GLint v) { (void) x; Core_PixelStore(&core, p, v); }
 static GLboolean T_GLIsEnabled(GLcontext x, GLenum c) { (void) x; return (GLboolean) Core_IsEnabled(&core, c); }
 static void T_MGLSetState(GLcontext x, GLenum cap, GLboolean on) { (void) x; Core_Enable(&core, cap, on); }
@@ -242,7 +244,7 @@ const MGLDispatchTable MiniGLDispatchTable =
     .GLViewport = T_GLViewport, .GLScissor = T_GLScissor, .GLCullFace = T_GLCullFace, .GLFrontFace = T_GLFrontFace,
     .GLBindTexture = T_GLBindTexture, .GLTexEnvi = T_GLTexEnvi, .GLTexParameteri = T_GLTexParameteri,
     .GLActiveTextureARB = T_GLActiveTextureARB, .GLAlphaFunc = T_GLAlphaFunc, .GLColorMask = T_GLColorMask,
-    .GLPixelStorei = T_GLPixelStorei, .GLIsEnabled = T_GLIsEnabled, .MGLSetState = T_MGLSetState,
+    .GLFogfv = T_GLFogfv, .GLPixelStorei = T_GLPixelStorei, .GLIsEnabled = T_GLIsEnabled, .MGLSetState = T_MGLSetState,
     .GLPolygonMode = T_GLPolygonMode, .GLClear = T_GLClear, .GLClearColor = T_GLClearColor,
     .GLDrawArrays = T_GLDrawArrays, .GLDrawElements = Hook_GLDrawElements,
     .GLEnableClientState = T_GLEnableClientState, .GLDisableClientState = T_GLDisableClientState,
@@ -569,6 +571,24 @@ static void B_Clear(void)
 }
 
 /* a second list called from this one, the viewport changed around it */
+/* the fog on, its colour changed, a clear in it, off again: the group of three
+ * registers at each (fogrule.h, in Render). r200sim.c draws no fog */
+static void B_Fog(void)
+{
+    static GLfloat col[2][4] = { { 0.0f, 0.0f, 1.0f, 1.0f }, { 0.0f, 1.0f, 0.0f, 1.0f } };
+
+    B_Marks();
+    tab.GLFogfv(X, GL_FOG_COLOR, col[0]);
+    tab.MGLSetState(X, GL_FOG, 1);
+    B_Marks();
+    tab.GLFogfv(X, GL_FOG_COLOR, col[1]);
+    B_Marks();
+    tab.GLClear(X, GL_COLOR_BUFFER_BIT);
+    B_Marks();
+    tab.MGLSetState(X, GL_FOG, 0);
+    B_Marks();
+}
+
 static void B_Nested(void)
 {
     tab.GLCallList(X, 7);
@@ -614,7 +634,7 @@ struct Body
 static const struct Body bodies[] = {
     { "marks", B_Marks, 0 }, { "viewport", B_Viewport, 0 }, { "scissor", B_Scissor, 0 }, { "cull", B_Cull, 0 },
     { "texture", B_Texture, 0 }, { "lines", B_Lines, 0 }, { "polymode", B_PolyMode, 0 }, { "clear", B_Clear, 0 },
-    { "nested", B_Nested, 0 }, { "fill", B_Fill, 1 }, { "line", B_Line, 1 }, { "point", B_Point, 1 }
+    { "nested", B_Nested, 0 }, { "fog", B_Fog, 0 }, { "fill", B_Fill, 1 }, { "line", B_Line, 1 }, { "point", B_Point, 1 }
 };
 #define NBODIES (sizeof(bodies) / sizeof(bodies[0]))
 
@@ -704,6 +724,7 @@ static void Issue(void (*draw)(void), ULONG how)
 /* --- the picture ------------------------------------------------------------------------ */
 
 static ULONG all_prog;               /* a program from the first draw to the last (vaprule.h) */
+static ULONG fog_changes;            /* draws with another fog than the one before (fogrule.h) */
 static ULONG by_hand;                /* the test set D_INIT behind a draw, as the library never does */
 
 static ULONG unseen;                 /* the TCL's vertex blending, which r200sim.c does not draw */
@@ -716,6 +737,7 @@ static void Render(const char *name)
     struct R2ChkCfg cfg;
     struct R2ChkState st;
     struct R2ChkError err;
+    struct FogRuleState fog;
     char path[160];
     ULONG n;
     LONG e;
@@ -747,6 +769,9 @@ static void Render(const char *name)
         printf("  %s: checker %s at %lu what 0x%lx value 0x%lx\n", name, R2Chk_ErrorName(e),
                (unsigned long) err.at, (unsigned long) err.what, (unsigned long) err.value);
     CHECK_INT(e, R2CE_OK);
+    memset(&fog, 0, sizeof(fog));
+    CHECK_INT(FogRule(&fog, stream, n, cs.swap), 0);
+    fog_changes += fog.changes;
     if (!by_hand)
     {
         if (VapRule(stream, n, cs.swap, all_prog) != 0)
@@ -933,6 +958,7 @@ static void test_lists(void)
                     Same(&got, &ref, name);
                 }
             }
+    CHECK(fog_changes >= 5 * NCAUSE * 4 * (NHOW - 1));  /* B_Fog's five, each way */
 }
 
 /* The marks by hand: the direct picture itself */

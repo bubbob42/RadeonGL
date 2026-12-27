@@ -179,6 +179,13 @@ void Hw_VertexFormat(struct Core *c, ULONG units)
     /* lighting, fog, texgen (light.c Core_Extras): the normal, the lit
      * colour, the fog factor's colour, computed texture coordinates */
     compsel = R_OUTPUT_XYZW | c->x_compsel;
+#ifdef RGL_FOGPROBE
+    if (R2E_FogPend && (R2E_FogProbe & FOGP_FLUSH_FMT))
+    {
+        R2E_Reg(c->cs, R_SE_TCL_STATE_FLUSH, 0);
+        R2E_FogExtra++;
+    }
+#endif
     /* RadeonGLTc4 (branch hang-probe): 4 coordinates out of TCL per unit
      * (input stays 2: TCL fills r = 0, q = 1), as Mesa always does */
 #ifdef RGL_PROBES
@@ -199,6 +206,14 @@ void Hw_VertexFormat(struct Core *c, ULONG units)
      * set_re_cntl_d3d does the same for cube, 3D and rectangle textures) */
     if (c->wide_on || c->hw_stq_d3d != 0)
         Tex13_ReCntl(c, units);
+#ifdef RGL_FOGPROBE
+    if (R2E_FogPend && (R2E_FogProbe & FOGP_PP_LAST) && c->hw_ppcntl != 0xffffffffUL)
+    {
+        R2E_Reg(c->cs, R_PP_CNTL, c->hw_ppcntl);
+        R2E_FogExtra++;
+    }
+    R2E_FogPend = 0;
+#endif
     c->hw_units = units;
     c->dirty &= ~D_VTXFMT;
 }

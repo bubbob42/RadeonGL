@@ -86,8 +86,15 @@ ULONG Texgen_Update(struct Core *c);
 /* Fog (fog.c): defaults; the shadows forgotten at D_INIT; the TCL's fog
  * mode bits for UCP_VERT_BLEND_CTL; what D_FOG asks for */
 void  Fog_Defaults(struct Core *c);
-void  Fog_Forget(struct Core *c);
+void  Fog_Forget(struct Core *c);   /* fogfinal.c, with fog.c's part: ...Base */
 void  Fog_Emit(struct Core *c);
+void  Fog_ForgetBase(struct Core *c);
+void  Fog_EmitBase(struct Core *c);
+void  Fog_Lead(struct Core *c);     /* fogfinal.c: a clear while the card has the fog on */
+#ifdef RGL_FOGPROBE
+ULONG Fog_Color(struct Core *c);    /* PP_FOG_COLOR's value (hwvalid.h, FOGP_PP_GROUP) */
+void  Fog_Ahead(struct Core *c);    /* the second round, ahead of a switch's PP_CNTL */
+#endif
 /* c->vnorm from lighting and the sphere maps (texgen.c) */
 void  Core_UpdateVnorm(struct Core *c);
 /* Core_SetStateHook's function, or NULL (texgen.c) */

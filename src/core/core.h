@@ -598,7 +598,8 @@ struct Core
     ULONG wide_line;                /* line_width > 1: SE_CNTL's WIDELINE_ENABLE */
     ULONG fog_tcl;                  /* fog_mode as UCP_VERT_BLEND_CTL's bits */
     ULONG pack_align, unpack_align; /* glPixelStorei (lib/rglread.c) */
-    ULONG hw_fog[3];                /* PP_FOG_COLOR, the vector's c and d as last emitted */
+    ULONG hw_fog[3];                /* PP_FOG_COLOR (~0 without fog: fogfinal.c), the vector's c and
+                                     * d as last emitted */
     ULONG hw_linew;                 /* SE_LINE_WIDTH as last emitted */
 
     /* minigl.library 29.1's other calls (compat.c, 2026-11-08): state they

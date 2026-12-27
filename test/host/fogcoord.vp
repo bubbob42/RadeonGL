@@ -1,0 +1,13 @@
+!!ARBvp1.0
+# fogcoord.vp -- test_fog.c (2026-12-27): a program that writes the fog
+# coordinate itself, from the depth.
+ATTRIB pos      = vertex.position;
+PARAM  mvp[4]   = { state.matrix.mvp };
+PARAM  mv[4]    = { state.matrix.modelview };
+DP4 result.position.x, mvp[0], pos;
+DP4 result.position.y, mvp[1], pos;
+DP4 result.position.z, mvp[2], pos;
+DP4 result.position.w, mvp[3], pos;
+DP4 result.fogcoord.x, mv[2], pos;
+MOV result.color, vertex.color;
+END

@@ -663,7 +663,7 @@ glquake glquake-data clean-glquake:
 
 # The GL core's modules (src/core): defined here, before the probe rules
 # that list them as prerequisites (those expand when the Makefile is read).
-CORE_MODULES    := core vram state matrix hwstate vertex texture get frame array light texgen fog arraylit compat polymode texview ucgrow tex13 arrayrun widelock extras ssaa vprog fshader arraysplit hangwait vpfinal clrfinal core31 vpparam texlost sprite vplarge autolock
+CORE_MODULES    := core vram state matrix hwstate vertex texture get frame array light texgen fog arraylit compat polymode texview ucgrow tex13 arrayrun widelock extras ssaa vprog fshader arraysplit hangwait vpfinal clrfinal core31 vpparam texlost sprite vplarge autolock fogfinal
 CORE_HDRS       := $(wildcard src/core/*.h)
 
 # --- Probes: the day-one tools for the real machine (docs/probes.md) --------
@@ -1215,6 +1215,16 @@ build/host/test_autolock.o: test/host/test_autolock.c build/host/vp_sprite.h bui
 build/host/test_autolock: build/host/test_autolock.o build/host/r200sim.o $(HOST_CORE_OBJS) $(HOST_R200_OBJS)
 	$(HOSTCC) $^ -o $@ -lm
 
+# The fog's registers as one group (src/core/fogfinal.c, 2026-12-27)
+build/host/vpt_%.h: test/host/%.vp tools/vpcompile.py
+	@mkdir -p build/host
+	$(PYTHON) -I tools/vpcompile.py $< -o $@ --c-array vpt_$*
+build/host/test_fog.o: test/host/test_fog.c test/host/fogrule.h build/host/vpt_fogcoord.h build/host/vp_transform.h
+	@mkdir -p build/host
+	$(HOSTCC) $(HOST_TST_CFLAGS) $(HOST_INC) -Isrc/core -Ibuild/host -c $< -o $@
+build/host/test_fog: build/host/test_fog.o $(HOST_CORE_OBJS) $(HOST_R200_OBJS)
+	$(HOSTCC) $^ -o $@ -lm
+
 # Programs drawing into a framebuffer object (src/core/core31.c, 2026-12-27):
 # the first draw after a bind, a present, a rebase, upright in the reference
 # rasteriser, build/host/fboprog-*.ppm
@@ -1273,7 +1283,7 @@ build/host/r200view: build/host/r200view.o build/host/r200sim.o
 	$(HOSTCC) $^ -o $@ -lm
 
 .PHONY: test
-test: build/host/test_r200 build/host/test_core build/host/test_sim build/host/test_pvs build/host/test_tex13 build/host/test_fshader build/host/test_afs build/host/test_vprog build/host/test_sprite build/host/test_vplarge build/host/test_vplib build/host/test_fboprog build/host/test_fbolist build/host/test_split build/host/test_autolock build/host/r200view build/host/test_flip build/host/test_cardmem build/host/test_prefs
+test: build/host/test_r200 build/host/test_core build/host/test_sim build/host/test_pvs build/host/test_tex13 build/host/test_fshader build/host/test_afs build/host/test_vprog build/host/test_sprite build/host/test_fog build/host/test_vplarge build/host/test_vplib build/host/test_fboprog build/host/test_fbolist build/host/test_split build/host/test_autolock build/host/r200view build/host/test_flip build/host/test_cardmem build/host/test_prefs
 	./build/host/test_r200
 	./build/host/test_core
 	./build/host/test_sim
@@ -1284,6 +1294,7 @@ test: build/host/test_r200 build/host/test_core build/host/test_sim build/host/t
 	./build/host/test_afs
 	./build/host/test_vprog
 	./build/host/test_sprite
+	./build/host/test_fog
 	./build/host/test_vplarge
 	./build/host/test_vplib
 	./build/host/test_fboprog
@@ -1400,14 +1411,15 @@ CORE_FINAL := hangwait vpfinal clrfinal vpparam
 # --late-from) -- linked behind everything, CORE_FINAL included: a new hook
 # there moves none of GLQuake's code
 # core31.o (src/core/core31.c, the core's part of the 31 slots) comes first
-CORE_V31   := core31 texlost sprite vplarge autolock
+CORE_V31   := core31 texlost sprite vplarge autolock fogfinal
 # 2026-12-24: cardmem.o behind all of them -- bitmaps without P96's copy in
 # fast RAM (lib/cardmem.c); 2026-12-26: core_sprite.o behind those -- point
 # sprites, a vertex program's point size (src/core/sprite.c); 2026-12-27:
 # core_vplarge.o behind those -- vertex programs over 64 instructions or 96
 # parameters (src/core/vplarge.c); core_autolock.o -- unlocked draws that lock
-# their own range (src/core/autolock.c)
-RGL31_LAST := core_core31 rgl31 rgl_dispatch31 cardmem core_texlost core_sprite core_vplarge core_autolock
+# their own range (src/core/autolock.c); core_fogfinal.o last -- the fog's
+# registers as one group (src/core/fogfinal.c)
+RGL31_LAST := core_core31 rgl31 rgl_dispatch31 cardmem core_texlost core_sprite core_vplarge core_autolock core_fogfinal
 # 2026-12-03, r200shaders: vertex-program objects and r200shaders.library's door (rglprog.c)
 # The dispatch object shrinks by a stub for every slot that becomes a hook
 # (the 29.1 calls of 2026-11-08: 708 bytes less), and the core in front of
@@ -1625,6 +1637,7 @@ GLGROW := dist/GLSmoke/GLGrow
 GLSPLIT := dist/GLSmoke/GLSplit
 GLMIX := dist/GLSmoke/GLMix
 GLFOG := dist/GLSmoke/GLFog
+GLFOGSW := dist/GLSmoke/GLFogSw
 GLLINES := dist/GLSmoke/GLLines
 GLCTXTASK := dist/GLSmoke/GLCtxTask
 GLPRIO    := dist/GLSmoke/GLPrio
@@ -1672,6 +1685,18 @@ $(GLFOG): glsmoke/glfog.c
 	@mkdir -p dist/GLSmoke
 	$(GCC_CC) -std=gnu99 -noixemul -m68060 -m68881 -O2 -Wall -Wextra -Wno-pointer-sign \
 	    -I$(MGL_SDK_INC) -o $@ glsmoke/glfog.c -Lsdk/minigl-29.1/lib -lminigl -lm -lamiga
+	GCC_OBJDUMP=$(GCC_OBJDUMP) $(PYTHON) -I tools/check_fpu060.py $@
+
+# 2026-12-27: does a switch of GL_FOG reach the very next draw? The fixed
+# function only; its PROBE=n is for a library built with
+# RGL_DEFS=-DRGL_FOGPROBE (src/r200/r2emit.h). For every CPU from the 68020 on
+.PHONY: glfogsw
+glfogsw: $(GLFOGSW)
+
+$(GLFOGSW): glsmoke/glfogsw.c $(MGL31_SDK_INC)/libraries/minigl_dispatch.h
+	@mkdir -p dist/GLSmoke
+	$(GCC_CC) -std=gnu99 -noixemul -m68020 -m68881 -O2 -Wall -Wextra -Wno-pointer-sign \
+	    -I$(MGL31_SDK_INC) -o $@ glsmoke/glfogsw.c -Lsdk/minigl-31/lib -lminigl -lamiga
 	GCC_OBJDUMP=$(GCC_OBJDUMP) $(PYTHON) -I tools/check_fpu060.py $@
 
 # 2026-11-30: GL_LINE_SMOOTH on the card -- smooth and plain lines side by
@@ -1916,7 +1941,7 @@ $(GLGLUT): glsmoke/glglut.c
 	GCC_OBJDUMP=$(GCC_OBJDUMP) $(PYTHON) -I tools/check_fpu060.py $@
 
 .PHONY: glsmoke
-glsmoke: $(GLV31) $(GLSPRITE) $(GLVPLARGE) $(GLPTRLATE) $(GLSMOKE) $(GLCOST) $(GLFILL) $(GLVIEW) $(GLGROW) $(GLSPLIT) $(GLMIX) $(GLFOG) $(GLLINES) $(GLCTXTASK) $(GLPRIO) $(GLVRAM) $(TOPAZSCR) $(GLLISTFIX) $(GLALPHAZ) $(GLVPROG) $(GLVPEDGE) $(GLVPAL) $(GLFPROG) $(GLMODES) $(GLWINDOW) $(GLLIGHT) $(GLCOMPAT) $(GLFILT) $(GLGLUT) $(RGL_LIB) $(R2S_LIB)
+glsmoke: $(GLV31) $(GLSPRITE) $(GLVPLARGE) $(GLPTRLATE) $(GLSMOKE) $(GLCOST) $(GLFILL) $(GLVIEW) $(GLGROW) $(GLSPLIT) $(GLMIX) $(GLFOG) $(GLFOGSW) $(GLLINES) $(GLCTXTASK) $(GLPRIO) $(GLVRAM) $(TOPAZSCR) $(GLLISTFIX) $(GLALPHAZ) $(GLVPROG) $(GLVPEDGE) $(GLVPAL) $(GLFPROG) $(GLMODES) $(GLWINDOW) $(GLLIGHT) $(GLCOMPAT) $(GLFILT) $(GLGLUT) $(RGL_LIB) $(R2S_LIB)
 	@mkdir -p dist/GLSmoke/Libs
 	@cp $(RGL_LIB) dist/GLSmoke/Libs/minigl.library
 	@cp $(R2S_LIB) dist/GLSmoke/Libs/r200shaders.library

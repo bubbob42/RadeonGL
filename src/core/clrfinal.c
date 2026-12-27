@@ -115,6 +115,8 @@ void Core_Clear(struct Core *c, ULONG mask)
     R2E_VertexFormat(cs, R_VTX_Z0 | (R_VTX_PK_RGBA << R_VTX_COLOR_0_SHIFT), 0,
                      R_VTX_Z0 | (R_VTX_PK_RGBA << R_VTX_COLOR_0_SHIFT), 0,
                      R_OUTPUT_XYZW | R_OUTPUT_COLOR_0);
+    if (c->hw_fog[0] != 0xffffffffUL)
+        Fog_Lead(c);                /* the fog goes off with PP_CNTL: its group (fogfinal.c) */
     R2E_Reg(cs, R_PP_CNTL, R_TEX_BLEND_0_ENABLE);
     R2E_Combiner(cs, 0, (R_TXC_ARG_DIFFUSE_COLOR << R_TXC_ARG_C_SHIFT) | R_TXC_OP_MADD,
                  R_TXC_CLAMP_0_1 | R_TXC_OUTPUT_REG_R0,
