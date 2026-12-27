@@ -1144,7 +1144,7 @@ void Hook_GLTexEnvi(GLcontext context, GLenum target, GLenum pname, GLint param)
     NOTE("glTexEnvi", param);
 }
 
-void Hook_GLDrawElements(GLcontext context, GLenum mode, GLsizei count, GLenum type, const GLvoid *indices)
+void RglHook_GLDrawElements(GLcontext context, GLenum mode, GLsizei count, GLenum type, const GLvoid *indices)
 {
     (void) context; GUARD;
     Core_DrawElements(C, mode, count, type, indices);

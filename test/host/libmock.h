@@ -35,6 +35,7 @@ APTR AllocMem(ULONG size, ULONG flags);
 void CopyMem(const void *from, void *to, ULONG size);
 void Forbid(void);
 void Permit(void);
+struct Task *FindTask(STRPTR name);
 struct MsgPort *FindPort(STRPTR name);
 struct SignalSemaphore *FindSemaphore(STRPTR name);
 void AddSemaphore(struct SignalSemaphore *s);

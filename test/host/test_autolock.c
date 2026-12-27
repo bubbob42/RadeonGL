@@ -1,6 +1,6 @@
 /*
- * test_autolock.c -- glDrawArrays without a lock takes one for itself
- * (src/core/autolock.c, 2026-12-27).
+ * test_autolock.c -- glDrawArrays and glDrawElements without a lock take one
+ * for themselves (src/core/autolock.c, 2026-12-27).
  *
  * Each draw is made twice from the same calls: with the switch off, vertex
  * by vertex as up to 0.76, and with it on. The command stream is read
@@ -24,6 +24,17 @@
  *   dropped   the frame lost at every place in the draw
  *   memory    no memory for the indices, the video RAM out of reach
  *   switch    the minimum, asked once a context, 0 for never
+ *
+ * and for glDrawElements, which the library's hook asks for (rgl31.c):
+ *
+ *   ixmodes   every mode and index type, lists in and out of order
+ *   ixlayouts, ixstates: as above
+ *   ixrange   sparse lists around the limit, index 0xffff, 32-bit indices
+ *             past 65535, the stream's size
+ *   ixerrors  as above, and a program that is not valid
+ *   ixchange  other indices at the same address, static hints on
+ *   ixlock    the program's own locks
+ *   ixdropped, ixmemory, ixswitch: as above
  */
 
 #include <stddef.h>
@@ -467,6 +478,32 @@ static void Arrays(const struct Layout *l)
 /* --- one draw as the library makes it (rgltable.c: V31_Prep, the program, the
  * hook, V31_Post) ---------------------------------------------------------------- */
 
+/* not NULL: Both's draw is a glDrawElements of this list */
+static const void *ix_list;
+static ULONG ix_type;
+
+/* rgl31.c's Hook_GLDrawElements, then Rgltab_DrawElementsNoEbo */
+static ULONG DrawIx(ULONG mode, LONG count, ULONG type, const void *idx)
+{
+    struct CoreAuto a;
+    ULONG on;
+
+    on = Core_AutoElements(&core, &a, mode, count, type, idx);
+    if (Sprite_Active(&core) || Core31_Active(&core))
+    {
+        Sprite_Sync(&core);
+        (void) Core31_Prep(&core);
+        Sprite_Points(&core, mode);
+    }
+    if (!(VProg_Enabled(&core) && VProg_Prepare(&core)))
+        Core_DrawElementsX(&core, mode, count, type, idx);
+    Sprite_Post(&core);
+    Core31_Post(&core);
+    if (on)
+        Core_AutoDone(&core, &a);
+    return on;
+}
+
 static void Draw(ULONG mode, LONG first, LONG count)
 {
     if (Sprite_Active(&core) || Core31_Active(&core))
@@ -488,10 +525,25 @@ struct After { struct Core c; UWORD fb[W_ * H_]; UWORD z[W_ * H_]; ULONG cmd_n; 
 static struct After after[2];
 static ULONG *old_cmd;
 
+/* What GLBench measured for glDrawElements (autolock.c), us: 17 and 11 an
+ * index unlocked, 95 and 3 a vertex of the range locked */
+#define IX_FIXED 78
+static ULONG Worth(ULONG n, ULONG range) { return 95 + 3 * range < 17 + 11 * n; }
+static ULONG Widest(ULONG n)
+{
+    ULONG w;
+
+    for (w = 0; Worth(n, w + 1); w++)
+        ;
+    return w;
+}
+
+/* min 1: a lock wherever it can be */
 static void Begin(ULONG way, ULONG min)
 {
     Fresh();
     core_auto_min = way ? min : NEVER;
+    core_autoix_fixed = !way ? NEVER : (min == 1) ? 1 : IX_FIXED;
     out = &rec[way];
     out->n = out->prims = out->packets = out->indexed = 0;
 }
@@ -596,10 +648,14 @@ typedef void (*Fn)(const struct Layout *l);
 static void Both(const struct Layout *l, Fn state, ULONG mode, LONG first, LONG count, ULONG taken, ULONG min)
 {
     ULONG way;
+    float cur[2][8];
     static char text[160];
 
-    snprintf(text, sizeof(text), "%s, mode %lu, first %ld, count %ld, min %lu", l->name, (unsigned long) mode,
-             (long) first, (long) count, (unsigned long) min);
+    memset(cur, 0, sizeof(cur));
+
+    snprintf(text, sizeof(text), "%s, %s mode %lu, first %ld, count %ld, min %lu", l->name,
+             ix_list == NULL ? "" : ix_type == GL_UNSIGNED_SHORT ? "words," : ix_type == GL_UNSIGNED_BYTE ? "bytes,"
+             : "longs,", (unsigned long) mode, (long) first, (long) count, (unsigned long) min);
     what = text;
     paint = count <= 64 || (count <= 301 && mode < GL_TRIANGLE_FAN);
     for (way = 0; way < 2; way++)
@@ -611,7 +667,12 @@ static void Both(const struct Layout *l, Fn state, ULONG mode, LONG first, LONG 
         Arrays(l);
         if (state != NULL)
             state(l);
-        Draw(mode, first, count);
+        if (ix_list != NULL)
+            (void) DrawIx(mode, count, ix_type, ix_list);
+        else
+            Draw(mode, first, count);
+        Core_GetFloatv(&core, GL_CURRENT_COLOR, cur[way]);
+        Core_GetFloatv(&core, GL_CURRENT_TEXTURE_COORDS, cur[way] + 4);
         /* a program going on without glColor and glTexCoord */
         Draw(GL_TRIANGLES, 3, 3);
         Core_EnableClientState(&core, GL_VERTEX_ARRAY, 0);
@@ -628,6 +689,7 @@ static void Both(const struct Layout *l, Fn state, ULONG mode, LONG first, LONG 
         End(way);
     }
     CHECK_INT(Differ(0), 0);
+    CHECK_INT(memcmp(cur[0], cur[1], sizeof(cur[0])), 0);
     if (taken == 0)
         CHECK(SameStream());
     if (taken == 1)
@@ -681,6 +743,8 @@ static void test_layouts(void)
         }
     }
 }
+
+static void List(ULONG type, ULONG kind, ULONG first, ULONG range, ULONG count);
 
 /* states: what each does before the draws */
 static void SFlat(const struct Layout *l) { (void) l; Core_ShadeModel(&core, GL_FLAT); }
@@ -827,7 +891,7 @@ static void SEmpty(const struct Layout *l)
 static void SLittle(const struct Layout *l) { (void) l; Core_Enable(&core, MGL_ARRAY_TRANSFORMATIONS, 0); }
 static void SNoStream(const struct Layout *l) { (void) l; core.stream_size = 0; }
 
-static void test_states(void)
+static void States(ULONG elements)
 {
     /* taken: as Both; 3: but for the modes a polygon mode draws */
     static const struct { const char *name; Fn fn; ULONG taken; } st[] = {
@@ -851,11 +915,19 @@ static void test_states(void)
             l.name = st[i].name;
             t = (mode == GL_LINE_LOOP) ? 0 : st[i].taken;
             if (t == 3)
-                t = (mode < GL_TRIANGLES) ? 1 : 2;
+                t = elements ? 0 : (mode < GL_TRIANGLES) ? 1 : 2;
+            if (elements)
+                List(GL_UNSIGNED_SHORT, 2, 2, 35, 40);
             Both(&l, st[i].fn, mode, 2, 40, t, MIN);
+            if (elements)
+                List(GL_UNSIGNED_INT, 2, 100, 500, 600);
             Both(&l, st[i].fn, mode, 0, 600, t, MIN);
         }
+    ix_list = NULL;
 }
+
+static void test_states(void) { States(0); }
+static void test_ixstates(void) { States(1); }
 
 /* the stream at its size: SetStream before the draw */
 static ULONG set_stream;
@@ -1252,6 +1324,449 @@ static void test_switch(void)
     answer = 0;
 }
 
+/* --- glDrawElements --------------------------------------------------------------- */
+
+#define NI 70100
+static ULONG ix_mem[NI];
+
+/* count indices over the range vertices from first on, both ends of it used
+ * (count >= 2). kind 0: in order; 1: backwards; 2: anyhow, some of them twice */
+static void List(ULONG type, ULONG kind, ULONG first, ULONG range, ULONG count)
+{
+    ULONG i, v;
+
+    for (i = 0; i < count; i++)
+    {
+        v = (count <= 1) ? 0 : (range >= count) ? i * (range - 1) / (count - 1) : i % range;
+        if (kind == 1)
+            v = range - 1 - v;
+        else if (kind == 2 && i > 1)
+            v = (((i + salt) * 2654435761UL) >> 7) % range;
+        else if (kind == 2)
+            v = i ? 0 : range - 1;
+        v += first;
+        if (type == GL_UNSIGNED_SHORT)
+            ((UWORD *) (void *) ix_mem)[i] = (UWORD) v;
+        else if (type == GL_UNSIGNED_BYTE)
+            ((UBYTE *) (void *) ix_mem)[i] = (UBYTE) v;
+        else
+            ix_mem[i] = v;
+    }
+    ix_list = ix_mem;
+    ix_type = type;
+}
+
+static const ULONG ix_types[3] = { GL_UNSIGNED_SHORT, GL_UNSIGNED_BYTE, GL_UNSIGNED_INT };
+
+static void test_ixmodes(void)
+{
+    static const LONG counts[] = { 1, 2, 3, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 18, 36, 64, 100, 254, 255, 256, 257, 258, 259,
+                                   260, 511, 515, 1000 };
+    ULONG mode, i, t, kind, n, range;
+
+    salt = 0;
+    Fill(&layouts[1], 0, 1100);
+    for (mode = 0; mode <= GL_POLYGON; mode++)
+        for (i = 0; i < sizeof(counts) / sizeof(counts[0]); i++)
+            for (t = 0; t < 3; t++)
+                for (kind = 0; kind < 3; kind++)
+                {
+                    n = (ULONG) counts[i];
+                    range = (kind == 2) ? (n + 1) / 2 : n;
+                    if (ix_types[t] == GL_UNSIGNED_BYTE && range > 200)
+                        range = 200;
+                    List(ix_types[t], kind, 50, range, n);
+                    Both(&layouts[1], NULL, mode, 50, (LONG) n, Worth(n, range) && mode != GL_LINE_LOOP, MIN);
+                    if (n <= 16)
+                        Both(&layouts[1], NULL, mode, 50, (LONG) n, 2, 1);
+                }
+    ix_list = NULL;
+}
+
+static void test_ixlayouts(void)
+{
+    ULONG i, mode;
+
+    for (i = 0; i < LAYOUTS; i++)
+    {
+        salt = i;
+        Fill(&layouts[i], 0, 1100);
+        for (mode = 0; mode <= GL_POLYGON; mode++)
+        {
+            List(ix_types[i % 3], 2, 5, 20, 24);
+            Both(&layouts[i], NULL, mode, 5, 24, layouts[i].fast && mode != GL_LINE_LOOP, MIN);
+            List(ix_types[(i & 1) * 2], 2, 700, 250, 301);
+            Both(&layouts[i], NULL, mode, 700, 301, layouts[i].fast && mode != GL_LINE_LOOP, MIN);
+        }
+    }
+    ix_list = NULL;
+}
+
+static void test_ixrange(void)
+{
+    static const LONG counts[] = { 8, 9, 10, 12, 13, 24, 30, 100, 1000 };
+    const struct Layout *l;
+    struct CoreAuto a;
+    ULONG i, n, w, mode, need;
+
+    l = &layouts[1];
+    salt = 7;
+    Fill(l, 0, NV);
+    for (i = 0; i < sizeof(counts) / sizeof(counts[0]); i++)
+        for (mode = 0; mode <= GL_POLYGON; mode++)
+        {
+            /* few vertices of a wide range: up to the limit, one more, far more */
+            n = (ULONG) counts[i];
+            w = Widest(n);
+            List(GL_UNSIGNED_SHORT, 0, 3, w, n);
+            Both(l, NULL, mode, 3, (LONG) n, mode != GL_LINE_LOOP, MIN);
+            List(GL_UNSIGNED_SHORT, 1, 3, w + 1, n);
+            Both(l, NULL, mode, 3, (LONG) n, 0, MIN);
+            CHECK(w < 60000);
+            List(GL_UNSIGNED_INT, 0, 0, 60000, n);
+            Both(l, NULL, mode, 0, (LONG) n, 0, MIN);
+            if (n < 10)
+                continue;                               /* as many vertices as indices: from 10 on */
+            /* the last vertex a word can name */
+            List(GL_UNSIGNED_SHORT, 2, 65536 - n, n, n);
+            Both(l, NULL, mode, (LONG) (65536 - n), (LONG) n, mode != GL_LINE_LOOP, MIN);
+            /* longs past it: across, and all behind it */
+            List(GL_UNSIGNED_INT, 2, 65536 - n / 2, n, n);
+            Both(l, NULL, mode, (LONG) (65536 - n / 2), (LONG) n, mode != GL_LINE_LOOP, MIN);
+            List(GL_UNSIGNED_INT, 1, 69000, n, n);
+            Both(l, NULL, mode, 69000, (LONG) n, mode != GL_LINE_LOOP, MIN);
+        }
+    /* the stream holds it, or not: no pieces here */
+    for (mode = 0; mode <= GL_POLYGON; mode++)
+    {
+        n = 1200;
+        need = ((1000 * 24 + 31) & ~31UL) + ((n * 2 + 31) & ~31UL);
+        List(GL_UNSIGNED_SHORT, 2, 0, 1000, n);
+        set_stream = need;
+        Both(l, SStream, mode, 0, (LONG) n, mode != GL_LINE_LOOP, MIN);
+        set_stream = need - 32;
+        Both(l, SStream, mode, 0, (LONG) n, 0, MIN);
+    }
+    List(GL_UNSIGNED_SHORT, 2, 0, 15000, 65535);
+    Both(l, NULL, GL_TRIANGLES, 0, 65535, 1, MIN);
+    List(GL_UNSIGNED_SHORT, 2, 0, 15000, 65536);
+    Both(l, NULL, GL_TRIANGLES, 0, 65536, 0, MIN);
+    List(GL_UNSIGNED_INT, 0, 0, 70000, 65535);
+    Both(l, NULL, GL_TRIANGLES, 0, 65535, 0, MIN);
+    /* what no array reaches is not asked to: the answer alone */
+    Begin(1, MIN);
+    Arrays(l);
+    List(GL_UNSIGNED_INT, 0, 0x7ffffff0UL, 15, 15);
+    CHECK_INT(Core_AutoElements(&core, &a, GL_TRIANGLES, 15, GL_UNSIGNED_INT, ix_mem), 1);
+    CHECK_INT(core.lock_first, 0x7ffffff0L);
+    Core_AutoDone(&core, &a);
+    List(GL_UNSIGNED_INT, 0, 0x7ffffff0UL, 17, 17);
+    CHECK_INT(Core_AutoElements(&core, &a, GL_TRIANGLES, 17, GL_UNSIGNED_INT, ix_mem), 0);
+    List(GL_UNSIGNED_INT, 0, 0xfffffff0UL, 15, 15);
+    CHECK_INT(Core_AutoElements(&core, &a, GL_TRIANGLES, 15, GL_UNSIGNED_INT, ix_mem), 0);
+    CHECK_INT(Core_AutoElements(&core, &a, GL_TRIANGLES, 15, GL_UNSIGNED_INT, NULL), 0);
+    CHECK_INT(core.lock_count, 0);
+    ix_list = NULL;
+}
+
+static void test_ixerrors(void)
+{
+    static const struct { ULONG mode; LONG count; ULONG type; ULONG err; } e[] = {
+        { GL_TRIANGLES, -1, GL_UNSIGNED_SHORT, GL_INVALID_VALUE },
+        { GL_TRIANGLES, -70000, GL_UNSIGNED_SHORT, GL_INVALID_VALUE },
+        { GL_POLYGON + 1, 30, GL_UNSIGNED_SHORT, GL_INVALID_ENUM }, { 0x1234, 30, GL_UNSIGNED_INT, GL_INVALID_ENUM },
+        { GL_TRIANGLES, 30, GL_FLOAT, GL_INVALID_ENUM }, { GL_TRIANGLES, 30, GL_SHORT, GL_INVALID_ENUM },
+        { GL_TRIANGLES, 0, GL_UNSIGNED_SHORT, GL_NO_ERROR }
+    };
+    ULONG i, way;
+    float col[2][4];
+
+    salt = 0;
+    Fill(&layouts[1], 0, 100);
+    List(GL_UNSIGNED_INT, 0, 0, 30, 30);
+    for (i = 0; i < sizeof(e) / sizeof(e[0]); i++)
+    {
+        what = "errors, elements";
+        for (way = 0; way < 2; way++)
+        {
+            Begin(way, MIN);
+            Arrays(&layouts[1]);
+            CHECK_INT(DrawIx(e[i].mode, e[i].count, e[i].type, ix_mem), 0);
+            CHECK_HEX(Core_GetError(&core), e[i].err);
+            End(way);
+        }
+        CHECK_INT(Differ(0), 0);
+        CHECK(SameStream());
+        CHECK_INT(rec[1].prims, 0);
+    }
+    for (i = 0; i < 2; i++)
+    {
+        what = i ? "no vertex array, elements" : "inside glBegin, elements";
+        for (way = 0; way < 2; way++)
+        {
+            Begin(way, MIN);
+            Arrays(&layouts[1]);
+            if (i)
+                Core_EnableClientState(&core, GL_VERTEX_ARRAY, 0);
+            else
+                Core_Begin(&core, GL_TRIANGLES);
+            CHECK_INT(DrawIx(GL_TRIANGLES, 30, GL_UNSIGNED_INT, ix_mem), 0);
+            CHECK_HEX(Core_GetError(&core), i ? GL_NO_ERROR : GL_INVALID_OPERATION);
+            if (!i)
+                Core_End(&core);
+            End(way);
+        }
+        CHECK_INT(Differ(0), 0);
+        CHECK(SameStream());
+    }
+    /* a program that is not valid: one error, nothing drawn, the current
+     * colour the program's own still */
+    for (way = 0; way < 2; way++)
+    {
+        what = "refused, elements";
+        Begin(way, MIN);
+        Arrays(&layouts[1]);
+        Core_Color4ub(&core, 1, 2, 3, 4);
+        VProg_Enable(&core, 1);
+        CHECK_INT(DrawIx(GL_TRIANGLES, 30, GL_UNSIGNED_INT, ix_mem), way);
+        CHECK_HEX(Core_GetError(&core), GL_INVALID_OPERATION);
+        CHECK_HEX(Core_GetError(&core), GL_NO_ERROR);
+        CHECK_INT(core.lock_count, 0);
+        Core_GetFloatv(&core, GL_CURRENT_COLOR, col[way]);
+        VProg_Enable(&core, 0);
+        End(way);
+    }
+    CHECK_INT(Differ(0), 0);
+    CHECK_INT(rec[1].prims, 0);
+    CHECK_INT(memcmp(col[0], col[1], sizeof(col[0])), 0);
+    ix_list = NULL;
+}
+
+/* The list changes at its address, and the vertices, with the hints on that
+ * promise the opposite; the program's own locked draw of the same list
+ * between, whose promise holds */
+static void test_ixchange(void)
+{
+    static const ULONG lay[] = { 3, 4, 2 };
+    static UWORD ix[60];
+    ULONG k, way, i, r, a, u;
+
+    for (k = 0; k < 3; k++)
+    {
+        what = "ixchange";
+        for (way = 0; way < 2; way++)
+        {
+            Begin(way, MIN);
+            Arrays(&layouts[lay[k]]);
+            Hints(1);
+            a = core.static_arrays;
+            u = core.static_indices;
+            CHECK(a != 0 && u != 0);
+            for (r = 0; r < 6; r++)
+            {
+                salt = 0;
+                Fill(&layouts[lay[k]], 0, 60);
+                for (i = 0; i < 60; i++)
+                    ix[i] = (UWORD) (59 - i);
+                Core_LockArrays(&core, 0, 60);
+                CHECK_INT(DrawIx(GL_TRIANGLES, 60, GL_UNSIGNED_SHORT, ix), 0);
+                Core_UnlockArrays(&core);
+                salt = 1 + r / 2 * 2 + (r & 1) * 40;
+                Fill(&layouts[lay[k]], 0, 60);
+                for (i = 0; i < 60; i++)
+                    ix[i] = (UWORD) ((i * (r + 1) + r) % 59);
+                CHECK_INT(DrawIx(GL_TRIANGLES, 60, GL_UNSIGNED_SHORT, ix), way);
+                CHECK_INT(core.static_arrays, a);
+                CHECK_INT(core.static_indices, u);
+                CHECK_INT(core.static_tag, 7);
+                CHECK_INT(core.dynamic_arrays, 0);
+                CHECK_INT(core.no_ucache, 0);
+                CHECK_INT(core.lock_count, 0);
+                CHECK(way == 0 || core.lk_valid == 0);
+                if (r == 3)
+                {
+                    Catch();
+                    Core_GpuIdle(&core);
+                }
+            }
+            CHECK_INT(Core_GetError(&core), GL_NO_ERROR);
+            End(way);
+        }
+        CHECK_INT(Differ(0), 0);
+        CHECK_INT(rec[1].indexed, 12);
+        CHECK_INT(rec[0].indexed, 6);
+        CHECK_INT(after[1].c.stat_uc_hits, after[0].c.stat_uc_hits);
+        CHECK_INT(after[1].c.uq_n, after[0].c.uq_n);
+    }
+}
+
+/* the program's locks: its draws are its own, dword for dword */
+static void test_ixlock(void)
+{
+    const struct Layout *l;
+    ULONG way, i;
+
+    l = &layouts[2];
+    salt = 4;
+    Fill(l, 0, 200);
+    List(GL_UNSIGNED_SHORT, 2, 3, 60, 90);
+    what = "locks, elements";
+    for (way = 0; way < 2; way++)
+    {
+        Begin(way, MIN);
+        Arrays(l);
+        for (i = 0; i < 3; i++)
+        {
+            Core_LockArrays(&core, 0, 100);
+            CHECK_INT(DrawIx(GL_TRIANGLES, 90, GL_UNSIGNED_SHORT, ix_mem), 0);
+            CHECK_INT(core.lock_count, 100);
+            Core_UnlockArrays(&core);
+            Core_LockArrays(&core, 0, 40);              /* reached out of */
+            CHECK_INT(DrawIx(GL_TRIANGLES, 90, GL_UNSIGNED_SHORT, ix_mem), 0);
+            CHECK_INT(core.lock_count, 40);
+            Core_UnlockArrays(&core);
+        }
+        CHECK_INT(Core_GetError(&core), GL_NO_ERROR);
+        End(way);
+    }
+    CHECK_INT(Differ(0), 0);
+    CHECK(SameStream());
+    for (way = 0; way < 2; way++)
+    {
+        Begin(way, MIN);
+        Arrays(l);
+        for (i = 0; i < 3; i++)
+        {
+            CHECK_INT(DrawIx(GL_TRIANGLES, 90, GL_UNSIGNED_SHORT, ix_mem), way);
+            CHECK_INT(core.lock_count, 0);
+            CHECK_INT(core.lock_first, i ? 3 : 0);
+            Core_LockArrays(&core, 3, 100);
+            CHECK_INT(DrawIx(GL_TRIANGLES, 90, GL_UNSIGNED_SHORT, ix_mem), 0);
+            Core_UnlockArrays(&core);
+            CHECK_INT(DrawIx(GL_TRIANGLES, 90, GL_UNSIGNED_SHORT, ix_mem), way);
+        }
+        CHECK_INT(Core_GetError(&core), GL_NO_ERROR);
+        End(way);
+    }
+    CHECK_INT(Differ(0), 0);
+    CHECK_INT(rec[1].indexed, rec[0].indexed + 6);
+    ix_list = NULL;
+}
+
+static void test_ixdropped(void)
+{
+    const struct Layout *l;
+    ULONG left, hit;
+
+    l = &layouts[1];
+    salt = 9;
+    Fill(l, 0, 100);
+    List(GL_UNSIGNED_SHORT, 2, 10, 50, 60);
+    paint = 0;
+    hit = 0;
+    for (need_how = 0; need_how < 2; need_how++)
+        for (left = 0; left < 900; left += 7)
+        {
+            what = "dropped, elements";
+            Begin(1, MIN);
+            Arrays(l);
+            CHECK_INT(DrawIx(GL_TRIANGLES, 60, GL_UNSIGNED_SHORT, ix_mem), 1);
+            Catch();
+            out->n = out->prims = out->packets = out->indexed = 0;
+            cs.need = Need;
+            needs = 0;
+            cs.end = cs.ptr + left;
+            CHECK_INT(DrawIx(GL_TRIANGLES, 60, GL_UNSIGNED_SHORT, ix_mem), 1);
+            cs.need = NULL;
+            cs.end = cmd + CMD_DW;
+            hit += needs != 0;
+            CHECK(needs <= 1);
+            CHECK_INT(core.lock_count, 0);
+            CHECK_INT(core.lk_valid, 0);
+            Catch();
+            CHECK_INT(out->indexed, 1);
+            CHECK_INT(Core_GetError(&core), GL_NO_ERROR);
+            CHECK_INT(cs.error, R2_OK);
+            Checked();
+        }
+    CHECK(hit > 50);
+    paint = 1;
+    ix_list = NULL;
+}
+
+static void test_ixmemory(void)
+{
+    ULONG mode;
+
+    salt = 2;
+    Fill(&layouts[1], 0, 200);
+    List(GL_UNSIGNED_SHORT, 2, 10, 80, 100);
+    for (mode = 0; mode <= GL_POLYGON; mode++)
+    {
+        lost = 0;
+        begins = 0;
+        Both(&layouts[1], SDirect, mode, 10, 100, mode != GL_LINE_LOOP, MIN);
+        CHECK(mode == GL_LINE_LOOP || begins > 0);
+        lost = 1;
+        Both(&layouts[1], SDirect, mode, 10, 100, 2, MIN);
+        CHECK_INT(core.stat_lock_draws, 0);
+        lost = 0;
+    }
+    ix_list = NULL;
+}
+
+static void test_ixswitch(void)
+{
+    what = "switch, elements";
+    salt = 0;
+    Fill(&layouts[1], 0, 1100);
+    List(GL_UNSIGNED_SHORT, 0, 0, 100, 100);
+    out = &rec[0];
+    core_autoix_ask = NULL;
+    core_auto_ask = NULL;
+    Fresh();
+    Arrays(&layouts[1]);
+    CHECK_INT(core_autoix_fixed, 0);
+    CHECK_INT(DrawIx(GL_POINTS, 9, GL_UNSIGNED_SHORT, ix_mem), 0);
+    CHECK_INT(core_autoix_fixed, IX_FIXED);
+    CHECK_INT(DrawIx(GL_POINTS, 10, GL_UNSIGNED_SHORT, ix_mem), 1);
+    core_autoix_ask = Ask;
+    asked = 0;
+    answer = 0;                                         /* never, and glDrawArrays as ever */
+    Fresh();
+    Arrays(&layouts[1]);
+    CHECK_INT(DrawIx(GL_POINTS, 100, GL_UNSIGNED_SHORT, ix_mem), 0);
+    CHECK_INT(DrawIx(GL_POINTS, 100, GL_UNSIGNED_SHORT, ix_mem), 0);
+    CHECK_INT(asked, 1);
+    CHECK_INT(Locks(MIN), 1);
+    answer = 1;                                         /* nearly always */
+    Fresh();
+    Arrays(&layouts[1]);
+    CHECK_INT(DrawIx(GL_POINTS, 3, GL_UNSIGNED_SHORT, ix_mem), 0);
+    CHECK_INT(DrawIx(GL_POINTS, 4, GL_UNSIGNED_SHORT, ix_mem), 1);
+    CHECK_INT(asked, 2);
+    answer = 700;                                       /* 1100 - 300 is more, 1089 - 297 too, 957 - 261 not */
+    Fresh();
+    Arrays(&layouts[1]);
+    CHECK_INT(DrawIx(GL_POINTS, 99, GL_UNSIGNED_SHORT, ix_mem), 1);
+    CHECK_INT(DrawIx(GL_POINTS, 88, GL_UNSIGNED_SHORT, ix_mem), 1);
+    CHECK_INT(DrawIx(GL_POINTS, 87, GL_UNSIGNED_SHORT, ix_mem), 0);
+    answer = 0xfffffffeUL;
+    Fresh();
+    Arrays(&layouts[1]);
+    CHECK_INT(DrawIx(GL_POINTS, 100, GL_UNSIGNED_SHORT, ix_mem), 0);
+    CHECK_INT(asked, 4);
+    core_auto_ask = Ask;                                /* and the other way round */
+    core_autoix_ask = NULL;
+    answer = 0;
+    Fresh();
+    Arrays(&layouts[1]);
+    CHECK_INT(Locks(100), 0);
+    CHECK_INT(DrawIx(GL_POINTS, 10, GL_UNSIGNED_SHORT, ix_mem), 1);
+    core_auto_ask = NULL;
+    ix_list = NULL;
+}
+
 /* test_autolock [name]: that test only */
 int main(int argc, char **argv)
 {
@@ -1259,7 +1774,11 @@ int main(int argc, char **argv)
         { "modes", test_modes }, { "layouts", test_layouts }, { "states", test_states },
         { "limits", test_limits }, { "errors", test_errors }, { "changing", test_changing },
         { "lock", test_lock }, { "dropped", test_dropped }, { "memory", test_memory },
-        { "switch", test_switch }
+        { "switch", test_switch },
+        { "ixmodes", test_ixmodes }, { "ixlayouts", test_ixlayouts }, { "ixstates", test_ixstates },
+        { "ixrange", test_ixrange }, { "ixerrors", test_ixerrors }, { "ixchange", test_ixchange },
+        { "ixlock", test_ixlock }, { "ixdropped", test_ixdropped }, { "ixmemory", test_ixmemory },
+        { "ixswitch", test_ixswitch }
     };
     struct CoreFSArg a;
     const char *why;

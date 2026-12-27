@@ -197,7 +197,7 @@ static void Split_DrawElements(struct Rgl *r, GLenum mode, GLsizei count, GLenum
                                const GLvoid *indices)
 {
     if (!r->split_lock || SplitGone(r))
-        LIB.GLDrawElements((GLcontext) r, mode, count, type, indices);
+        RglHook_GLDrawElements((GLcontext) r, mode, count, type, indices);
     else
     {
         Core_DrawElementsSplit(&r->core, &r->split, mode, count, type, indices);
@@ -251,7 +251,7 @@ void Rgltab_SplitLock(struct Rgl *r, ULONG count)
     if (r->split_min == 0)
     {
         /* the context's first lock: from now on one compare a lock */
-        r->split_min = Core_SplitMin(c);
+        r->split_min = V31_FirstLock(c);    /* Core_SplitMin, the table's glDrawElements */
         if (count <= r->split_min)
             return;
     }
@@ -296,7 +296,7 @@ static void Vp_GLDrawElements(GLcontext context, GLenum mode, GLsizei count, GLe
     else if (((struct Rgl *) c)->split_lock)
         Split_DrawElements((struct Rgl *) c, mode, count, type, indices);
     else
-        LIB.GLDrawElements(context, mode, count, type, indices);
+        RglHook_GLDrawElements(context, mode, count, type, indices);
 }
 
 static void Vp_GLDrawArrays(GLcontext context, GLenum mode, GLint first, GLsizei count)
@@ -463,7 +463,7 @@ static void AimArrays(MGLDispatchTable *t, ULONG want)
                       : (want & TAB_X31) ? Rgltab_DrawElementsNoEbo
                       : (want & TAB_VP) ? Vp_GLDrawElements
                       : (want & TAB_PM) ? Pm_GLDrawElements
-                      : (want & TAB_SPLIT) ? Split_GLDrawElements : LIB.GLDrawElements;
+                      : (want & TAB_SPLIT) ? Split_GLDrawElements : RglHook_GLDrawElements;
     t->GLDrawArrays = (want & TAB_X31) ? X31_GLDrawArrays
                     : (want & TAB_VP) ? Vp_GLDrawArrays
                     : (want & TAB_PM) ? Pm_GLDrawArrays
@@ -507,8 +507,8 @@ static ULONG Want(struct Core *c)
  * among it) sit 0x400 bytes behind 0.61's places with tex13.o's 48 (M3, M5),
  * so it keeps its alignment to the 68060's cache lines. Resize it with
  * every change here: cardflip.o at 0.61's place + 0x400 (build/rgl/minigl.map) */
-const unsigned char Rgltab_Pad31[8] = { 0x52 };    /* M4's GLEnd and posts: 188 -> 40 (tex13.c's pad); M9's V31_Aim call in Sync: 40 -> 28;
-                                                    * the draw's mode for V31_Prep: 28 -> 8 */
+const unsigned char Rgltab_Pad31[16] = { 0x52 };    /* M4's GLEnd and posts: 188 -> 40 (tex13.c's pad); M9's V31_Aim call in Sync: 40 -> 28;
+                                                    * the draw's mode for V31_Prep: 28 -> 8; glDrawElements called by name: 8 -> 16 */
 
 /* rgl31.c's EBO draw, the offset made an address: on as AimArrays would
  * have sent it with no element buffer bound */
@@ -529,7 +529,7 @@ void Rgltab_DrawElementsNoEbo(GLcontext context, GLenum mode, GLsizei count, GLe
     else if (want & TAB_SPLIT)
         Split_GLDrawElements(context, mode, count, type, indices);
     else
-        LIB.GLDrawElements(context, mode, count, type, indices);
+        RglHook_GLDrawElements(context, mode, count, type, indices);
     if (want & TAB_X31)
         V31_Post((struct Rgl *) context);
 }

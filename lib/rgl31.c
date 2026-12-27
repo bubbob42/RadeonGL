@@ -1232,6 +1232,8 @@ static BOOL LostText(struct Rgl *context, char *msg, ULONG len)
     return TRUE;
 }
 
+static void AutoBack(void);
+
 void Hook_MGLDeleteContext(GLcontext context)
 {
     struct V31Ctx *v;
@@ -1285,6 +1287,7 @@ void Hook_MGLDeleteContext(GLcontext context)
         FreeVec(v);
     }
     RglHook_MGLDeleteContext(context);
+    AutoBack();                             /* glDrawElements without a lock, for the next one */
     PortLost();                             /* the port's list has moved up */
     if (tell)                               /* its screen has gone */
     {
@@ -4546,10 +4549,103 @@ APTR V31_Replay(GLcontext x, APTR fn)
          : (fn == (APTR) Rgltab_GLEnd) ? (APTR) Vb_GLEnd : (APTR) Vb_GLVertex4f;
 }
 
+/* --- glDrawElements without a lock (src/core/autolock.c), 2026-12-27 -----------------
+ * The hook takes the lock for the one draw and sends it on as the table
+ * would have. It stands in a task's table only until one of its contexts
+ * locks arrays itself: a program that does knows what it draws, and its
+ * locked draws (GLQuake's hottest call) meet not one compare more than up to
+ * 0.76. When that context ends the hook is back. */
+
+static void AutoOn(struct Rgl *r, GLenum mode, GLsizei count, GLenum type, const GLvoid *indices)
+{
+    if (r->tab_table != NULL && r->tab_hooks != 0)
+        Rgltab_DrawElementsNoEbo((GLcontext) r, mode, count, type, indices);    /* a group of rgltable.c's */
+    else
+        RglHook_GLDrawElements((GLcontext) r, mode, count, type, indices);
+}
+
+void Hook_GLDrawElements(GLcontext context, GLenum mode, GLsizei count, GLenum type, const GLvoid *indices)
+{
+    struct Rgl *r;
+    struct CoreAuto a;
+
+    if ((r = (struct Rgl *) context) == NULL)
+        return;
+    if (!Core_AutoElements(&r->core, &a, mode, (LONG) count, type, indices))
+    {
+        AutoOn(r, mode, count, type, indices);
+        return;
+    }
+    AutoOn(r, mode, count, type, indices);
+    Core_AutoDone(&r->core, &a);
+}
+
+/* a context of the calling task has locked arrays (split_min: rglsplit.c) */
+static BOOL TaskLocks(void)
+{
+    struct Rgl *o;
+    struct Task *me;
+    BOOL yes;
+
+    me = FindTask(NULL);
+    yes = FALSE;
+    Forbid();
+    for (o = rgl_list; o != NULL; o = o->next)
+        if (o->owner == me && o->split_min != 0)
+            yes = TRUE;
+    Permit();
+    return yes;
+}
+
+/* rgltable.c's Aim, at its end: in front of what the table chose. An element
+ * buffer's draws (16: TAB_EBO) take a lock themselves. */
+static void AimElements(MGLDispatchTable *t, ULONG want)
+{
+    if (!(want & 16UL) && !TaskLocks())
+        t->GLDrawElements = Hook_GLDrawElements;
+}
+
+/* a context's first glLockArraysEXT (rgltable.c Rgltab_SplitLock): the hook
+ * out of the table */
+ULONG V31_FirstLock(struct Core *c)
+{
+    struct Rgl *r, *o;
+    MGLDispatchTable *t;
+    BOOL groups;
+
+    r = (struct Rgl *) c;
+    r->split_min = Core_SplitMin(c);
+    t = Shell_TaskTable();
+    if (t == NULL || t->GLDrawElements != Hook_GLDrawElements)
+        return r->split_min;
+    groups = FALSE;
+    Forbid();
+    for (o = rgl_list; o != NULL; o = o->next)
+        if (o->tab_armed && o->tab_table == t && o->tab_hooks != 0)
+            groups = TRUE;
+    Permit();
+    /* (another context's groups: the way that asks each context) */
+    t->GLDrawElements = groups ? Rgltab_DrawElementsNoEbo : RglHook_GLDrawElements;
+    if (r->tab_armed && r->tab_table == t && r->tab_hooks != 0)
+        Rgltab_TableReset(r);           /* its own: the slot they ask for */
+    return r->split_min;
+}
+
+/* ... and its end: back, for the task's next context */
+static void AutoBack(void)
+{
+    MGLDispatchTable *t;
+
+    t = Shell_TaskTable();
+    if (t != NULL && t->GLDrawElements == RglHook_GLDrawElements && !TaskLocks())
+        t->GLDrawElements = Hook_GLDrawElements;
+}
+
 /* rgltable.c's Aim, at its end: while blending is on (TAB_VB) the draws are
  * the collector's -- after whatever else the table chose for them */
 void V31_Aim(MGLDispatchTable *t, ULONG want)
 {
+    AimElements(t, want);
     if (!core31_tab_used)
         return;                         /* 2026-12-13: blending never on, no slot of ours */
     AimR(t, want);
@@ -4646,6 +4742,13 @@ static ULONG AutoLockMin(ULONG def)
     return VbEnvNum("RadeonGLAutoLock", def);
 }
 
+/* ... and RadeonGLAutoElements = the microseconds glDrawElements' lock costs
+ * before its first vertex (autolock.c), 0 never */
+static ULONG AutoElementsCost(ULONG def)
+{
+    return VbEnvNum("RadeonGLAutoElements", def);
+}
+
 /* rglport.c's Port_Add, once at the library's start: rglprog.c's calls,
  * sprite.c told how to reach the table, autolock.c how to ask for its switch */
 const struct RglProgIface *RglProg_Iface(void)
@@ -4657,6 +4760,7 @@ const struct RglProgIface *RglProg_Iface(void)
     door.EnableCap = SpriteEnableCap;
     sprite_tell = SpriteTell;
     core_auto_ask = AutoLockMin;
+    core_autoix_ask = AutoElementsCost;
     return &door;
 }
 
