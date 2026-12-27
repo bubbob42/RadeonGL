@@ -47,6 +47,8 @@
 #include "card.h"
 #include "cardflip.h"
 #include "rglint.h"
+#include "rglglut.h"
+#include <mgl/glut.h>
 
 extern struct Library *P96Base;
 
@@ -200,6 +202,45 @@ static void Factors(const struct Rgl *r, ULONG *rx, ULONG *ry)
         *rx = 2;
     if (k->height == 2 * k->show_h)
         *ry = 2;
+}
+
+/* --- the window's size ----------------------------------------------------------------------- */
+
+/* The context's window or screen in the program's pixels. glutGet and
+ * glutGameModeGet gave the target's until 0.76: twice the screen's, and a
+ * framebuffer object's while one was bound. */
+static int ShowSize(const struct Rgl *r, ULONG high)
+{
+    ULONG rx;
+    ULONG ry;
+
+    if (r == NULL)
+        return 0;
+    if (!r->real)                   /* the null card has no buffer of its own */
+        return (int) (high ? r->core.target.height : r->core.target.width);
+    Factors(r, &rx, &ry);
+    return (int) (high ? r->rad.height / ry : r->rad.width / rx);
+}
+
+int Hook_GLUTGet(GLenum state)
+{
+    struct Glut *g;
+
+    if (state != GLUT_WINDOW_WIDTH && state != GLUT_WINDOW_HEIGHT)
+        return RglHook_GLUTGet(state);
+    if ((g = Rglg_Me()) == NULL)
+        return -1;
+    return ShowSize((struct Rgl *) g->ctx, (ULONG) (state == GLUT_WINDOW_HEIGHT));
+}
+
+int Hook_GLUTGameModeGet(GLenum query)
+{
+    struct Glut *g;
+
+    if ((query == GLUT_GAME_MODE_WIDTH || query == GLUT_GAME_MODE_HEIGHT) && (g = Rglg_Me()) != NULL
+        && g->game && g->ctx != NULL)
+        return ShowSize((struct Rgl *) g->ctx, (ULONG) (query == GLUT_GAME_MODE_HEIGHT));
+    return RglHook_GLUTGameModeGet(query);
 }
 
 /* --- the log ----------------------------------------------------------------------------- */

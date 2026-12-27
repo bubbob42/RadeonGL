@@ -1,0 +1,479 @@
+/*
+ * test_ss.c -- supersampling as the program sees it (2026-12-27): the same
+ * calls without it, with 1x2 and with 2x2, through the library's own
+ * lib/rglss.c, rglread.c, rgl31.c and rglglut.c. What a program sets and asks
+ * for in window pixels is in ITS pixels in all three, and the picture, the
+ * back buffer averaged as the present does it, is the one drawn without
+ * supersampling (every edge below lies on a pixel's edge).
+ *
+ *   state    glViewport, glScissor, glLineWidth, glPointSize and what glGet says
+ *   sizes    glutGet's and glutGameModeGet's window
+ *
+ * The card is r200sim.c: the back buffer sits at the start of the pretended
+ * video RAM, and p96LockBitMap gives a copy of it in the chip's byte order.
+ */
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "testkit.h"
+#include <exec/memory.h>
+#include <proto/exec.h>
+#include <proto/dos.h>
+#include <proto/Picasso96.h>
+#include <libraries/minigl_dispatch.h>
+#include <mgl/glut.h>
+#include "rgl_dispatch.h"
+#include "rgl.h"
+#include "rglint.h"
+#include "rgltable.h"
+#include "rglglut.h"
+#include "rglprog.h"
+#include "cardflip.h"
+#include "core.h"
+#include "coreint.h"
+#include "core31.h"
+#include "sprite.h"
+#include "texlost.h"
+#include "r200reg.h"
+#include "r200sim.h"
+
+#define W_          64              /* the screen, and what the program knows */
+#define H_          48
+#define F_          32              /* a framebuffer object's texture: 32 x 32 */
+#define FBTEX       40
+#define COLOR_GPU   0x00000000UL    /* (FrameBase: the bitmap's first 4 KB boundary) */
+#define DEPTH_GPU   0x00040000UL
+#define TEX_GPU     0x00100000UL
+#define TEX_SIZE    0x00300000UL
+#define VRAM_SIZE   0x00400000UL
+
+static ULONG stream[200000];
+static ULONG *vram;
+static struct Rgl rgl;              /* the context: its core first */
+#define core (rgl.core)
+#define X ((GLcontext) &rgl)
+static struct R2Cs cs;
+static struct Sim sim;
+static ULONG *ran;                  /* the stream the card has run so far */
+static MGLDispatchTable tab;
+static ULONG rx, ry;                /* the back buffer's factors now */
+static int verbose;
+
+/* the three set-ups: off is what the other two must look like */
+#define NMODE 3
+static const ULONG mode_rx[NMODE] = { 1, 1, 2 };
+static const ULONG mode_ry[NMODE] = { 1, 2, 2 };
+static const char *const mode_name[NMODE] = { "off", "1x2", "2x2" };
+
+/* --- the card ------------------------------------------------------------------------- */
+
+struct Library *P96Base = (struct Library *) &sim;
+static struct BitMap target_bm;
+static UBYTE shown[2 * W_ * 2 * H_ * 4];    /* the locked bitmap */
+
+static void Draw(void)
+{
+    CHECK_INT(cs.error, R2_OK);
+    Sim_Run(&sim, ran, (ULONG) (cs.ptr - ran));
+    ran = cs.ptr;
+    CHECK_INT(sim.unsupported, 0);
+}
+
+static ULONG Pixel(ULONG x, ULONG y)        /* the back buffer's, y from the bottom */
+{
+    return Sim_Pixel(&sim, COLOR_GPU, rgl.rad.pitch, R_COLOR_FORMAT_ARGB8888, x, rgl.rad.height - 1 - y);
+}
+
+void Card_Obtain(void) { }
+void Card_Release(void) { }
+LONG Card_WaitIdle(struct Card *k) { (void) k; Draw(); return 0; }
+
+LONG p96LockBitMap(struct BitMap *bm, UBYTE *ri, ULONG size)
+{
+    struct RenderInfo *i;
+    ULONG x, y, v;
+    UBYTE *p;
+
+    (void) size;
+    CHECK(bm == &target_bm);
+    CHECK_INT(bm->locks, 0);
+    bm->locks++;
+    for (y = 0; y < rgl.rad.height; y++)
+        for (x = 0; x < rgl.rad.pitch; x++)
+        {
+            v = Sim_Pixel(&sim, COLOR_GPU, rgl.rad.pitch, R_COLOR_FORMAT_ARGB8888, x, y);
+            p = shown + (y * rgl.rad.pitch + x) * 4;
+            p[0] = (UBYTE) v; p[1] = (UBYTE) (v >> 8); p[2] = (UBYTE) (v >> 16); p[3] = 255;
+        }
+    i = (struct RenderInfo *) (void *) ri;
+    i->Memory = shown;
+    i->BytesPerRow = (WORD) (rgl.rad.pitch * 4);
+    i->RGBFormat = 0;
+    return 1;
+}
+
+void p96UnlockBitMap(struct BitMap *bm, LONG lock) { if (lock != 0) bm->locks--; }
+ULONG p96GetBitMapAttr(struct BitMap *bm, ULONG attr) { (void) bm; return attr == P96BMA_ISONBOARD; }
+void p96GetBoardDataTagList(ULONG board, struct TagItem *t) { (void) board; (void) t; }
+
+/* --- exec, dos, and what the library's other objects have --------------------------------- */
+
+GLcontext Rgl_CurrentContext;
+struct Rgl *rgl_list;
+const char Back_IdString[] = "";
+
+APTR AllocVec(ULONG size, ULONG flags)
+{
+    APTR p;
+
+    p = malloc(size);
+    if (p != NULL)
+        memset(p, (flags & MEMF_CLEAR) ? 0 : 0xa5, size);   /* what it held before is seen */
+    return p;
+}
+void FreeVec(APTR mem) { free(mem); }
+APTR AllocMem(ULONG size, ULONG flags) { return AllocVec(size, flags); }
+void CopyMem(const void *from, void *to, ULONG size) { memcpy(to, from, size); }
+void Forbid(void) { }
+void Permit(void) { }
+static struct Task task_me;
+struct Task *FindTask(STRPTR name) { (void) name; return &task_me; }
+struct MsgPort *FindPort(STRPTR name) { (void) name; return NULL; }
+LONG EasyRequest(struct Window *w, struct EasyStruct *es, ULONG *idcmp, ...) { (void) w; (void) es; (void) idcmp; return 0; }
+void CurrentTime(ULONG *s, ULONG *us) { *s = 1; *us = 0; }
+void SetWindowTitles(struct Window *w, UBYTE *title, UBYTE *screen) { (void) w; (void) title; (void) screen; }
+LONG GetVar(STRPTR name, STRPTR buf, LONG size, LONG flags) { (void) name; (void) buf; (void) size; (void) flags; return -1; }
+
+MGLDispatchTable *Shell_TaskTable(void) { return &tab; }
+struct Core *Rglc_TaskCore(void) { return &core; }
+void Rgl_ViewsAttachBase(struct Rgl *r) { (void) r; }
+ULONG GetVPModeID(struct ViewPort *vp) { (void) vp; return 0; }
+static const struct RglProgIface no_programs;
+const struct RglProgIface *RglProg_IfaceBase(void) { return &no_programs; }
+
+/* --- the slots, and what they stand in front of (rgl.c, rgllight.c, rglcompat.c) ----------- */
+
+void RglHook_GLViewport(GLcontext x, GLint a, GLint b, GLsizei w, GLsizei h) { (void) x; Core_Viewport(&core, a, b, (LONG) w, (LONG) h); }
+void RglHook_GLScissor(GLcontext x, GLint a, GLint b, GLsizei w, GLsizei h) { (void) x; Core_Scissor(&core, a, b, (LONG) w, (LONG) h); }
+void RglHook_GLLineWidth(GLcontext x, GLfloat w) { (void) x; Core_LineWidth(&core, w); }
+void RglHook_GLPointSize(GLcontext x, GLfloat s) { (void) x; Core_PointSize(&core, s); }
+void Rglc_GetFloatvBase(struct Core *c, ULONG pname, float *out) { Core_GetFloatvX(c, pname, out); }
+void Rglc_GetIntegervBase(struct Core *c, ULONG pname, LONG *out) { Core_GetIntegervX(c, pname, out); }
+void RglHook_GLGetFloatv(GLcontext x, GLenum pname, GLfloat *v) { (void) x; Rglc_GetFloatv(&core, pname, v); }
+void RglHook_GLGetIntegerv(GLcontext x, GLenum pname, GLint *v) { (void) x; Rglc_GetIntegerv(&core, pname, v); }
+
+static void T_GLBegin(GLcontext x, GLenum m) { (void) x; Core_Begin(&core, m); }
+static void T_GLEnd(GLcontext x) { (void) x; Core_End(&core); }
+static void T_GLVertex4f(GLcontext x, GLfloat a, GLfloat b, GLfloat c, GLfloat d) { (void) x; Core_Vertex4f(&core, a, b, c, d); }
+static void T_GLColor4f(GLcontext x, GLfloat r, GLfloat g, GLfloat b, GLfloat a) { (void) x; Core_Color4f(&core, r, g, b, a); }
+static void T_GLTexCoord2f(GLcontext x, GLfloat s, GLfloat t) { (void) x; Core_TexCoord2f(&core, s, t); }
+static void T_GLMatrixMode(GLcontext x, GLenum m) { (void) x; Core_MatrixMode(&core, m); }
+static void T_GLLoadIdentity(GLcontext x) { (void) x; Core_LoadIdentity(&core); }
+static void T_GLPushMatrix(GLcontext x) { (void) x; Core_PushMatrix(&core); }
+static void T_GLPopMatrix(GLcontext x) { (void) x; Core_PopMatrix(&core); }
+static void T_GLOrtho(GLcontext x, GLdouble l, GLdouble r, GLdouble b, GLdouble t, GLdouble n, GLdouble f) { (void) x; Core_Ortho(&core, l, r, b, t, n, f); }
+static void T_GLBindTexture(GLcontext x, GLenum t, GLuint n) { (void) x; Core_BindTexture(&core, t, n); }
+static void T_GLTexEnvi(GLcontext x, GLenum t, GLenum p, GLint v) { (void) x; Core_TexEnvi(&core, t, p, v); }
+static void T_GLTexParameteri(GLcontext x, GLenum t, GLenum p, GLint v) { (void) x; Core_TexParameteri(&core, t, p, v); }
+static void T_GLActiveTextureARB(GLcontext x, GLenum u) { (void) x; Core_ActiveTexture(&core, u); }
+static void T_GLAlphaFunc(GLcontext x, GLenum f, GLclampf r) { (void) x; Core_AlphaFunc(&core, f, r); }
+static void T_GLPixelStorei(GLcontext x, GLenum p, GLint v) { (void) x; Core_PixelStore(&core, p, v); }
+static void T_MGLSetState(GLcontext x, GLenum cap, GLboolean on) { (void) x; Core_Enable(&core, cap, on); }
+static void T_GLClear(GLcontext x, GLbitfield m) { (void) x; Core_Clear(&core, (ULONG) m); }
+void RglHook_GLDrawElements(GLcontext x, GLenum m, GLsizei n, GLenum t, const GLvoid *i) { (void) x; Core_DrawElements(&core, m, (LONG) n, t, i); }
+static void T_GLClearColor(GLcontext x, GLclampf r, GLclampf g, GLclampf b, GLclampf a) { (void) x; Core_ClearColor(&core, r, g, b, a); }
+static void T_GLTexImage2D(GLcontext x, GLenum t, GLint l, GLint i, GLsizei w, GLsizei h, GLint b, GLenum f, GLenum ty, const GLvoid *p)
+{
+    (void) x;
+    Core_TexImage2D(&core, t, l, (ULONG) i, (LONG) w, (LONG) h, b, f, ty, p);
+}
+static void T_GLTexSubImage2D(GLcontext x, GLenum t, GLint l, GLint a, GLint b, GLsizei w, GLsizei h, GLenum f, GLenum ty, const GLvoid *p)
+{
+    (void) x;
+    Core_TexSubImage2D(&core, t, l, a, b, (LONG) w, (LONG) h, f, ty, p);
+}
+
+/* what rglglut.c asks of rgl.c: this file's one context is GLUT's */
+static ULONG windowed;
+void RglMake_ChooseWindowMode(GLboolean flag) { windowed = flag; }
+void Hook_mglChoosePixelDepth(int depth) { (void) depth; }
+void *Hook_MGLGetWindowHandle(GLcontext x) { (void) x; return NULL; }
+void *RglMake_Context(int x, int y, int w, int h) { (void) x; (void) y; (void) w; (void) h; return X; }
+
+const MGLDispatchTable MiniGLDispatchTable =
+{
+    .currentContext = &Rgl_CurrentContext,
+    .GLBegin = T_GLBegin, .GLEnd = T_GLEnd, .GLVertex4f = T_GLVertex4f, .GLColor4f = T_GLColor4f,
+    .GLTexCoord2f = T_GLTexCoord2f, .GLMatrixMode = T_GLMatrixMode, .GLLoadIdentity = T_GLLoadIdentity,
+    .GLPushMatrix = T_GLPushMatrix, .GLPopMatrix = T_GLPopMatrix, .GLOrtho = T_GLOrtho,
+    .GLBindTexture = T_GLBindTexture, .GLTexEnvi = T_GLTexEnvi, .GLTexParameteri = T_GLTexParameteri,
+    .GLActiveTextureARB = T_GLActiveTextureARB, .GLAlphaFunc = T_GLAlphaFunc, .GLPixelStorei = T_GLPixelStorei,
+    .MGLSetState = T_MGLSetState, .GLClear = T_GLClear, .GLClearColor = T_GLClearColor,
+    .GLTexImage2D = T_GLTexImage2D, .GLTexSubImage2D = T_GLTexSubImage2D,
+    /* the library's own */
+    .GLViewport = Hook_GLViewport, .GLScissor = Hook_GLScissor, .GLLineWidth = Hook_GLLineWidth,
+    .GLPointSize = Hook_GLPointSize, .GLGetFloatv = Hook_GLGetFloatv, .GLGetIntegerv = Hook_GLGetIntegerv,
+    .GLGenFramebuffers = Hook_GLGenFramebuffers, .GLBindFramebuffer = Hook_GLBindFramebuffer,
+    .GLFramebufferTexture2D = Hook_GLFramebufferTexture2D,
+    .GLCheckFramebufferStatus = Hook_GLCheckFramebufferStatus
+};
+
+/* --- the context ---------------------------------------------------------------------- */
+
+static APTR HostAlloc(APTR env, ULONG size) { (void) env; return calloc(1, size); }
+static void HostFree(APTR env, APTR mem, ULONG size) { (void) env; (void) size; free(mem); }
+static LONG HostIdle(APTR env) { (void) env; Draw(); return 0; }
+
+static GLuint fbo;
+
+/* the back buffer of a W_ x H_ screen at rx x ry, as card.c makes it */
+static void Buffer(struct CoreTarget *t)
+{
+    struct Card *k;
+
+    k = &rgl.rad;
+    rgl.real = 1;
+    k->kind = CARD_KIND_SCREEN;
+    k->show_w = W_;
+    k->show_h = H_;
+    k->width = W_ * rx;
+    k->height = H_ * ry;
+    k->bpp = 4;
+    k->color_format = R_COLOR_FORMAT_ARGB8888;
+    k->pitch = (k->width + 15) & ~15UL;
+    k->depth_pitch = (k->width + 63) & ~63UL;
+    k->ap_size = 0x08000000UL;
+    k->membase = shown;
+    k->b[CARD_TARGET].bm = &target_bm;
+    t->width = k->width;
+    t->height = k->height;
+    t->color_gpu = COLOR_GPU;
+    t->color_pitch = k->pitch;
+    t->color_format = k->color_format;
+    t->depth_gpu = DEPTH_GPU;
+    t->depth_pitch = k->depth_pitch;
+}
+
+static void Fresh(ULONG mode)
+{
+    struct CoreTarget t;
+    struct CoreEnv e;
+
+    if (rgl_list != NULL)
+        Core_Free(&core);
+    rx = mode_rx[mode];
+    ry = mode_ry[mode];
+    memset(&rgl, 0, sizeof(rgl));
+    memset(vram, 0, VRAM_SIZE);
+    memset(&target_bm, 0, sizeof(target_bm));
+    memcpy(&tab, &MiniGLDispatchTable, sizeof(tab));
+    core31_tab_used = 0;
+    RglProg_Iface();
+    R2Cs_InitBuffer(&cs, stream, sizeof(stream) / 4, 1);
+    ran = stream;
+    Sim_Init(&sim, vram, 0, VRAM_SIZE, 1, 1);
+    Buffer(&t);
+    e.alloc = HostAlloc;
+    e.alloc_raw = NULL;
+    e.free = HostFree;
+    e.wait_idle = HostIdle;
+    e.env = NULL;
+    CHECK_INT(Core_Init(&core, &cs, &e, &t, TEX_GPU, vram + TEX_GPU / 4, TEX_SIZE), GL_NO_ERROR);
+    rgl_list = &rgl;
+    rgl.owner = FindTask(NULL);
+    Rgl_CurrentContext = X;
+    Core_Enable(&core, GL_DITHER, 0);
+    Rgl_ViewsAttach(&rgl);                  /* GL's widths, 1, doubled */
+    tab.GLViewport(X, 0, 0, W_, H_);
+    tab.GLScissor(X, 0, 0, W_, H_);         /* (rgl.c's create) */
+    Core_BindTexture(&core, GL_TEXTURE_2D, FBTEX);
+    Core_TexParameteri(&core, GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    Core_TexParameteri(&core, GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    Core_TexImage2D(&core, GL_TEXTURE_2D, 0, GL_RGBA8, F_, F_, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+    Core_BindTexture(&core, GL_TEXTURE_2D, 0);
+    tab.GLGenFramebuffers(X, 1, &fbo);
+    tab.GLBindFramebuffer(X, GL_FRAMEBUFFER_EXT, fbo);
+    tab.GLFramebufferTexture2D(X, GL_FRAMEBUFFER_EXT, GL_COLOR_ATTACHMENT0_EXT, GL_TEXTURE_2D, FBTEX, 0);
+    CHECK_HEX(tab.GLCheckFramebufferStatus(X, GL_FRAMEBUFFER_EXT), GL_FRAMEBUFFER_COMPLETE_EXT);
+    tab.GLBindFramebuffer(X, GL_FRAMEBUFFER_EXT, 0);
+    tab.GLClear(X, GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    CHECK_INT(Core_GetError(&core), GL_NO_ERROR);
+}
+
+static void Bind(ULONG on)
+{
+    tab.GLBindFramebuffer(X, GL_FRAMEBUFFER_EXT, on ? fbo : 0);
+    CHECK_INT(Core31_FboBound(&core), on ? FBTEX : 0);
+}
+
+/* --- the picture ------------------------------------------------------------------------ */
+
+static ULONG pic[NMODE][W_ * H_];           /* the screen's after the present: 0xRRGGBB, y from the bottom */
+
+static void Keep(ULONG *out)
+{
+    ULONG x, y, a, b, v, s[3];
+
+    Draw();
+    for (y = 0; y < H_; y++)
+        for (x = 0; x < W_; x++)
+        {
+            s[0] = s[1] = s[2] = 0;
+            for (b = 0; b < ry; b++)
+                for (a = 0; a < rx; a++)
+                {
+                    v = Pixel(x * rx + a, y * ry + b);
+                    s[0] += v >> 16; s[1] += (v >> 8) & 255; s[2] += v & 255;
+                }
+            a = rx * ry;
+            out[y * W_ + x] = (((s[0] + a / 2) / a) << 16) | (((s[1] + a / 2) / a) << 8) | ((s[2] + a / 2) / a);
+        }
+}
+
+static ULONG Lit(const ULONG *p)
+{
+    ULONG i, n;
+
+    for (i = n = 0; i < W_ * H_; i++)
+        n += p[i] != 0;
+    return n;
+}
+
+/* this mode's picture against the one without supersampling */
+static void Same(ULONG mode, const char *what)
+{
+    ULONG i, bad;
+
+    Keep(pic[mode]);
+    for (i = bad = 0; i < W_ * H_; i++)
+        bad += pic[mode][i] != pic[0][i];
+    CHECK_INT(bad, 0);
+    if (bad != 0)
+        printf("  %s, %s: %lu pixels differ, %lu lit, without supersampling %lu\n", what, mode_name[mode],
+               (unsigned long) bad, (unsigned long) Lit(pic[mode]), (unsigned long) Lit(pic[0]));
+    if (verbose && bad != 0)
+        for (i = 0; i < W_ * H_; i++)
+            if (pic[mode][i] != pic[0][i])
+                printf("    %lu,%lu 0x%06lx want 0x%06lx\n", (unsigned long) (i % W_), (unsigned long) (i / W_),
+                       (unsigned long) pic[mode][i], (unsigned long) pic[0][i]);
+}
+
+/* --- the tests --------------------------------------------------------------------------- */
+
+static void Ortho(double w, double h)
+{
+    tab.GLMatrixMode(X, GL_PROJECTION);
+    tab.GLLoadIdentity(X);
+    tab.GLOrtho(X, 0.0, w, 0.0, h, -1.0, 1.0);
+    tab.GLMatrixMode(X, GL_MODELVIEW);
+    tab.GLLoadIdentity(X);
+}
+
+static void Rect(ULONG rgb, float x0, float y0, float x1, float y1)
+{
+    tab.GLColor4f(X, (float) (rgb >> 16) / 255.0f, (float) ((rgb >> 8) & 255) / 255.0f,
+                  (float) (rgb & 255) / 255.0f, 1.0f);
+    tab.GLBegin(X, GL_QUADS);
+    tab.GLVertex4f(X, x0, y0, 0.0f, 1.0f);
+    tab.GLVertex4f(X, x1, y0, 0.0f, 1.0f);
+    tab.GLVertex4f(X, x1, y1, 0.0f, 1.0f);
+    tab.GLVertex4f(X, x0, y1, 0.0f, 1.0f);
+    tab.GLEnd(X);
+}
+
+/* glGetIntegerv's four and glGetFloatv's four */
+static void Box(ULONG pname, LONG x, LONG y, LONG w, LONG h)
+{
+    GLint i[4];
+    GLfloat f[4];
+
+    tab.GLGetIntegerv(X, pname, i);
+    tab.GLGetFloatv(X, pname, f);
+    CHECK_INT(i[0], x); CHECK_INT(i[1], y); CHECK_INT(i[2], w); CHECK_INT(i[3], h);
+    CHECK(f[0] == (float) x && f[1] == (float) y && f[2] == (float) w && f[3] == (float) h);
+}
+
+static float Get1(ULONG pname)
+{
+    GLfloat f[16];
+
+    f[0] = -1.0f;
+    tab.GLGetFloatv(X, pname, f);
+    return f[0];
+}
+
+static void test_state(void)
+{
+    ULONG m;
+
+    for (m = 0; m < NMODE; m++)
+    {
+        Fresh(m);
+        Box(GL_VIEWPORT, 0, 0, W_, H_);
+        Box(GL_SCISSOR_BOX, 0, 0, W_, H_);
+        CHECK(Get1(GL_LINE_WIDTH) == 1.0f);
+        CHECK(Get1(GL_POINT_SIZE) == 1.0f);
+        tab.GLViewport(X, 5, 7, 40, 30);
+        tab.GLScissor(X, 9, 11, 33, 21);
+        tab.GLLineWidth(X, 3.0f);
+        tab.GLPointSize(X, 4.0f);
+        Box(GL_VIEWPORT, 5, 7, 40, 30);
+        Box(GL_SCISSOR_BOX, 9, 11, 33, 21);
+        CHECK(Get1(GL_LINE_WIDTH) == 3.0f);
+        CHECK(Get1(GL_POINT_SIZE) == 4.0f);
+        Ortho(40.0, 30.0);
+        Rect(0xff0000UL, 1.0f, 1.0f, 20.0f, 28.0f);
+        tab.MGLSetState(X, GL_SCISSOR_TEST, GL_TRUE);
+        Rect(0x00ff00UL, 0.0f, 0.0f, 40.0f, 12.0f);
+        tab.GLScissor(X, 50, 40, 10, 5);
+        tab.GLClearColor(X, 0.0f, 0.0f, 1.0f, 1.0f);
+        tab.GLClear(X, GL_COLOR_BUFFER_BIT);
+        Same(m, "viewport, scissor, clear");
+        if (m == 0)
+            CHECK_INT(Lit(pic[0]), 19 * 27 + (33 * 8 - 16 * 8) + 50);
+    }
+}
+
+static void test_sizes(void)
+{
+    struct Glut *g;
+    ULONG m, i;
+
+    g = Rglg_Me();
+    CHECK(g != NULL);
+    g->ctx = NULL;
+    CHECK_INT(Hook_GLUTGet(GLUT_WINDOW_WIDTH), 0);
+    for (m = 0; m < NMODE; m++)
+        for (i = 0; i < 2; i++)                     /* and with a framebuffer object bound */
+        {
+            Fresh(m);
+            Bind(i);
+            g->ctx = X;
+            g->game = 1;
+            g->gm_w = 640;                          /* asked for; the mode opened is another */
+            g->gm_h = 480;
+            CHECK_INT(Hook_GLUTGet(GLUT_WINDOW_WIDTH), W_);
+            CHECK_INT(Hook_GLUTGet(GLUT_WINDOW_HEIGHT), H_);
+            CHECK_INT(Hook_GLUTGameModeGet(GLUT_GAME_MODE_WIDTH), W_);
+            CHECK_INT(Hook_GLUTGameModeGet(GLUT_GAME_MODE_HEIGHT), H_);
+            g->game = 0;
+            CHECK_INT(Hook_GLUTGameModeGet(GLUT_GAME_MODE_WIDTH), 640);
+            CHECK_INT(Hook_GLUTGameModeGet(GLUT_GAME_MODE_HEIGHT), 480);
+        }
+    rgl.real = 0;                                   /* the null card */
+    CHECK_INT(Hook_GLUTGet(GLUT_WINDOW_WIDTH), (LONG) core.target.width);
+    g->ctx = NULL;
+}
+
+int main(int argc, char **argv)
+{
+    (void) argv;
+    verbose = argc > 1;
+    vram = (ULONG *) malloc(VRAM_SIZE);
+    if (vram == NULL)
+        return 1;
+    test_state();
+    test_sizes();
+    return tk_done("test_ss");
+}

@@ -1250,8 +1250,9 @@ build/host/test_fboprog: build/host/test_fboprog.o build/host/r200sim.o $(HOST_C
 # the program must lie below 4 GB: -no-pie (macOS has no such thing, the test
 # says so and ends there)
 LIBSHIM := build/host/libshim
-LIBSHIM_H := exec/interrupts exec/tasks exec/memory exec/ports dos/dos dos/dosextens intuition/intuition \
-             intuition/screens graphics/gfx devices/timer proto/exec proto/dos proto/intuition proto/graphics
+LIBSHIM_H := exec/interrupts exec/tasks exec/memory exec/ports dos/dos dos/dosextens dos/var intuition/intuition \
+             intuition/intuitionbase intuition/screens graphics/gfx devices/timer proto/exec proto/dos proto/intuition \
+             proto/graphics libraries/Picasso96 proto/Picasso96
 LIBSHIM_CFLAGS := -O1 -std=gnu99 -Wall -Wextra -Werror -fno-strict-aliasing -ffp-contract=off \
                   -Wno-pointer-sign -Wno-pointer-to-int-cast -Wno-int-to-pointer-cast \
                   -ffunction-sections -fdata-sections
@@ -1279,6 +1280,14 @@ build/host/test_fbolist: build/host/test_fbolist.o build/host/lib_rgldlist.o bui
                          build/host/lib_rgl31.o build/host/lib_rglsplit.o build/host/lib_rglglut.o build/host/r200sim.o \
                          $(HOST_CORE_OBJS) $(HOST_R200_OBJS)
 	$(HOSTCC) $^ $(LIBSHIM_LINK) -o $@ -lm
+# Supersampling as a program sees it (2026-12-27): off, 1x2 and 2x2 through
+# the library's own rglss.c, rglread.c, rgl31.c and rglglut.c
+build/host/test_ss.o: test/host/test_ss.c test/host/testkit.h $(LIBSHIM_DEPS)
+	$(HOSTCC) $(LIBSHIM_CFLAGS) $(LIBSHIM_INC) -c $< -o $@
+build/host/test_ss: build/host/test_ss.o build/host/lib_rglss.o build/host/lib_rglread.o build/host/lib_rgl31.o \
+                    build/host/lib_rglglut.o build/host/lib_rgltable.o build/host/lib_rgldlist.o build/host/lib_rglsplit.o \
+                    build/host/r200sim.o $(HOST_CORE_OBJS) $(HOST_R200_OBJS)
+	$(HOSTCC) $^ $(LIBSHIM_LINK) -o $@ -lm
 # Large vertex programs through the library's own rglprog.c (2026-12-27): the
 # limits, the errors, the memory
 build/host/test_vplib.o: test/host/test_vplib.c test/host/testkit.h $(LIBSHIM_DEPS) $(VPLARGE_H) \
@@ -1298,7 +1307,7 @@ build/host/r200view: build/host/r200view.o build/host/r200sim.o
 	$(HOSTCC) $^ -o $@ -lm
 
 .PHONY: test
-test: build/host/test_r200 build/host/test_core build/host/test_sim build/host/test_pvs build/host/test_tex13 build/host/test_fshader build/host/test_afs build/host/test_vprog build/host/test_sprite build/host/test_fog build/host/test_vplarge build/host/test_vplib build/host/test_fboprog build/host/test_fbolist build/host/test_split build/host/test_autolock build/host/r200view build/host/test_flip build/host/test_cardmem build/host/test_prefs
+test: build/host/test_r200 build/host/test_core build/host/test_sim build/host/test_pvs build/host/test_tex13 build/host/test_fshader build/host/test_afs build/host/test_vprog build/host/test_sprite build/host/test_fog build/host/test_vplarge build/host/test_vplib build/host/test_fboprog build/host/test_fbolist build/host/test_ss build/host/test_split build/host/test_autolock build/host/r200view build/host/test_flip build/host/test_cardmem build/host/test_prefs
 	./build/host/test_r200
 	./build/host/test_core
 	./build/host/test_sim
@@ -1314,6 +1323,7 @@ test: build/host/test_r200 build/host/test_core build/host/test_sim build/host/t
 	./build/host/test_vplib
 	./build/host/test_fboprog
 	./build/host/test_fbolist
+	./build/host/test_ss
 	./build/host/test_split
 	./build/host/test_autolock
 	./build/host/test_flip

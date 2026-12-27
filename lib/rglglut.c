@@ -45,6 +45,7 @@
 #include "rgl.h"
 #include "rglint.h"
 #include "rgltable.h"
+#include "rglglut.h"
 #include "core.h"
 #include "card.h"
 #include "r200reg.h"
@@ -54,32 +55,11 @@ extern const MGLDispatchTable MiniGLDispatchTable;
 
 #define REFUSED_BITS    (GLUT_INDEX | GLUT_ACCUM | GLUT_STENCIL | GLUT_STEREO | GLUT_LUMINANCE)
 
-struct Glut
-{
-    struct Glut *next;
-    struct Task *task;
-    void (*display)(void);
-    void (*idle)(void);
-    void (*key)(unsigned char key, int x, int y);
-    void (*reshape)(int width, int height);
-    LONG init_x, init_y, init_w, init_h;
-    ULONG mode;
-    LONG gm_w, gm_h, gm_bpp, gm_hz;
-    GLcontext ctx;              /* glutCreateWindow's or glutEnterGameMode's */
-    ULONG game;                 /* ctx is game mode's screen */
-    ULONG posted;               /* glutPostRedisplay */
-    ULONG first;                /* reshape and draw before the first idle */
-    ULONG w, h;                 /* the size reshape last heard */
-    LONG mouse_x, mouse_y;      /* the pointer, top-left origin */
-    ULONG t0_s, t0_us;          /* glutInit's time */
-    GLUquadricObj *quad;        /* the shapes' quadric */
-    char title[80];
-};
-
 static struct Glut *gluts;      /* one a task (Forbid) */
 
 /* The calling task's GLUT state; made at glutInit or at the first call */
-static struct Glut *Me(void)
+#define Me() Rglg_Me()
+struct Glut *Rglg_Me(void)
 {
     struct Task *me;
     struct Glut *g;
@@ -395,9 +375,10 @@ void Hook_GLUTMainLoop(void)
     Unlink(g);
 }
 
-/* --- glutGet ------------------------------------------------------------------------- */
+/* --- glutGet ------------------------------------------------------------------------- *
+ * (the window's and the game mode's size: rglss.c, whose hooks stand in front) */
 
-int Hook_GLUTGet(GLenum state)
+int RglHook_GLUTGet(GLenum state)
 {
     struct Glut *g;
     struct Window *win;
@@ -521,7 +502,7 @@ void Hook_GLUTLeaveGameMode(void)
         DropContext(g);
 }
 
-int Hook_GLUTGameModeGet(GLenum query)
+int RglHook_GLUTGameModeGet(GLenum query)
 {
     struct Glut *g;
     struct Rgl *r;
