@@ -30,6 +30,7 @@
  *   pixels   glDrawPixels, glBitmap, glGenerateMipmapEXT into a framebuffer
  *   swap     glutSwapBuffers (rglglut.c, 2026-12-27) against the table's
  *            mglSwitchDisplay: the same dwords, whatever is on
+ *   texr     glTexCoord2f's slot: a cube map's glDisable alone, its glEnable
  *   elements glDrawElements without a lock (rgl31.c Hook_GLDrawElements): the
  *            same picture with and without its own lock in every state of the
  *            table, and the table without the hook from the first glLockArrays
@@ -2104,7 +2105,8 @@ static void EState(ULONG i)
         Rgltab_Arm(&core);                  /* armed, nothing on */
     else if (i == E_TEXR)
     {
-        core31_tex_r = V31_TexR;            /* GLBench's reset, with no cube map anywhere */
+        core31_tex_r = V31_TexR;            /* a cube map was on */
+        tab.MGLSetState(X, GL_TEXTURE_CUBE_MAP, 1);
         tab.MGLSetState(X, GL_TEXTURE_CUBE_MAP, 0);
         core31_tex_r = NULL;
         CHECK_INT(rgl.tab_hooks & ~0x20UL, 128);        /* (32: the framebuffer object) */
@@ -2124,6 +2126,54 @@ static void EState(ULONG i)
 static ULONG EPlain(ULONG state)
 {
     return state == E_NONE || state == E_LIGHT || state == E_TEXR || state == E_LIT || state == E_FOG;
+}
+
+/* glTexCoord2f's slot (rgl31.c V31_TexR): a glDisable of a cube map or a 3D
+ * texture with none ever on leaves the table alone (until 2026-12-27 it took
+ * the wrapper for good: GLBench's reset, 0.6 us a call); from the first
+ * glEnable on, r is set to 0, and it stays so when the target goes off */
+static void test_texr(void)
+{
+    static const GLenum target[2] = { GL_TEXTURE_CUBE_MAP, GL_TEXTURE_3D };
+    ULONG i, k, armed;
+
+    for (i = 0; i < 2; i++)
+        for (armed = 0; armed < 2; armed++)
+        {
+            with_depth = 0;
+            Fresh();
+            core31_tex_r = V31_TexR;                    /* (rgl.c) */
+            if (armed)
+                Rgltab_Arm(&core);
+            for (k = 0; k < 2; k++)
+            {
+                tab.MGLSetState(X, target[k], 0);
+                CHECK_INT(rgl.tab_hooks, 0);
+                CHECK_INT(rgl.tab_armed, armed);
+                CHECK_INT(core31_tab_used, 0);
+                CHECK(tab.GLTexCoord2f == T_GLTexCoord2f);
+            }
+            core.cur_r[0] = 0.5f;                       /* glTexCoord3f's */
+            tab.GLTexCoord2f(X, 0.0f, 0.0f);
+            CHECK(core.cur_r[0] == 0.5f);               /* (nothing reads it) */
+            tab.MGLSetState(X, target[i], 1);
+            for (k = 0; k < 3; k++)
+            {
+                CHECK_INT(rgl.tab_hooks, 128);
+                CHECK(tab.GLTexCoord2f != T_GLTexCoord2f);
+                core.cur_r[0] = 0.5f;
+                tab.GLTexCoord2f(X, 0.0f, 0.0f);
+                CHECK(core.cur_r[0] == 0.0f);
+                if (k < 2)
+                    tab.MGLSetState(X, target[k ? !i : i], 0);      /* off, and the other one off */
+            }
+            /* a glTexCoord3f and a glTexCoord2f while it is off: 0 at the next cube map */
+            tab.MGLSetState(X, target[i], 1);
+            CHECK(core.cur_r[0] == 0.0f);
+            tab.MGLSetState(X, target[i], 0);
+            core31_tex_r = NULL;
+            CHECK_INT(Core_GetError(&core), GL_NO_ERROR);
+        }
 }
 
 static void EArrays(void)
@@ -2383,6 +2433,7 @@ int main(int argc, char **argv)
     Run("binds", test_binds);
     Run("inside", test_inside);
     Run("swap", test_swap);
+    Run("texr", test_texr);
     Run("elements", test_elements);
     free(vram);
     return tk_done("test_fbolist");

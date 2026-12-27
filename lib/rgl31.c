@@ -4327,7 +4327,9 @@ static void Vb_GLDrawElements(GLcontext context, GLenum mode, GLsizei count, GLe
  * every vertex) leave it, so an earlier glTexCoord3f's r went on into a cube
  * map's or 3D texture's lookup (GLBench tnl.blend.4.cube4). Nothing else
  * reads r: from the first glEnable of such a target on, the task's table
- * has these. */
+ * has these, to the context's end. (With the target off again they stay: a
+ * glTexCoord3f, then a glTexCoord2f, must leave r at 0 for the next glEnable.)
+ * V31_TexR, at this file's end, decides. */
 
 static void R_GLTexCoord2f(GLcontext context, GLfloat s, GLfloat t)
 {
@@ -4357,7 +4359,8 @@ static void R_GLMultiTexCoord2fvARB(GLcontext context, GLenum unit, GLfloat *v)
         ((struct Core *) context)->cur_r[unit - GL_TEXTURE0_ARB] = 0.0f;
 }
 
-void V31_TexR(struct Core *c)
+/* (noinline: what follows here keeps its place, AutoDraw below was measured) */
+static __attribute__((noinline)) void TexRSlots(struct Core *c)
 {
     struct V31Ctx *v;
 
@@ -4578,7 +4581,7 @@ static __attribute__((noinline)) void AutoDraw(struct Rgl *r, GLenum mode, GLsiz
 /* few indices (a quad's 6): nothing to decide, straight on. TAB_VERTEX is
  * no reason to ask Rgltab_DrawElementsNoEbo: its walk is 225 instructions and
  * 61 cache lines. MEASURED in GLBench, which switches cube maps off before
- * each test (TAB_R): 6 indices 96 -> 85.5 us (0.76: 85), 24 with a lock
+ * each test (TAB_R, until V31_TexR looked, 2026-12-27): 6 indices 96 -> 85.5 us (0.76: 85), 24 with a lock
  * 202 -> 173, 96 365 -> 333.
  * 688 bytes in front of this object give every cache set of the locked way
  * room: 24 indices 173 -> 168 us, 48 226 -> 223, 96 333 -> 328. Not done, the
@@ -4841,3 +4844,18 @@ void Rgl_LineNow(struct Core *c, const char *s)
     }
     (void) Close(fh);
 }
+
+/* tex13.c Tex13_Enable, after every glEnable and glDisable of a cube map or a
+ * 3D texture, the masks as they are now. Until 2026-12-27 a glDisable with
+ * none ever on set the slots for good, too: 0.6 us a glTexCoord2f for a
+ * program that only makes sure cube maps are off */
+void V31_TexR(struct Core *c)
+{
+    if (c->cube_on == 0 && c->vol_on == 0)
+        return;
+    TexRSlots(c);
+}
+
+/* the two 32 bytes together: what is linked behind keeps its place in the
+ * 68060's cache lines (and autolock.o its address, vplarge.c VpLarge_Pad) */
+const unsigned char Rgl31_Pad[8] = { 0x52 };
