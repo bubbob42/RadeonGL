@@ -347,6 +347,29 @@ void Rglc_GetFloatv(struct Core *c, ULONG pname, float *out)
     }
 }
 
+/* glGetIntegerv, the usual way to ask for the viewport: the doubled values
+ * came through until 0.76 (found by GLBench's state.ss.get, 2026-12-27) */
+void Rglc_GetIntegerv(struct Core *c, ULONG pname, LONG *out)
+{
+    float v[4];
+    ULONG rx;
+    ULONG ry;
+    ULONG i;
+    ULONG n;
+
+    n = (pname == GL_VIEWPORT || pname == GL_SCISSOR_BOX) ? 4UL
+      : (pname == GL_LINE_WIDTH || pname == GL_POINT_SIZE) ? 1UL : 0UL;
+    Factors((struct Rgl *) c, &rx, &ry);
+    if (n == 0 || rx * ry == 1)
+    {
+        Rglc_GetIntegervBase(c, pname, out);
+        return;
+    }
+    Rglc_GetFloatv(c, pname, v);
+    for (i = 0; i < n; i++)
+        out[i] = Core_Floor(v[i] + 0.5f);       /* as get.c rounds */
+}
+
 void SsHook_GLGetDoublev(GLcontext context, GLenum pname, GLdouble *params)
 {
     ULONG i;

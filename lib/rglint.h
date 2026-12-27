@@ -171,6 +171,7 @@ void RglHook_GLGetDoublev(GLcontext context, GLenum pname, GLdouble *params);   
 void RglHook_GLReadPixels(GLcontext context, GLint x, GLint y, GLsizei width, GLsizei height,
                           GLenum format, GLenum type, GLvoid *pixels);                         /* rglread.c */
 void Rglc_GetFloatvBase(struct Core *c, ULONG pname, float *out);                              /* rglcompat.c */
+void Rglc_GetIntegervBase(struct Core *c, ULONG pname, LONG *out);                             /* rglcompat.c */
 void Rgl_ViewsAttachBase(struct Rgl *r);                                                       /* cardview.c */
 const GLubyte *RglHook_GLGetString(GLcontext context, GLenum name);                           /* rgl.c */
 /* 2026-12-12, v31: rgl31.c holds the glGet slots now (the 31 names first);
