@@ -470,11 +470,11 @@ Für Programmierer:
       einzige Sperre mit glLockArraysEXT um mehrere Zeichenaufrufe, wenn
       die Ecken bleiben, ist weiter die schnellste. 500 Sprites zu 8
       Pixeln in einem Vertex-Puffer, ein Zeichenaufruf für alle 500, auf
-      dem Testrechner mit 0.76, gegen dieselben Quadrate als GL_QUADS:
+      dem Testrechner, gegen dieselben Quadrate als GL_QUADS:
 
                                        Sprites       Vierecke
-          glDrawArrays allein           6,4 ms        25,0 ms
-          eine Sperre je Aufruf         2,0 ms         7,2 ms
+          glDrawArrays allein           2,1 ms         7,3 ms
+          eine Sperre je Aufruf         2,0 ms         7,0 ms
           eine Sperre um mehrere        0,3 ms         0,5 ms
 
 Mehrere Programme können gleichzeitig über RadeonGL zeichnen, jedes auf
@@ -1338,7 +1338,7 @@ Hardware getestet.
       der vier eines Vierecks: 500 Sprites zu 8 Pixeln in einem
       Vertex-Puffer brauchen 0,3 ms je Aufruf, mit einer Sperre
       (glLockArraysEXT) um mehrere Aufrufe, dieselben Quadrate als
-      Vierecke 0,5 ms (ein einfaches glDrawArrays: 6,4 gegen 25,0 ms).
+      Vierecke 0,5 ms (ein einfaches glDrawArrays: 2,1 gegen 7,3 ms).
       Siehe @{" Welche Programme laufen " link Programs}
     * Ein Vertex-Programm kann jedem Punkt eine eigene Größe geben: Ist
       GL_VERTEX_PROGRAM_POINT_SIZE_ARB an (glEnable oder r2sEnable),

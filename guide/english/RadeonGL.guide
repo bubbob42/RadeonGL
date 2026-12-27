@@ -438,12 +438,12 @@ For programmers:
       from arrays takes a lock of its own since 0.77 (see above), and one
       lock around several draws (glLockArraysEXT), when the vertices stay,
       is still the fastest. 500 sprites of 8 pixels in a vertex buffer,
-      one draw of all 500, on the test machine with 0.76, against the same
-      squares drawn as GL_QUADS:
+      one draw of all 500, on the test machine, against the same squares
+      drawn as GL_QUADS:
 
                                        sprites         quads
-          glDrawArrays alone            6.4 ms        25.0 ms
-          a lock around each draw       2.0 ms         7.2 ms
+          glDrawArrays alone            2.1 ms         7.3 ms
+          a lock around each draw       2.0 ms         7.0 ms
           one lock around several       0.3 ms         0.5 ms
 
 Several programs can draw through RadeonGL at the same time, each on a
@@ -1230,7 +1230,7 @@ was tested on real hardware.
       picture). One vertex where a quad takes four: 500 sprites of 8
       pixels in a vertex buffer take 0.3 ms a draw with one
       glLockArraysEXT around several draws, the same squares as quads
-      0.5 ms (a plain glDrawArrays: 6.4 against 25.0 ms). See
+      0.5 ms (a plain glDrawArrays: 2.1 against 7.3 ms). See
       @{" Which programs work " link Programs}
     * a vertex program can give each point a size of its own: with
       GL_VERTEX_PROGRAM_POINT_SIZE_ARB enabled (glEnable or r2sEnable),
