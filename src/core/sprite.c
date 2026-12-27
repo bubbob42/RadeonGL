@@ -221,7 +221,9 @@ void Sprite_Emit(struct Core *c)
  * instruction or a temporary to spare keeps its sizes. */
 static void Twice(struct CoreVProg *p)
 {
+    ULONG *instr;
     ULONG *w;
+    ULONG max;
     ULONG src;
     ULONG t;
     ULONG n;
@@ -229,12 +231,19 @@ static void Twice(struct CoreVProg *p)
 
     p->ps2_serial = p->serial;
     t = p->ntemps;
-    if (p->ninstr >= VP_MAX_INST || t >= R2PVS_MAX_TEMPS)
+    instr = p->instr;
+    max = VP_MAX_INST;
+    if (p->lg != NULL && p->lg->instr != instr)
+    {
+        instr = p->lg->instr;       /* more than 64 instructions (vplarge.c) */
+        max = VPL_MAX_INST;
+    }
+    if (p->ninstr >= max || t >= R2PVS_MAX_TEMPS)
         return;
     n = 0;
     for (i = 0; i < p->ninstr; i++)
     {
-        w = &p->instr[i * 4];
+        w = &instr[i * 4];
         if ((*w & R2PVS_OUT_CLASS_MASK) != R2PVS_OUT_CLASS_POINTSIZE)
             continue;
         *w = (*w & ~(R2PVS_OUT_CLASS_MASK | R2PVS_OUT_INDEX_MASK))
@@ -244,7 +253,7 @@ static void Twice(struct CoreVProg *p)
     if (n == 0)
         return;
     src = R2PVS_MAKE_SRC(t, R2PVS_SEL_X, R2PVS_SEL_X, R2PVS_SEL_X, R2PVS_SEL_X, R2PVS_IN_CLASS_TMP, 0);
-    w = &p->instr[p->ninstr * 4];
+    w = &instr[p->ninstr * 4];
     w[0] = R2PVS_MAKE_OP(R2PVS_OP_ADD, R2PVS_OUT_CLASS_POINTSIZE, 0, R2PVS_OUT_WRITE_X);
     w[1] = src;
     w[2] = src;

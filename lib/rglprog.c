@@ -223,8 +223,7 @@ static struct ProgName *Add(struct ProgTable *t, ULONG id)
 
 static void Drop(struct ProgTable *t, ULONG i)
 {
-    if (t->names[i].p != NULL)
-        FreeVec(t->names[i].p);
+    VProgL_FreeProg(&t->ctx->core, t->names[i].p);
     t->names[i] = t->names[--t->n];
 }
 
@@ -329,7 +328,7 @@ static void I_BindProgram(ULONG target, ULONG id)
     }
     if (n->p == NULL)
     {
-        n->p = (struct CoreVProg *) AllocVec(sizeof(struct CoreVProg), MEMF_ANY | MEMF_CLEAR);
+        n->p = VProgL_NewProg(&r->core);
         if (n->p == NULL)
         {
             SetError(&r->core, GL_OUT_OF_MEMORY, "glBindProgramARB");
@@ -351,6 +350,7 @@ static void I_ProgramString(ULONG target, ULONG format, LONG len, const void *st
     struct ProgTable *t;
     struct ProgName *n;
     const char *why;
+    ULONG e;
 
     if ((r = CtxOut("glProgramStringARB")) == NULL)
         return;
@@ -386,17 +386,25 @@ static void I_ProgramString(ULONG target, ULONG format, LONG len, const void *st
         return;
     }
     why = "no program";
-    if (string == NULL || VProg_Load(n->p, (const UBYTE *) string, (ULONG) len, &why) != 0)
+    e = GL_INVALID_OPERATION;
+    if (string == NULL
+        || (e = VProgL_Load(&r->core, n->p, (const UBYTE *) string, (ULONG) len, &why)) != 0)
     {
-        /* VProg_Load checks all of it first: the object is as it was */
+        /* all of it is checked first: the object is as it was */
         t->err_pos = 0;
-        CopyStr(t->err, why != NULL ? why : "no program", sizeof(t->err));
-        SetError(&r->core, GL_INVALID_OPERATION, "glProgramStringARB");
+        CopyStr(t->err, why, sizeof(t->err));       /* (CopyStr takes a NULL) */
+        SetError(&r->core, e, "glProgramStringARB");
         return;
     }
     t->err_pos = -1;
     t->err[0] = 0;
     VProg_Bind(&r->core, n->p);     /* new inputs and outputs: the format follows */
+}
+
+static void High(struct Rgl *r, ULONG e, const char *where)
+{
+    if (e != 0)
+        SetError(&r->core, e, where);
 }
 
 static void I_ProgramEnvParameter(ULONG target, ULONG index, const float *v)
@@ -410,14 +418,10 @@ static void I_ProgramEnvParameter(ULONG target, ULONG index, const float *v)
         SetError(&r->core, GL_INVALID_ENUM, "glProgramEnvParameter4fvARB");
         return;
     }
-    if (index >= VP_MAX_PARAM || v == NULL)
+    if (index >= VP_MAX_PARAM || v == NULL || VProg_State(&r->core) == NULL)
     {
-        SetError(&r->core, GL_INVALID_VALUE, "glProgramEnvParameter4fvARB");
-        return;
-    }
-    if (VProg_State(&r->core) == NULL)
-    {
-        SetError(&r->core, GL_OUT_OF_MEMORY, "glProgramEnvParameter4fvARB");
+        /* 96..191 for a large program (vplarge.c), or the error */
+        High(r, VProgL_Env(&r->core, index, v), "glProgramEnvParameter4fvARB");
         return;
     }
     VProg_Env(&r->core, index, v);
@@ -438,7 +442,7 @@ static void I_ProgramLocalParameter(ULONG target, ULONG index, const float *v)
     }
     if (index >= VP_MAX_PARAM || v == NULL)
     {
-        SetError(&r->core, GL_INVALID_VALUE, "glProgramLocalParameter4fvARB");
+        High(r, VProgL_Local(&r->core, index, v), "glProgramLocalParameter4fvARB");
         return;
     }
     t = Table(r, FALSE);
@@ -518,12 +522,12 @@ static void I_GetProgramiv(ULONG target, ULONG pname, LONG *params)
     {
     case RGLP_MAX_PROGRAM_INSTRUCTIONS_ARB:
     case RGLP_MAX_PROGRAM_NATIVE_INSTRUCTIONS_ARB:
-        *params = VP_MAX_INST;
+        *params = VPL_MAX_INST;     /* over 64: a large program, 2026-12-27 (vplarge.c) */
         break;
     case RGLP_MAX_PROGRAM_PARAMETERS_ARB:
     case RGLP_MAX_PROGRAM_LOCAL_PARAMETERS_ARB:
     case RGLP_MAX_PROGRAM_ENV_PARAMETERS_ARB:
-        *params = VP_MAX_PARAM;
+        *params = VPL_MAX_PARAM;
         break;
     case RGLP_MAX_PROGRAM_TEMPORARIES_ARB:
         *params = 12;
@@ -542,7 +546,7 @@ static void I_GetProgramiv(ULONG target, ULONG pname, LONG *params)
         *params = 12;
         break;
     case RGLP_MAX_PROGRAM_NATIVE_PARAMETERS_ARB:
-        *params = VP_MAX_PARAM;
+        *params = VPL_MAX_PARAM;
         break;
     case RGLP_MAX_PROGRAM_ADDRESS_REGISTERS_ARB:
     case RGLP_MAX_PROGRAM_NATIVE_ADDRESS_REGISTERS_ARB:
@@ -573,7 +577,7 @@ static void I_GetProgramiv(ULONG target, ULONG pname, LONG *params)
         *params = (n != NULL && n->p != NULL && n->p->loaded) ? (LONG) n->p->length : 0;
         break;
     case RGLP_PROGRAM_UNDER_NATIVE_LIMITS_ARB:
-        /* a loaded program is within them: VProg_Load refuses the rest */
+        /* a loaded program is within them: the load refuses the rest */
         *params = (n != NULL && n->p != NULL && n->p->loaded) ? 1 : 0;
         break;
     case RGLP_PROGRAM_FORMAT_ARB:
@@ -1014,3 +1018,7 @@ void RglProg_Free(void *rgl)
     t->ctx = NULL;
     Permit();
 }
+
+/* 2026-12-27: what is linked behind keeps its place (vplarge.c took more
+ * out of here than its calls brought) */
+const unsigned char RglProg_Pad[16] = { 0x52 };

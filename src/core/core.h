@@ -278,6 +278,19 @@ struct CoreMaterial
 struct CoreFShader;                 /* fshader.c */
 #define VP_MAX_INST   64            /* v1: the second instruction bank */
 #define VP_MAX_PARAM  96            /* v1: the second parameter bank */
+/* 2026-12-27, large programs (vplarge.c): more of either, over both banks */
+#define VPL_MAX_INST  128
+#define VPL_MAX_PARAM 192
+
+struct CoreVProgL                   /* a large program: where its code and tables are */
+{
+    ULONG size;                     /* this allocation's bytes: the struct, then what is large */
+    ULONG inst0;                    /* its first instruction's slot: 0, or 64 for small code */
+    ULONG row0;                     /* its first parameter's row: 0, or 96 for small parameters */
+    ULONG *instr;                   /* VPL_MAX_INST x 4 behind the struct, or the object's own */
+    ULONG *bind;                    /* VPL_MAX_PARAM x 2, likewise */
+    float (*konst)[4];              /* VPL_MAX_PARAM, likewise */
+};
 
 struct CoreVProg                    /* a program object (lib/rglprog.c owns it) */
 {
@@ -297,6 +310,9 @@ struct CoreVProg                    /* a program object (lib/rglprog.c owns it) 
     ULONG nlive;                    /* the first nlive bindings are no constants */
     ULONG naddr;                    /* 1: it uses the address register (ARL) */
     ULONG ps2_serial;               /* the load whose point size sprite.c has doubled */
+    /* 2026-12-27, vplarge.c */
+    struct CoreVProgL *lg;          /* NULL: a small program */
+    float (*local2)[4];             /* program.local[96..191], NULL: never set, all 0 */
 };
 
 struct CoreVPState                  /* per context: Core.vp */
@@ -308,8 +324,9 @@ struct CoreVPState                  /* per context: Core.vp */
     float env[VP_MAX_PARAM][4];     /* program.env[n] */
     /* what the card holds, lost at a rebase (sent_gen != rebase_gen) */
     ULONG sent_gen, sent_serial, sent_vap;
-    ULONG p_serial, p_local, p_env, p_mv, p_proj, p_tex[6];
-    /* p_tex unused since 2026-12-03 (texture matrices have no version): p_texm */
+    ULONG p_serial, p_local, p_env, p_mv, p_proj;
+    ULONG room;                     /* what VProg_Prepare asks for ahead of the draw: VP_ROOM, VPL_ROOM */
+    ULONG p_unused[5];              /* (with room the p_tex[6] of 2026-12-03: every place stays) */
     ULONG stat_uploads, stat_param_uploads;
     ULONG pbuf[VP_MAX_PARAM * 4];   /* the parameters as sent */
     float mvp[16];
@@ -331,10 +348,20 @@ struct CoreVPState                  /* per context: Core.vp */
     ULONG rare_emit;                /* the state block VProg_Rare sent the image in */
     ULONG out1_sent;                /* SE_TCL_OUTPUT_VTX_FMT_1 as FsFormat sent it, 0: the core's */
     ULONG out1_lost;                /* ... since overwritten by the core's */
-    ULONG b0_used;                  /* RadeonGLVProgBank0=1: a program sat on bank 0 */
+    ULONG b0_used;                  /* a program sat on bank 0: the dirty bits its end asks for
+                                     * (RadeonGLVProgBank0=1: D_INIT; a large one: D_FOG) */
     ULONG p_texm[6][16];            /* the texture matrices' bits as sent (texm_mask) */
     ULONG stat_param_vecs;          /* parameter vectors sent */
+    /* 2026-12-27, vplarge.c */
+    struct CoreVPStateL *lg;        /* NULL until a large program is loaded */
+    float (*env2)[4];               /* program.env[96..191], NULL: never set, all 0 */
 };
+/* the state twice, then the program and the shader at most: VAP, code and its
+ * controls, parameters, the image, RE_CNTL, the output format and the waits */
+#define VP_SEND_MAX   1024
+#define VP_ROOM       (2 * CORE_STATE_MAX + VP_SEND_MAX)
+#define VPL_SEND_MAX  1536          /* a large program: 1,308 of it, a shader's image 129 */
+#define VPL_ROOM      (2 * CORE_STATE_MAX + VPL_SEND_MAX)
 
 struct CoreMat
 {
@@ -717,6 +744,17 @@ void  VProg_Enable(struct Core *c, ULONG on);
 void  VProg_Env(struct Core *c, ULONG i, const float *v);
 void  VProg_Local(struct CoreVProg *p, ULONG i, const float *v);
 void  VProg_SendParams(struct Core *c, struct CoreVPState *s, const struct CoreVProg *p); /* vpparam.c */
+/* vplarge.c: programs over 64 instructions or 96 parameters. The library loads
+ * every program through VProgL_Load; it and the setters (any index, _Local for
+ * the bound object) answer GL's error or 0; after an error nothing has changed. */
+ULONG VProgL_Load(struct Core *c, struct CoreVProg *p, const UBYTE *blob, ULONG len, const char **why);
+struct CoreVProg *VProgL_NewProg(struct Core *c);               /* an object, nothing loaded; or NULL */
+void  VProgL_FreeProg(struct Core *c, struct CoreVProg *p);     /* ... with its large parts; NULL: nothing */
+struct CoreVPState *VProgL_NewState(struct Core *c);            /* VProg_State's */
+void  VProgL_FreeState(struct Core *c);                         /* VProg_Free's */
+ULONG VProgL_Env(struct Core *c, ULONG i, const float *v);
+ULONG VProgL_Local(struct Core *c, ULONG i, const float *v);
+LONG  VProgL_Send(struct Core *c, struct CoreVPState *s);       /* vprog.c Send's */
 ULONG VProg_Active(struct Core *c);                        /* a vertex program or a fragment shader runs */
 ULONG VProg_Enabled(struct Core *c);                       /* ... is enabled (runs, or its draws are refused) */
 void  VProg_FsBind(struct Core *c, const struct CoreFShader *f);  /* NULL: none */
