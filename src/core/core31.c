@@ -957,8 +957,11 @@ static ULONG Ucp(struct Core *c)
  * attached: its test off). Drawn upright, as Mesa's r200 draws into a user
  * framebuffer (r200UpdateWindow, radeonUpdateScissor, r200FrontFace): the
  * viewport's y not flipped, the scissor box as GL gives it, the front face
- * the other way round for the setup engine and the TCL's culling -- so
- * texture row 0 is GL's y 0. The card's rebase writes its own addresses
+ * the other way round for the setup engine -- so texture row 0 is GL's y 0.
+ * The TCL culls ahead of the viewport, and its front face (two-sided
+ * lighting's as well) is GL's own as in the window: up to 0.76 it was turned
+ * over, too, and with one face culled nothing was left (GLV31 on the card,
+ * 2026-12-27). The card's rebase writes its own addresses
  * into the target: Core31_Prep takes them as the window's and points the
  * target back (FboRepoint). */
 
@@ -1143,7 +1146,7 @@ static void FboRegs(struct Core *c, struct Core31X *x, ULONG vp)
     (void) R2E_Regs(cs, R_SE_VPORT_XSCALE, 6, v);
     FboScissor(c);
     (void) R2E_Reg(cs, R_SE_CNTL, SeCntl(c) ^ R_FFACE_CULL_CCW);
-    (void) R2E_Reg(cs, R_SE_TCL_UCP_VERT_BLEND_CTL, (Ucp(c) | (x->ucp_on << 2)) ^ R_CULL_FRONT_IS_CCW);
+    (void) R2E_Reg(cs, R_SE_TCL_UCP_VERT_BLEND_CTL, Ucp(c) | (x->ucp_on << 2));
     if (x->fbo_zown)
         (void) R2E_Reg(cs, R_RB3D_CNTL, Rb3d(c));       /* no depth test without depth */
     if (vp)
@@ -1158,7 +1161,10 @@ static void FboRegs(struct Core *c, struct Core31X *x, ULONG vp)
  * The program's own preparation here instead of at the draw, which finds
  * nothing left to do, with the client's values the other way round: the
  * validate turns them over once more, for the window, and what it sends is
- * upright -- FboRegs' values, in the order of every program draw. Refused
+ * upright -- FboRegs' values, in the order of every program draw. The front
+ * face is the setup engine's alone to turn over: the validate makes both
+ * registers' bits of front_face, GL_CW sets neither, and the one that is due
+ * comes in with x_ucp or x_se. Refused
  * (not valid), it sends nothing, and the error is the draw's own call's
  * (glDrawPixels and glGenerateMipmapEXT make none, as before). */
 static void FboProg(struct Core *c, struct Core31X *x)
@@ -1175,10 +1181,16 @@ static void FboProg(struct Core *c, struct Core31X *x)
     c->vp_y = (LONG) c->target.height - vp_y;
     c->vp_h = -vp_h;
     c->sc_y = (LONG) c->target.height - sc_y - c->sc_h;
-    c->front_face = (front == GL_CCW) ? GL_CW : GL_CCW;
+    c->front_face = GL_CW;
+    if (front == GL_CCW)
+        c->x_ucp |= R_CULL_FRONT_IS_CCW;
+    else
+        c->x_se |= R_FFACE_CULL_CCW;
     if (x->fbo_zown)
         c->enables &= ~EN_DEPTH_TEST;           /* no depth test without depth */
     (void) VProg_Prepare(c);
+    c->x_ucp &= ~R_CULL_FRONT_IS_CCW;
+    c->x_se &= ~R_FFACE_CULL_CCW;
     c->vp_y = vp_y;
     c->vp_h = vp_h;
     c->sc_y = sc_y;
@@ -1850,8 +1862,7 @@ LONG Core31_Prep(struct Core *c)
     }
     if (x->ucp_on)
     {
-        (void) R2E_Reg(c->cs, R_SE_TCL_UCP_VERT_BLEND_CTL,
-                       (Ucp(c) | (x->ucp_on << 2)) ^ (x->fbo_on ? R_CULL_FRONT_IS_CCW : 0UL));
+        (void) R2E_Reg(c->cs, R_SE_TCL_UCP_VERT_BLEND_CTL, Ucp(c) | (x->ucp_on << 2));
         /* the planes in clip space: p_clip = p_eye * P^-1 (UCP_IN_CLIP_SPACE) */
         if (Invert(c->proj[c->proj_top].m, inv))
             for (i = 0; i < 6; i++)
@@ -3206,7 +3217,7 @@ static void VbRegs(struct Core *c, struct Core31X *x, struct Core31Vb *vb, ULONG
     ULONG v[3], ctl, base, k, u;
 
     cs = c->cs;
-    base = (Ucp(c) | (x->ucp_on << 2)) ^ (x->fbo_on ? R_CULL_FRONT_IS_CCW : 0UL);
+    base = Ucp(c) | (x->ucp_on << 2);
     if (!hw)
     {
         v[0] = R_MTX_MV;

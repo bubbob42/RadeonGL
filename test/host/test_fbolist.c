@@ -23,6 +23,7 @@
  *   quiet    no framebuffer: minigl 31 state that is off changes no dword
  *   others   logic op, stipple, clip plane, a selected blend matrix, blending
  *   sprites  point sprites, a program's point size
+ *   culling  both front faces and every glCullFace, by GL's rule
  *   refused  a program that is not valid: one error a draw, nothing sent
  *   inbegin  lists and quadrics inside glBegin / glEnd
  *   room     the command buffer ending at every place in the replay
@@ -712,6 +713,7 @@ static ULONG ProgramRules(ULONG n)
     return bad;
 }
 
+static ULONG unseen;                 /* the TCL's vertex blending, which r200sim.c does not draw */
 static ULONG unlisted;               /* a register r2check.c does not know (the stipple's) may be in it */
 
 /* the stream run on a card that has drawn nothing yet (the textures and the
@@ -733,7 +735,8 @@ static void Render(const char *name)
     memset(vram + fbtex_gpu / 4, 0, F_ * F_ * 4);
     Sim_Init(&sim, vram, 0, VRAM_SIZE, 1, 1);
     Sim_Run(&sim, stream, n);
-    CHECK_INT(sim.unsupported, 0);
+    if (!unseen)
+        CHECK_INT(sim.unsupported, 0);
     CHECK_INT(sim.pvs_errors, 0);
     memset(&cfg, 0, sizeof(cfg));
     cfg.range[0].gpu = COLOR_GPU;  cfg.range[0].size = DEPTH_GPU - COLOR_GPU;
@@ -1285,6 +1288,131 @@ static void test_sprites(void)
                 }
 }
 
+/* gluDisk's front red low on the left, its back green high on the right */
+static void B_Faces(void)
+{
+    quad.q.style = GLU_FILL_Q;
+    tab.GLPushMatrix(X);
+    tab.GLTranslatef(X, 16.0f, 14.0f, 0.0f);
+    Color(0xff0000UL);
+    tab.GLUDisk(&quad, 0.0, 10.0, 6, 1);
+    tab.GLPopMatrix(X);
+    tab.GLPushMatrix(X);
+    tab.GLTranslatef(X, 46.0f, 39.0f, 0.0f);
+    tab.GLRotatef(X, 180.0f, 1.0f, 0.0f, 0.0f);
+    Color(0x00ff00UL);
+    tab.GLUDisk(&quad, 0.0, 10.0, 6, 1);
+    tab.GLPopMatrix(X);
+}
+
+/* Culling (GL 1.1 2.13.1, 3.5.1): what is counterclockwise in the window's
+ * coordinates, y up, is a front face with GL_CCW, whatever it is drawn into.
+ * The expectation is that rule, not another picture of ours: up to 0.76 a
+ * framebuffer object had the TCL's front face turned over with the setup
+ * engine's, and each culled what the other had left (GLV31 on the card).
+ * Every place that sends the bit: a draw with the state due, one with the
+ * culling alone changed, one with nothing changed; clip planes; blending on
+ * the card (the registers alone: the simulator does not draw it) and on the
+ * CPU. Two-sided lighting asks the TCL's bit too (its colours are not the
+ * simulator's: the registers) */
+static void test_culling(void)
+{
+    static const ULONG cull[4] = { 0, GL_BACK, GL_FRONT, GL_FRONT_AND_BACK };
+    static const char *const with_name[5] = { "alone", "clipplane", "blended", "blended-cpu", "lit" };
+    static const GLdouble plane[4] = { 0.0, 1.0, 0.0, 1000.0 };
+    static const GLfloat half[2] = { 0.5f, 0.5f };
+    static const float one = 1.0f;
+    void (*draw)(void);
+    const ULONG *p;
+    ULONG glu, with, kind, in_fb, cw, i, how, late, f, hide, seen, want;
+    LONG w, y0;
+    char name[128];
+
+    for (glu = 0; glu < 2; glu++)
+    for (with = 0; with < 5; with++)
+    for (kind = 0; kind < 4; kind++)
+    for (in_fb = 0; in_fb < 2; in_fb++)
+    for (cw = 0; cw < 2; cw++)
+    for (i = 0; i < 4; i++)
+    for (how = 0; how < NHOW; how++)
+    for (late = 0; late < 3; late++)
+    {
+        if (with >= 2 && (kind != 0 || (glu && with < 4)))
+            continue;                       /* (a program replaces them; GLU is not blended) */
+        if (late == 2 && how > H_LIST)
+            continue;
+        draw = glu ? B_Faces : B_Marks;
+        with_depth = 1;
+        Fresh();
+        Lists(draw);
+        MakeFb();
+        Use(kind);
+        if (with == 1)
+        {
+            tab.GLClipPlane(X, GL_CLIP_PLANE0, plane);      /* on, cutting nothing */
+            tab.MGLSetState(X, GL_CLIP_PLANE0, 1);
+        }
+        if (with == 2 || with == 3)
+        {
+            blend_probe = (with == 3) ? "8" : NULL;
+            tab.GLMatrixMode(X, GL_MODELVIEW1_ARB);
+            tab.GLLoadIdentity(X);
+            tab.GLMatrixMode(X, GL_MODELVIEW);
+            tab.GLVertexBlendARB(X, 2);
+            tab.GLWeightfvARB(X, 2, half);
+            tab.MGLSetState(X, GL_VERTEX_BLEND_ARB, 1);
+        }
+        if (with == 4)
+        {
+            Core_LightModelfv(&core, GL_LIGHT_MODEL_TWO_SIDE, &one, 1);
+            tab.MGLSetState(X, GL_LIGHTING, 1);
+        }
+        if (in_fb)
+            Bind(1);
+        if (late)                           /* the whole state out, nothing drawn */
+        {
+            tab.GLBegin(X, GL_TRIANGLES);
+            for (f = 0; f < 3; f++)
+                tab.GLVertex4f(X, 1.0f, 1.0f, 0.0f, 1.0f);
+            tab.GLEnd(X);
+        }
+        tab.GLFrontFace(X, cw ? GL_CW : GL_CCW);
+        if (cull[i] != 0)
+        {
+            tab.GLCullFace(X, cull[i]);
+            tab.MGLSetState(X, GL_CULL_FACE, 1);
+        }
+        Issue(draw, how);
+        if (late == 2)
+            Issue(draw, how);
+        snprintf(name, sizeof(name), "culling-%s-%s-%s-%s-%s-%lu-%s-%lu", glu ? "disks" : "marks", with_name[with],
+                 kind_name[kind], in_fb ? "texture" : "window", cw ? "cw" : "ccw", (unsigned long) i, how_name[how],
+                 (unsigned long) late);
+        unseen = with == 2;
+        Render(name);
+        unseen = 0;
+        Keep(&got);
+        blend_probe = NULL;
+        /* bit 0 the counterclockwise one, bit 1 the clockwise one */
+        f = cw ? 2UL : 1UL;
+        hide = ((cull[i] == GL_FRONT || cull[i] == GL_FRONT_AND_BACK) ? f : 0UL)
+             | ((cull[i] == GL_BACK || cull[i] == GL_FRONT_AND_BACK) ? 3UL - f : 0UL);
+        p = in_fb ? got.pic : got.win;
+        w = in_fb ? F_ : W_;
+        y0 = in_fb ? 14 : H_ - 1 - 14;
+        seen = (p[y0 * w + 16] == 0xff0000UL) ? 1UL : 0UL;
+        y0 = in_fb ? 39 : H_ - 1 - 39;
+        seen |= (p[y0 * w + 46] == 0x00ff00UL) ? 2UL : 0UL;
+        want = (with == 2) ? seen : 3UL & ~hide;
+        CHECK_INT(seen, want);
+        if (seen != want && (tk_fail < 40 || verbose))
+            printf("  %s: %s%s%s\n", name, (seen & 1) ? "red " : "", (seen & 2) ? "green " : "",
+                   seen ? "drawn" : "nothing drawn");
+        CHECK(((got.reg[9] & R_CULL_FRONT_IS_CCW) != 0) == (cw == 0));      /* the TCL's: GL's own */
+        CHECK(((got.reg[8] & R_FFACE_CULL_CCW) != 0) == (cw == in_fb));     /* the setup engine's */
+    }
+}
+
 /* A program enabled that is not valid: each draw refused with one error,
  * nothing sent, and the client's state as it was; with it bound again the
  * list is upright */
@@ -1555,6 +1683,7 @@ int main(int argc, char **argv)
     Run("quiet", test_quiet);
     Run("others", test_others);
     Run("sprites", test_sprites);
+    Run("culling", test_culling);
     Run("refused", test_refused);
     Run("inbegin", test_inbegin);
     Run("room", test_room);

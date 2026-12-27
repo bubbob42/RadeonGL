@@ -1777,7 +1777,24 @@ static void Raster(struct Sim *s, const struct V *v0, const struct V *v1, const 
         }
 }
 
-/* Clip against the near plane (z >= -w) in clip space, then cull, then draw. */
+/* The setup engine's culling, by SE_CNTL (2026-12-27): on the window's
+ * coordinates, whose rows run down in memory, so a triangle that is
+ * counterclockwise to the eye has a negative area here. The TCL has culled
+ * by its own bit before, ahead of the viewport: a triangle passes both. */
+static int SetupCulls(struct Sim *s, const struct V *w, int n)
+{
+    ULONG se = REG(s, R_SE_CNTL);
+    float area = 0.0f;
+    int i, front;
+
+    for (i = 1; i + 1 < n; i++)
+        area += (w[i].x - w[0].x) * (w[i + 1].y - w[0].y) - (w[i].y - w[0].y) * (w[i + 1].x - w[0].x);
+    front = ((area < 0) == ((se & R_FFACE_CULL_CCW) != 0));
+    return (se & (front ? R_FFACE_SOLID : R_BFACE_SOLID)) == 0;
+}
+
+/* Clip against the near plane (z >= -w) in clip space, then cull (the TCL,
+ * then the setup engine), then draw. */
 static void Lerp(struct V *o, const struct V *a, const struct V *b, float t)
 {
     int ch, u;
@@ -1807,7 +1824,6 @@ static void Tri(struct Sim *s, struct V a, struct V b, struct V c)
     int n = 0, i, j;
     float da, db, area;
     ULONG ucp = REG(s, R_SE_TCL_UCP_VERT_BLEND_CTL);
-    ULONG se = REG(s, R_SE_CNTL);
     int tcl = (REG(s, R_SE_VAP_CNTL) & R_VAP_TCL_ENABLE) != 0;
     int front;
     struct V prov;
@@ -1842,8 +1858,6 @@ static void Tri(struct Sim *s, struct V a, struct V b, struct V c)
     {
         out[0] = a; out[1] = b; out[2] = c;
         n = 3;
-        if (!(se & R_BFACE_SOLID) || !(se & R_FFACE_SOLID))
-            s->unsupported++;   /* window-space culling: not needed by the core */
     }
     for (i = 0; i < n; i++)
     {
@@ -1851,6 +1865,11 @@ static void Tri(struct Sim *s, struct V a, struct V b, struct V c)
         ToWindow(s, &w[i]);
     }
     ToWindow(s, &prov);
+    if (SetupCulls(s, w, n))
+    {
+        s->culled++;
+        return;
+    }
     for (i = 1; i + 1 < n; i++)
         Raster(s, &w[0], &w[i], &w[i + 1], &prov);
 }

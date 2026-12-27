@@ -27,10 +27,11 @@
  *   quadrics    gluSphere, gluCylinder and gluDisk: compat.c's own glBegins
  *               (display lists: test_fbolist.c)
  *
- * What the simulator cannot say: the TCL culls in clip space here, whatever
- * the viewport. The front face the other way round is Mesa's rule for the
- * card (r200FrontFace), so culled pictures are compared with the fixed
- * function's only.
+ * Culled pictures are held to GL's rule, as the others are (2026-12-27).
+ * Before, they were compared with the fixed function's only, and a note here
+ * said the simulator could not tell: it could, and was right (GLV31 on the
+ * card). The TCL culls ahead of the viewport, so its front face is GL's own
+ * in a framebuffer object, too; the setup engine's is the other one.
  */
 
 #include <stdio.h>
@@ -384,6 +385,19 @@ static ULONG LitOf(const ULONG *a)
     return n;
 }
 
+static ULONG hidden;                /* culled: 1 what is counterclockwise, 2 what is clockwise */
+
+/* what GL culls */
+static ULONG Hidden(ULONG front, ULONG cull)
+{
+    ULONG f, b;
+
+    f = (front == GL_CCW) ? 1UL : 2UL;
+    b = 3UL - f;
+    return ((cull == GL_FRONT || cull == GL_FRONT_AND_BACK) ? f : 0UL)
+         | ((cull == GL_BACK || cull == GL_FRONT_AND_BACK) ? b : 0UL);
+}
+
 /* Vertices' picture by hand, wrong pixels counted; box: drawn inside it only */
 static ULONG Wrong(const ULONG *a, LONG bx0, LONG by0, LONG bx1, LONG by1)
 {
@@ -395,11 +409,11 @@ static ULONG Wrong(const ULONG *a, LONG bx0, LONG by0, LONG bx1, LONG by1)
         for (x = 0; x < F_; x++)
         {
             want = 0;
-            if (x >= 4 && x < 28 && y >= 6 && y < 22)
+            if (x >= 4 && x < 28 && y >= 6 && y < 22 && !(hidden & 1))
                 want = 0xff0000UL;
-            if (x >= 34 && x < 58 && y >= 28 && y < 50)
+            if (x >= 34 && x < 58 && y >= 28 && y < 50 && !(hidden & 2))
                 want = 0x00ff00UL;
-            if (x >= 10 && x < 50 && y >= 54 && y < 60)
+            if (x >= 10 && x < 50 && y >= 54 && y < 60 && !(hidden & 1))
                 want = 0x0000ffUL;
             if (x < bx0 || x >= bx1 || y < by0 || y >= by1)
                 want = 0;
@@ -635,12 +649,14 @@ static void test_state(void)
                 KeepRegs(regs[kind]);
                 CHECK_INT(Differ(pic[kind], pic[FF], F_ * F_), 0);
                 CHECK_INT(RegsDiffer(regs[kind], regs[FF], name), 0);
-                if (s->vw == 64 && !s->cull && !(s->test && s->depth))
+                if (s->vw == 64 && !(s->test && s->depth))
                 {
+                    hidden = Hidden(s->front, s->cull);
                     if (!s->scissor)
                         CHECK_INT(Wrong(pic[kind], 0, 0, F_, F_), 0);
                     else if (s->sw > 0 && s->sh > 0 && s->sx < F_ && s->sy < F_ && s->sy + s->sh > 0)
                         CHECK_INT(Wrong(pic[kind], s->sx, s->sy, s->sx + s->sw, s->sy + s->sh), 0);
+                    hidden = 0;
                 }
                 if (s->test && s->depth)
                     CHECK_INT(LitOf(pic[kind]), 0);     /* the Z buffer attached is the one tested */
@@ -1062,10 +1078,12 @@ static void test_stream(void)
             {
                 if (from[at + k] == one[at + k])
                     continue;
-                diff_at++;
                 r = ((h >> 30) != 0) ? 0 : ((h & 0x7fffUL) << 2) + ((h & 0x8000UL) ? 0 : 4 * (k - 1));
+                /* (the four that must be others; the TCL's culling must not) */
+                diff_at |= (r == R_RB3D_COLOROFFSET) ? 1UL : (r == R_RB3D_DEPTHOFFSET) ? 2UL
+                         : (r == R_SE_VPORT_XSCALE + 8) ? 4UL : (r == R_SE_CNTL) ? 8UL : 0UL;
                 if (r != R_RB3D_COLOROFFSET && r != R_RB3D_DEPTHOFFSET && r != R_SE_VPORT_XSCALE + 8
-                    && r != R_SE_VPORT_XSCALE + 12 && r != R_SE_CNTL && r != R_SE_TCL_UCP_VERT_BLEND_CTL)
+                    && r != R_SE_VPORT_XSCALE + 12 && r != R_SE_CNTL)
                 {
                     printf("  stream: %s, dword %lu (register 0x%04lx) differs\n", kind_name[kind],
                            (unsigned long) (at + k), (unsigned long) r);
@@ -1075,7 +1093,7 @@ static void test_stream(void)
             at += 1 + cnt;
         }
         CHECK(same);
-        CHECK(diff_at >= 5);
+        CHECK_HEX(diff_at, 15);
     }
 }
 
