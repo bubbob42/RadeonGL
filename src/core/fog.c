@@ -26,7 +26,7 @@
  * coordinates throughout, as GL wants -- until a program turns point
  * sprites on or lets its vertex program size the points (2026-12-26,
  * sprite.c, whose Sprite_Emit knows the value). Written here, beside the
- * line width, after every set of defaults (Fog_Forget at D_INIT, and
+ * line width, after every set of defaults (Fog_ForgetBase at D_INIT, and
  * Hw_Rare runs then): that is a late module, and GLQuake's hot code keeps
  * its places.
  */
@@ -51,10 +51,12 @@ void Fog_Defaults(struct Core *c)
     c->pack_align = 4;              /* glPixelStorei's defaults (compat.c) */
     c->unpack_align = 4;
     Compat_Defaults(c);             /* the rest of 29.1's state (compat.c) */
-    Fog_Forget(c);
+    Fog_ForgetBase(c);
 }
 
-void Fog_Forget(struct Core *c)
+/* 2026-12-27: Fog_Forget and Fog_Emit are fogfinal.c's, linked last, which
+ * call these two; only the names changed here, so this object keeps its bytes */
+void Fog_ForgetBase(struct Core *c)
 {
     c->hw_fog[0] = c->hw_fog[1] = c->hw_fog[2] = c->hw_linew = 0xffffffffUL;
 }
@@ -141,15 +143,7 @@ void Core_LineWidth(struct Core *c, float w)
     c->dirty |= D_FOG | D_SECNTL;
 }
 
-#ifdef RGL_FOGPROBE
-ULONG Fog_Color(struct Core *c)
-{
-    return (Core_Unit255(c->fog_color[0]) << 16) | (Core_Unit255(c->fog_color[1]) << 8)
-         | Core_Unit255(c->fog_color[2]) | FOG_USE_SPEC_ALPHA;
-}
-#endif
-
-void Fog_Emit(struct Core *c)
+void Fog_EmitBase(struct Core *c)
 {
     ULONG v[4];
     ULONG col;
@@ -202,6 +196,6 @@ void Fog_Emit(struct Core *c)
     }
 }
 
-/* 2026-12-26: Fog_Emit calls Sprite_Emit instead of writing its register
+/* 2026-12-26: Fog_EmitBase calls Sprite_Emit instead of writing its register
  * itself, 8 bytes less: what is linked behind keeps its place */
 const unsigned char Fog_Pad[8] = { 0x52 };

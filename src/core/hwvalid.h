@@ -564,6 +564,8 @@ static LONG HWV(ValidateOnce)(struct Core *c)
                 R2E_FogExtra++;
                 v[0] = c->hw_ppcntl;
             }
+            if ((fog & 1) && R2E_FogMode != 0)
+                Fog_Ahead(c);
 #endif
             R2E_Reg(cs, R_PP_CNTL, v[0]);
 #ifdef RGL_FOGPROBE

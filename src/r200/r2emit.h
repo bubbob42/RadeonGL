@@ -150,16 +150,19 @@ LONG R2E_VapCntl(struct R2Cs *cs, ULONG val);
 #endif
 
 /* 2026-12-27, branch fog-switch: glEnable or glDisable(GL_FOG) between two
- * small draws reached the card a draw or two late (GLVPLarge scene x on
- * Hamiller, 15 of 369 switches: the fog stayed or was missing, clip planes,
- * light and colours were right). Probes, only with RGL_DEFS=-DRGL_FOGPROBE;
- * RadeonGLFogProbe=n, a sum, read at the context's open (cardwait.c). They
- * act when PP_CNTL's FOG_ENABLE changes, except the two marked:
- *     1  SE_TCL_STATE_FLUSH ahead of UCP_VERT_BLEND_CTL (any fog bits' change)
+ * small draws is lost on the card now and then (Hamiller, GLVPLarge scene x
+ * 15 of 369 switches, GLFogSw up to 10 of 100: every draw up to the next
+ * switch kept the old state; the alpha test, a texture, the light and the
+ * clip planes were right). The fix: src/core/fogfinal.c. Probes, only with
+ * RGL_DEFS=-DRGL_FOGPROBE, which leaves the fix out; RadeonGLFogProbe=n,
+ * read at the context's open (cardwait.c). The first round, a sum; they
+ * act when PP_CNTL's FOG_ENABLE changes, 1 and 8 at any change of the TCL's
+ * fog bits. MEASURED 2026-12-27: 4, 32 and 1024 cure the switch, no other:
+ *     1  SE_TCL_STATE_FLUSH ahead of UCP_VERT_BLEND_CTL
  *     2  the fog vector again with every switch on (R2E_Vectors flushes
  *        ahead of each vector anyway, as Mesa does)
  *     4  WAIT_UNTIL 3D_IDLE ahead of the whole state block
- *     8  UCP_VERT_BLEND_CTL again behind the vectors (any fog bits' change)
+ *     8  UCP_VERT_BLEND_CTL again behind the vectors
  *    16  PP_CNTL twice
  *    32  PP_MISC and PP_FOG_COLOR ahead of PP_CNTL, as Mesa and ATI send them
  *    64  RB3D_CNTL behind PP_CNTL, as Mesa and ATI
@@ -167,8 +170,21 @@ LONG R2E_VapCntl(struct R2Cs *cs, ULONG val);
  *   256  SE_TCL_STATE_FLUSH ahead of the vertex format
  *   512  and all this at every change of PP_CNTL, not only the fog's (128 and
  *        256 need a new vertex format: the alpha test brings none)
- *  1024  WAIT_UNTIL 3D_IDLE and PP_CNTL again behind the fog vector: where a
- *        fix can stand without moving hot code (the fog's switch only) */
+ *  1024  WAIT_UNTIL 3D_IDLE and PP_CNTL again behind the fog vector
+ * The second round, one of them at a time. At a change of the fog's colour
+ * while the fog stays on (PP_FOG_COLOR alone is lost just so):
+ *  2001  PP_MISC, PP_FOG_COLOR, PP_CNTL
+ *  2002  PP_MISC, PP_FOG_COLOR
+ *  2003  PP_FOG_COLOR, PP_CNTL
+ *  2004  PP_FOG_COLOR twice
+ * at the switch:
+ *  2005  PP_MISC, PP_CNTL
+ *  2006  PP_FOG_COLOR, PP_CNTL
+ *  2008  PP_CNTL, then PP_MISC, PP_CNTL behind the block (the fix's place)
+ *  2009  PP_CNTL, then PP_FOG_COLOR, PP_CNTL behind the block
+ * at both:
+ *  2007  the fix itself, clears included
+ *  2010  four empty packets ahead: is it only the time? */
 #ifdef RGL_FOGPROBE
 #define FOGP_FLUSH_UCP  1UL
 #define FOGP_VECTOR     2UL
@@ -181,9 +197,21 @@ LONG R2E_VapCntl(struct R2Cs *cs, ULONG val);
 #define FOGP_FLUSH_FMT  256UL
 #define FOGP_ANY_PP     512UL
 #define FOGP_FIX        1024UL
+#define FOGP_MODES      2000UL          /* from here on the second round: R2E_FogMode = n - 2000 */
+#define FOGM_COL_GROUP  1UL
+#define FOGM_COL_MISC   2UL
+#define FOGM_COL_CNTL   3UL
+#define FOGM_COL_TWICE  4UL
+#define FOGM_SW_MISC    5UL
+#define FOGM_SW_COLOR   6UL
+#define FOGM_FIX        7UL
+#define FOGM_SW_MISC_B  8UL
+#define FOGM_SW_COLOR_B 9UL
+#define FOGM_FILL       10UL
 #define FOGP_FOG_ENABLE 0x00400000UL    /* PP_CNTL */
 #define FOGP_UCP_FOG    (3UL << 8)      /* UCP_VERT_BLEND_CTL: the fog mode */
 extern ULONG R2E_FogProbe;
+extern ULONG R2E_FogMode;
 extern ULONG R2E_FogUcp;                /* the fog mode as last written */
 extern ULONG R2E_FogPend;               /* the fog switched since the last vertex format */
 extern ULONG R2E_FogSwitches;           /* how often it did, for the log (512: PP_CNTL) */

@@ -244,6 +244,12 @@ void Card_ReadSwitches(struct Card *k)
     R2E_BlendMtWait = EnvNum("RadeonGLBlendWait", 1);
 #ifdef RGL_FOGPROBE
     R2E_FogProbe = EnvNum("RadeonGLFogProbe", 0);   /* r2emit.h, 2026-12-27 */
+    R2E_FogMode = 0;
+    if (R2E_FogProbe > FOGP_MODES)
+    {
+        R2E_FogMode = R2E_FogProbe - FOGP_MODES;
+        R2E_FogProbe = 0;
+    }
     R2E_FogPend = R2E_FogSwitches = R2E_FogExtra = 0;
 #endif
 #ifdef RGL_PROBES

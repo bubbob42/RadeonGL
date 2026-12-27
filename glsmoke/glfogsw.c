@@ -19,14 +19,18 @@
  *   m  GL_LINEAR, GL_EXP                e  as a, by glDrawElements
  *   g  a big quad, a small one          f  as a, glFlush ahead of each
  *   x  plain, lit, fogged, cut at random, now and then a glFlush
- * and what has to be right if only the fog is late:
+ *   y  a small glClear, a fogged quad, the fog staying on (0.2)
+ * and what has to be right if only the fog is concerned:
  *   t  the alpha test off, on           u  a texture off, on
  *   w  as a, glFinish ahead of each
  *
  * The pixels are read back at the end of each frame. For each scene: how
  * many switches went which way, behind how many of them a draw was wrong,
- * and which draw behind the switch it was. Scene b tells late from early:
- * late is the 1st (2nd) of the four, early the 4th.
+ * and which draw behind the switch it was. Scene b tells a lost switch (all
+ * four draws) from a late one (the 1st or 2nd) and an early one (the 4th).
+ * MEASURED 2026-12-27, 0.76 on Hamiller: lost, in a 88 + 127 of 2000 + 2000,
+ * k 207 + 0, c 7 + 174, b 5 of 1000, l, e, f, x like a; g, d, m, t, u, w all
+ * right. The fix: src/core/fogfinal.c.
  *
  * PROBE=n is for a library built with RGL_FOGPROBE (src/r200/r2emit.h has
  * the numbers): it sets RadeonGLFogProbe for this process alone, before the
@@ -48,7 +52,7 @@
 #include <proto/dos.h>
 #include <proto/minigl.h>
 
-static const char ver[] = "$VER: GLFogSw 0.1 (27.12.2026)";
+static const char ver[] = "$VER: GLFogSw 0.2 (27.12.2026)";
 
 #define W 640
 #define H 480
@@ -225,6 +229,17 @@ static void Cell(int cell, int look, int elements)
     glEnd();
 }
 
+/* a plain cell by glClear: its registers have no fog, GL's state keeps it */
+static void Blank(int cell)
+{
+    glClearColor(200.0f / 255.0f, 40.0f / 255.0f, 120.0f / 255.0f, 1.0f);
+    glScissor(cell % COLS * 32 + 4, cell / COLS * 48 + 6, 24, 36);
+    glEnable(GL_SCISSOR_TEST);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glDisable(GL_SCISSOR_TEST);
+    glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+}
+
 /* the left half of the picture; nobody reads it */
 static void Big(int look)
 {
@@ -335,6 +350,7 @@ static int References(void)
 #define FLUSHES  4
 #define FINISHES 8
 #define RANDOM   16
+#define CLEARS   32
 
 static const struct Scene {
     char letter;
@@ -355,6 +371,7 @@ static const struct Scene {
     { 'g', "a big quad, then a small one", { "small plain", "small fogged" }, { PLAIN, HAZE }, 1, BIGS },
     { 'f', "plain, fogged, a glFlush ahead of each", { "plain", "fogged" }, { PLAIN, HAZE }, 1, FLUSHES },
     { 'x', "plain, lit, fogged, cut at random", { "no fog", "fogged" }, { PLAIN, HAZE }, 1, RANDOM },
+    { 'y', "a small glClear, fogged in turn, the fog on", { "clear", "fogged" }, { PLAIN, HAZE }, 1, CLEARS },
     { 't', "control: alpha test off, on in turn", { "off", "on" }, { PLAIN, ALPHA }, 1, 0 },
     { 'u', "control: texture off, on in turn", { "off", "on" }, { PLAIN, TEX }, 1, 0 },
     { 'w', "control: plain, fogged, a glFinish ahead of each", { "plain", "fogged" }, { PLAIN, HAZE }, 1, FINISHES }
@@ -423,7 +440,10 @@ static void Run(const struct Scene *s, int frames)
                 glFlush();
             if (s->flags & FINISHES)
                 glFinish();
-            Cell(where[i], look, s->flags & ELEMENTS);
+            if ((s->flags & CLEARS) && look == PLAIN)
+                Blank(where[i]);
+            else
+                Cell(where[i], look, s->flags & ELEMENTS);
         }
         Grab();
         for (i = 0; i < n; i++)

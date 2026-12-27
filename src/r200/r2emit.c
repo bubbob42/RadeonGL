@@ -209,6 +209,7 @@ LONG R2E_VapCntl(struct R2Cs *cs, ULONG val)
 
 #ifdef RGL_FOGPROBE
 ULONG R2E_FogProbe = 0;
+ULONG R2E_FogMode = 0;
 ULONG R2E_FogUcp = 0;
 ULONG R2E_FogPend = 0;
 ULONG R2E_FogSwitches = 0;
