@@ -25,6 +25,7 @@
  * own never, and afterwards what the program set (Hostile, Kept).
  *
  *   accstore glAccum
+ *   cpystore glCopyTexImage2D, glCopyTexSubImage2D into every way a texture is stored
  *
  * The card is r200sim.c: the back buffer sits at the start of the pretended
  * video RAM, and p96LockBitMap gives a copy of it in the chip's byte order.
@@ -62,6 +63,7 @@
 #define FBTEX       40
 #define MIPTEX      41              /* 8 x 8, one colour */
 #define COPYTEX     42
+#define TEXELS      16384           /* a texture's bytes at most (Texels) */
 #define COLOR_GPU   0x00000000UL    /* (FrameBase: the bitmap's first 4 KB boundary) */
 #define DEPTH_GPU   0x00040000UL
 #define TEX_GPU     0x00100000UL
@@ -1064,6 +1066,60 @@ static void test_accstore(void)
         }
 }
 
+/* a texture's texels as they lie, whatever its format */
+static ULONG Texels(ULONG name, UBYTE *out)
+{
+    const struct CoreTex *t;
+
+    Draw();
+    t = core.tex[name];
+    CHECK(t != NULL && t->gpu != 0 && t->bytes <= TEXELS);
+    if (t == NULL || t->gpu == 0 || t->bytes > TEXELS)
+        return 0;
+    memcpy(out, (const UBYTE *) vram + t->gpu, t->bytes);
+    return t->bytes;
+}
+
+/* texture.c stores the first, tex13.c the second; the third is texture.c's by
+ * way of tex13.c (a unit above 1) */
+static const struct { GLint internal; ULONG unit; const char *name; } way[] = {
+    { GL_RGBA8, 0, "RGBA8" }, { GL_RGB5_A1, 0, "RGB5_A1" }, { GL_RGBA8, 2, "RGBA8 on unit 2" }
+};
+#define NWAY 3
+
+static void test_cpystore(void)
+{
+    static UBYTE ref[TEXELS], out[TEXELS];
+    ULONG m, k, i, part, n;
+
+    for (m = 0; m < NMODE; m++)
+        for (k = 0; k < NWAY; k++)
+            for (part = 0; part < 2; part++)
+                for (i = 0; i < 2; i++)
+                {
+                    Fresh(m);
+                    Paint();
+                    tab.GLActiveTextureARB(X, GL_TEXTURE0_ARB + way[k].unit);
+                    tab.GLBindTexture(X, GL_TEXTURE_2D, COPYTEX);
+                    if (part)
+                        tab.GLCopyTexImage2D(X, GL_TEXTURE_2D, 0, way[k].internal, 0, 0, 32, 32, 0);
+                    Hostile(i);
+                    if (part)
+                        tab.GLCopyTexSubImage2D(X, GL_TEXTURE_2D, 0, 3, 5, 21, 11, 17, 9);
+                    else
+                        tab.GLCopyTexImage2D(X, GL_TEXTURE_2D, 0, way[k].internal, 9, 6, 32, 32, 0);
+                    Kept(i);
+                    n = Texels(COPYTEX, i ? out : ref);
+                    CHECK(n != 0);
+                    if (i && memcmp(ref, out, n) != 0)
+                    {
+                        CHECK(0);
+                        printf("  a copy into %s%s, %s: not as with GL's default pixel store\n",
+                               way[k].name, part ? ", a part" : "", mode_name[m]);
+                    }
+                }
+}
+
 static void test_stipple(void)
 {
     static ULONG out[W_ * H_];
@@ -1232,6 +1288,7 @@ int main(int argc, char **argv)
     test_shot();
     test_accum();
     test_accstore();
+    test_cpystore();
     test_stipple();
     test_resize();
     test_sprites();

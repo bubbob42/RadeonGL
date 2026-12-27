@@ -2265,7 +2265,7 @@ static void CopyTexImage(GLcontext context, GLenum target, GLint level, GLenum i
     UBYTE *buf;
 
     r = (struct Rgl *) context;
-    if (r == NULL || !OwnRect(r))
+    if (!OwnRect(r))
     {
         RglHook_GLCopyTexImage2D(context, target, level, internalformat, x, y, width, height, border);
         return;
@@ -2290,11 +2290,16 @@ void Hook_GLCopyTexImage2D(GLcontext context, GLenum target, GLint level, GLenum
     struct Rgl *r;
     struct CoreTexLoad s;
 
-    if ((r = (struct Rgl *) context) != NULL)
-        Core_TexLoadBegin(&r->core, &s);
+    if ((r = (struct Rgl *) context) == NULL)
+        return;
+    Core_TexLoadBegin(&r->core, &s);
+    /* the rectangle read is the library's, its rows laid out: the program's
+     * unpack state is not for it (up to 0.76 tex13.c, which stores
+     * GL_RGB5_A1 and more, read it through that) */
+    r->core.unpack_done = 1;
     CopyTexImage(context, target, level, internalformat, x, y, width, height, border);
-    if (r != NULL)
-        LoadEnd(r, &s, target, LEVEL(level), 1);
+    r->core.unpack_done = 0;
+    LoadEnd(r, &s, target, LEVEL(level), 1);
 }
 
 void Hook_GLCopyTexSubImage2D(GLcontext context, GLenum target, GLint level, GLint xoffset,
@@ -2308,6 +2313,7 @@ void Hook_GLCopyTexSubImage2D(GLcontext context, GLenum target, GLint level, GLi
     if (r == NULL)
         return;
     Core_TexLoadBegin(&r->core, &s);
+    r->core.unpack_done = 1;                /* (as above) */
     if (!OwnRect(r))
         RglHook_GLCopyTexSubImage2D(context, target, level, xoffset, yoffset, x, y, width, height);
     else if (FboCopyArgs(r, target, width, height) && (buf = TheRect(r, x, y, width, height)) != NULL)
@@ -2316,6 +2322,7 @@ void Hook_GLCopyTexSubImage2D(GLcontext context, GLenum target, GLint level, GLi
                            GL_UNSIGNED_BYTE, buf);
         FreeVec(buf);
     }
+    r->core.unpack_done = 0;
     Core31_SubImaged(&r->core);
     LoadEnd(r, &s, target, SubLevels(r, target, level, xoffset, yoffset, 0, width, height, 1, r), 1);
 }
