@@ -13,7 +13,9 @@
  * first .. first + count - 1 and goes through Core_DrawElements, which
  * draws it the card's way (or, where DrawLocked declines, the immediate
  * way -- the same picture either way). Anything else goes to
- * Core_DrawArrays, which also reports the errors.
+ * Core_DrawArraysAuto (autolock.c, 2026-12-27): without a lock it locks the
+ * draw's own range and comes back here, or it calls Core_DrawArrays, which
+ * also reports the errors.
  *
  * A late module (Makefile CORE_LATE): the hook and Core_DrawArraysX call
  * in here instead of Core_DrawArrays (a call of the same size), so array.o
@@ -36,18 +38,20 @@ void Core_DrawArraysRun(struct Core *c, ULONG mode, LONG first, LONG count)
         || first < c->lock_first || first + count > c->lock_first + c->lock_count
         || first + count > 0x10000L)
     {
-        Core_DrawArrays(c, mode, first, count);
+        Core_DrawArraysAuto(c, mode, first, count);
         return;
     }
     n = (ULONG) count;
     if (n > c->da_ix_n)
     {
-        Core_DrawArraysRunFree(c);
+        Core_DrawArraysRunFreeBase(c);
         want = (n + 255) & ~255UL;
         c->da_ix = (UWORD *) c->env.alloc(c->env.env, want * 2);
         if (c->da_ix == NULL)
         {
-            Core_DrawArrays(c, mode, first, count);    /* no memory: the old way */
+            /* no memory: the old way (the lock is held, so on to
+             * Core_DrawArrays; one call for both, as GCC merges them) */
+            Core_DrawArraysAuto(c, mode, first, count);
             return;
         }
         c->da_ix_n = want;
@@ -64,7 +68,8 @@ void Core_DrawArraysRun(struct Core *c, ULONG mode, LONG first, LONG count)
     c->static_indices = si;
 }
 
-void Core_DrawArraysRunFree(struct Core *c)
+/* (Core_DrawArraysRunFree, a context's end: autolock.c) */
+void Core_DrawArraysRunFreeBase(struct Core *c)
 {
     if (c->da_ix != NULL)
         c->env.free(c->env.env, c->da_ix, c->da_ix_n * 2);

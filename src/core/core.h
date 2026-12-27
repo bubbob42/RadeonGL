@@ -1040,7 +1040,15 @@ void Core_DrawArraysX(struct Core *c, ULONG mode, LONG first, LONG count);
 /* glDrawArrays (arrayrun.c, 2026-11-29): a run inside glLockArraysEXT goes to
  * the card as glDrawElements does, anything else to Core_DrawArrays */
 void Core_DrawArraysRun(struct Core *c, ULONG mode, LONG first, LONG count);
-void Core_DrawArraysRunFree(struct Core *c);
+void Core_DrawArraysRunFreeBase(struct Core *c);
+/* autolock.c, 2026-12-27: glDrawArrays without a lock takes one for itself,
+ * from core_auto_min vertices on (0: not asked yet, ~0: never). The library
+ * sets core_auto_ask (lib/rgl31.c): the default in, the wanted minimum out,
+ * 0 for never; asked at the first such draw after a context ended */
+void Core_DrawArraysAuto(struct Core *c, ULONG mode, LONG first, LONG count);
+extern ULONG core_auto_min;
+extern ULONG (*core_auto_ask)(ULONG def);
+void Core_DrawArraysRunFree(struct Core *c);    /* Compat_Free: a context's end */
 /* 2026-12-04, big locked draws in pieces (arraysplit.c,
  * docs/concept-locked-split-2026-12.md): a locked range the stream cannot
  * hold is drawn as pieces, each with the lock narrowed to its vertices, so

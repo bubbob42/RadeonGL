@@ -4637,8 +4637,17 @@ static void SpriteEnableCap(ULONG cap, ULONG on)
         MiniGLDispatchTable.MGLSetState(x, (GLenum) cap, (GLboolean) (on ? GL_TRUE : GL_FALSE));
 }
 
-/* rglport.c's Port_Add, once at the library's start: rglprog.c's calls, and
- * sprite.c told how to reach the table */
+/* autolock.c's switch, for measuring (2026-12-27): RadeonGLAutoLock = the
+ * fewest vertices a glDrawArrays without a lock takes one of its own for,
+ * 0 never (as up to 0.76), unset the library's own number. Read at the
+ * first such draw after a context ended or the library was loaded. */
+static ULONG AutoLockMin(ULONG def)
+{
+    return VbEnvNum("RadeonGLAutoLock", def);
+}
+
+/* rglport.c's Port_Add, once at the library's start: rglprog.c's calls,
+ * sprite.c told how to reach the table, autolock.c how to ask for its switch */
 const struct RglProgIface *RglProg_Iface(void)
 {
     static struct RglProgIface door;
@@ -4647,6 +4656,7 @@ const struct RglProgIface *RglProg_Iface(void)
     prog_enable = door.EnableCap;
     door.EnableCap = SpriteEnableCap;
     sprite_tell = SpriteTell;
+    core_auto_ask = AutoLockMin;
     return &door;
 }
 
