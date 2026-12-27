@@ -1184,13 +1184,15 @@ static const struct { GLenum format, type; ULONG n, s; ULONG vol; const char *na
     { GL_RGBA, GL_UNSIGNED_INT, 4, 4, 0, "RGBA, UNSIGNED_INT" },
     { GL_RGB, GL_FLOAT, 3, 4, 0, "RGB, FLOAT" },
     { GL_BGRA, GL_UNSIGNED_BYTE, 4, 1, 1, "BGRA" },
-    { GL_BGR, GL_UNSIGNED_BYTE, 3, 1, 0, "BGR" },
+    { GL_BGR, GL_UNSIGNED_BYTE, 3, 1, 1, "BGR" },
     { GL_RGB, MGL_UNSIGNED_SHORT_5_6_5, 1, 2, 1, "MiniGL's 5_6_5" },
     { GL_RGBA, MGL_UNSIGNED_SHORT_4_4_4_4, 1, 2, 1, "MiniGL's 4_4_4_4" },
-    { GL_RGB, GL_UNSIGNED_BYTE_3_3_2, 1, 1, 0, "3_3_2" },
+    { GL_RGB, GL_UNSIGNED_BYTE_3_3_2, 1, 1, 1, "3_3_2" },
     { GL_RGB, GL_UNSIGNED_SHORT_5_6_5, 1, 2, 1, "5_6_5" },
     { GL_BGRA, GL_UNSIGNED_SHORT_1_5_5_5_REV, 1, 2, 1, "BGRA, 1_5_5_5_REV" },
+    { GL_BGR, GL_UNSIGNED_SHORT_5_6_5_REV, 1, 2, 1, "BGR, 5_6_5_REV" },
     { GL_RGBA, GL_UNSIGNED_INT_8_8_8_8, 1, 4, 1, "8_8_8_8" },
+    { GL_RGBA, GL_UNSIGNED_INT_2_10_10_10_REV, 1, 4, 1, "2_10_10_10_REV" },
     { GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, 1, 4, 1, "BGRA, 8_8_8_8_REV" }
 };
 #define NIMG (sizeof(img) / sizeof(img[0]))

@@ -2461,7 +2461,7 @@ static ULONG SrcRow(struct Core *c, ULONG w, ULONG format, ULONG type)
     switch (format)
     {
         case GL_RGBA: case GL_BGRA:             n = 4; break;
-        case GL_RGB:                            n = 3; break;
+        case GL_RGB: case GL_BGR:               n = 3; break;
         case GL_LUMINANCE_ALPHA:                n = 2; break;
         case GL_LUMINANCE: case GL_ALPHA: case GL_INTENSITY: case GL_COLOR_INDEX:
                                                 n = 1; break;
@@ -2475,8 +2475,12 @@ static ULONG SrcRow(struct Core *c, ULONG w, ULONG format, ULONG type)
                                                 s = 4; px = 4 * n; break;
         case GL_UNSIGNED_SHORT_5_6_5: case GL_UNSIGNED_SHORT_4_4_4_4: case GL_UNSIGNED_SHORT_5_5_5_1:
         case GL_UNSIGNED_SHORT_4_4_4_4_REV: case GL_UNSIGNED_SHORT_1_5_5_5_REV:
+        case GL_UNSIGNED_SHORT_5_6_5_REV:
                                                 s = 2; px = 2; break;
+        case GL_UNSIGNED_BYTE_3_3_2: case GL_UNSIGNED_BYTE_2_3_3_REV:
+                                                s = 1; px = 1; break;
         case GL_UNSIGNED_INT_8_8_8_8: case GL_UNSIGNED_INT_8_8_8_8_REV:
+        case GL_UNSIGNED_INT_10_10_10_2: case GL_UNSIGNED_INT_2_10_10_10_REV:
                                                 s = 4; px = 4; break;
         default:                                s = 0; px = 0; break;
     }
