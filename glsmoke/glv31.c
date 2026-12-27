@@ -24,7 +24,9 @@
  * With r200shaders.library also a fragment shader and a vertex program
  * drawing into a framebuffer object as a frame's first draw (2026-12-27:
  * upside down up to 0.76); without it those are left out. Display lists,
- * gluDisk and a list of point sprites into it as a frame's first draw, too.
+ * gluDisk and a list of point sprites into it as a frame's first draw, too;
+ * both front faces with GL_BACK and GL_FRONT culled, and two-sided lighting,
+ * in the window and in it.
  *
  * rc 0 PASS, 5 not offered (a library older than 31), 10 FAIL, 20 no setup.
  */
@@ -1058,6 +1060,116 @@ static void ListsFb(int k, GLuint fb, GLuint tex, GLuint l, GLUquadricObj *q, in
     glEnable(GL_DEPTH_TEST);
 }
 
+/* Culling, in the window (as it always was) and in the FBO, where up to 0.76
+ * nothing was left with either face culled: the TCL dropped one, the setup
+ * engine the other. Four's red is counterclockwise, its green clockwise. */
+static void CullFb(int k, GLuint fb, GLuint tex, int seen)
+{
+    GLubyte a[4], b[4];
+    int in_fb, cw, front, at, red, ok;
+
+    for (in_fb = 0; in_fb < 2; in_fb++)
+    {
+        ok = 1;
+        for (cw = 0; cw < 2; cw++)
+            for (front = 0; front < 2; front++)
+            {
+                FreshFb(fb, tex);
+                if (!in_fb)
+                {
+                    glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, 0);
+                    glViewport(100, 100, 64, 64);
+                    glDisable(GL_DEPTH_TEST);
+                    glClear(GL_COLOR_BUFFER_BIT);
+                }
+                glFrontFace(cw ? GL_CW : GL_CCW);
+                glCullFace(front ? GL_FRONT : GL_BACK);
+                glEnable(GL_CULL_FACE);
+                Four(0.0f, 0.0f, 32.0f);
+                glDisable(GL_CULL_FACE);
+                at = in_fb ? 0 : 100;
+                Px(at + 8, at + 8, a);
+                Px(at + 56, at + 8, b);
+                red = cw == front;
+                if (!Is(a, red, 0, 0) || !Is(b, 0, !red, 0))
+                {
+                    ok = 0;
+                    if (seen)
+                        Printf("    %s, %s culled: red %s, green %s\n", (LONG) (cw ? "GL_CW" : "GL_CCW"),
+                               (LONG) (front ? "GL_FRONT" : "GL_BACK"), (LONG) (Is(a, 1, 0, 0) ? "drawn" : "not"),
+                               (LONG) (Is(b, 0, 1, 0) ? "drawn" : "not"));
+                }
+                glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, 0);
+                glEnable(GL_DEPTH_TEST);
+            }
+        if (seen)
+            CheckP(k, in_fb ? "GL_BACK and GL_FRONT culled in the FBO" : "GL_BACK and GL_FRONT culled in the window",
+                   ok);
+    }
+    glFrontFace(GL_CCW);
+    glCullFace(GL_BACK);
+}
+
+/* Two-sided lighting: a front face glows red, a back face blue. The TCL
+ * tells them apart by the bit it culls by. */
+static void TwoSidedFb(GLuint fb, GLuint tex, int seen)
+{
+    static const GLfloat black[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
+    static const GLfloat red[4] = { 1.0f, 0.0f, 0.0f, 1.0f };
+    static const GLfloat blue[4] = { 0.0f, 0.0f, 1.0f, 1.0f };
+    static const GLfloat ambient[4] = { 0.2f, 0.2f, 0.2f, 1.0f };
+    static const GLfloat diffuse[4] = { 0.8f, 0.8f, 0.8f, 1.0f };
+    GLubyte a[4], b[4];
+    int in_fb, cw, at, ok;
+
+    glMaterialfv(GL_FRONT_AND_BACK, GL_AMBIENT, black);
+    glMaterialfv(GL_FRONT_AND_BACK, GL_DIFFUSE, black);
+    glMaterialfv(GL_FRONT, GL_EMISSION, red);
+    glMaterialfv(GL_BACK, GL_EMISSION, blue);
+    glLightModelf(GL_LIGHT_MODEL_TWO_SIDE, 1.0f);
+    glNormal3f(0.0f, 0.0f, 1.0f);
+    for (in_fb = 0; in_fb < 2; in_fb++)
+    {
+        ok = 1;
+        for (cw = 0; cw < 2; cw++)
+        {
+            FreshFb(fb, tex);
+            if (!in_fb)
+            {
+                glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, 0);
+                glViewport(100, 100, 64, 64);
+                glDisable(GL_DEPTH_TEST);
+                glClear(GL_COLOR_BUFFER_BIT);
+            }
+            glFrontFace(cw ? GL_CW : GL_CCW);
+            glEnable(GL_LIGHTING);
+            Four(0.0f, 0.0f, 32.0f);
+            glDisable(GL_LIGHTING);
+            at = in_fb ? 0 : 100;
+            Px(at + 8, at + 8, a);
+            Px(at + 56, at + 8, b);
+            if (!Is(a, !cw, 0, cw) || !Is(b, cw, 0, !cw))
+            {
+                ok = 0;
+                if (seen)
+                    Printf("    %s: the counterclockwise one %ld %ld %ld, the clockwise one %ld %ld %ld\n",
+                           (LONG) (cw ? "GL_CW" : "GL_CCW"), (LONG) a[0], (LONG) a[1], (LONG) a[2],
+                           (LONG) b[0], (LONG) b[1], (LONG) b[2]);
+            }
+            glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, 0);
+            glEnable(GL_DEPTH_TEST);
+        }
+        if (seen)
+            Check(in_fb ? "two-sided lighting in the FBO" : "two-sided lighting in the window", ok);
+    }
+    glFrontFace(GL_CCW);
+    glLightModelf(GL_LIGHT_MODEL_TWO_SIDE, 0.0f);
+    glMaterialfv(GL_FRONT_AND_BACK, GL_AMBIENT, ambient);
+    glMaterialfv(GL_FRONT_AND_BACK, GL_DIFFUSE, diffuse);
+    glMaterialfv(GL_FRONT_AND_BACK, GL_EMISSION, black);
+    ErrCheck("two-sided lighting", GL_NO_ERROR);
+}
+
 /* a list of point sprites: where and what the same points drawn directly are */
 static void SpritesFb(GLuint fb, GLuint tex, GLuint l, int seen)
 {
@@ -1265,9 +1377,13 @@ static void CaseM8Prog(void)
             CheckP(k, "GL_BACK culled: red stays, green goes", Is(a, 1, 0, 0) && Is(b, 0, 0, 0));
         glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, 0);
         ListsFb(k, fb, tex, l, q, seen);
+        CullFb(k, fb, tex, seen);
         Programs(k, 0);
         if (k == 0)
+        {
+            TwoSidedFb(fb, tex, seen);
             SpritesFb(fb, tex, l, seen);
+        }
         ErrCheck(prog_name[k], GL_NO_ERROR);
     }
     if (!seen)
