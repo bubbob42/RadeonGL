@@ -358,7 +358,9 @@ void Rgltab_GLClear(GLcontext context, GLbitfield mask)
     VProg_Quiet(c, 0);
 }
 
-static void Vp_MGLSwitchDisplay(GLcontext context)
+/* mglSwitchDisplay likewise: the VP slot, and glutSwapBuffers (rglglut.c),
+ * whose present went past it until 2026-12-27 */
+void Rgltab_SwitchDisplay(GLcontext context)
 {
     struct Core *c;
 
@@ -488,7 +490,7 @@ static void Aim(MGLDispatchTable *t, ULONG want)
                : (want & TAB_VP) ? Vp_GLBegin : (want & TAB_PM) ? Rgltab_GLBegin : LIB.GLBegin;
     t->GLEnd = (want & TAB_X31) ? X31_GLEnd : (want & TAB_PM) ? Rgltab_GLEnd : LIB.GLEnd;
     t->GLClear = (want & TAB_VP) ? Rgltab_GLClear : LIB.GLClear;
-    t->MGLSwitchDisplay = (want & TAB_VP) ? Vp_MGLSwitchDisplay : LIB.MGLSwitchDisplay;
+    t->MGLSwitchDisplay = (want & TAB_VP) ? Rgltab_SwitchDisplay : LIB.MGLSwitchDisplay;
     AimArrays(t, want);
 }
 

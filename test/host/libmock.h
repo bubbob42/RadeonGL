@@ -1,6 +1,6 @@
 /*
- * libmock.h -- as much of the Amiga's headers as lib/rgldlist.c, rgltable.c
- * and rgl31.c need to compile on the host (test_fbolist.c). The Makefile
+ * libmock.h -- as much of the Amiga's headers as lib/rgldlist.c, rgltable.c,
+ * rgl31.c and rglglut.c need to compile on the host (test_fbolist.c). The Makefile
  * makes the header names in build/host/libshim, each one a line that includes
  * this file. The functions the test really runs are in test_fbolist.c, the
  * rest is only declared or does nothing there.
@@ -40,9 +40,15 @@ struct MsgPort *FindPort(STRPTR name);
 struct SignalSemaphore *FindSemaphore(STRPTR name);
 void AddSemaphore(struct SignalSemaphore *s);
 LONG EasyRequest(struct Window *w, struct EasyStruct *es, ULONG *idcmp, ...);
+#ifndef LIBMOCK_NO_DOS             /* rglglut.c has an Open of its own */
 BPTR Open(STRPTR name, LONG mode);
 LONG Seek(BPTR fh, LONG at, LONG mode);
 LONG VFPrintf(BPTR fh, STRPTR format, const void *args);
 LONG Close(BPTR fh);
+#endif
+struct Message *WaitPort(struct MsgPort *port);
+void CurrentTime(ULONG *s, ULONG *us);
+void SetWindowTitles(struct Window *w, UBYTE *title, UBYTE *screen);
+ULONG GetVPModeID(struct ViewPort *vp);
 
 #endif

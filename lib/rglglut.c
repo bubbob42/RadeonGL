@@ -44,6 +44,7 @@
 #include "rgl_dispatch.h"
 #include "rgl.h"
 #include "rglint.h"
+#include "rgltable.h"
 #include "core.h"
 #include "card.h"
 #include "r200reg.h"
@@ -296,12 +297,17 @@ void Hook_GLUTPostRedisplay(void)
         g->posted = 1;
 }
 
+/* The present as the task's table has it while a vertex program or a fragment
+ * shader is on (rgltable.c: VProg_Quiet around it, nothing without one).
+ * 2026-12-27: Hook_MGLSwitchDisplay itself until then, so the present turned
+ * the program off without the TCL state's flush, and a matrix changed since
+ * the last draw was written while the program was still on */
 void Hook_GLUTSwapBuffers(void)
 {
     struct Glut *g;
 
     if ((g = Me()) != NULL && g->ctx != NULL)
-        Hook_MGLSwitchDisplay(g->ctx);
+        Rgltab_SwitchDisplay(g->ctx);
 }
 
 /* --- the loop -------------------------------------------------------------------------- */

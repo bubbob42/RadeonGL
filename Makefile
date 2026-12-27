@@ -1232,13 +1232,13 @@ build/host/test_fboprog: build/host/test_fboprog.o build/host/r200sim.o $(HOST_C
 	$(HOSTCC) $^ -o $@ -lm
 
 # Display lists and GLU's quadrics into a framebuffer object (2026-12-27): the
-# library's own rgldlist.c, rgltable.c and rgl31.c on the host, the Amiga's
+# library's own rgldlist.c, rgltable.c, rgl31.c and rglglut.c on the host, the Amiga's
 # headers from test/host/libmock.h. A list keeps its functions in longwords, so
 # the program must lie below 4 GB: -no-pie (macOS has no such thing, the test
 # says so and ends there)
 LIBSHIM := build/host/libshim
 LIBSHIM_H := exec/interrupts exec/tasks exec/memory exec/ports dos/dos dos/dosextens intuition/intuition \
-             intuition/screens graphics/gfx devices/timer proto/exec proto/dos proto/intuition
+             intuition/screens graphics/gfx devices/timer proto/exec proto/dos proto/intuition proto/graphics
 LIBSHIM_CFLAGS := -O1 -std=gnu99 -Wall -Wextra -Werror -fno-strict-aliasing -ffp-contract=off \
                   -Wno-pointer-sign -Wno-pointer-to-int-cast -Wno-int-to-pointer-cast \
                   -ffunction-sections -fdata-sections
@@ -1258,11 +1258,13 @@ build/host/lib_%.o: lib/%.c $(LIBSHIM_DEPS)
 	$(HOSTCC) $(LIBSHIM_CFLAGS) $(LIBSHIM_INC) -c $< -o $@
 # (it includes exec/types.h alone, which has no VOID here)
 build/host/lib_rglsplit.o: LIBSHIM_CFLAGS += -include test/host/libmock.h
+build/host/lib_rglglut.o: LIBSHIM_CFLAGS += -DLIBMOCK_NO_DOS
 build/host/test_fbolist.o: test/host/test_fbolist.c test/host/testkit.h test/host/vaprule.h test/host/fogrule.h $(LIBSHIM_DEPS) \
                            build/host/vp_sprite.h build/host/vp_transform.h
 	$(HOSTCC) $(LIBSHIM_CFLAGS) $(LIBSHIM_INC) -c $< -o $@
 build/host/test_fbolist: build/host/test_fbolist.o build/host/lib_rgldlist.o build/host/lib_rgltable.o \
-                         build/host/lib_rgl31.o build/host/lib_rglsplit.o build/host/r200sim.o $(HOST_CORE_OBJS) $(HOST_R200_OBJS)
+                         build/host/lib_rgl31.o build/host/lib_rglsplit.o build/host/lib_rglglut.o build/host/r200sim.o \
+                         $(HOST_CORE_OBJS) $(HOST_R200_OBJS)
 	$(HOSTCC) $^ $(LIBSHIM_LINK) -o $@ -lm
 # Large vertex programs through the library's own rglprog.c (2026-12-27): the
 # limits, the errors, the memory

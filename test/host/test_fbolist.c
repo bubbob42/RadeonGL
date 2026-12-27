@@ -28,6 +28,8 @@
  *   inbegin  lists and quadrics inside glBegin / glEnd
  *   room     the command buffer ending at every place in the replay
  *   pixels   glDrawPixels, glBitmap, glGenerateMipmapEXT into a framebuffer
+ *   swap     glutSwapBuffers (rglglut.c, 2026-12-27) against the table's
+ *            mglSwitchDisplay: the same dwords, whatever is on
  *   elements glDrawElements without a lock (rgl31.c Hook_GLDrawElements): the
  *            same picture with and without its own lock in every state of the
  *            table, and the table without the hook from the first glLockArrays
@@ -44,6 +46,7 @@
 #include <exec/memory.h>
 #include <proto/exec.h>
 #include <libraries/minigl_dispatch.h>
+#include <mgl/glut.h>
 #include "rgl_dispatch.h"
 #include "rgl.h"
 #include "rglint.h"
@@ -113,6 +116,8 @@ static char task_me, task_other;
 struct Task *FindTask(STRPTR name) { (void) name; return (struct Task *) (void *) &task_me; }
 struct MsgPort *FindPort(STRPTR name) { (void) name; return NULL; }
 LONG EasyRequest(struct Window *w, struct EasyStruct *es, ULONG *idcmp, ...) { (void) w; (void) es; (void) idcmp; return 0; }
+void CurrentTime(ULONG *s, ULONG *us) { *s = 1; *us = 0; }
+void SetWindowTitles(struct Window *w, UBYTE *title, UBYTE *screen) { (void) w; (void) title; (void) screen; }
 
 static const char *blend_probe = NULL;
 LONG GetVar(STRPTR name, STRPTR buf, LONG size, LONG flags)
@@ -234,9 +239,38 @@ static void T_GLUDisk(GLUquadricObj *q, GLdouble in, GLdouble out, GLint sl, GLi
     Core_Disk(&core, &q->q, (float) in, (float) out, sl, lo);
 }
 
+/* what rglglut.c asks of rgl.c: this file's one context is GLUT's window */
+static ULONG windowed;
+void Hook_mglChooseWindowMode(GLboolean flag) { windowed = flag; }
+void Hook_mglChoosePixelDepth(int depth) { (void) depth; }
+void *Hook_MGLCreateContext(int x, int y, int w, int h)
+{
+    (void) x; (void) y; (void) w; (void) h;
+    CHECK_INT(windowed, 1);
+    return X;
+}
+void *Hook_MGLGetWindowHandle(GLcontext x) { (void) x; return NULL; }
+/* rgl.c's as far as the core goes (lib/card.c Card_Flush): no more than the
+ * present, the quiet around it is the caller's */
+static ULONG presents;
+void Hook_MGLSwitchDisplay(GLcontext x)
+{
+    struct CoreScreen scr;
+
+    (void) x;
+    scr.gpu = SCREEN_GPU;
+    scr.pitch = 256;
+    scr.format = R_COLOR_FORMAT_RGB565;
+    scr.width = 256;
+    scr.height = 160;
+    Core_Present(&core, &scr, 0, 0);
+    presents++;
+}
+
 const MGLDispatchTable MiniGLDispatchTable =
 {
     .currentContext = &Rgl_CurrentContext,
+    .MGLSwitchDisplay = Hook_MGLSwitchDisplay,
     .GLBegin = T_GLBegin, .GLEnd = T_GLEnd, .GLVertex4f = T_GLVertex4f, .GLVertex3fv = T_GLVertex3fv,
     .GLNormal3f = T_GLNormal3f, .GLNormal3fv = T_GLNormal3fv, .GLColor4f = T_GLColor4f,
     .GLTexCoord2f = T_GLTexCoord2f, .GLLoadIdentity = T_GLLoadIdentity, .GLPushMatrix = T_GLPushMatrix,
@@ -730,6 +764,45 @@ static ULONG by_hand;                /* the test set D_INIT behind a draw, as th
 static ULONG unseen;                 /* the TCL's vertex blending, which r200sim.c does not draw */
 static ULONG unlisted;               /* a register r2check.c does not know (the stipple's) may be in it */
 
+/* The card's third rule beside vaprule.h's two: the fixed function's matrices,
+ * materials and lights are not written while a program's bit is in
+ * SE_VAP_CNTL. MEASURED 2026-12-03 (GLBench's Aquarium, Hamiller; vprog.c
+ * HoldFixed): a matrix between two draws of a program with temporaries
+ * stopped the CP. The fog's vector 0x05d and the clip planes may go out. (A
+ * large program's own code and parameters lie there, too: none is in this
+ * test.) The answer is how often it is broken. */
+static ULONG HeldRule(const ULONG *stream, ULONG n, ULONG swap)
+{
+    ULONG at, h, reg, cnt, v, prog, vec, bad;
+
+    prog = vec = bad = 0;
+    for (at = 0; at < n; )
+    {
+        h = swap ? R2Cs_Swap32(stream[at]) : stream[at];
+        if ((h >> 30) == 0)
+        {
+            reg = (h & 0x7fffUL) << 2;
+            cnt = ((h >> 16) & 0x3fffUL) + 1;
+            v = swap ? R2Cs_Swap32(stream[at + 1]) : stream[at + 1];
+            if (reg <= R_SE_VAP_CNTL && reg + 4 * cnt > R_SE_VAP_CNTL && (h & 0x8000UL) == 0)
+            {
+                v = stream[at + 1 + (R_SE_VAP_CNTL - reg) / 4];
+                prog = ((swap ? R2Cs_Swap32(v) : v) & R2PVS_VAP_PROG_VTX_SHADER_ENABLE) != 0;
+            }
+            else if (reg == R_SE_TCL_VECTOR_INDX_REG)
+                vec = v & 0xffffUL;
+            else if (reg == R_SE_TCL_VECTOR_DATA_REG)
+                bad += prog && ((vec < 0x60 && vec != 0x5d) || (vec >= 0x80 && vec < 0x100));
+            at += 1 + cnt;
+        }
+        else if ((h >> 30) == 3)
+            at += 2 + ((h >> 16) & 0x3fffUL);
+        else
+            at++;
+    }
+    return bad;
+}
+
 /* the stream run on a card that has drawn nothing yet (the textures and the
  * runs' vertices stay: the CPU wrote them) */
 static void Render(const char *name)
@@ -777,6 +850,9 @@ static void Render(const char *name)
         if (VapRule(stream, n, cs.swap, all_prog) != 0)
             printf("  %s: a rule for a program's draws broken\n", name);
         CHECK_INT(VapRule(stream, n, cs.swap, all_prog), 0);
+        if (HeldRule(stream, n, cs.swap) != 0)
+            printf("  %s: a fixed function's vector while a program is on\n", name);
+        CHECK_INT(HeldRule(stream, n, cs.swap), 0);
     }
     if (verbose)
     {
@@ -876,15 +952,8 @@ static const char *const cause_name[NCAUSE] = { "bind", "present", "clear", "reb
 
 static void Present(void)
 {
-    struct CoreScreen scr;
-
-    scr.gpu = SCREEN_GPU;
-    scr.pitch = 256;
-    scr.format = R_COLOR_FORMAT_RGB565;
-    scr.width = 256;
-    scr.height = 160;
     VProg_Quiet(&core, 1);
-    Core_Present(&core, &scr, 0, 0);
+    Hook_MGLSwitchDisplay(X);
     VProg_Quiet(&core, 0);
 }
 
@@ -1909,6 +1978,93 @@ static void Run(const char *name, void (*test)(void))
         printf("  %s: %d checks failed\n", name, tk_fail - failed);
 }
 
+/* --- the frame's end ------------------------------------------------------------------ */
+
+#define NBETWEEN 5
+static const char *const between_name[NBETWEEN] = { "at-once", "matrix", "lights", "off", "twice" };
+
+/* what a program does between its last draw and the swap */
+static void Between(ULONG i)
+{
+    switch (i)
+    {
+        case 1:                             /* the next frame's matrices, early */
+            tab.GLLoadIdentity(X);
+            tab.GLTranslatef(X, 4.0f, 2.0f, 0.0f);
+            break;
+        case 2:
+            tab.MGLSetState(X, GL_LIGHTING, 1);
+            tab.MGLSetState(X, GL_LIGHT0, 1);
+            tab.GLTranslatef(X, 4.0f, 2.0f, 0.0f);
+            tab.MGLSetState(X, GL_LIGHTING, 0);
+            break;
+        case 3:                             /* the program off: the table is the library's again */
+            VProg_Enable(&core, 0);
+            VProg_FsEnable(&core, 0);
+            tab.GLTranslatef(X, 4.0f, 2.0f, 0.0f);
+            break;
+        default:
+            break;
+    }
+}
+
+/* Three frames, swapped by mglSwitchDisplay as the task's table has it and by
+ * glutSwapBuffers: the same dwords. Until 2026-12-27 glutSwapBuffers went to
+ * the library's own function: SE_VAP_CNTL behind a program's draw without the
+ * flush, and the matrices of "matrix" while the program was on (HeldRule) */
+static void test_swap(void)
+{
+    static ULONG first[20000];
+    ULONG kind, i, glut, frame, n, was;
+    char name[64];
+
+    n = 0;
+    for (kind = 0; kind < 4; kind++)
+        for (i = 0; i < NBETWEEN; i++)
+            for (glut = 0; glut < 2; glut++)
+            {
+                snprintf(name, sizeof(name), "swap-%s-%s-%s", glut ? "glut" : "table", kind_name[kind],
+                         between_name[i]);
+                Fresh();
+                Hook_GLUTInitDisplayMode(GLUT_DOUBLE | GLUT_DEPTH);
+                Hook_GLUTInitWindowSize(W_, H_);
+                (void) Hook_GLUTCreateWindow("swap");       /* (the first time: one window a program) */
+                Use(kind);
+                was = presents;
+                for (frame = 0; frame < 3; frame++)
+                {
+                    tab.GLClear(X, GL_COLOR_BUFFER_BIT);
+                    B_Marks();
+                    Between(i);
+                    if (glut)
+                        Hook_GLUTSwapBuffers();
+                    else
+                        tab.MGLSwitchDisplay(X);
+                    if (i == 4 && glut)
+                        Hook_GLUTSwapBuffers();
+                    else if (i == 4)
+                        tab.MGLSwitchDisplay(X);
+                    if (i == 3)
+                        Use(kind);
+                }
+                B_Marks();
+                CHECK_INT(presents - was, i == 4 ? 6 : 3);
+                Render(name);
+                Keep(glut ? &got : &ref);
+                CHECK(Lit((glut ? &got : &ref)->win, W_ * H_) > 100);
+                if (!glut)
+                {
+                    n = (ULONG) (cs.ptr - stream);
+                    CHECK(n <= sizeof(first) / 4);
+                    memcpy(first, stream, n * 4);
+                    continue;
+                }
+                Same(&got, &ref, name);
+                CHECK_INT(cs.ptr - stream, n);
+                CHECK_INT(memcmp(first, stream, n * 4), 0);
+            }
+}
+
 /* --- glDrawElements without a lock ------------------------------------------------- */
 
 #define EN 90
@@ -2226,6 +2382,7 @@ int main(int argc, char **argv)
     Run("pixels", test_pixels);
     Run("binds", test_binds);
     Run("inside", test_inside);
+    Run("swap", test_swap);
     Run("elements", test_elements);
     free(vram);
     return tk_done("test_fbolist");

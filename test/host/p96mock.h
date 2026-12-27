@@ -12,7 +12,6 @@
 
 struct Interrupt { int is; };
 struct Library { UWORD lib_Version, lib_Revision; };
-struct Window { int w; };
 struct Task;
 struct MsgPort;
 struct TagItem { ULONG ti_Tag; ULONG ti_Data; };
@@ -34,7 +33,15 @@ struct BitMap                       /* the mock's own insides */
     int live;
 };
 struct RastPort { struct BitMap *BitMap; };
-struct Screen { struct RastPort RastPort; };
+struct ViewPort { ULONG mode; };
+struct Screen { struct RastPort RastPort; struct ViewPort ViewPort; WORD Width, Height; };
+struct Window
+{
+    WORD LeftEdge, TopEdge, Width, Height;
+    BYTE BorderLeft, BorderTop, BorderRight, BorderBottom;
+    struct Screen *WScreen;
+    struct MsgPort *UserPort;
+};
 struct IntuitionBase { struct Screen *FirstScreen; };
 struct RenderInfo { APTR Memory; WORD BytesPerRow; WORD pad; ULONG RGBFormat; };
 
