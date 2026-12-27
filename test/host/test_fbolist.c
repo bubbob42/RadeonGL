@@ -326,16 +326,20 @@ static void Fresh(void)
 }
 
 /* the framebuffer made, not bound */
+static GLuint fb_depth;             /* its renderbuffer, with_depth */
+
 static void MakeFb(void)
 {
     GLuint rb;
 
+    fb_depth = 0;
     tab.GLGenFramebuffers(X, 1, &fbo);
     tab.GLBindFramebuffer(X, GL_FRAMEBUFFER_EXT, fbo);
     tab.GLFramebufferTexture2D(X, GL_FRAMEBUFFER_EXT, GL_COLOR_ATTACHMENT0_EXT, GL_TEXTURE_2D, FBTEX, 0);
     if (with_depth)
     {
         tab.GLGenRenderbuffers(X, 1, &rb);
+        fb_depth = rb;
         tab.GLBindRenderbuffer(X, GL_RENDERBUFFER_EXT, rb);
         tab.GLRenderbufferStorage(X, GL_RENDERBUFFER_EXT, GL_DEPTH_COMPONENT16, F_, F_);
         tab.GLFramebufferRenderbuffer(X, GL_FRAMEBUFFER_EXT, GL_DEPTH_ATTACHMENT_EXT, GL_RENDERBUFFER_EXT, rb);
@@ -1758,6 +1762,92 @@ static void test_binds(void)
             }
 }
 
+/* The framebuffer calls inside glBegin: GL_INVALID_OPERATION and nothing done
+ * -- nothing in the open packet, the object bound and whole, the triangle
+ * around the call drawn as without it */
+#define NINSIDE 8
+static const char *const inside_name[NINSIDE] = {
+    "none", "delete-framebuffer", "delete-renderbuffer", "bind-framebuffer", "bind-renderbuffer", "storage",
+    "texture", "renderbuffer"
+};
+
+static void Inside(ULONG i)
+{
+    switch (i)
+    {
+        case 1: Hook_GLDeleteFramebuffers(X, 1, &fbo); break;
+        case 2: Hook_GLDeleteRenderbuffers(X, 1, &fb_depth); break;
+        case 3: tab.GLBindFramebuffer(X, GL_FRAMEBUFFER_EXT, 0); break;
+        case 4: tab.GLBindRenderbuffer(X, GL_RENDERBUFFER_EXT, 0); break;
+        case 5: tab.GLRenderbufferStorage(X, GL_RENDERBUFFER_EXT, GL_DEPTH_COMPONENT16, 32, 32); break;
+        case 6:
+            tab.GLFramebufferTexture2D(X, GL_FRAMEBUFFER_EXT, GL_COLOR_ATTACHMENT0_EXT, GL_TEXTURE_2D, MARKTEX, 0);
+            break;
+        case 7:
+            tab.GLFramebufferRenderbuffer(X, GL_FRAMEBUFFER_EXT, GL_DEPTH_ATTACHMENT_EXT, GL_RENDERBUFFER_EXT, 0);
+            break;
+        default: break;
+    }
+}
+
+static void test_inside(void)
+{
+    ULONG kind, i, used, failed;
+    ULONG *at;
+    GLint n;
+
+    for (kind = 0; kind < 4; kind++)
+        for (i = 0; i < NINSIDE; i++)
+        {
+            failed = (ULONG) tk_fail;
+            with_depth = 1;
+            Fresh();
+            MakeFb();
+            tab.MGLSetState(X, GL_DEPTH_TEST, 0);
+            Use(kind);
+            Bind(1);
+            tab.GLBegin(X, GL_TRIANGLES);
+            Color(0xff0000UL);
+            tab.GLVertex4f(X, 4.0f, 4.0f, 0.0f, 1.0f);
+            tab.GLVertex4f(X, 60.0f, 4.0f, 0.0f, 1.0f);
+            at = cs.ptr;
+            used = core.heap.used;
+            Inside(i);
+            CHECK_INT(Core_GetError(&core), i ? GL_INVALID_OPERATION : GL_NO_ERROR);
+            CHECK(cs.ptr == at);
+            CHECK_INT(core.heap.used, used);
+            CHECK(IN_BEGIN(&core));
+            tab.GLVertex4f(X, 60.0f, 60.0f, 0.0f, 1.0f);
+            tab.GLEnd(X);
+            CHECK_INT(Core31_FboBound(&core), FBTEX);
+            CHECK(Hook_GLIsFramebuffer(X, fbo));
+            CHECK(Hook_GLIsRenderbuffer(X, fb_depth));
+            n = 0;
+            Hook_GLGetFramebufferAttachmentParameteriv(X, GL_FRAMEBUFFER_EXT, GL_DEPTH_ATTACHMENT_EXT,
+                                                       GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME_EXT, &n);
+            CHECK_INT(n, fb_depth);
+            Hook_GLGetRenderbufferParameteriv(X, GL_RENDERBUFFER_EXT, GL_RENDERBUFFER_WIDTH_EXT, &n);
+            CHECK_INT(n, F_);
+            CHECK_HEX(tab.GLCheckFramebufferStatus(X, GL_FRAMEBUFFER_EXT), GL_FRAMEBUFFER_COMPLETE_EXT);
+            (void) Core_GetError(&core);
+            Render("inside");
+            Keep(i ? &got : &ref);
+            CHECK_HEX((i ? &got : &ref)->pic[10 * F_ + 50], 0xff0000UL);
+            CHECK_INT(Differ((i ? &got : &ref)->pic, ref.pic, F_ * F_), 0);
+            if ((ULONG) tk_fail != failed)
+                printf("  inside: %s, %s: %lu checks failed\n", inside_name[i], kind_name[kind],
+                       (unsigned long) tk_fail - failed);
+            /* outside of it the two deletes work */
+            if (i == 1 || i == 2)
+            {
+                Inside(i);
+                CHECK_INT(Core_GetError(&core), GL_NO_ERROR);
+                CHECK_INT(i == 1 ? Hook_GLIsFramebuffer(X, fbo) : Hook_GLIsRenderbuffer(X, fb_depth), 0);
+                CHECK_INT(Core31_FboBound(&core), i == 1 ? 0 : FBTEX);
+            }
+        }
+}
+
 static void Run(const char *name, void (*test)(void))
 {
     int failed;
@@ -1793,6 +1883,7 @@ int main(int argc, char **argv)
     Run("room", test_room);
     Run("pixels", test_pixels);
     Run("binds", test_binds);
+    Run("inside", test_inside);
     free(vram);
     return tk_done("test_fbolist");
 }

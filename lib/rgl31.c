@@ -3176,13 +3176,27 @@ static void RbStorageFree(struct V31Ctx *v, struct V31Rb *rb)
     rb->off = 0xffffffffUL;
 }
 
+/* The two deletes' context, NULL inside glBegin (as FbCtx, which wants a
+ * target): unbinding would write into the open packet */
+static struct V31Ctx *DelCtx(GLcontext context, const char *name)
+{
+    struct V31Ctx *v;
+
+    if ((v = Ctx31(context)) != NULL && IN_BEGIN(&v->r->core))
+    {
+        Err(v->r, GL_INVALID_OPERATION, name);
+        return NULL;
+    }
+    return v;
+}
+
 void Hook_GLDeleteFramebuffers(GLcontext context, GLsizei n, const GLuint *names)
 {
     struct V31Ctx *v;
     struct V31Fb *f;
     GLsizei i;
 
-    if ((v = Ctx31(context)) == NULL || names == NULL || n <= 0)
+    if ((v = DelCtx(context, "glDeleteFramebuffersEXT")) == NULL || names == NULL || n <= 0)
         return;
     for (i = 0; i < n; i++)
     {
@@ -3204,7 +3218,7 @@ void Hook_GLDeleteRenderbuffers(GLcontext context, GLsizei n, const GLuint *name
     GLsizei i;
     ULONG k;
 
-    if ((v = Ctx31(context)) == NULL || names == NULL || n <= 0)
+    if ((v = DelCtx(context, "glDeleteRenderbuffersEXT")) == NULL || names == NULL || n <= 0)
         return;
     for (i = 0; i < n; i++)
     {
