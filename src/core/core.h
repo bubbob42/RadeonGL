@@ -1134,6 +1134,8 @@ void Pm_EdgeFlag(struct Core *c);               /* compat.c: glEdgeFlag inside s
 void Pm_Free(struct Core *c);                   /* Compat_Free */
 LONG Core_Build2DMipmaps(struct Core *c, ULONG target, LONG internal, LONG w, LONG h,
                          ULONG format, ULONG type, const void *data);   /* 0 or a GLU error */
+LONG Core_Build2DMipmapsBase(struct Core *c, ULONG target, LONG internal, LONG w, LONG h,
+                             ULONG format, ULONG type, const void *data);
 
 /* A GLU quadric's settings (GLU's values: GLU_SMOOTH 100000 ...) */
 #define GLU_SMOOTH_Q    100000UL

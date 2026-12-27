@@ -772,6 +772,20 @@ void Core31_StoreBack(struct Core *c, const struct CoreStore *s)
         *StoreField(c, i) = s->v[i];
 }
 
+/* gluBuild2DMipmaps. The levels compat.c makes have rows as texture.c reads
+ * them; the program's unpack state is for its image alone. Up to 0.76 tex13.c,
+ * which stores GL_RGB5_A1 and more, read the levels through it too. */
+LONG Core_Build2DMipmaps(struct Core *c, ULONG target, LONG internal, LONG w, LONG h,
+                         ULONG format, ULONG type, const void *data)
+{
+    LONG e;
+
+    c->unpack_done = 1;
+    e = Core_Build2DMipmapsBase(c, target, internal, w, h, format, type, data);
+    c->unpack_done = 0;
+    return e;
+}
+
 /* glPolygonStipple's 32 x 32 bits, as the default unpack lays them: four
  * bytes a row from the bottom row up, the leftmost pixel in a byte's MSB */
 void Core31_PolygonStipple(struct Core *c, const UBYTE *mask)

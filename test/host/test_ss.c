@@ -26,6 +26,7 @@
  *
  *   accstore glAccum
  *   cpystore glCopyTexImage2D, glCopyTexSubImage2D into every way a texture is stored
+ *   mipstore gluBuild2DMipmaps: the program's image once, its own levels not
  *
  * The card is r200sim.c: the back buffer sits at the start of the pretended
  * video RAM, and p96LockBitMap gives a copy of it in the chip's byte order.
@@ -240,15 +241,20 @@ static GLboolean T_GLIsEnabled(GLcontext x, GLenum c) { (void) x; return (GLbool
 static void T_GLClear(GLcontext x, GLbitfield m) { (void) x; Core_Clear(&core, (ULONG) m); }
 void RglHook_GLDrawElements(GLcontext x, GLenum m, GLsizei n, GLenum t, const GLvoid *i) { (void) x; Core_DrawElements(&core, m, (LONG) n, t, i); }
 static void T_GLClearColor(GLcontext x, GLclampf r, GLclampf g, GLclampf b, GLclampf a) { (void) x; Core_ClearColor(&core, r, g, b, a); }
-static void T_GLTexImage2D(GLcontext x, GLenum t, GLint l, GLint i, GLsizei w, GLsizei h, GLint b, GLenum f, GLenum ty, const GLvoid *p)
+void RglHook_GLTexImage2D(GLcontext x, GLenum t, GLint l, GLint i, GLsizei w, GLsizei h, GLint b, GLenum f, GLenum ty, const GLvoid *p)
 {
     (void) x;
-    Core_TexImage2D(&core, t, l, (ULONG) i, (LONG) w, (LONG) h, b, f, ty, p);
+    Core_TexImage2DX(&core, t, l, i, (LONG) w, (LONG) h, b, f, ty, p);
 }
-static void T_GLTexSubImage2D(GLcontext x, GLenum t, GLint l, GLint a, GLint b, GLsizei w, GLsizei h, GLenum f, GLenum ty, const GLvoid *p)
+void RglHook_GLTexSubImage2D(GLcontext x, GLenum t, GLint l, GLint a, GLint b, GLsizei w, GLsizei h, GLenum f, GLenum ty, const GLvoid *p)
 {
     (void) x;
-    Core_TexSubImage2D(&core, t, l, a, b, (LONG) w, (LONG) h, f, ty, p);
+    Core_TexSubImage2DX(&core, t, l, a, b, (LONG) w, (LONG) h, f, ty, p);
+}
+GLint RglHook_GLUBuild2DMipmaps(GLcontext x, GLenum t, GLint i, GLsizei w, GLsizei h, GLenum f, GLenum ty, const GLvoid *p)
+{
+    (void) x;
+    return (GLint) Core_Build2DMipmaps(&core, t, i, (LONG) w, (LONG) h, f, ty, p);
 }
 
 /* what rglglut.c asks of rgl.c: this file's one context is GLUT's */
@@ -267,8 +273,9 @@ const MGLDispatchTable MiniGLDispatchTable =
     .GLBindTexture = T_GLBindTexture, .GLTexEnvi = T_GLTexEnvi, .GLTexParameteri = T_GLTexParameteri,
     .GLActiveTextureARB = T_GLActiveTextureARB, .GLAlphaFunc = T_GLAlphaFunc, .GLPixelStorei = T_GLPixelStorei,
     .MGLSetState = T_MGLSetState, .GLIsEnabled = T_GLIsEnabled, .GLClear = T_GLClear, .GLClearColor = T_GLClearColor,
-    .GLTexImage2D = T_GLTexImage2D, .GLTexSubImage2D = T_GLTexSubImage2D,
     /* the library's own */
+    .GLTexImage2D = Hook_GLTexImage2D, .GLTexSubImage2D = Hook_GLTexSubImage2D,
+    .GLUBuild2DMipmaps = Hook_GLUBuild2DMipmaps, .GLTexImage3D = Hook_GLTexImage3D, .GLTexSubImage3D = Hook_GLTexSubImage3D,
     .GLViewport = Hook_GLViewport, .GLScissor = Hook_GLScissor, .GLLineWidth = Hook_GLLineWidth,
     .GLPointSize = Hook_GLPointSize, .GLGetFloatv = Hook_GLGetFloatv, .GLGetIntegerv = Hook_GLGetIntegerv,
     .GLGenFramebuffers = Hook_GLGenFramebuffers, .GLBindFramebuffer = Hook_GLBindFramebuffer,
@@ -1120,6 +1127,78 @@ static void test_cpystore(void)
                 }
 }
 
+/* An image as the unpack state on says (GL 1.1 3.6.3): w x h groups of n
+ * elements of s bytes from in, whose rows have no padding */
+#define IMAGE 400000
+static UBYTE image[2][IMAGE];
+
+static const GLvoid *Lay(ULONG on, const UBYTE *in, ULONG w, ULONG h, ULONG n, ULONG s)
+{
+    const GLint *st;
+    UBYTE *out, *p;
+    ULONG l, a, stride, i, j;
+
+    st = on ? store_odd : store_def;
+    out = image[on ? 1 : 0];
+    memset(out, 0xee, IMAGE);
+    l = st[7] ? (ULONG) st[7] : w;
+    a = (ULONG) st[6];
+    stride = n * s * l;
+    if (s < a)
+        stride = (stride + a - 1) / a * a;
+    CHECK((h + (ULONG) st[9]) * stride <= IMAGE);
+    for (j = 0; j < h; j++)
+    {
+        p = out + (j + (ULONG) st[9]) * stride + (ULONG) st[8] * n * s;
+        for (i = 0; i < w * n * s; i++)
+            p[st[10] ? i - i % s + s - 1 - i % s : i] = in[j * w * n * s + i];
+    }
+    return out;
+}
+
+static UBYTE noise[IMAGE];
+
+static void Noise(void)
+{
+    ULONG i, v;
+
+    for (i = 0, v = 12345; i < IMAGE; i++)
+    {
+        v = (v * 1103515245UL + 12345) & 0x7fffffffUL;
+        noise[i] = (UBYTE) (v >> 16);
+    }
+}
+
+static void test_mipstore(void)
+{
+    static const GLenum format[] = { GL_RGBA, GL_RGB, GL_LUMINANCE, GL_LUMINANCE_ALPHA };
+    static const ULONG comps[] = { 4, 3, 1, 2 };
+    static UBYTE ref[TEXELS], out[TEXELS];
+    ULONG k, f, i, n;
+
+    for (k = 0; k < NWAY; k++)
+        for (f = 0; f < 4; f++)
+            for (i = 0; i < 2; i++)
+            {
+                Fresh(0);
+                tab.GLActiveTextureARB(X, GL_TEXTURE0_ARB + way[k].unit);
+                tab.GLBindTexture(X, GL_TEXTURE_2D, COPYTEX);
+                Hostile(i);
+                CHECK_INT(tab.GLUBuild2DMipmaps(X, GL_TEXTURE_2D, way[k].internal, 21, 13, format[f], GL_UNSIGNED_BYTE,
+                                                Lay(i, noise, 21, 13, comps[f], 1)), 0);
+                Kept(i);
+                CHECK_INT(core.tex[COPYTEX]->w, 16);
+                CHECK_INT(core.tex[COPYTEX]->levels, 31);
+                n = Texels(COPYTEX, i ? out : ref);
+                if (i && memcmp(ref, out, n) != 0)
+                {
+                    CHECK(0);
+                    printf("  gluBuild2DMipmaps, %lu components into %s: not as with GL's default pixel store\n",
+                           (unsigned long) comps[f], way[k].name);
+                }
+            }
+}
+
 static void test_stipple(void)
 {
     static ULONG out[W_ * H_];
@@ -1278,6 +1357,7 @@ int main(int argc, char **argv)
     vram = (ULONG *) malloc(VRAM_SIZE);
     if (vram == NULL)
         return 1;
+    Noise();
     test_state();
     test_sizes();
     test_object();
@@ -1289,6 +1369,7 @@ int main(int argc, char **argv)
     test_accum();
     test_accstore();
     test_cpystore();
+    test_mipstore();
     test_stipple();
     test_resize();
     test_sprites();
