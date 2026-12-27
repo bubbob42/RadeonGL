@@ -709,6 +709,20 @@ struct Core
     ULONG vol_on;                           /* bit u: GL_TEXTURE_3D enabled on unit u */
     ULONG bound_3d[CORE_UNITS];             /* the 3D bindings (tex13.c, as bound_cube) */
     ULONG tex_loss;                         /* texlost.c: texture heaps lost, times 2; + 1: gone just now */
+    /* 2026-12-27, fogfinal.c: the words the card's fog values were computed
+     * from, so that a switch of the fog computes none of them again. All 0 as
+     * a context begins; 64 bytes, for struct Rgl's lines as above. */
+    struct CoreFogLast
+    {
+        ULONG raw[7];                       /* fog_mode .. fog_color[2] as they lie there */
+        ULONG raw_width;                    /* line_width: linew */
+        ULONG rgb;                          /* fog_color packed */
+        ULONG linew;                        /* SE_LINE_WIDTH */
+        ULONG vec;                          /* cd are raw's (computed with the fog on only) */
+        ULONG cd[2];                        /* the vector's c and d */
+        ULONG func, ref;                    /* alpha_func, alpha_ref: misc */
+        ULONG misc;                         /* PP_MISC */
+    } fog_last;
 };
 
 struct PmWork;
