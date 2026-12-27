@@ -111,6 +111,9 @@ ULONG Core31_FboBound(struct Core *c);
  * scissor box, line width and point size are kept in the target's pixels: an
  * object's are the program's own, so FboOn and FboOff convert them. */
 extern void (*core31_units)(struct Core *c, ULONG *rx, ULONG *ry);
+/* Those four, from a target with ox x oy pixels a program's to one with
+ * nx x ny (rglss.c: a resize that changed the supersampling) */
+void  Core31_Rescale(struct Core *c, ULONG ox, ULONG oy, ULONG nx, ULONG ny);
 void  Core31_ClearFbo(struct Core *c);
 /* Core31_FboRead: glReadPixels and the copies into textures read the bound
  * framebuffer object, not the window (EXT_framebuffer_object 4.3). Rows

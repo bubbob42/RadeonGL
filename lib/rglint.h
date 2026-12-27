@@ -136,7 +136,8 @@ MGLDispatchTable *Shell_TaskTable(void);
 void Rgl_DeleteContext(GLcontext context);
 void Rgl_SwitchDisplay(GLcontext context);
 void Rgl_UnlockDisplay(GLcontext context);
-GLboolean Rgl_ResizeContext(GLcontext context, GLsizei width, GLsizei height);
+GLboolean Rgl_ResizeContext(GLcontext context, GLsizei width, GLsizei height);     /* rglss.c, round */
+GLboolean Rgl_ResizeContextBase(GLcontext context, GLsizei width, GLsizei height);
 /* rgldlist.c: a context's lists freed; glGet's list names; a list being
  * made (its recorders hold the task table's slots) */
 void Rgldl_Free(struct Rgl *r);

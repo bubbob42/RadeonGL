@@ -16,7 +16,7 @@
  *   copy     glCopyTexImage2D, glCopyTexSubImage2D
  *   shot     mglWriteShotPPM's file
  *   stipple  glPolygonStipple's pattern on the card
- *   resize   mglResizeContext to twice the size
+ *   resize   mglResizeContext to twice the size, to another supersampling
  *   accum    glAccum, the accumulation buffer's clear, both in a scissor box
  *
  * The card is r200sim.c: the back buffer sits at the start of the pretended
@@ -284,7 +284,7 @@ static void Open_(struct Card *k, ULONG w, ULONG h)     /* OpenGLScreen, CardFli
     reopened++;
 }
 
-GLboolean Rgl_ResizeContext(GLcontext context, GLsizei width, GLsizei height)
+GLboolean Rgl_ResizeContextBase(GLcontext context, GLsizei width, GLsizei height)
 {
     struct CoreTarget t;
     struct Card *k;
@@ -990,7 +990,7 @@ static void test_stipple(void)
 
 static void test_resize(void)
 {
-    ULONG m;
+    ULONG m, to, i;
 
     for (m = 0; m < NMODE; m++)
     {
@@ -1003,6 +1003,31 @@ static void test_resize(void)
         CHECK_INT(core.target.width, W_ * rx * rx);
         CHECK_INT(core.target.height, H_ * ry * ry);
         CHECK_INT(reopened, m != 0);
+        /* the supersampling another at the new size: the program's state stays,
+         * in the window and in an object bound meanwhile */
+        for (to = 0; to < NMODE; to++)
+            for (i = 0; i < 2; i++)
+            {
+                Fresh(m);
+                tab.GLViewport(X, 5, 7, 40, 30);
+                tab.GLScissor(X, 9, 11, 33, 21);
+                tab.GLLineWidth(X, 3.0f);
+                Bind(i);
+                next_rx = mode_rx[to];
+                next_ry = mode_ry[to];
+                CHECK_INT(Hook_MGLResizeContext(X, W_ - 4, H_ - 4), GL_TRUE);
+                Box(GL_VIEWPORT, 5, 7, 40, 30);
+                Box(GL_SCISSOR_BOX, 9, 11, 33, 21);
+                CHECK(Get1(GL_LINE_WIDTH) == 3.0f);
+                CHECK(Get1(GL_POINT_SIZE) == 1.0f);
+                Bind(0);
+                Box(GL_VIEWPORT, 5, 7, 40, 30);
+                Box(GL_SCISSOR_BOX, 9, 11, 33, 21);
+                CHECK(Get1(GL_LINE_WIDTH) == 3.0f);
+                CHECK(Get1(GL_POINT_SIZE) == 1.0f);
+                CHECK_INT(core.vp_w, 40 * mode_rx[to]);
+                CHECK_INT(core.sc_h, 21 * mode_ry[to]);
+            }
     }
 }
 

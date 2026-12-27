@@ -1264,51 +1264,50 @@ static void StipRows(const struct Core31X *x, ULONG rx, ULONG ry, ULONG *rows)
     }
 }
 
-/* The target changes between the window and a framebuffer object: what the
- * program set in its pixels, from the one's into the other's. With
- * supersampling the window's are 1 x 2 or 2 x 2 of the program's, and up to
- * 0.76 so were the object's: a glViewport of the whole texture, before or
- * after the bind, covered twice its size. The widths are doubled with 2 x 2
- * only (rglss.c Wide). */
+/* Viewport, scissor box, line width and point size are kept in the target's
+ * pixels: from ox x oy of them a program's pixel to nx x ny (1 or 2 each, the
+ * division exact: they came in multiplied). The widths count both ways or
+ * not at all: doubled with 2 x 2 only (rglss.c Wide). */
+void Core31_Rescale(struct Core *c, ULONG ox, ULONG oy, ULONG nx, ULONG ny)
+{
+    float f;
+
+    if (ox == nx && oy == ny)
+        return;
+    c->vp_x = c->vp_x / (LONG) ox * (LONG) nx;
+    c->vp_w = c->vp_w / (LONG) ox * (LONG) nx;
+    c->vp_y = c->vp_y / (LONG) oy * (LONG) ny;
+    c->vp_h = c->vp_h / (LONG) oy * (LONG) ny;
+    c->sc_x = c->sc_x / (LONG) ox * (LONG) nx;
+    c->sc_w = c->sc_w / (LONG) ox * (LONG) nx;
+    c->sc_y = c->sc_y / (LONG) oy * (LONG) ny;
+    c->sc_h = c->sc_h / (LONG) oy * (LONG) ny;
+    f = ((nx == ny) ? (float) nx : 1.0f) / ((ox == oy) ? (float) ox : 1.0f);
+    if (f != 1.0f)
+    {
+        c->point_size *= f;
+        c->line_width *= f;
+        if (c->line_width > 64.0f)
+            c->line_width = 64.0f;          /* U6.4 (fog.c Core_LineWidth) */
+        c->wide_line = (c->line_width > 1.0f) ? 1UL : 0UL;
+        Core_Extras(c);
+    }
+    c->dirty |= D_VIEWPORT | D_SCISSOR | D_POINTSIZE | D_FOG | D_SECNTL;
+}
+
+/* The target changes between the window and a framebuffer object, whose
+ * pixels are the program's own. Up to 0.76 the window's factors stayed: a
+ * glViewport of the whole texture, before or after the bind, covered twice
+ * its size. */
 static void FboUnits(struct Core *c, ULONG on)
 {
     ULONG rx, ry;
 
     WinUnits(c, &rx, &ry);
-    if (rx * ry == 1)
-        return;
     if (on)
-    {
-        c->vp_x /= (LONG) rx;           /* (whole: they came in doubled) */
-        c->vp_w /= (LONG) rx;
-        c->vp_y /= (LONG) ry;
-        c->vp_h /= (LONG) ry;
-        c->sc_x /= (LONG) rx;
-        c->sc_w /= (LONG) rx;
-        c->sc_y /= (LONG) ry;
-        c->sc_h /= (LONG) ry;
-    }
+        Core31_Rescale(c, rx, ry, 1, 1);
     else
-    {
-        c->vp_x *= (LONG) rx;
-        c->vp_w *= (LONG) rx;
-        c->vp_y *= (LONG) ry;
-        c->vp_h *= (LONG) ry;
-        c->sc_x *= (LONG) rx;
-        c->sc_w *= (LONG) rx;
-        c->sc_y *= (LONG) ry;
-        c->sc_h *= (LONG) ry;
-    }
-    if (rx == ry)
-    {
-        c->point_size = on ? c->point_size / (float) rx : c->point_size * (float) rx;
-        c->line_width = on ? c->line_width / (float) rx : c->line_width * (float) rx;
-        if (c->line_width > 64.0f)
-            c->line_width = 64.0f;      /* U6.4 (fog.c Core_LineWidth) */
-        c->wide_line = (c->line_width > 1.0f) ? 1UL : 0UL;
-        Core_Extras(c);
-    }
-    c->dirty |= D_VIEWPORT | D_SCISSOR | D_POINTSIZE | D_FOG | D_SECNTL;
+        Core31_Rescale(c, 1, 1, rx, ry);
 }
 
 ULONG Core31_FboOn(struct Core *c, ULONG tex, ULONG level, ULONG zoff, ULONG zpitch)

@@ -347,6 +347,30 @@ void Hook_GLScissor(GLcontext context, GLint x, GLint y, GLsizei width, GLsizei 
     RglHook_GLScissor(context, x * (GLint) rx, y * (GLint) ry, width * (GLsizei) rx, height * (GLsizei) ry);
 }
 
+/* The new screen may be supersampled another way than the old one: switched
+ * by RadeonGLSupersample in between, or with no room at the new size. What
+ * the program had set follows (GL: a new size changes no state) -- up to 0.76
+ * it kept the old factors: glGet(GL_LINE_WIDTH) 0.5 where it had set 1, and
+ * the viewport half or twice its own. In a framebuffer object it is in the
+ * object's pixels, and the unbind takes the new factors. */
+GLboolean Rgl_ResizeContext(GLcontext context, GLsizei width, GLsizei height)
+{
+    struct Rgl *r;
+    ULONG ox;
+    ULONG oy;
+    ULONG nx;
+    ULONG ny;
+    GLboolean ok;
+
+    r = (struct Rgl *) context;
+    Factors(r, &ox, &oy);
+    ok = Rgl_ResizeContextBase(context, width, height);
+    Factors(r, &nx, &ny);
+    if ((ox != nx || oy != ny) && Core31_FboBound(&r->core) == 0)
+        Core31_Rescale(&r->core, ox, oy, nx, ny);
+    return ok;
+}
+
 /* widths and sizes: doubled with 2x2 only (1x2 would stretch them one way) */
 static float Wide(GLcontext context)
 {
