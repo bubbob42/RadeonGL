@@ -531,6 +531,7 @@ void SsHook_GLReadPixels(GLcontext context, GLint x, GLint y, GLsizei width, GLs
     ULONG rx, ry, bpp, comp, sw, sh, srow, rowlen, ostride, start;
     ULONG i, j, k, a, b, sum, e0, e1;
     ULONG align, prow, pspx, psrow;
+    LONG x1, y1;
     float fs;
 
     r = (struct Rgl *) context;
@@ -575,16 +576,25 @@ void SsHook_GLReadPixels(GLcontext context, GLint x, GLint y, GLsizei width, GLs
         return;
     }
     /* into the program's memory, its packing: each pixel the mean of its
-     * samples (bytes and floats), or the first sample (other types) */
+     * samples (bytes and floats), or the first sample (other types). Only
+     * those inside the window: the rest was not read, and the program's
+     * memory stays as it is there (rglread.c) */
+    x1 = (LONG) (c->target.width / rx) - x;
+    y1 = (LONG) (c->target.height / ry) - y;
+    if (x1 > (LONG) width)
+        x1 = (LONG) width;
+    if (y1 > (LONG) height)
+        y1 = (LONG) height;
     rowlen = (prow != 0) ? prow : (ULONG) width;
     if (align == 0)
         align = 1;
     ostride = ((rowlen * bpp + align - 1) / align) * align;
     start = psrow * ostride + pspx * bpp;
-    for (j = 0; j < (ULONG) height; j++)
+    for (j = (y < 0) ? (ULONG) -y : 0; (LONG) j < y1; j++)
     {
-        dst = (UBYTE *) pixels + start + j * ostride;
-        for (i = 0; i < (ULONG) width; i++, dst += bpp)
+        i = (x < 0) ? (ULONG) -x : 0;
+        dst = (UBYTE *) pixels + start + j * ostride + i * bpp;
+        for (; (LONG) i < x1; i++, dst += bpp)
         {
             src = tmp + (j * ry) * srow + (i * rx) * bpp;
             if (comp == 1)

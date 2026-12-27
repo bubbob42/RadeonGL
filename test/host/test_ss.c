@@ -12,6 +12,7 @@
  *            set before the bind, in it, and after it
  *   mipmaps  glGenerateMipmapEXT leaves the viewport as it was
  *   pixels   the raster position, glDrawPixels, glPixelZoom, glBitmap
+ *   read     glReadPixels, partly outside the window too
  *
  * The card is r200sim.c: the back buffer sits at the start of the pretended
  * video RAM, and p96LockBitMap gives a copy of it in the chip's byte order.
@@ -77,6 +78,7 @@ static ULONG setup = NMODE;
 /* --- the card ------------------------------------------------------------------------- */
 
 struct Library *P96Base = (struct Library *) &sim;
+struct IntuitionBase *IntuitionBase;
 static struct BitMap target_bm;
 static UBYTE shown[2 * W_ * 2 * H_ * 4];    /* the locked bitmap */
 
@@ -227,7 +229,7 @@ const MGLDispatchTable MiniGLDispatchTable =
     .GLFramebufferTexture2D = Hook_GLFramebufferTexture2D,
     .GLCheckFramebufferStatus = Hook_GLCheckFramebufferStatus, .GLGenerateMipmap = Hook_GLGenerateMipmap,
     .GLRasterPos4f = Hook_GLRasterPos4f, .GLPixelZoom = Hook_GLPixelZoom, .GLDrawPixels = Hook_GLDrawPixels,
-    .GLBitmap = Hook_GLBitmap
+    .GLBitmap = Hook_GLBitmap, .GLReadPixels = Hook_GLReadPixels
 };
 
 /* --- the context ---------------------------------------------------------------------- */
@@ -666,6 +668,50 @@ static void test_pixels(void)
         }
 }
 
+/* something to read: every pixel a picture's own (4 x 4 colours a column) */
+static void Paint(void)
+{
+    ULONG x, y;
+
+    Ortho((double) W_, (double) H_);
+    for (y = 0; y < H_; y += 4)
+        for (x = 0; x < W_; x += 4)
+            Rect(((x * 4) << 16) | ((y * 5) << 8) | ((x ^ y) & 4 ? 255 : 60), (float) x, (float) y, (float) (x + 4),
+                 (float) (y + 4));
+}
+
+static void test_read(void)
+{
+    static const LONG at[5][4] = { { 0, 0, W_, H_ }, { 5, 7, 21, 13 }, { -3, -2, 20, 9 }, { 50, 40, 20, 12 },
+                                   { 70, 3, 5, 5 } };
+    static UBYTE buf[80 * 60 * 3], ref[5][sizeof(buf)];
+    ULONG m, i, k, bad;
+
+    for (m = 0; m < NMODE; m++)
+    {
+        Fresh(m);
+        Paint();
+        for (i = 0; i < 5; i++)
+        {
+            memset(buf, 0x77, sizeof(buf));
+            tab.GLReadPixels(X, at[i][0], at[i][1], at[i][2], at[i][3], GL_RGB, GL_UNSIGNED_BYTE, buf);
+            CHECK_INT(Core_GetError(&core), GL_NO_ERROR);
+            if (m == 0)
+                memcpy(ref[i], buf, sizeof(buf));
+            for (k = bad = 0; k < sizeof(buf); k++)
+                bad += buf[k] != ref[i][k];
+            CHECK_INT(bad, 0);
+            if (bad != 0)
+                printf("  glReadPixels %ld, %ld, %ld, %ld, %s: %lu bytes differ\n", (long) at[i][0], (long) at[i][1],
+                       (long) at[i][2], (long) at[i][3], mode_name[m], (unsigned long) bad);
+        }
+    }
+    /* outside the window the program's memory stays as it was */
+    CHECK_INT(ref[2][0], 0x77);
+    CHECK_INT(ref[3][0], 192);
+    CHECK_INT(ref[4][0], 0x77);
+}
+
 int main(int argc, char **argv)
 {
     (void) argv;
@@ -678,5 +724,6 @@ int main(int argc, char **argv)
     test_object();
     test_mipmaps();
     test_pixels();
+    test_read();
     return tk_done("test_ss");
 }
