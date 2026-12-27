@@ -71,6 +71,13 @@
 *       counts its opens per task and frees a task's contexts at that
 *       task's last close.
 *
+*       Close the library on every way out of the program, after an error
+*       as well: AmigaOS closes no library for a program that ends. An
+*       open left over keeps r200shaders.library and minigl.library in
+*       memory until the next reboot. Avail FLUSH does not remove them,
+*       and a newer minigl.library installed meanwhile is not used by any
+*       program until then.
+*
 *       THE CALLS
 *
 *       The calls act on the calling task's current MiniGL context, as GL
