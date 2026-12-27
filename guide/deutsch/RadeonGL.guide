@@ -410,8 +410,8 @@ je Zeichenaufruf:
         0.76           291     568    1126    4566  35.700
         0.77           173     226     333    1155    9350
 
-Kurze Aufrufe (glDrawArrays unter 12 Eckpunkten, glDrawElements unter etwa
-18 Indizes, etwa die 6 eines Vierecks) und Listen von glDrawElements mit
+Kurze Aufrufe (glDrawArrays unter 12 Eckpunkten, glDrawElements unter 18
+Indizes, etwa die 6 eines Vierecks) und Listen von glDrawElements mit
 wenigen Indizes, die über viele Eckpunkte verstreut sind, gehen den alten
 Weg, mit der alten Geschwindigkeit. Den alten Weg gehen auch Aufrufe mit
 Beleuchtung, Kugelkarte oder einem Vertex-Programm, das Normalen liest,
