@@ -467,15 +467,20 @@ void Core_TexEnvi(struct Core *c, ULONG target, ULONG pname, LONG param)
     if (target != GL_TEXTURE_ENV || pname != GL_TEXTURE_ENV_MODE
         || ((ULONG) param != GL_MODULATE && (ULONG) param != GL_REPLACE
             && (ULONG) param != GL_DECAL && (ULONG) param != GL_BLEND
-            && (ULONG) param != GL_ADD))
+            && (ULONG) param != GL_ADD)
+        || (UBYTE) c->comb_x != 0)
     {
-        Tex13_TexEnvi(c, target, pname, param);     /* GL_COMBINE and its values (tex13.c) */
+        Core_TexEnvRare(c, target, pname, param);   /* GL_COMBINE, its values, a unit that had it
+                                                     * (texfinal.c) */
         return;
     }
     u = c->active_unit;
     if (c->tex_env[u] == (ULONG) param)
         return;
     c->tex_env[u] = (ULONG) param;
-    c->comb_x &= ~(1UL << u);
     c->dirty |= D_COMBINE;
 }
+
+/* 2026-12-28: the last function became shorter (Core_TexEnvRare, texfinal.c);
+ * what is linked behind keeps its place */
+const unsigned char State_Pad[12] = { 0x52 };

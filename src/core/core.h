@@ -1213,6 +1213,7 @@ void  Tex13_TexImage2D(struct Core *c, ULONG target, LONG level, LONG internal, 
                        LONG border, ULONG format, ULONG type, const void *pixels);
 void  Tex13_TexSubImage2D(struct Core *c, ULONG target, LONG level, LONG x, LONG y, LONG w,
                           LONG h, ULONG format, ULONG type, const void *pixels);
+void  Core_TexEnvRare(struct Core *c, ULONG target, ULONG pname, LONG param);      /* texfinal.c */
 void  Tex13_TexEnvi(struct Core *c, ULONG target, ULONG pname, LONG param);        /* sprite.c */
 void  Tex13_TexEnvfv(struct Core *c, ULONG target, ULONG pname, const float *v);
 void  Tex13_TexEnviBase(struct Core *c, ULONG target, ULONG pname, LONG param);    /* tex13.c */

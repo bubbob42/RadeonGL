@@ -663,7 +663,7 @@ glquake glquake-data clean-glquake:
 
 # The GL core's modules (src/core): defined here, before the probe rules
 # that list them as prerequisites (those expand when the Makefile is read).
-CORE_MODULES    := core vram state matrix hwstate vertex texture get frame array light texgen fog arraylit compat polymode texview ucgrow tex13 arrayrun widelock extras ssaa vprog fshader arraysplit hangwait vpfinal clrfinal core31 vpparam texlost sprite vplarge autolock fogfinal vpaside
+CORE_MODULES    := core vram state matrix hwstate vertex texture get frame array light texgen fog arraylit compat polymode texview ucgrow tex13 arrayrun widelock extras ssaa vprog fshader arraysplit hangwait vpfinal clrfinal core31 vpparam texlost sprite vplarge autolock fogfinal vpaside texfinal
 CORE_HDRS       := $(wildcard src/core/*.h)
 
 # --- Probes: the day-one tools for the real machine (docs/probes.md) --------
@@ -1470,16 +1470,17 @@ CORE_FINAL := hangwait vpfinal clrfinal vpparam
 # --late-from) -- linked behind everything, CORE_FINAL included: a new hook
 # there moves none of GLQuake's code
 # core31.o (src/core/core31.c, the core's part of the 31 slots) comes first
-CORE_V31   := core31 texlost sprite vplarge autolock fogfinal vpaside
+CORE_V31   := core31 texlost sprite vplarge autolock fogfinal vpaside texfinal
 # 2026-12-24: cardmem.o behind all of them -- bitmaps without P96's copy in
 # fast RAM (lib/cardmem.c); 2026-12-26: core_sprite.o behind those -- point
 # sprites, a vertex program's point size (src/core/sprite.c); 2026-12-27:
 # core_vplarge.o behind those -- vertex programs over 64 instructions or 96
 # parameters (src/core/vplarge.c); core_autolock.o -- unlocked draws that lock
 # their own range (src/core/autolock.c); core_fogfinal.o -- the fog's
-# registers as one group (src/core/fogfinal.c); core_vpaside.o last -- program
-# and shader off for the library's own rectangles (src/core/vpaside.c)
-RGL31_LAST := core_core31 rgl31 rgl_dispatch31 cardmem core_texlost core_sprite core_vplarge core_autolock core_fogfinal core_vpaside
+# registers as one group (src/core/fogfinal.c); core_vpaside.o -- program and
+# shader off for the library's own rectangles (src/core/vpaside.c); 2026-12-28:
+# core_texfinal.o last -- the texture environment's rare ways (src/core/texfinal.c)
+RGL31_LAST := core_core31 rgl31 rgl_dispatch31 cardmem core_texlost core_sprite core_vplarge core_autolock core_fogfinal core_vpaside core_texfinal
 # 2026-12-03, r200shaders: vertex-program objects and r200shaders.library's door (rglprog.c)
 # The dispatch object shrinks by a stub for every slot that becomes a hook
 # (the 29.1 calls of 2026-11-08: 708 bytes less), and the core in front of

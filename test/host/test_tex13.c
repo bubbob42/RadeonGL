@@ -531,6 +531,176 @@ static void test_combine_regs(void)
     CHECK_INT(Checked(), R2CE_OK);
 }
 
+/* --- The two ways to give the units stages ------------------------------------------ */
+
+#define CARD_N      0x1400              /* registers up to 0x4fff */
+static ULONG card[CARD_N], card_at;     /* what the stream left in them, up to card_at */
+
+static void Card(void)
+{
+    ULONG i, h, n, k, reg;
+
+    n = (ULONG) (cs.ptr - stream);
+    for (i = card_at; i < n; i += 1 + (R2_PKT_TYPE(h) == 2 ? 0 : R2_PKT_COUNT(h) + 1))
+    {
+        h = V(i);
+        if (R2_PKT_TYPE(h) != 0)
+            continue;
+        for (k = 0; k <= R2_PKT_COUNT(h); k++)
+        {
+            reg = (R2_PKT0_REG(h) + (R2_PKT0_ONE_REG_WR(h) ? 0 : 4 * k)) >> 2;
+            if (reg < CARD_N)
+                card[reg] = V(i + 1 + k);
+        }
+    }
+    card_at = n;
+}
+
+/* a register that takes part in the picture as it is now: PP_CNTL, the stages
+ * that are on, the registers of the units that are, vertex formats, depth,
+ * stencil and what else the wide validate writes its own way */
+static int Matters(ULONG reg)
+{
+    ULONG u;
+
+    for (u = 0; u < CORE_UNITS; u++)
+        if (reg >= R_PP_TXCBLEND_0 + u * R_PP_TXBLEND_STRIDE && reg < R_PP_TXCBLEND_0 + (u + 1) * R_PP_TXBLEND_STRIDE)
+            return (card[R_PP_CNTL >> 2] & (R_TEX_BLEND_0_ENABLE << u)) != 0;
+    for (u = 0; u < CORE_UNITS; u++)
+        if ((reg >= R_PP_TXFILTER_0 + u * R_PP_TXUNIT_STRIDE && reg < R_PP_TXFILTER_0 + (u + 1) * R_PP_TXUNIT_STRIDE)
+            || reg == R_PP_TXOFFSET_0 + u * R_PP_TXOFFSET_STRIDE)
+            return (card[R_PP_CNTL >> 2] & (R_TEX_0_ENABLE << u)) != 0;
+    switch (reg)
+    {
+        case R_PP_CNTL: case R_SE_VTX_FMT_0: case R_SE_VTX_FMT_1: case R_SE_TCL_OUTPUT_VTX_FMT_1:
+        case R_RB3D_CNTL: case R_RB3D_ZSTENCILCNTL: case R_RB3D_STENCILREFMASK: case R_RB3D_DEPTHOFFSET:
+        case R_SE_ZBIAS_FACTOR: case R_SE_ZBIAS_FACTOR + 4: case R_SE_CNTL:
+            return 1;
+        case R_RE_CNTL:
+            return (card[R_PP_CNTL >> 2] & (0x3fUL * R_TEX_0_ENABLE)) != 0;
+    }
+    return 0;
+}
+
+static ULONG pack_rnd;
+static ULONG Rnd(ULONG n) { pack_rnd = (pack_rnd * 1103515245UL + 12345UL) & 0xffffffffUL; return (pack_rnd >> 16) % n; }
+
+/* A mode or a target that goes over from tex13.c's combiner to the GL 1.1 one
+ * or back, units on and off, the wide validate for other reasons (a cube map,
+ * a LOD bias, V30's arrays, a 24-bit depth buffer): what the card has at a
+ * draw is what it has when everything is sent again */
+static void test_env_packing(void)
+{
+    static const ULONG mode[8] = { GL_MODULATE, GL_REPLACE, GL_BLEND, GL_ADD, GL_DECAL, GL_COMBINE, GL_COMBINE, GL_COMBINE };
+    static ULONG was[CARD_N];
+    ULONG i, u, k, r, alone, on, wrong;
+    float f;
+
+    /* unit 1 alone: its texture in the picture, from GL_COMBINE to each mode */
+    for (k = 0; k < 5; k++)
+    {
+        Fresh();
+        Ortho();
+        Core_Color4ub(&core, 255, 255, 255, 255);
+        Solid(1, 2, 0, 0, 255, 255);
+        Core_TexEnvi(&core, GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_COMBINE);
+        Core_TexEnvi(&core, GL_TEXTURE_ENV, GL_COMBINE_RGB, GL_REPLACE);
+        Quad(0, 0, 40, 2);
+        Core_TexEnvi(&core, GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, (LONG) mode[k]);
+        Quad(40, 0, 40, 2);
+        Core_TexEnvi(&core, GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_COMBINE);
+        Quad(80, 0, 40, 2);
+        Render("packing");
+        CHECK_PX(20, 20, 0, 0, 255);
+        if (mode[k] == GL_ADD)
+            CHECK_PX(60, 20, 255, 255, 255);
+        else if (mode[k] == GL_BLEND)           /* the constant is 0: Cf (1 - Ct) */
+            CHECK_PX(60, 20, 255, 255, 0);
+        else
+            CHECK_PX(60, 20, 0, 0, 255);
+        CHECK_PX(100, 20, 0, 0, 255);
+    }
+    /* a classic mode for another sends PP_CNTL no more than before */
+    Core_TexEnvi(&core, GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
+    Quad(0, 0, 40, 2);
+    CHECK_INT(core.comb_x, 0);
+    Core_TexEnvi(&core, GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_REPLACE);
+    CHECK_HEX(core.dirty & (D_COMBINE | D_PPCNTL), D_COMBINE);
+
+    alone = wrong = 0;
+    for (i = 0; i < 6000; i++)
+    {
+        if (i % 500 == 0)
+        {
+            pack_rnd = 7 * i + 1;
+            Fresh();
+            Ortho();
+            card_at = 0;
+            memset(card, 0, sizeof(card));
+            CubeFaces(30, 4);
+            for (u = 0; u < CORE_UNITS; u++)
+            {
+                Solid(u, 10 + u, 255, 255, 255, 255);
+                Core_Enable(&core, GL_TEXTURE_2D, u < 2);
+                Core_BindTexture(&core, GL_TEXTURE_CUBE_MAP, 30);
+            }
+        }
+        for (k = 1 + Rnd(3); k > 0; k--)
+        {
+            u = Rnd(Rnd(4) ? 2 : CORE_UNITS);
+            Core_ActiveTexture(&core, GL_TEXTURE0_ARB + u);
+            switch (Rnd(10))
+            {
+                case 0: case 1: case 2: case 3:
+                    Core_TexEnvi(&core, GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, (LONG) mode[Rnd(8)]);
+                    break;
+                case 4: case 5: case 6:
+                    Core_Enable(&core, GL_TEXTURE_2D, u == 1 ? Rnd(4) != 0 : Rnd(3) == 0);
+                    break;
+                case 7:
+                    Core_Enable(&core, GL_TEXTURE_CUBE_MAP, Rnd(5) == 0);
+                    break;
+                case 8:
+                    Core_Enable(&core, MGL_ARRAY_TRANSFORMATIONS, Rnd(3) != 0);
+                    break;
+                default:
+                    f = (float) Rnd(3) * 0.5f;
+                    if (Rnd(8) == 0)
+                        Core_TexEnvfv(&core, GL_TEXTURE_FILTER_CONTROL_EXT, GL_TEXTURE_LOD_BIAS_EXT, &f);
+                    else if (Rnd(20) == 0)
+                        CHECK_INT(Core31_Z24(&core), GL_NO_ERROR);
+                    else
+                        Core_BindTexture(&core, GL_TEXTURE_2D, 10 + Rnd(7));    /* 16: no image */
+                    break;
+            }
+        }
+        on = Core_UnitsOn(&core);
+        Quad(0, 0, 10, on);
+        Card();
+        memcpy(was, card, sizeof(was));
+        if (Rnd(3))
+            continue;                           /* let changes pile up */
+        Core_Forget(&core);
+        Quad(0, 0, 10, on);
+        Card();
+        if (on == 2)
+            alone++;
+        for (r = 0; r < CARD_N; r++)
+            if (was[r] != card[r] && Matters(r << 2))
+            {
+                if (wrong++ < 5)
+                    printf("  step %lu, units 0x%lx, comb_x 0x%lx: register 0x%lx was 0x%08lx, want 0x%08lx\n",
+                           (unsigned long) i, (unsigned long) on, (unsigned long) core.comb_x, (unsigned long) (r << 2),
+                           (unsigned long) was[r], (unsigned long) card[r]);
+                break;
+            }
+    }
+    CHECK_INT(wrong, 0);
+    CHECK(alone > 100);                         /* unit 1 alone, compared */
+    CHECK_INT(Core_GetError(&core), GL_NO_ERROR);
+    CHECK_INT(Checked(), R2CE_OK);
+}
+
 /* The crossbar: a later stage reads unit 0's texel, so stage 0 must not
  * write its result into R0 (Mesa r200UpdateAllTexEnv's registers) */
 static void test_crossbar_regs(void)
@@ -1635,6 +1805,7 @@ int main(void)
     test_wide_locked();
     test_narrow_untouched();
     test_combine_regs();
+    test_env_packing();
     test_crossbar_regs();
     test_cube_regs();
     test_texgen_reflect();
