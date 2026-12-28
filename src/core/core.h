@@ -613,7 +613,7 @@ struct Core
     ULONG pack_row, pack_skip_px, pack_skip_rows, pack_swap, pack_lsb;
     ULONG unpack_row, unpack_skip_px, unpack_skip_rows, unpack_swap, unpack_lsb;
     ULONG tg_look;                          /* units whose texture matrix or texgen changed since
-                                             * Texgen_Update last ran (texfinal.c) */
+                                             * Texgen_Update last ran (texproj.c) */
     ULONG tg_known;                         /* units whose matrix hw_tm is the card's */
     ULONG free_fields[CORE_UNITS * 4 - 2];  /* nothing, since 2026-12-28 (a copy of the colours that
                                              * nothing read): every place stays */

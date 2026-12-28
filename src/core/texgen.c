@@ -307,5 +307,5 @@ void Core_TexGeni(struct Core *c, ULONG coord, ULONG pname, ULONG param)
 ULONG Texgen_FixUnits = 0;
 #endif
 
-/* Texgen_Update: texfinal.c (2026-12-28). What is linked behind stays where it was */
+/* Texgen_Update: texproj.c (2026-12-28). What is linked behind stays where it was */
 CORE_FILL(Texgen_Fill2, 1126)

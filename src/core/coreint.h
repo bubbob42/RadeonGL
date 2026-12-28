@@ -93,7 +93,7 @@ void  Light_Emit(struct Core *c);
  * needs them (hwstate.c's emit, with D_MATRIX). */
 void  Light_Matrices(struct Core *c);
 
-/* Texgen (texgen.c, texfinal.c): GL's defaults; the registers as R2E_TclDefaults left
+/* Texgen (texgen.c, texfinal.c, texproj.c): GL's defaults; the registers as R2E_TclDefaults left
  * them; the TCL's texgen state and matrices when D_TEXGEN asks (returns 1
  * when the units the TCL computes changed: the vertex format follows). */
 void  Texgen_Defaults(struct Core *c);
