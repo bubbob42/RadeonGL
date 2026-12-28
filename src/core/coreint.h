@@ -100,6 +100,11 @@ void  Texgen_Defaults(struct Core *c);
 void  Texgen_Forget(struct Core *c);
 ULONG Texgen_Update(struct Core *c);
 void  Core_TexmChanged(struct Core *c);     /* the active unit's texture matrix or texgen (texfinal.c) */
+/* Units that divide by q (texproj.c). Format: what Hw_VertexFormat sends
+ * besides, while fmt_more; Fmt1: SE_TCL_OUTPUT_VTX_FMT_1 for the units */
+void  Proj_Format(struct Core *c, ULONG units);
+ULONG Proj_Fmt1(struct Core *c, ULONG units);
+void  Proj_Program(struct Core *c);         /* a vertex program goes on or off: Core_UpdateVnorm, too */
 #define TG_ALL ((1UL << CORE_UNITS) - 1)    /* tg_look: every unit */
 /* A unit's texgen mode: that of the first of S, T, R generated (they share one input) */
 #define TEXGEN_MODE(c, u) (((c)->tg_on[u] & 1) ? (c)->tg_mode[u][0] : ((c)->tg_on[u] & 2) ? (c)->tg_mode[u][1] \

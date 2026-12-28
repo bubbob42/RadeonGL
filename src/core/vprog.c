@@ -354,7 +354,8 @@ ULONG VProg_Prepare(struct Core *c)
     return 0;
 }
 
-VPROG_FILL(VProg_Fill2, 94)
+/* (94 until FsFormat asked texproj.c for the output format, 2026-12-28) */
+VPROG_FILL(VProg_Fill2, 142)
 
 /* From Hw_Rare (light.c), at the end of the core's state block: after a
  * rebase (D_ALL) or D_INIT the block has just written SE_VAP_CNTL without
@@ -594,10 +595,9 @@ static void FsFormat(struct Core *c, struct CoreVPState *s, ULONG units)
     {
         R2E_Reg(c->cs, R_RE_CNTL, R_PERSPECTIVE_ENABLE | R_SCISSOR_ENABLE | d3d);
         c->hw_stq_d3d = d3d;
+        c->fmt_more |= d3d;
     }
-    fmt1 = ((units & 1) ? 2UL : 0UL) | ((units & 2) ? 2UL << 3 : 0UL);
-    if (c->wide_on)
-        fmt1 = Tex13_Fmt1(c, units);
+    fmt1 = Proj_Fmt1(c, units);         /* four already for a unit whose matrix has a q row */
     out1 = fmt1;
     for (u = 0; u < CORE_UNITS; u++)
     {
@@ -637,6 +637,7 @@ static void FsOff(struct Core *c, struct CoreVPState *s)
     if (s->out1_sent != 0 || c->hw_stq_d3d != 0)
     {
         c->hw_stq_d3d = 0xffffffffUL;   /* Tex13_ReCntl writes the cube units' alone */
+        c->fmt_more = 1;
         s->out1_sent = 0;
     }
     c->dirty |= D_PPCNTL | D_COMBINE | D_TEXALL | D_VTXFMT;
@@ -745,6 +746,6 @@ void VProg_FsChanged(struct Core *c)
 
 /* vprog.o at 10,896 bytes, 0.73's size (see VProg_Update above; the
  * parameters went to vpparam.c 2026-12-23; 216 until VProg_Quiet's flush,
- * 2026-12-24, +24; 192 until FsOff left hw_tfs alone, 2026-12-28, -8):
- * nothing reads it */
-const char VProg_LayoutPad[200] = "layout pad (vprog.c)";
+ * 2026-12-24, +24; 192 until FsOff left hw_tfs alone, 2026-12-28, -8, and
+ * 200 until it set fmt_more, +8): nothing reads it */
+const char VProg_LayoutPad[192] = "layout pad (vprog.c)";

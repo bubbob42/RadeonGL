@@ -22,6 +22,7 @@
  *   rebase      the buffer gone in the middle of a draw
  *   wait        RE_CNTL is written on an idle engine behind blended pixels
  *   shader      a fragment shader's sample, a cube map's RE_CNTL bits
+ *   project     a texture matrix with a q row on a replaced unit and beside it
  *
  * PPMs go to build/host/sprite-*.ppm.
  */
@@ -1016,6 +1017,76 @@ static void test_shader(void)
     CHECK_INT(Core_GetError(&core), GL_NO_ERROR);
 }
 
+/* (0.75, 0.75) over q' = 3: the first quarter; the matrix with a q row does
+ * not touch the coordinates the rasteriser makes, and no q is asked for */
+static void test_project(void)
+{
+    float m[16];
+    ULONG i, u, kind;
+
+    memset(m, 0, sizeof(m));
+    m[0] = m[5] = m[10] = 1.0f;
+    m[15] = 3.0f;
+    for (u = 0; u < 2; u++)
+    {
+        Fresh();
+        Quarters(1, 0);
+        if (u)
+        {
+            Core_ActiveTexture(&core, GL_TEXTURE0_ARB + 1);
+            Quarters(2, 1);                         /* unit 1 alone is seen */
+        }
+        Core_MatrixMode(&core, GL_TEXTURE);
+        Core_LoadMatrixf(&core, m);
+        Core_MatrixMode(&core, GL_MODELVIEW);
+        kind = R_PP_TXFORMAT_X_0 + u * R_PP_TXUNIT_STRIDE;
+        for (i = 0; i < 5; i++)
+        {
+            /* own coordinates, a sprite, a sprite, own ones, the other unit's a sprite */
+            Core_ActiveTexture(&core, GL_TEXTURE0_ARB + u);
+            Sprites(i == 1 || i == 2 || i == 4, i != 4);
+            Core_ActiveTexture(&core, GL_TEXTURE0_ARB + (1 - u));
+            Core_TexEnvi(&core, GL_POINT_SPRITE_ARB, GL_COORD_REPLACE_ARB, i == 4);
+            CHECK_INT(Prep(GL_POINTS), 0);
+            if (i == 0)
+                CHECK_INT(Core_Validate(&core), GL_NO_ERROR);
+            CHECK_HEX(LastReg(kind) & R200_TEXCOORD_MASK, (i == 1 || i == 2) ? R200_TEXCOORD_NONPROJ : R200_TEXCOORD_PROJ);
+            Point(30.0f + 60.0f * (float) i, 100.0f, 32.0f);
+            CHECK_HEX(LastReg(kind) & R200_TEXCOORD_MASK, R200_TEXCOORD_PROJ);
+            CHECK_HEX((LastReg(R_SE_TCL_OUTPUT_VTX_FMT_1) >> (3 * u)) & 7, 4);
+        }
+        Render("project");
+        for (i = 0; i < 5; i++)
+            CHECK_INT(Square(14 + 60 * (LONG) i, 84, 32, (i == 1 || i == 2) ? (u ? "ycmg" : "rgbw") : (u ? "yyyy" : "rrrr")), 0);
+        /* the matrix changes while the draw's coordinates are the rasteriser's */
+        Core_ActiveTexture(&core, GL_TEXTURE0_ARB + u);
+        Sprites(1, 1);
+        CHECK_INT(Prep(GL_POINTS), 0);
+        Core_MatrixMode(&core, GL_TEXTURE);
+        Core_LoadIdentity(&core);
+        Core_MatrixMode(&core, GL_MODELVIEW);
+        Point(30.0f, 200.0f, 32.0f);
+        CHECK_HEX(LastReg(kind) & R200_TEXCOORD_MASK, R200_TEXCOORD_NONPROJ);
+        CHECK_HEX((LastReg(R_SE_TCL_OUTPUT_VTX_FMT_1) >> (3 * u)) & 7, 2);
+        Sprites(0, 1);
+        Point(90.0f, 200.0f, 32.0f);
+        CHECK_INT(core.q_aside, 0);
+        Render("project");
+        CHECK_INT(Square(14, 184, 32, u ? "ycmg" : "rgbw"), 0);
+        CHECK_INT(Square(74, 184, 32, u ? "gggg" : "wwww"), 0);
+        /* a glEnd without its Post, then a draw that is no point */
+        Sprites(1, 1);
+        Core_MatrixMode(&core, GL_TEXTURE);
+        Core_LoadMatrixf(&core, m);
+        Core_MatrixMode(&core, GL_MODELVIEW);
+        CHECK_INT(Prep(GL_POINTS), 0);
+        CHECK_HEX(LastReg(kind) & R200_TEXCOORD_MASK, R200_TEXCOORD_NONPROJ);
+        CHECK_INT(Prep(GL_TRIANGLES), 0);
+        CHECK_HEX(LastReg(kind) & R200_TEXCOORD_MASK, R200_TEXCOORD_PROJ);
+    }
+    CHECK_INT(Core_GetError(&core), GL_NO_ERROR);
+}
+
 int main(void)
 {
     vram = (ULONG *) malloc(VRAM_SIZE);
@@ -1037,5 +1108,6 @@ int main(void)
     test_rebase();
     test_wait();
     test_shader();
+    test_project();
     return tk_done("test_sprite");
 }

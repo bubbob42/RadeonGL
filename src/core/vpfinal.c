@@ -61,7 +61,7 @@ void VProg_Update(struct Core *c, struct CoreVPState *s, ULONG force)
             s->sent_gen = ~c->rebase_gen;
         s->active = on;
         s->sent_vap = 0;
-        Core_UpdateVnorm(c);        /* vnorm from the state, then Core_Extras: VProg_Extras */
+        Proj_Program(c);            /* vnorm from the state, then Core_Extras: VProg_Extras */
         c->dirty |= D_VTXFMT;
         if (!on)
         {

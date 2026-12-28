@@ -909,6 +909,7 @@ static void test_cube_regs(void)
 static void test_vol_regs(void)
 {
     static UBYTE px[4 * 4 * 4 * 4];
+    static const float vol_q[16] = { 1, 0, 0, 0.5f, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1.5f };
     UBYTE white[4 * 4 * 4];
     struct CoreTex *t;
     ULONG i;
@@ -967,6 +968,42 @@ static void test_vol_regs(void)
     CHECK_INT(n, 50);
     Core_GetIntegervX(&core, GL_MAX_3D_TEXTURE_SIZE, &n);
     CHECK_INT(n, CORE31_MAX_3D);
+    /* a texture matrix with a q row: the 3D texture's registers as they were
+     * (no kind divides three coordinates), four out of the TCL for the 2D
+     * texture on the unit beside it, and for this unit's behind it */
+    Core_ActiveTexture(&core, GL_TEXTURE0_ARB + 1);
+    Core_BindTexture(&core, GL_TEXTURE_2D, 52);
+    Core_TexImage2D(&core, GL_TEXTURE_2D, 0, GL_RGBA, 4, 4, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
+    Core_Enable(&core, GL_TEXTURE_2D, 1);
+    Core_MatrixMode(&core, GL_TEXTURE);
+    Core_LoadMatrixf(&core, vol_q);
+    Core_ActiveTexture(&core, GL_TEXTURE0_ARB);
+    Core_LoadMatrixf(&core, vol_q);
+    Core_MatrixMode(&core, GL_MODELVIEW);
+    for (i = 0; i < 2; i++)
+    {
+        Core_Enable(&core, GL_TEXTURE_3D, i == 0);
+        Core_BindTexture(&core, GL_TEXTURE_2D, 52);
+        Core_Enable(&core, GL_TEXTURE_2D, 1);
+        Core_Begin(&core, GL_TRIANGLES);
+        Core_Vertex3f(&core, 0, 0, 0);
+        Core_Vertex3f(&core, 10, 0, 0);
+        Core_Vertex3f(&core, 0, 10, 0);
+        Core_End(&core);
+        x = LastReg(R_PP_TXFORMAT_X_0) & R_TEXCOORD_MASK;
+        CHECK_HEX(x, (i == 0) ? R_TEXCOORD_VOLUME : R200_TEXCOORD_PROJ);
+        CHECK_HEX(LastReg(R_PP_TXFORMAT_X_0 + R_PP_TXUNIT_STRIDE) & R_TEXCOORD_MASK, R200_TEXCOORD_PROJ);
+        CHECK_HEX(LastReg(R_SE_TCL_OUTPUT_VTX_FMT_1), (4UL << 3) | ((i == 0) ? 3 : 4));
+        CHECK_HEX(LastReg(R_RE_CNTL) & (R_VTX_STQ0_D3D * 5), (i == 0) ? R_VTX_STQ0_D3D : 0);
+    }
+    Core_ActiveTexture(&core, GL_TEXTURE0_ARB + 1);
+    Core_Enable(&core, GL_TEXTURE_2D, 0);
+    Core_ActiveTexture(&core, GL_TEXTURE0_ARB);
+    Core_BindTexture(&core, GL_TEXTURE_2D, 0);
+    Core_Enable(&core, GL_TEXTURE_2D, 0);
+    Core_Enable(&core, GL_TEXTURE_3D, 1);
+    CHECK_INT(Checked(), R2CE_OK);
+    CHECK_INT(Core_GetError(&core), GL_NO_ERROR);
     /* slice 3, rows 1..2 white (sub-slice: one 2D call per slice) */
     memset(white, 255, sizeof(white));
     Core31_TexSubImage3D(&core, GL_TEXTURE_3D, 0, 0, 1, 3, 4, 2, 1, GL_RGBA, GL_UNSIGNED_BYTE, white);

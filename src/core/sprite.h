@@ -35,8 +35,10 @@ void  Sprite_Emit(struct Core *c);
  * Points once core31.c's registers are out, Post after it */
 ULONG Sprite_Active(struct Core *c);
 void  Sprite_Sync(struct Core *c);
-void  Sprite_Points(struct Core *c, ULONG mode);
+void  Sprite_Points(struct Core *c, ULONG mode);      /* these two: texproj.c, */
 void  Sprite_Post(struct Core *c);
+void  Sprite_PointsBase(struct Core *c, ULONG mode);  /* with sprite.c's part */
+void  Sprite_PostBase(struct Core *c);
 
 /* the library's: a context starts to need Sync, Points and Post */
 extern void (*sprite_tell)(struct Core *c);

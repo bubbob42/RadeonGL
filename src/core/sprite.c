@@ -310,7 +310,7 @@ void Sprite_Sync(struct Core *c)
     if (s == NULL || IN_BEGIN(c))
         return;
     if (s->flat)
-        Sprite_Post(c);             /* a glEnd that did not come through the hooks */
+        Sprite_PostBase(c);         /* a glEnd that did not come through the hooks */
     if (Effect(s) == 0)
         return;
     bit = 0;
@@ -369,7 +369,7 @@ static void ReCntl(struct Core *c, ULONG v)
 /* The draw's state goes out here, so that RE_CNTL can follow it: the draw's
  * own validate finds nothing left. A running program prepares itself, never
  * behind a fixed-function validate (that stopped the card, core31.c). */
-void Sprite_Points(struct Core *c, ULONG mode)
+void Sprite_PointsBase(struct Core *c, ULONG mode)
 {
     struct CoreSprite *s;
     ULONG units;
@@ -414,7 +414,7 @@ void Sprite_Points(struct Core *c, ULONG mode)
     s->flat = 1;
 }
 
-void Sprite_Post(struct Core *c)
+void Sprite_PostBase(struct Core *c)
 {
     struct CoreSprite *s;
 

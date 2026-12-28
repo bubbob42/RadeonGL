@@ -454,7 +454,8 @@ struct Core
     ULONG comb_x;           /* bit u: unit u's environment is tex13.c's (GL_COMBINE);
                              * COMB_X_Z24 (below) no unit's */
     ULONG tex_x;            /* the texture registers need tex13.c's touch (Tex13_TexRegs):
-                             * a texture with phase-1 parameters, or a unit's LOD bias */
+                             * a texture with phase-1 parameters, or a unit's LOD bias;
+                             * TEX_X_PROJ (below) a unit that divides by q */
     /* What lighting, fog, texgen and wide lines add to registers the hot
      * paths build, worked out when that state changes (light.c
      * Core_Extras), so the hot paths OR them in without a test */
@@ -615,7 +616,11 @@ struct Core
     ULONG tg_look;                          /* units whose texture matrix or texgen changed since
                                              * Texgen_Update last ran (texproj.c) */
     ULONG tg_known;                         /* units whose matrix hw_tm is the card's */
-    ULONG free_fields[CORE_UNITS * 4 - 2];  /* nothing, since 2026-12-28 (a copy of the colours that
+    ULONG q_rows;                           /* units whose matrix in the TCL has a q row other than
+                                             * 0 0 0 1 (texproj.c) */
+    ULONG q_aside;                          /* ... whose coordinates a draw's point sprites make */
+    ULONG fmt_more;                         /* not 0: Hw_VertexFormat asks Proj_Format, too */
+    ULONG free_fields[CORE_UNITS * 4 - 5];  /* nothing, since 2026-12-28 (a copy of the colours that
                                              * nothing read): every place stays */
     ULONG tf_color[CORE_UNITS];             /* GL_TEXTURE_ENV_COLOR, per unit, as PP_TFACTOR_n wants
                                              * it: A R G B bytes */
@@ -1201,6 +1206,7 @@ void  Tex13_Update(struct Core *c);     /* wide_on, vslow, x_route, comb_x, tex_
  * Core31_Validate24 points the target at the buffer and sends its depth
  * format and stencil: the narrow copy, GLQuake's, stays as it was. */
 #define COMB_X_Z24 0x80000000UL
+#define TEX_X_PROJ 2UL              /* tex_x: a unit has a q row (texproj.c) */
 ULONG Core31_Validate24(struct Core *c, ULONG d);   /* the dirty bits left to the validate */
 void  Core31_ProgPre(struct Core *c);   /* under a program: ahead of its validate (vprog.c) */
 ULONG Tex13_UnitsOn(struct Core *c, ULONG on);      /* Core_UnitsOn's units 2.. (wide_on) */
@@ -1229,7 +1235,8 @@ void  Tex13_TexEnviBase(struct Core *c, ULONG target, ULONG pname, LONG param); 
 void  Tex13_TexEnvfvBase(struct Core *c, ULONG target, ULONG pname, const float *v);
 LONG  Tex13_Combiner(struct Core *c, ULONG units);  /* EmitCombiner's, units above 1 or comb_x */
 ULONG Tex13_PpCntl(struct Core *c, ULONG v, ULONG units);   /* PP_CNTL's blend bits, the same */
-void  Tex13_TexRegs(struct Core *c, ULONG u, struct CoreTex *t, struct R2Tex *r);  /* tex_x */
+void  Tex13_TexRegs(struct Core *c, ULONG u, struct CoreTex *t, struct R2Tex *r);  /* tex_x: texproj.c */
+void  Tex13_TexRegsBase(struct Core *c, ULONG u, struct CoreTex *t, struct R2Tex *r);  /* ... tex13.c's part */
 ULONG Tex13_Query(struct Core *c, ULONG pname, float *v);   /* its glGet names: values, or 0 */
 void  Tex13_LightModel(struct Core *c, ULONG pname, float v);
 

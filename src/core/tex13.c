@@ -483,7 +483,7 @@ static void Reg(struct Core *c, ULONG *shadow, ULONG reg, ULONG v)
     }
 }
 
-void Tex13_TexRegs(struct Core *c, ULONG u, struct CoreTex *t, struct R2Tex *r)
+void Tex13_TexRegsBase(struct Core *c, ULONG u, struct CoreTex *t, struct R2Tex *r)
 {
     ULONG cs;
     ULONG ct;

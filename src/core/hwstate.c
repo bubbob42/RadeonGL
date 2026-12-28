@@ -203,9 +203,10 @@ void Hw_VertexFormat(struct Core *c, ULONG units)
     /* A cube map's third coordinate is r, not q: RE_CNTL's STQn_D3D for its
      * coordinate set, or the rasterizer hands the sampler s/q, t/q and no r
      * -- every face read as +Z (MEASURED, GLSmoke13 T4, 2026-11-14; Mesa
-     * set_re_cntl_d3d does the same for cube, 3D and rectangle textures) */
-    if (c->wide_on || c->hw_stq_d3d != 0)
-        Tex13_ReCntl(c, units);
+     * set_re_cntl_d3d does the same for cube, 3D and rectangle textures);
+     * and a unit that divides by q gets its q out of the TCL (texproj.c) */
+    if (c->wide_on || c->fmt_more != 0)
+        Proj_Format(c, units);
 #ifdef RGL_FOGPROBE
     if (R2E_FogPend && (R2E_FogProbe & FOGP_PP_LAST) && c->hw_ppcntl != 0xffffffffUL)
     {

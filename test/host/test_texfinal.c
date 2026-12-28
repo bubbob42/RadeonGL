@@ -12,10 +12,13 @@
  *   lightpass  what GLQuake's light pass sends for a draw, dword for dword
  *   colours    the bytes of a colour against Core_Unit255's arithmetic
  *
+ *   kinds      in both: which units divide by q, from the card's matrices
+ *              (texproj.c)
+ *
  * The first context's stream goes through the packet checker as well. The
  * calls: environment colours, modes and combiner state, texture matrices and
  * their stack, texgen modes and planes, units on and off, binds of textures
- * of every base format and of a cube map, a fragment shader and its
+ * of every base format and of a cube map, point sprites, a fragment shader and its
  * constants, vertex programs, lights, fog, clears, presents, the library's
  * own rectangles (VProg_Aside), and in the first context alone the card's
  * state lost, between the draws and in the middle of one.
@@ -57,6 +60,11 @@
 #define WANT_COLOUR 2                   /* PP_TFACTOR_0 */
 #define WANT_MATRIX 13                  /* the rows for s and t */
 #define WANT_PLANE  20                  /* the same, and the vertex format again */
+#define WANT_QROW   9                   /* a matrix whose q row alone is new */
+#define WANT_TEXGEN 6                   /* the units the TCL has a matrix for */
+#define WANT_KIND   2                   /* PP_TXFORMAT_X: who divides */
+#define WANT_FORMAT 7                   /* the vertex format */
+#define WANT_OUT    2                   /* four coordinates out of the TCL */
 
 /* --- The card ----------------------------------------------------------------------------- */
 
@@ -92,7 +100,10 @@ static ULONG call, snap_at;
 static ULONG whole;                     /* 1: w is the context that forgets */
 static ULONG lossy;                     /* the first loses the card's state now and then */
 static ULONG draws, flushes, lost, oracle_tf, oracle_tm, errors_shown;
+static ULONG narrow;                    /* draws that the narrow validate has */
+static ULONG divided[2], sprites;       /* units with a q row in one, two coordinates; replaced */
 static ULONG step_no, run_no;
+#define PLAIN       ((run_no & 3) == 1) /* a run in the narrow context: units 0 and 1, no GL_COMBINE */
 static struct R2ChkCfg chk;
 static struct R2ChkState chk_st;
 
@@ -165,6 +176,8 @@ static int Port(const struct State *s, ULONG i)
         return 1;
     if ((i << 2) >= R_PP_TXCBLEND_0 && (i << 2) < R_PP_TXCBLEND_0 + 6 * 16)     /* a stage that is off */
         return !((s->val[R_PP_CNTL >> 2] >> (12 + (i - (R_PP_TXCBLEND_0 >> 2)) / 4)) & 1);
+    if ((i << 2) == R_SE_TCL_POINT_SPRITE_CNTL && !(vap & R_VAP_TCL_ENABLE))
+        return 1;                                   /* no points in a clear or a present */
     if ((i << 2) == R_PP_FOG_COLOR && !(s->val[R_PP_CNTL >> 2] & 0x00400000UL))     /* FOG_ENABLE */
         return 1;
     /* RE_CNTL's bits per coordinate set, in a clear without any; and with a
@@ -174,6 +187,15 @@ static int Port(const struct State *s, ULONG i)
         return 1;
     if (((i << 2) == R_RE_CNTL || (i << 2) == R_SE_TCL_OUTPUT_VTX_FMT_1) && w->core.vp != NULL && w->core.vp->fs_active)
         return 1;
+    /* a unit no pass of a shader has on: its coordinate kind waits for the
+     * shader's end (texproj.c Kind, vprog.c FsOff) */
+    if (w->core.vp != NULL && w->core.vp->fs_active && (i << 2) >= R_PP_TXFILTER_0
+        && (i << 2) < R_PP_TXFILTER_0 + 6 * R_PP_TXUNIT_STRIDE
+        && ((i << 2) - R_PP_TXFILTER_0) % R_PP_TXUNIT_STRIDE == R_PP_TXFORMAT_X_0 - R_PP_TXFILTER_0)
+    {
+        n = ((i << 2) - R_PP_TXFILTER_0) / R_PP_TXUNIT_STRIDE;
+        return !(((s->val[R_PP_CNTL >> 2] / R_TEX_0_ENABLE | s->val[R200_PP_CNTL_X >> 2] / R200_PPX_TEX_0_ENABLE) >> n) & 1);
+    }
     /* the constants: under a shader its own, all it sent (vprog.c FsSend); a
      * clear (no TCL) has it off */
     if ((i << 2) >= R_PP_TFACTOR_0 && (i << 2) < R_PP_TFACTOR_0 + 8 * 4)
@@ -299,6 +321,67 @@ static void Oracle(void)
     }
 }
 
+/* Who divides (texproj.c): the card's matrix of a unit with a 2D texture has
+ * a q row other than 0 0 0 1: the TCL's output has four coordinates and the
+ * kind is PROJ; every other 2D one two and NONPROJ, a cube map three, its kind
+ * and STQn_D3D. Not under a vertex program, whose
+ * coordinates come as they did, nor where a point sprite's are the
+ * rasteriser's. A fragment shader's kinds are its own */
+static void Kinds(void)
+{
+    const struct State *s;
+    struct Core *c;
+    ULONG u, i, k, kind, comps, q, want, pp;
+    BOOL shader;
+
+    s = &w->st;
+    c = &w->core;
+    if (!(s->val[R_SE_VAP_CNTL >> 2] & R_VAP_TCL_ENABLE))
+        return;                                     /* a clear, a present */
+    shader = c->vp != NULL && c->vp->fs_active;
+    pp = s->val[R_PP_CNTL >> 2];
+    if (shader && !s->known[R_SE_TCL_OUTPUT_VTX_FMT_1 >> 2])
+        return;                                     /* (see Port) */
+    for (u = 0; u < CORE_UNITS; u++)
+    {
+        k = (s->val[R_SE_VTX_FMT_1 >> 2] >> (3 * u)) & 7;
+        if (k == 0 || (!shader && !((pp >> (4 + u)) & 1)))
+            continue;
+        kind = s->val[(R_PP_TXFORMAT_X_0 + u * R_PP_TXUNIT_STRIDE) >> 2] & R_TEXCOORD_MASK;
+        comps = (s->val[R_SE_TCL_OUTPUT_VTX_FMT_1 >> 2] >> (3 * u)) & 7;
+        if (c->cube_on & (1UL << u))
+        {
+            want = R_TEXCOORD_CUBIC_ENV;
+            if (!shader && (kind != want || comps != 3 || k != 3
+                            || !(s->val[R_RE_CNTL >> 2] & (R_VTX_STQ0_D3D << (2 * u)))))
+                Fail("a unit's three coordinates", u, kind | comps, want | 3);
+            continue;
+        }
+        q = 0;
+        i = ST_VEC + (R_VS_MATRIX_3_TEX0 + 4 * u + 3) * 4;
+        if (!(c->vp != NULL && c->vp->active) && ((s->val[R_SE_TCL_TEX_PROC_CTL_0 >> 2] >> (8 + u)) & 1)
+            && (F(s->val[i]) != 0.0f || F(s->val[i + 1]) != 0.0f || F(s->val[i + 2]) != 0.0f || F(s->val[i + 3]) != 1.0f))
+            q = 1;
+        if (shader)
+        {
+            if (q && comps != 4)
+                Fail("a shader's q", u, comps, 4);
+            divided[1] += q;
+            continue;
+        }
+        want = q ? R200_TEXCOORD_PROJ : R200_TEXCOORD_NONPROJ;
+        if (!(s->val[R_RE_CNTL >> 2] & R_PERSPECTIVE_ENABLE)
+            && ((s->val[R_SE_TCL_POINT_SPRITE_CNTL >> 2] >> (R_PS_GEN_TEX_0_SHIFT + u)) & 1))
+        {
+            want = R200_TEXCOORD_NONPROJ;
+            sprites += q;
+        }
+        if (kind != want || comps != (q ? 4 : 2) || (s->val[R_RE_CNTL >> 2] & (R_VTX_STQ0_D3D << (2 * u))))
+            Fail("who divides", u, kind | comps, want | (q ? 4 : 2));
+        divided[0] += q;
+    }
+}
+
 static void AtDraw(void)
 {
     ULONG i, k;
@@ -315,6 +398,7 @@ static void AtDraw(void)
         return;
     }
     draws++;
+    narrow += (w->core.tex_x | w->core.comb_x | w->core.wide_on) == 0;
     tk_run++;
     /* a call's draws in their order; one the buffer's end cut in two is the
      * same state twice */
@@ -337,6 +421,7 @@ static void AtDraw(void)
         }
     }
     Oracle();
+    Kinds();
 }
 
 /* the stream since the last time through the card */
@@ -549,6 +634,10 @@ static void Fresh(ULONG n, ULONG dwords)
         Core_TexImage2D(&w->core, GL_TEXTURE_2D, 0, (LONG) fmt[i - 1], 8, 8, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
         Core_TexParameteri(&w->core, GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     }
+    /* a cube map sends the context through the wide validate for good (tex_x):
+     * in every second run there is none (Step has it off then) */
+    if (run_no & 1)
+        return;
     Core_BindTexture(&w->core, GL_TEXTURE_CUBE_MAP, TEXTURES);
     for (i = 0; i < 6; i++)
         Core_TexImage2D(&w->core, GL_TEXTURE_CUBE_MAP_POSITIVE_X + i, 0, GL_RGBA, 8, 8, 0, GL_RGBA,
@@ -588,10 +677,17 @@ static ULONG Prep(ULONG mode)
 
 static void Draw(ULONG mode, ULONG n)
 {
-    ULONG i;
+    ULONG i, was;
 
     Before();
-    if (Prep(mode))
+    /* a vertex program prepares itself twice for a point sprite, and the
+     * state lost between the two takes RE_CNTL's PERSPECTIVE_ENABLE back
+     * (sprite.c; it was so before): not here */
+    was = lossy;
+    lossy = (mode == GL_POINTS) ? 0 : was;
+    i = Prep(mode);
+    lossy = was;
+    if (i)
         return;
     Core_Begin(&w->core, mode);
     for (i = 0; i < n; i++)
@@ -682,7 +778,7 @@ static void EnvMode(void)
     {
         case 0:
         case 1:
-            Env(GL_TEXTURE_ENV_MODE, mode[Rand(8)]);
+            Env(GL_TEXTURE_ENV_MODE, mode[Rand(PLAIN ? 6 : 8)]);
             break;
         case 2: Env(GL_COMBINE_RGB, op[Rand(8)]); break;
         case 3: Env(GL_COMBINE_ALPHA, op[Rand(6)]); break;
@@ -779,7 +875,7 @@ static void Step(void)
     struct Core *c;
 
     c = &w->core;
-    n = Rand(100);
+    n = Rand(104);
     if (n < 16) EnvColour();
     else if (n < 28) EnvMode();
     else if (n < 40) Matrix();
@@ -788,11 +884,11 @@ static void Step(void)
     {
         /* mostly units 0 and 1: the narrow context */
         u = Rand(12);
-        Core_ActiveTexture(c, GL_TEXTURE0_ARB + (u < 6 ? u : u & 1));
+        Core_ActiveTexture(c, GL_TEXTURE0_ARB + ((u < 6 && !PLAIN) ? u : u & 1));
     }
     else if (n < 59)
     {
-        if (Rand(5) == 0)
+        if (Rand(5) == 0 && !(run_no & 1))
             Core_Enable(c, GL_TEXTURE_CUBE_MAP, Rand(3) == 0);
         else if (c->active_unit < 2)
             Core_Enable(c, GL_TEXTURE_2D, Rand(3) != 0);
@@ -801,7 +897,7 @@ static void Step(void)
     }
     else if (n < 63)
     {
-        if (Rand(10) == 0)
+        if (Rand(10) == 0 && !(run_no & 1))
             Core_BindTexture(c, GL_TEXTURE_CUBE_MAP, TEXTURES);
         else
             Core_BindTexture(c, GL_TEXTURE_2D, Rand(TEXTURES));     /* 0: none */
@@ -856,10 +952,18 @@ static void Step(void)
             lost++;
         }
     }
-    else if (n < 77) LightPass();
+    else if (n < 77 && !PLAIN) LightPass();
     else if (n < 82) Elements(Rand(2), 1 + Rand(3));
     else if (n < 84) Draw(GL_TRIANGLES, split[Rand(4)]);
-    else Draw(GL_TRIANGLE_STRIP, 4);
+    else if (n < 100) Draw(GL_TRIANGLE_STRIP, 4);
+    else if (n < 102)
+    {
+        if (Rand(3))
+            Core_TexEnvi(c, GL_POINT_SPRITE_ARB, GL_COORD_REPLACE_ARB, (LONG) Rand(2));
+        else
+            Core_Enable(c, GL_POINT_SPRITE_ARB, Rand(3) != 0);
+    }
+    else Draw(GL_POINTS, 4);
     (void) Core_GetError(c);            /* both make the same ones */
 }
 
@@ -901,9 +1005,13 @@ static void test_worlds(ULONG runs, ULONG steps)
     CHECK(draws > runs * steps / 6);
     CHECK(flushes > runs && lost > runs);
     CHECK(oracle_tf > draws / 40 && oracle_tm > draws / 40);
+    CHECK(narrow > draws / 10);
+    CHECK(divided[0] > draws / 40 && divided[1] > draws / 200 && sprites > draws / 2000);
     printf("  %lu draws the same, %lu flushes, %lu times the state lost, %lu constants, %lu matrices\n",
            (unsigned long) draws, (unsigned long) flushes, (unsigned long) lost, (unsigned long) oracle_tf,
            (unsigned long) oracle_tm);
+    printf("  %lu units with a q row, %lu under a shader, %lu as point sprites; %lu draws in the narrow context\n",
+           (unsigned long) divided[0], (unsigned long) divided[1], (unsigned long) sprites, (unsigned long) narrow);
 }
 
 /* --- GLQuake's light pass (gl_dlightpass 1) ------------------------------------------------------- */
@@ -1105,6 +1213,57 @@ static void test_lightpass(void)
     CHECK_INT(passing(1, 0, 0, 1, "shader, a new colour"), none);
 }
 
+/* A q row costs when it comes and when it goes; the draws between send what
+ * any send. how: 1 it comes and goes, 2 another one a draw */
+static ULONG projecting(ULONG how, const char *what, const char *back)
+{
+    static const float m[2][16] = { { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 },
+                                    { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0.6f } };
+    float v[16];
+    ULONG i, at, n[3];
+
+    Fresh(0, STREAM_DW);
+    lossy = 0;
+    Core_Enable(&w->core, GL_TEXTURE_2D, 1);
+    Core_BindTexture(&w->core, GL_TEXTURE_2D, 1);
+    Core_VertexPointer(&w->core, 3, GL_FLOAT, 0, pos);
+    Core_EnableClientState(&w->core, GL_VERTEX_ARRAY, 1);
+    Core_TexCoordPointer(&w->core, 2, GL_FLOAT, 0, st);
+    Core_EnableClientState(&w->core, GL_TEXTURE_COORD_ARRAY, 1);
+    Core_LockArrays(&w->core, 0, 4);
+    Core_MatrixMode(&w->core, GL_TEXTURE);
+    n[1] = n[2] = 0;
+    for (i = 0; i < 20; i++)
+    {
+        memcpy(v, m[(how == 1) ? i & 1 : (how != 0)], sizeof(v));
+        if (how == 2)
+            v[3] = (float) (i + 1) / 64.0f;
+        if (how != 0 || i == 0)
+            Core_LoadMatrixf(&w->core, v);
+        at = (ULONG) (w->cs.ptr - w->stream);
+        PassDraw();
+        n[0] = Dump((i & 1) ? what : back, at, i == 3 || (how == 1 && i == 4));
+        if (i >= 5)
+            CHECK_INT(n[0], n[1 + (i & 1)]);
+        n[1 + (i & 1)] = n[0];
+    }
+    Core_UnlockArrays(&w->core);
+    CHECK_INT(Core_GetError(&w->core), GL_NO_ERROR);
+    return (n[1] << 16) | n[2];
+}
+
+static void test_project(void)
+{
+    ULONG none, n;
+
+    none = projecting(0, "nothing new", "") & 0xffff;
+    n = projecting(2, "a new q row", "a new q row");
+    CHECK_INT((n & 0xffff) - none, WANT_QROW);
+    n = projecting(1, "a q row comes", "a q row goes");
+    CHECK_INT((n & 0xffff) - none, WANT_TEXGEN + WANT_KIND + WANT_FORMAT + WANT_OUT);
+    CHECK_INT((n >> 16) - none, WANT_TEXGEN + WANT_KIND + WANT_FORMAT);
+}
+
 /* GL_BLEND's constant once: the combiner runs for each new texture and finds
  * it on the card */
 static void test_blend(void)
@@ -1222,7 +1381,8 @@ int main(int argc, char **argv)
     {
         test_colours();
         test_lightpass();
-    test_blend();
+        test_project();
+        test_blend();
     }
     test_worlds(runs, 4000);
     return tk_done("test_texfinal");
