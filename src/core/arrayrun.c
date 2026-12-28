@@ -31,9 +31,9 @@
  * (the vertex program path among it). Nothing reads it. Recount it when
  * Upload13 changes (build/rgl/minigl.map: Core_DrawArraysRun at 0x2ccc0). */
 #if defined(__mc68060__) || defined(__mc68040__)
-#define ARRAYRUN_LAYOUT_PAD 652
+#define ARRAYRUN_LAYOUT_PAD 668
 #else
-#define ARRAYRUN_LAYOUT_PAD 716
+#define ARRAYRUN_LAYOUT_PAD 760
 #endif
 const char ArrayRun_LayoutPad[ARRAYRUN_LAYOUT_PAD] = "layout pad (arrayrun.c)";
 

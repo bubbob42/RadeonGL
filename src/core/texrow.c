@@ -2,10 +2,17 @@
  * texrow.c -- rows of texels into 16-bit storage, two a dword (2026-12-28)
  *
  * tex13.c takes a pixel apart into four bytes and packs them again, two
- * calls and up to four divisions a texel. MEASURED on the A4000D (0.77):
- * GL_RGB + GL_UNSIGNED_SHORT_5_6_5 into RGB565 6.3 us a texel, GL_BGRA +
- * GL_UNSIGNED_INT_8_8_8_8_REV into ARGB1555 about 5. The bus takes about a
- * quarter of a microsecond.
+ * calls and up to four divisions a texel; texture.c's general way does the
+ * same in line, without the divisions. MEASURED on the A4000D with 0.77, us
+ * a texel (GLBench traffic.up16, glTexSubImage2D 256 x 256):
+ *   words        RGB 565 -> RGB565 6.2, BGRA 4444_REV and RGBA 4444 ->
+ *                ARGB4444 7.3, RGBA 5551 -> ARGB1555 6.6; but 0.26 for
+ *                BGRA 1555_REV -> ARGB1555, which tex13.c copied
+ *   ARGB words   -> ARGB1555 4.6, -> ARGB4444 4.4, -> RGB565 1.7
+ *   RGBA bytes   -> ARGB4444 3.1, -> RGB565 1.6; -> ARGB1555 0.50, which
+ *                had a loop of its own in tex13.c
+ * (Bytes and ARGB words into GL_RGB, GL_RGB5 and GL_RGBA are texture.c's;
+ * GL_RGBA4, GL_RGB5_A1 and GL 1.2's 16-bit words are tex13.c's.)
  *
  * Here the pairs whose texel is a few shifts away from the pixel, exactly
  * as the general way makes it: a component of 5, 6 or 4 bits goes to a byte
@@ -110,6 +117,22 @@ static ULONG Argb(const UBYTE *p)
 /* a dword as the CPU stores it, and back (tex_swap) */
 #define ROW_SWAP(sw, v) { if (sw) R2_SWAPI(v); }
 
+/* The way of 32-bit pixels into 16-bit storage f, argb: native words, else
+ * R G B A bytes */
+static ULONG Way32(ULONG f, ULONG argb)
+{
+    ULONG way;
+
+    way = (f == R_TXFORMAT_RGB565) ? ROW_ARGB565 : (f == R_TXFORMAT_ARGB4444) ? ROW_ARGB4444 : ROW_ARGB1555;
+    return argb ? way : way + (ROW_RGBA565 - ROW_ARGB565);
+}
+
+#if defined(__GNUC__) && defined(__mc68000__)
+#define ROW_APART __attribute__((noinline))
+#else
+#define ROW_APART
+#endif
+
 /* How a row of these pixels goes into storage hwfmt here, or 0: not at all.
  * swap: GL_UNPACK_SWAP_BYTES (tex13.c ignores it for MiniGL's words and for
  * bytes) */
@@ -125,21 +148,13 @@ ULONG Tex_RowWay(ULONG hwfmt, ULONG format, ULONG type, ULONG swap)
     if (format == MGL_UNSIGNED_SHORT_5_6_5 || type == MGL_UNSIGNED_SHORT_5_6_5)
         return (f == R_TXFORMAT_RGB565) ? (ULONG) ROW_WORDSBE : 0UL;
     if (type == GL_UNSIGNED_BYTE)
-    {
-        if (format != GL_RGBA)
-            return 0;
-        return (f == R_TXFORMAT_RGB565) ? (ULONG) ROW_RGBA565
-             : (f == R_TXFORMAT_ARGB4444) ? (ULONG) ROW_RGBA4444 : (ULONG) ROW_RGBA1555;
-    }
+        return (format == GL_RGBA) ? Way32(f, 0) : 0UL;
     if (swap)
         return 0;
     switch (type)
     {
         case GL_UNSIGNED_INT_8_8_8_8_REV:
-            if (format != GL_BGRA)
-                return 0;
-            return (f == R_TXFORMAT_RGB565) ? (ULONG) ROW_ARGB565
-                 : (f == R_TXFORMAT_ARGB4444) ? (ULONG) ROW_ARGB4444 : (ULONG) ROW_ARGB1555;
+            return (format == GL_BGRA) ? Way32(f, 1) : 0UL;
         case GL_UNSIGNED_SHORT_5_6_5:
             return (f == R_TXFORMAT_RGB565 && format == GL_RGB) ? (ULONG) ROW_WORDS : 0UL;
         case GL_UNSIGNED_SHORT_5_6_5_REV:
@@ -222,7 +237,7 @@ static ULONG Texel(const UBYTE *p, ULONG way)
  * texel), the way Tex_RowWay gave. Whole dwords are only written; at a row's
  * ends the half beside it is read and stays. The ends come first, so that
  * the loops have the registers to themselves. */
-void Tex_Row16(struct Core *c, ULONG way, ULONG at, ULONG w, const UBYTE *p)
+static void Row16(struct Core *c, ULONG way, ULONG at, ULONG w, const UBYTE *p)
 {
     ULONG *dst;
     ULONG sw;
@@ -267,4 +282,55 @@ void Tex_Row16(struct Core *c, ULONG way, ULONG at, ULONG w, const UBYTE *p)
         case ROW_RGBA1555:  PIXELS(ROW_RGBA, ADD1555, AT_1555); break;
         default:            WORDS(AS_IS); break;
     }
+}
+
+void Tex_Rows(struct Core *c, struct CoreTex *t, ULONG way, ULONG at, ULONG pitch, ULONG w, ULONG h,
+              const UBYTE *pixels, ULONG stride)
+{
+    ULONG *p;
+
+    Core_TexHazard(c, t);           /* the GPU may still read the old texels */
+    if (c->vram_begin != NULL)
+    {
+        /* where the heap is now (a back end's video RAM may have moved) */
+        p = c->vram_begin(c->env.env);
+        if (p == NULL)
+        {
+            c->stat_vram_lost++;
+            return;
+        }
+        c->heap.cpu = p;
+    }
+    at += t->gpu - c->heap.gpu;
+    for (; h != 0; h--)
+    {
+        Row16(c, way, at, w, pixels);
+        at += pitch;
+        pixels += stride;
+    }
+    if (c->vram_end != NULL)
+        c->vram_end(c->env.env);
+}
+
+/* texture.c's uploads come by here: its general way took about 60
+ * instructions a texel of GL_RGBA bytes or ARGB words into RGB565 or
+ * ARGB4444. Everything else goes on to it at once, GLQuake's lightmaps
+ * among it. Rows as in Upload, GL's default layout. */
+static ROW_APART void Upload32(struct Core *c, struct CoreTex *t, ULONG l, ULONG x, ULONG y, ULONG w, ULONG h,
+                               ULONG argb, const UBYTE *pixels)
+{
+#ifdef RGL_PROBES
+    R2E_TexDirty = 1;               /* RadeonGLTexFlush, as in Upload */
+#endif
+    Tex_Rows(c, t, Way32(t->hwfmt & R_TXFORMAT_FORMAT_MASK, argb), t->lofs[l] + y * t->pitch[l] + x * 2,
+             t->pitch[l], w, h, pixels, w * 4);
+}
+
+void Tex_Upload(struct Core *c, struct CoreTex *t, ULONG l, ULONG x, ULONG y, ULONG w, ULONG h, ULONG src,
+                ULONG bpp, const UBYTE *pixels)
+{
+    if (bpp == 4 && t->cpp == 2 && (t->base == GL_RGB || t->base == GL_RGBA))
+        Upload32(c, t, l, x, y, w, h, src == TEX_SRC_ARGB32, pixels);
+    else
+        Upload(c, t, l, x, y, w, h, src, bpp, pixels);
 }

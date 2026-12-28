@@ -1031,6 +1031,13 @@ static void Upload13(struct Core *c, struct CoreTex *t, ULONG f, ULONG l, ULONG 
     stride = s->s * k;
     if (!c->unpack_done)
         in += c->unpack_skip_rows * stride + c->unpack_skip_px * s->bpp;
+    at = f * t->face_bytes + t->lofs[l] + y * t->pitch[l] + x * t->cpp;
+    way = Tex_RowWay(t->hwfmt, s->format, s->type, swap);
+    if (way != 0)
+    {
+        Tex_Rows(c, t, way, at, t->pitch[l], w, h, in, stride);     /* two texels a dword */
+        return;
+    }
     Core_TexHazard(c, t);           /* the GPU may still read the old texels */
     if (c->vram_begin != NULL)
     {
@@ -1042,17 +1049,8 @@ static void Upload13(struct Core *c, struct CoreTex *t, ULONG f, ULONG l, ULONG 
         }
         c->heap.cpu = p;
     }
-    way = Tex_RowWay(t->hwfmt, s->format, s->type, swap);
-    at = f * t->face_bytes + t->lofs[l] + y * t->pitch[l] + x * t->cpp;
     for (r = 0; r < h; r++)
-    {
-        if (way != 0)
-            Tex_Row16(c, way, t->gpu - c->heap.gpu + at, w, in);
-        else
-            Row13(c, t, at, w, s, swap, in);
-        at += t->pitch[l];
-        in += stride;
-    }
+        Row13(c, t, at + r * t->pitch[l], w, s, swap, in + r * stride);
     if (c->vram_end != NULL)
         c->vram_end(c->env.env);
 }

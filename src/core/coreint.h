@@ -58,11 +58,21 @@ void  Core_TexHazard(struct Core *c, struct CoreTex *t);
 /* A fresh texture object's GL defaults. */
 void  Tex_Defaults(struct CoreTex *t, ULONG name);
 
-/* texrow.c (last): how a row of pixels goes into 16-bit storage hwfmt two
- * texels a dword, 0 if not at all (then texel by texel); and a row of w
- * pixels at p that way to byte offset at of the heap. */
+/* texrow.c (last): pixels into 16-bit storage two texels a dword.
+ * Tex_RowWay: how, for a storage, a format and a type, 0 if not at all (then
+ * texel by texel: tex13.c). Tex_Rows: h rows of w pixels that way, stride
+ * bytes apart, to byte offset at of texture t, whose rows are pitch apart. */
 ULONG Tex_RowWay(ULONG hwfmt, ULONG format, ULONG type, ULONG swap);
-void  Tex_Row16(struct Core *c, ULONG way, ULONG at, ULONG w, const UBYTE *p);
+void  Tex_Rows(struct Core *c, struct CoreTex *t, ULONG way, ULONG at, ULONG pitch, ULONG w, ULONG h,
+               const UBYTE *pixels, ULONG stride);
+/* texture.c's upload (level l at x, y; source layout src, bpp bytes a pixel),
+ * and the way to it: Tex_Upload takes 32-bit pixels into 16-bit storage */
+#define TEX_SRC_RGBA    1           /* R G B A bytes */
+#define TEX_SRC_ARGB32  8           /* native 0xAARRGGBB words */
+void  Upload(struct Core *c, struct CoreTex *t, ULONG l, ULONG x, ULONG y, ULONG w, ULONG h, ULONG src,
+             ULONG bpp, const UBYTE *pixels);
+void  Tex_Upload(struct Core *c, struct CoreTex *t, ULONG l, ULONG x, ULONG y, ULONG w, ULONG h, ULONG src,
+                 ULONG bpp, const UBYTE *pixels);
 
 /* An object for name (created on first use), or NULL out of memory. */
 struct CoreTex *Tex_Get(struct Core *c, ULONG name);
