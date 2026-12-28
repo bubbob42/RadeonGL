@@ -1334,8 +1334,16 @@ build/host/test_split: build/host/test_split.o build/host/r200sim.o $(HOST_CORE_
 build/host/r200view: build/host/r200view.o build/host/r200sim.o
 	$(HOSTCC) $^ -o $@ -lm
 
+# Texture matrices and planes against values worked out in the test, in the
+# reference rasteriser's pictures (2026-12-28)
+build/host/test_texmatrix.o: test/host/test_texmatrix.c build/host/vp_transform.h
+	@mkdir -p build/host
+	$(HOSTCC) $(HOST_TST_CFLAGS) $(HOST_INC) -Isrc/core -Ibuild/host -c $< -o $@
+build/host/test_texmatrix: build/host/test_texmatrix.o build/host/r200sim.o $(HOST_CORE_OBJS) $(HOST_R200_OBJS)
+	$(HOSTCC) $^ -o $@ -lm
+
 .PHONY: test
-test: build/host/test_r200 build/host/test_core build/host/test_sim build/host/test_pvs build/host/test_tex13 build/host/test_fshader build/host/test_afs build/host/test_vprog build/host/test_sprite build/host/test_fog build/host/test_fogsame build/host/test_vplarge build/host/test_vplib build/host/test_fboprog build/host/test_fbolist build/host/test_ss build/host/test_ssflip build/host/test_split build/host/test_autolock build/host/r200view build/host/test_flip build/host/test_cardmem build/host/test_prefs
+test: build/host/test_r200 build/host/test_core build/host/test_sim build/host/test_pvs build/host/test_tex13 build/host/test_fshader build/host/test_afs build/host/test_vprog build/host/test_sprite build/host/test_fog build/host/test_fogsame build/host/test_texmatrix build/host/test_vplarge build/host/test_vplib build/host/test_fboprog build/host/test_fbolist build/host/test_ss build/host/test_ssflip build/host/test_split build/host/test_autolock build/host/r200view build/host/test_flip build/host/test_cardmem build/host/test_prefs
 	./build/host/test_r200
 	./build/host/test_core
 	./build/host/test_sim
@@ -1348,6 +1356,7 @@ test: build/host/test_r200 build/host/test_core build/host/test_sim build/host/t
 	./build/host/test_sprite
 	./build/host/test_fog
 	./build/host/test_fogsame
+	./build/host/test_texmatrix
 	./build/host/test_vplarge
 	./build/host/test_vplib
 	./build/host/test_fboprog

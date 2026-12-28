@@ -1,0 +1,582 @@
+/*
+ * test_texmatrix.c -- texture matrices and planes as GL defines them
+ * (2026-12-28): what a draw shows against values worked out here, not by the
+ * library. test_texfinal.c compares two contexts of the same code; a fault
+ * both have shows here only.
+ *
+ * The program keeps GL's state itself, in double: a stack of texture matrices
+ * for units 0 and 1, the object planes, the current coordinates. Between any
+ * two draws it changes some of it through the library's calls: glLoadMatrixf,
+ * glLoadIdentity, glMultMatrixf, glTranslatef, glScalef, glRotatef,
+ * glPushMatrix and glPopMatrix on GL_TEXTURE, glActiveTextureARB, the units on
+ * and off (unit 0 off with 1 on as well), GL_OBJECT_LINEAR. Every draw has a
+ * cell of its own in a 32-bit picture and samples textures whose texels say
+ * where they are: unit 0's column in red and row in green, unit 1's in blue
+ * and alpha. A matrix with a q row of its own is loaded too, but what it
+ * draws is not judged (Expect). In between: the modelview, the state lost, a vertex program and
+ * a fragment shader (their draws go to a cell nobody reads), a clear of that
+ * cell. The picture is the reference rasteriser's (r200sim.c); the draws go
+ * by glBegin, glDrawArrays and glDrawElements, locked and not.
+ */
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <math.h>
+#include "testkit.h"
+#include "core.h"
+#include "coreint.h"
+#include "core31.h"
+#include "sprite.h"
+#include "r200reg.h"
+#include "r200sim.h"
+#include "fshader.h"
+#include "vp_transform.h"
+
+#define CELL_W      16
+#define CELL_H      12
+#define COLS        20
+#define ROWS        20
+#define W_          (CELL_W * COLS)
+#define H_          (CELL_H * ROWS)
+#define COLOR_GPU   0x00100000UL
+#define DEPTH_GPU   0x00200000UL
+#define TEX_GPU     0x00400000UL
+#define TEX_SIZE    0x00200000UL
+#define VRAM_SIZE   0x00800000UL
+#define TEX_N       64
+#define DEPTH_MAX   8
+
+static ULONG stream[400000];
+static ULONG *vram;
+static struct Core core;
+static struct R2Cs cs;
+static struct Sim sim;
+static struct CoreVProg *prog;
+static struct CoreFShader fs;
+
+static ULONG rnd;
+static ULONG Rand(ULONG n) { rnd = (rnd * 1103515245UL + 12345UL) & 0xffffffffUL; return (rnd >> 16) % n; }
+
+static APTR HostAlloc(APTR env, ULONG size) { (void) env; return calloc(1, size); }
+static void HostFree(APTR env, APTR mem, ULONG size) { (void) env; (void) size; free(mem); }
+static LONG HostIdle(APTR env) { (void) env; return 0; }
+
+/* --- GL's state, kept here --------------------------------------------------------------- */
+
+struct Unit
+{
+    double m[DEPTH_MAX][16];            /* column-major, as GL has them */
+    ULONG top;
+    double plane[2][4];                 /* GL_OBJECT_PLANE of S and T */
+    ULONG gen;                          /* 1: S and T from them */
+    ULONG on;
+    double tc[4];                       /* the current coordinates */
+};
+static struct Unit gl[2];
+static ULONG unit;                      /* glActiveTextureARB */
+
+/* a = a x b */
+static void Mul(double *a, const double *b)
+{
+    double t[16];
+    ULONG r, c, k;
+
+    for (c = 0; c < 4; c++)
+        for (r = 0; r < 4; r++)
+        {
+            t[c * 4 + r] = 0;
+            for (k = 0; k < 4; k++)
+                t[c * 4 + r] += a[k * 4 + r] * b[c * 4 + k];
+        }
+    memcpy(a, t, sizeof(t));
+}
+
+static void Ident(double *m)
+{
+    ULONG i;
+
+    for (i = 0; i < 16; i++)
+        m[i] = (i % 5 == 0) ? 1.0 : 0.0;
+}
+
+/* a value the float the library gets holds exactly */
+static double Some(void)
+{
+    static const double v[10] = { 0.0, 0.0, 1.0, 0.5, -0.5, 0.25, 2.0, -1.0, 0.75, 1.25 };
+
+    return v[Rand(10)];
+}
+
+static void MatrixCall(void)
+{
+    struct Unit *u;
+    double *m, b[16], a;
+    float f[16];
+    ULONG i;
+
+    u = &gl[unit];
+    m = u->m[u->top];
+    Ident(b);
+    Core_MatrixMode(&core, GL_TEXTURE);
+    switch (Rand(12))
+    {
+        case 0:
+            Core_LoadIdentity(&core);
+            Ident(m);
+            break;
+        case 1:
+            b[12] = Some(); b[13] = Some(); b[14] = Some();
+            Core_Translatef(&core, (float) b[12], (float) b[13], (float) b[14]);
+            Mul(m, b);
+            break;
+        case 2:
+            b[0] = 0.5 + Some() / 4; b[5] = 0.5 + Some() / 4; b[10] = 1.0;
+            Core_Scalef(&core, (float) b[0], (float) b[5], (float) b[10]);
+            Mul(m, b);
+            break;
+        case 3:
+            i = 30 * Rand(12);
+            a = (double) i * 3.14159265358979323846 / 180.0;
+            b[0] = cos(a); b[1] = sin(a); b[4] = -sin(a); b[5] = cos(a);
+            Core_Rotatef(&core, (float) i, 0, 0, 1);
+            Mul(m, b);
+            break;
+        case 4: case 5:
+            Core_PushMatrix(&core);
+            if (u->top + 1 < CORE_T_DEPTH)
+            {
+                memcpy(u->m[u->top + 1], u->m[u->top], sizeof(u->m[0]));
+                u->top++;
+            }
+            break;
+        case 6: case 7:
+            Core_PopMatrix(&core);
+            if (u->top > 0)
+                u->top--;
+            break;
+        default:
+            /* any two rows for s and t, now and then a q row */
+            for (i = 0; i < 4; i++)
+            {
+                b[4 * i] = Some();
+                b[4 * i + 1] = Some();
+            }
+            b[12] += 27.0 / 4096;               /* off the texels' edges */
+            b[13] += 21.0 / 4096;
+            if (Rand(4) == 0)
+                b[15] = 2.0;
+            if (Rand(5) == 0)
+                b[3] = 0.25;
+            for (i = 0; i < 16; i++)
+                f[i] = (float) b[i];
+            if (Rand(5) == 0)
+            {
+                Core_MultMatrixf(&core, f);
+                Mul(m, b);
+            }
+            else
+            {
+                Core_LoadMatrixf(&core, f);
+                memcpy(m, b, sizeof(b));
+            }
+            break;
+    }
+    /* products must not run away: what the rasteriser's floats hold */
+    m = u->m[u->top];
+    for (i = 0; i < 16; i++)
+        if (fabs(m[i]) > 40.0)
+        {
+            Core_LoadIdentity(&core);
+            Ident(m);
+            break;
+        }
+    if (Rand(2))
+        Core_MatrixMode(&core, GL_MODELVIEW);
+    (void) Core_GetError(&core);        /* the stacks' ends */
+}
+
+static void Active(ULONG u)
+{
+    unit = u;
+    Core_ActiveTexture(&core, GL_TEXTURE0_ARB + u);
+}
+
+static void PlaneCall(void)
+{
+    struct Unit *u;
+    float f[4];
+    ULONG k, i;
+
+    u = &gl[unit];
+    if (Rand(3) == 0)
+    {
+        u->gen ^= 1;
+        Core_TexGenEnable(&core, GL_TEXTURE_GEN_S, u->gen);
+        Core_TexGenEnable(&core, GL_TEXTURE_GEN_T, u->gen);
+    }
+    k = Rand(2);
+    for (i = 0; i < 4; i++)
+    {
+        u->plane[k][i] = (i < 2) ? Some() / 16 : Some();
+        if (i == 3)
+            u->plane[k][i] += 23.0 / 4096;
+        f[i] = (float) u->plane[k][i];
+    }
+    Core_TexGenfv(&core, k ? GL_T : GL_S, GL_OBJECT_PLANE, f, 4);
+}
+
+static void Units(void)
+{
+    ULONG u, on;
+
+    on = 1 + Rand(3);                   /* 0 alone, 1 alone, both */
+    for (u = 0; u < 2; u++)
+        if (gl[u].on != ((on >> u) & 1))
+        {
+            gl[u].on ^= 1;
+            Active(u);
+            Core_Enable(&core, GL_TEXTURE_2D, gl[u].on);
+        }
+}
+
+/* --- Draws ----------------------------------------------------------------------------------- */
+
+/* what unit u samples at object coordinates (x, y, z), in texels; FALSE when
+ * it is too near a texel's edge to be told, or q' is not 1 */
+static int Expect(ULONG u, double x, double y, double z, ULONG *col, ULONG *row)
+{
+    const struct Unit *g;
+    const double *m;
+    double in[4], out[4], v;
+    ULONG r;
+    int k;
+
+    g = &gl[u];
+    m = g->m[g->top];
+    memcpy(in, g->tc, sizeof(in));
+    if (g->gen)
+    {
+        in[0] = g->plane[0][0] * x + g->plane[0][1] * y + g->plane[0][2] * z + g->plane[0][3];
+        in[1] = g->plane[1][0] * x + g->plane[1][1] * y + g->plane[1][2] * z + g->plane[1][3];
+    }
+    for (r = 0; r < 4; r++)
+        out[r] = m[r] * in[0] + m[4 + r] * in[1] + m[8 + r] * in[2] + m[12 + r] * in[3];
+    /* the card does not divide by q' (GLBench on Hamiller, 0.77: the TCL hands
+     * on two coordinates a unit, no PROJ in TXFORMAT_X), the reference
+     * rasteriser's TCL does: nothing to be told from a picture here. That such
+     * a row reaches the card whole is test_texfinal's */
+    if (m[3] != 0.0 || m[7] != 0.0 || m[11] != 0.0 || m[15] != 1.0)
+        return 0;
+    for (k = 0; k < 2; k++)
+    {
+        v = (out[k] - floor(out[k])) * TEX_N;           /* GL_REPEAT */
+        if (v - floor(v) < 0.05 || v - floor(v) > 0.95)
+            return 0;
+        *(k ? row : col) = (ULONG) v % TEX_N;
+    }
+    return 1;
+}
+
+static ULONG Prep(ULONG mode)
+{
+    if (Sprite_Active(&core) || Core31_Active(&core))
+    {
+        Sprite_Sync(&core);
+        (void) Core31_Prep(&core);
+        Sprite_Points(&core, mode);
+    }
+    return VProg_Enabled(&core) ? VProg_Prepare(&core) : 0;
+}
+
+/* a quad in cell n, its middle on the middle of a pixel */
+static void Quad(ULONG n, ULONG how, double z)
+{
+    static const UWORD idx[6] = { 0, 1, 2, 0, 2, 3 };
+    static float pos[12], st[2][8];
+    float cx, cy;
+    ULONG i, u;
+
+    /* the modelview takes object (0, 0) to the quad's middle */
+    cx = (float) (CELL_W * (n % COLS)) + 7.5f;
+    cy = (float) (CELL_H * (n / COLS)) + 5.5f;
+    Core_MatrixMode(&core, GL_MODELVIEW);
+    Core_LoadIdentity(&core);
+    Core_Translatef(&core, cx, cy, 0);
+    for (i = 0; i < 4; i++)
+    {
+        pos[3 * i] = (i == 1 || i == 2) ? 7.5f : -7.5f;
+        pos[3 * i + 1] = (i >= 2) ? 5.5f : -5.5f;
+        pos[3 * i + 2] = (float) z;
+        for (u = 0; u < 2; u++)
+        {
+            st[u][2 * i] = (float) gl[u].tc[0];
+            st[u][2 * i + 1] = (float) gl[u].tc[1];
+        }
+    }
+    if (how == 0)
+    {
+        if (Prep(GL_QUADS))
+            return;
+        Core_Begin(&core, GL_QUADS);
+        for (i = 0; i < 4; i++)
+        {
+            Core_TexCoord2f(&core, st[0][2 * i], st[0][2 * i + 1]);
+            Core_MultiTexCoord2f(&core, GL_TEXTURE1_ARB, st[1][2 * i], st[1][2 * i + 1]);
+            Core_Vertex3f(&core, pos[3 * i], pos[3 * i + 1], pos[3 * i + 2]);
+        }
+        Core_End(&core);
+    }
+    else
+    {
+        Core_VertexPointer(&core, 3, GL_FLOAT, 0, pos);
+        Core_EnableClientState(&core, GL_VERTEX_ARRAY, 1);
+        for (u = 0; u < 2; u++)
+        {
+            Core_ClientActiveTexture(&core, GL_TEXTURE0_ARB + u);
+            Core_TexCoordPointer(&core, 2, GL_FLOAT, 0, st[u]);
+            Core_EnableClientState(&core, GL_TEXTURE_COORD_ARRAY, 1);
+        }
+        if (how & 1)
+            Core_LockArrays(&core, 0, 4);
+        if (Prep(GL_TRIANGLES) == 0)
+        {
+            if (how & 2)
+                Core_DrawElements(&core, GL_TRIANGLES, 6, GL_UNSIGNED_SHORT, idx);
+            else
+                Core_DrawArrays(&core, GL_QUADS, 0, 4);
+        }
+        if (how & 1)
+            Core_UnlockArrays(&core);
+        Core_EnableClientState(&core, GL_VERTEX_ARRAY, 0);
+        for (u = 0; u < 2; u++)
+        {
+            Core_ClientActiveTexture(&core, GL_TEXTURE0_ARB + u);
+            Core_EnableClientState(&core, GL_TEXTURE_COORD_ARRAY, 0);
+        }
+    }
+    Sprite_Post(&core);
+    Core31_Post(&core);
+}
+
+/* what else a program does between two draws; its pictures go to cell 0 */
+static void Between(void)
+{
+    ULONG k;
+
+    switch (Rand(8))
+    {
+        case 0: Core_Forget(&core); break;
+        case 1:
+            VProg_Bind(&core, prog);
+            VProg_Enable(&core, 1);
+            if (Rand(3))
+            {
+                if (Rand(2))
+                    MatrixCall();       /* while the program runs */
+                Quad(0, Rand(5), 0);
+            }
+            VProg_Enable(&core, 0);
+            break;
+        case 2:
+            VProg_FsBind(&core, &fs);
+            VProg_FsEnable(&core, 1);
+            if (Rand(3))
+                Quad(0, Rand(5), 0);
+            VProg_FsEnable(&core, 0);
+            break;
+        case 3:
+            Core_Scissor(&core, 0, 0, CELL_W, CELL_H);
+            Core_Enable(&core, GL_SCISSOR_TEST, 1);
+            VProg_Quiet(&core, 1);
+            Core_Clear(&core, GL_COLOR_BUFFER_BIT);
+            VProg_Quiet(&core, 0);
+            Core_Enable(&core, GL_SCISSOR_TEST, 0);
+            break;
+        case 4:
+            k = Rand(2);
+            Core_ActiveTexture(&core, GL_TEXTURE0_ARB + k);     /* away and back: no change */
+            Core_ActiveTexture(&core, GL_TEXTURE0_ARB + unit);
+            break;
+        case 5:
+            Core_Enable(&core, GL_LIGHTING, 1);
+            Quad(0, Rand(5), 0);
+            Core_Enable(&core, GL_LIGHTING, 0);
+            break;
+        default: break;
+    }
+}
+
+static void Fresh(void)
+{
+    static UBYTE px[TEX_N * TEX_N * 4];
+    struct CoreTarget t;
+    struct CoreEnv e;
+    struct CoreFSArg a[1];
+    const char *why = NULL;
+    ULONG i, u, x, y;
+
+    if (core.cs != NULL)
+    {
+        VProgL_FreeProg(&core, prog);
+        VProg_Free(&core);
+        Core31_Free(&core);
+        Core_Free(&core);
+    }
+    memset(&core, 0, sizeof(core));
+    memset(vram, 0, VRAM_SIZE);
+    R2Cs_InitBuffer(&cs, stream, sizeof(stream) / 4, 1);
+    memset(&t, 0, sizeof(t));
+    t.width = W_;
+    t.height = H_;
+    t.color_gpu = COLOR_GPU;
+    t.color_pitch = W_;
+    t.color_format = R_COLOR_FORMAT_ARGB8888;
+    t.depth_gpu = DEPTH_GPU;
+    t.depth_pitch = W_;
+    memset(&e, 0, sizeof(e));
+    e.alloc = HostAlloc;
+    e.free = HostFree;
+    e.wait_idle = HostIdle;
+    CHECK_INT(Core_Init(&core, &cs, &e, &t, TEX_GPU, vram + TEX_GPU / 4, TEX_SIZE), GL_NO_ERROR);
+    prog = VProgL_NewProg(&core);
+    CHECK_INT(VProgL_Load(&core, prog, vp_transform, sizeof(vp_transform), &why), 0);
+    FShader_Init(&fs);
+    (void) FShader_Begin(&fs);
+    (void) FShader_SampleMap(&fs, R2AFS_GL_REG_0_ATI, GL_TEXTURE0_ARB, R2AFS_GL_SWIZZLE_STR_ATI);
+    memset(a, 0, sizeof(a));
+    a[0].index = R2AFS_GL_REG_0_ATI;
+    (void) FShader_ColorOp(&fs, R2AFS_GL_MOV_ATI, R2AFS_GL_REG_0_ATI, GL_NONE, 0, 1, a);
+    CHECK_INT(FShader_End(&fs), 0);
+
+    Core_Viewport(&core, 0, 0, W_, H_);
+    Core_MatrixMode(&core, GL_PROJECTION);
+    Core_LoadIdentity(&core);
+    Core_Ortho(&core, 0, W_, 0, H_, -10, 10);
+    Core_MatrixMode(&core, GL_MODELVIEW);
+    Core_Color4ub(&core, 0, 0, 0, 255);
+    for (u = 0; u < 2; u++)
+    {
+        for (y = 0; y < TEX_N; y++)
+            for (x = 0; x < TEX_N; x++)
+            {
+                UBYTE *p = &px[(y * TEX_N + x) * 4];
+
+                p[0] = (UBYTE) (u ? 0 : x * 4 + 2);
+                p[1] = (UBYTE) (u ? 0 : y * 4 + 2);
+                p[2] = (UBYTE) (u ? x * 4 + 2 : 0);
+                p[3] = (UBYTE) (u ? y * 4 + 2 : 255);
+            }
+        Active(u);
+        Core_BindTexture(&core, GL_TEXTURE_2D, u + 1);
+        Core_TexImage2D(&core, GL_TEXTURE_2D, 0, GL_RGBA8, TEX_N, TEX_N, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
+        Core_TexParameteri(&core, GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        Core_TexParameteri(&core, GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        /* 0: its texel; 1: added to it, or to black, the alphas multiplied */
+        Core_TexEnvi(&core, GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, u ? GL_ADD : GL_REPLACE);
+        Core_TexGeni(&core, GL_S, GL_TEXTURE_GEN_MODE, GL_OBJECT_LINEAR);
+        Core_TexGeni(&core, GL_T, GL_TEXTURE_GEN_MODE, GL_OBJECT_LINEAR);
+        Core_Enable(&core, GL_TEXTURE_2D, 1);
+        memset(&gl[u], 0, sizeof(gl[u]));
+        Ident(gl[u].m[0]);
+        gl[u].plane[0][0] = gl[u].plane[1][1] = 1.0;
+        gl[u].on = 1;
+        gl[u].tc[3] = 1.0;
+    }
+    for (i = 0; i < 2; i++)
+        gl[1].tc[i] = 0;
+    CHECK_INT(Core_GetError(&core), GL_NO_ERROR);
+}
+
+struct Want { ULONG on, known[2], col[2], row[2], how, gen, matrix; };
+
+static ULONG checked[4], unknown;       /* by the units that were on */
+
+static ULONG frame(ULONG seed)
+{
+    static struct Want want[COLS * ROWS];
+    ULONG n, k, u, rgb, a, got[2][2], bad;
+    double z;
+
+    rnd = seed * 7919;
+    Fresh();
+    for (n = 1; n < COLS * ROWS; n++)
+    {
+        for (k = Rand(5); k > 0; k--)
+            switch (Rand(7))
+            {
+                case 0: case 1: case 2: MatrixCall(); break;
+                case 3: Active(Rand(2)); break;
+                case 4: if (Rand(2)) Units(); break;
+                case 5: PlaneCall(); break;
+                default: Between(); break;
+            }
+        for (u = 0; u < 2; u++)
+            for (k = 0; k < 2; k++)
+                if (Rand(3))
+                    gl[u].tc[k] = (double) Rand(64) / 32.0 + 29.0 / 4096;
+        z = Some();
+        want[n].on = gl[0].on | (gl[1].on << 1);
+        want[n].how = Rand(5);
+        want[n].gen = gl[0].gen | (gl[1].gen << 1);
+        for (u = 0; u < 2; u++)
+            want[n].known[u] = (ULONG) Expect(u, 0, 0, z, &want[n].col[u], &want[n].row[u]);
+        Quad(n, want[n].how, z);
+    }
+    CHECK_INT(cs.error, R2_OK);
+    CHECK_INT(Core_GetError(&core), GL_NO_ERROR);
+    Sim_Init(&sim, vram, 0, VRAM_SIZE, cs.swap, 1);
+    Sim_Run(&sim, stream, (ULONG) (cs.ptr - stream));
+    CHECK_INT(sim.unsupported, 0);
+    CHECK_INT(sim.pvs_errors, 0);
+    bad = 0;
+    for (n = 1; n < COLS * ROWS; n++)
+    {
+        k = W_ * (H_ - 1 - (CELL_H * (n / COLS) + 5)) + CELL_W * (n % COLS) + 7;
+        rgb = Sim_Pixel(&sim, COLOR_GPU, W_, R_COLOR_FORMAT_ARGB8888, k % W_, k / W_);
+        a = R2Cs_Swap32(vram[COLOR_GPU / 4 + k]) >> 24;
+        got[0][0] = ((rgb >> 16) & 255) / 4;
+        got[0][1] = ((rgb >> 8) & 255) / 4;
+        got[1][0] = (rgb & 255) / 4;
+        got[1][1] = a / 4;
+        for (u = 0; u < 2; u++)
+        {
+            if (!((want[n].on >> u) & 1))
+                continue;
+            if (!want[n].known[u])
+            {
+                unknown++;
+                continue;
+            }
+            checked[want[n].on]++;
+            tk_run++;
+            if (got[u][0] == want[n].col[u] && got[u][1] == want[n].row[u])
+                continue;
+            tk_fail++;
+            if (bad++ < 4)
+                printf("FAIL frame %lu cell %lu unit %lu (units %lu, planes %lu, draw %lu): texel %lu %lu, want %lu %lu\n",
+                       (unsigned long) seed, (unsigned long) n, (unsigned long) u, (unsigned long) want[n].on,
+                       (unsigned long) want[n].gen, (unsigned long) want[n].how, (unsigned long) got[u][0],
+                       (unsigned long) got[u][1], (unsigned long) want[n].col[u], (unsigned long) want[n].row[u]);
+        }
+    }
+    return bad;
+}
+
+int main(int argc, char **argv)
+{
+    ULONG i, n, bad;
+
+    n = argc > 1 ? (ULONG) atol(argv[1]) : 100;
+    vram = (ULONG *) calloc(1, VRAM_SIZE);
+    if (vram == NULL)
+        return 1;
+    bad = 0;
+    for (i = 1; i <= n; i++)
+        bad += frame(i);
+    printf("  texels as GL says: unit 0 alone %lu, unit 1 alone %lu, both %lu; %lu not told, %lu wrong\n",
+           (unsigned long) checked[1], (unsigned long) checked[2], (unsigned long) checked[3], (unsigned long) unknown,
+           (unsigned long) bad);
+    CHECK(checked[1] > 20 * n && checked[2] > 20 * n && checked[3] > 40 * n);
+    return tk_done("test_texmatrix");
+}
