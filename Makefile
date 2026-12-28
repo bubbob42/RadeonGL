@@ -1346,7 +1346,7 @@ build/host/test_texmatrix: build/host/test_texmatrix.o build/host/r200sim.o $(HO
 # texfinal.c, 2026-12-28): a context that sends the whole state at every draw
 # beside one that does not, each with a model of the card
 build/host/test_texfinal.o: test/host/test_texfinal.c build/host/vp_transform.h build/host/vpr_93.h \
-                            build/host/vpr_94.h build/host/vp_largerows.h
+                            build/host/vpr_94.h build/host/vp_largerows.h build/host/vp_long.h
 	@mkdir -p build/host
 	$(HOSTCC) $(HOST_TST_CFLAGS) $(HOST_INC) -Isrc/core -Ibuild/host -c $< -o $@
 build/host/test_texfinal: build/host/test_texfinal.o $(HOST_CORE_OBJS) $(HOST_R200_OBJS)

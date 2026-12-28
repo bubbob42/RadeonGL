@@ -40,17 +40,6 @@
 #include "coreint.h"
 #include "r200reg.h"
 
-#define TG_INPUT_OBJ    8UL
-#define TG_INPUT_EYE    9UL
-#define TG_INPUT_NORMAL 0xaUL       /* GL_NORMAL_MAP (GL 1.3 phase 1, tex13.c) */
-#define TG_INPUT_REFLECT 0xbUL      /* GL_REFLECTION_MAP */
-#define TG_INPUT_SPHERE 0xdUL
-#define TG_COMP_S       1UL
-#define TG_COMP_T       2UL
-#define TG_COMP_R       4UL
-#define TG_COMP_Q       8UL
-#define TG_ON_R         4UL         /* tg_on: S 1, T 2, R 4, Q 8 (Q stored only) */
-
 static const float ident[16] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
 
 void Texgen_Defaults(struct Core *c)
@@ -76,16 +65,6 @@ void Texgen_Defaults(struct Core *c)
 /* Texgen_Forget: texfinal.c (2026-12-28). What is behind it stays where it was */
 CORE_FILL(Texgen_Fill0, 118)
 
-/* A unit's mode: the first of S, T, R generated (they share one input) */
-static ULONG Mode(struct Core *c, ULONG u)
-{
-    if (c->tg_on[u] & 1)
-        return c->tg_mode[u][0];
-    if (c->tg_on[u] & 2)
-        return c->tg_mode[u][1];
-    return c->tg_r_mode[u] ? c->tg_r_mode[u] : GL_EYE_LINEAR;
-}
-
 /* Which units take a sphere map (they need normals and the local viewer),
  * and whether any needs the eye position (sphere or eye linear) */
 static void Needs(struct Core *c)
@@ -99,7 +78,7 @@ static void Needs(struct Core *c)
     {
         if ((c->tg_on[u] & 7) == 0)
             continue;
-        m = Mode(c, u);
+        m = TEXGEN_MODE(c, u);
         /* tg_sphere: the units whose coordinates need the normals (and the
          * local viewer): sphere, reflection and normal maps */
         if (m == GL_SPHERE_MAP || m == GL_REFLECTION_MAP || m == GL_NORMAL_MAP)
@@ -108,6 +87,10 @@ static void Needs(struct Core *c)
             c->tg_eyepos |= 1UL << u;
     }
 }
+
+/* Needs is in line where it is called since Changed is a function of its own
+ * (2026-12-28): its place, for Core_UpdateVnorm behind it */
+CORE_FILL(Texgen_Fill1, 142)
 
 /* Who hears of a vnorm or pm_mask change (the library's task table, lib/
  * rgltable.c): one function for every context, set once */
@@ -141,7 +124,8 @@ static void Changed(struct Core *c)
 {
     Needs(c);
     Core_UpdateVnorm(c);            /* and Core_Extras: x_eye follows tg_eyepos */
-    c->dirty |= D_TEXGEN | D_VTXFMT | D_MATRIX | D_LIGHT;
+    Core_TexmChanged(c);            /* the active unit is looked at again (texfinal.c) */
+    c->dirty |= D_VTXFMT | D_MATRIX | D_LIGHT;
 }
 
 void Core_TexGenEnable(struct Core *c, ULONG cap, ULONG on)
@@ -314,20 +298,6 @@ void Core_TexGeni(struct Core *c, ULONG coord, ULONG pname, ULONG param)
     Core_TexGenfv(c, coord, pname, &f, 1);
 }
 
-static BOOL IsIdentity(const float *m)
-{
-    const ULONG *a;
-    const ULONG *b;
-    ULONG i;
-
-    a = (const ULONG *) (const void *) m;
-    b = (const ULONG *) (const void *) ident;
-    for (i = 0; i < 16; i++)
-        if (a[i] != b[i])
-            return FALSE;
-    return TRUE;
-}
-
 /* RadeonGLTexgenFix=1 (branch hang-watchdog, audit finding 5): a disabled
  * unit's texture matrix or texgen stays out of TEX_PROC_CTL / COMP_SEL, as
  * Mesa's disable_tex_obj_state clears it (r200_texstate.c:944-972) -- else
@@ -337,139 +307,5 @@ static BOOL IsIdentity(const float *m)
 ULONG Texgen_FixUnits = 0;
 #endif
 
-ULONG Texgen_Update(struct Core *c)
-{
-    float m[16];
-    float pl[16];
-    const float *tm;
-    const float *s;
-    const float *t;
-    ULONG v[5];
-    ULONG tcl;
-    ULONG mats;
-    ULONG u;
-    ULONG i;
-    ULONG mode;
-    ULONG same;
-    ULONG old;
-    ULONG on;
-    ULONG need;
-
-    on = Texgen_FixUnits ? Core_UnitsOn(c) : 0xffffffffUL;
-    v[0] = 0x00ffffffUL;
-    v[1] = 0x00543210UL;
-    v[2] = 0;
-    v[3] = 0x00543210UL;
-    v[4] = 0;
-    tcl = 0;
-    for (u = 0; u < CORE_UNITS; u++)
-    {
-        if (!(on & (1UL << u)))
-            continue;               /* RadeonGLTexgenFix: a disabled unit */
-        tm = c->texm[u][c->tex_top[u]].m;
-        mats = 0;
-        if ((c->tg_on[u] & 7) != 0)
-        {
-            mode = Mode(c, u);
-            v[0] &= ~(0xfUL << (4 * u));
-            /* the components passed through: Q always, R unless a reflection
-             * or normal map generates it (the linear modes take z and w from
-             * the position below, where a plane reads them) */
-            v[0] |= (TG_COMP_Q | ((c->tg_on[u] & 1) ? 0 : TG_COMP_S) | ((c->tg_on[u] & 2) ? 0 : TG_COMP_T)
-                     | (((c->tg_on[u] & TG_ON_R) && (mode == GL_REFLECTION_MAP || mode == GL_NORMAL_MAP))
-                        ? 0 : TG_COMP_R)) << (4 * u);
-            v[3] &= ~(0xfUL << (4 * u));
-            if (mode == GL_SPHERE_MAP)
-                v[3] |= TG_INPUT_SPHERE << (4 * u);
-            else if (mode == GL_NORMAL_MAP)
-                v[3] |= TG_INPUT_NORMAL << (4 * u);
-            else if (mode == GL_REFLECTION_MAP)
-            {
-                /* the TCL's vector as it comes, lit or not. Mesa r200 negates
-                 * it with lighting on ("pretty weird, must only negate when
-                 * lighting is enabled?"); 0.22 did too, and a lit ball showed
-                 * the cube upside down (GLBench, 2026-11-29). MEASURED on
-                 * Hamiller (GLLight, local viewer on as here): unlit and lit
-                 * both read +Y, +X, +Z where GL says so; with the negation
-                 * lit read -Y, -X, -Z */
-                v[3] |= TG_INPUT_REFLECT << (4 * u);
-            }
-            else
-            {
-                v[3] |= ((mode == GL_OBJECT_LINEAR) ? TG_INPUT_OBJ : TG_INPUT_EYE) << (4 * u);
-                /* the planes as the matrix's rows (Mesa set_texgen_matrix),
-                 * S and T from the planes when generated, else the identity */
-                s = (mode == GL_OBJECT_LINEAR) ? c->tg_obj[u][0] : c->tg_eye[u][0];
-                t = (mode == GL_OBJECT_LINEAR) ? c->tg_obj[u][1] : c->tg_eye[u][1];
-                if (!(c->tg_on[u] & 1))
-                    s = ident;
-                if (!(c->tg_on[u] & 2))
-                    t = ident + 4;
-                /* the input's z and w from the position wherever a generated
-                 * plane reads them (Mesa r200_need_dis_texgen). R's output is
-                 * then 0, GL's default r (the vertex's own r is lost, as in
-                 * Mesa, which gives the position's z); Q's the position's w,
-                 * 1. Only S or T generated, with the other's axis in its
-                 * plane, cannot be done this way (Mesa falls back to software
-                 * there): that axis stays the vertex's coordinate. */
-                need = 0;
-                if (((c->tg_on[u] & 1) && s[2] != 0.0f) || ((c->tg_on[u] & 2) && t[2] != 0.0f))
-                    need |= TG_COMP_R;
-                if (((c->tg_on[u] & 1) && s[3] != 0.0f) || ((c->tg_on[u] & 2) && t[3] != 0.0f))
-                    need |= TG_COMP_Q;
-                v[0] &= ~(need << (4 * u));
-                for (i = 0; i < 4; i++)
-                {
-                    pl[i * 4 + 0] = s[i];
-                    pl[i * 4 + 1] = t[i];
-                    pl[i * 4 + 2] = (need & TG_COMP_R) ? 0.0f : ident[8 + i];
-                    pl[i * 4 + 3] = ident[12 + i];
-                }
-                mats = 1;
-            }
-            v[2] |= 1UL << u;
-        }
-        if (!IsIdentity(tm))
-        {
-            if (mats)
-                Mat_Mul(m, tm, pl);
-            else
-                for (i = 0; i < 16; i++)
-                    m[i] = tm[i];
-            mats = 1;
-            v[2] |= 1UL << u;
-        }
-        else if (mats)
-            for (i = 0; i < 16; i++)
-                m[i] = pl[i];
-        if (mats)
-        {
-            v[2] |= 0x100UL << u;
-            same = 1;
-            for (i = 0; i < 16; i++)
-                if (m[i] != c->hw_tm[u][i])
-                    same = 0;
-            if (!same)
-            {
-                R2E_Matrix(c->cs, R_VS_MATRIX_3_TEX0 + 4 * u, m);
-                for (i = 0; i < 16; i++)
-                    c->hw_tm[u][i] = m[i];
-            }
-        }
-        if (v[2] & (1UL << u))
-            tcl |= 1UL << u;
-    }
-    same = 1;
-    for (i = 0; i < 5; i++)
-        if (v[i] != c->hw_tg[i])
-            same = 0;
-    if (!same)
-    {
-        R2E_Regs(c->cs, R_SE_TCL_TEX_PROC_CTL_2, 5, v);
-        for (i = 0; i < 5; i++)
-            c->hw_tg[i] = v[i];
-    }
-    old = c->tcl_tex;
-    c->tcl_tex = tcl;
-    return (old != tcl) ? 1UL : 0UL;    /* the vertex format's COMP_SEL changes */
-}
+/* Texgen_Update: texfinal.c (2026-12-28). What is linked behind stays where it was */
+CORE_FILL(Texgen_Fill2, 1126)

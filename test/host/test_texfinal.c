@@ -1,6 +1,7 @@
 /*
  * test_texfinal.c -- what changes with every draw of a textured pass, sent
- * alone (src/core/texfinal.c, 2026-12-28): a texture environment colour.
+ * alone (src/core/texfinal.c, 2026-12-28): a texture environment colour, the
+ * rows of a texture matrix.
  *
  *   worlds     the same random calls to two contexts, each with a model of
  *              the card that runs its stream. The second forgets everything
@@ -38,6 +39,7 @@
 #include "vpr_93.h"
 #include "vpr_94.h"
 #include "vp_largerows.h"
+#include "vp_long.h"
 
 #define W_          320
 #define H_          240
@@ -48,13 +50,13 @@
 #define TEX_SIZE    0x00200000UL
 #define VRAM_SIZE   0x00800000UL
 #define STREAM_DW   131072UL
-#define PROGS       4
+#define PROGS       5
 #define TEXTURES    8
 
 /* what the light pass's parts add to a draw, in dwords */
 #define WANT_COLOUR 2                   /* PP_TFACTOR_0 */
-#define WANT_MATRIX 21
-#define WANT_PLANE  28                  /* the matrix, and the vertex format again */
+#define WANT_MATRIX 13                  /* the rows for s and t */
+#define WANT_PLANE  20                  /* the same, and the vertex format again */
 
 /* --- The card ----------------------------------------------------------------------------- */
 
@@ -534,6 +536,9 @@ static void Fresh(ULONG n, ULONG dwords)
     Program(1, vpr_93, sizeof(vpr_93));
     Program(2, vpr_94, sizeof(vpr_94));
     Program(3, vp_largerows, sizeof(vp_largerows));
+    /* 64 instructions: they lie on all of the fixed function's vectors, the
+     * shorter ones end in front of the texture matrices (vpfinal.c) */
+    Program(4, vp_long, sizeof(vp_long));
     Shader(0);
     Shader(1);
     for (i = 0; i < sizeof(px); i++)

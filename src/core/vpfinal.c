@@ -30,16 +30,14 @@
  * shadows stay. */
 static void ForgetFixedVectors(struct Core *c)
 {
-    ULONG u;
-
     c->hw_mv_ver = 0xffffffffUL;    /* MVP (hwvalid.h) */
     c->hw_proj_ver = 0xffffffffUL;
     c->hw_mvl_ver = 0xffffffffUL;   /* MV and its inverse transpose (Light_Matrices) */
     c->light_dirty = LD_ALL;        /* lights, materials, the light model (Light_Emit) */
     c->hw_fog[1] = 0xffffffffUL;    /* VS_FOG_PARAM (Fog_Emit) */
     c->hw_fog[2] = 0xffffffffUL;
-    for (u = 0; u < CORE_UNITS; u++)
-        c->hw_tm[u][0] = -12345.0f; /* the texture matrices (texgen.c; one element differs: all go) */
+    c->tg_known = 0;                /* the texture matrices (texfinal.c) */
+    c->tg_look = TG_ALL;
 }
 
 /* active follows enabled, the bound program and whether it was loaded;
@@ -90,5 +88,6 @@ void VProg_Update(struct Core *c, struct CoreVPState *s, ULONG force)
         core_state_hook(c);         /* the task's table: the VP group (vprog.c Hook) */
 }
 
-/* 2026-12-27: what is linked behind keeps its place */
-const unsigned char VpFinal_Pad[4] = { 0x52 };
+/* 2026-12-27: what is linked behind keeps its place (4 until ForgetFixedVectors
+ * had less to forget, 2026-12-28) */
+const unsigned char VpFinal_Pad[40] = { 0x52 };

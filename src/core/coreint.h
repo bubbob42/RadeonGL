@@ -77,12 +77,17 @@ void  Light_Emit(struct Core *c);
  * needs them (hwstate.c's emit, with D_MATRIX). */
 void  Light_Matrices(struct Core *c);
 
-/* Texgen (texgen.c): GL's defaults; the registers as R2E_TclDefaults left
+/* Texgen (texgen.c, texfinal.c): GL's defaults; the registers as R2E_TclDefaults left
  * them; the TCL's texgen state and matrices when D_TEXGEN asks (returns 1
  * when the units the TCL computes changed: the vertex format follows). */
 void  Texgen_Defaults(struct Core *c);
 void  Texgen_Forget(struct Core *c);
 ULONG Texgen_Update(struct Core *c);
+void  Core_TexmChanged(struct Core *c);     /* the active unit's texture matrix or texgen (texfinal.c) */
+#define TG_ALL ((1UL << CORE_UNITS) - 1)    /* tg_look: every unit */
+/* A unit's texgen mode: that of the first of S, T, R generated (they share one input) */
+#define TEXGEN_MODE(c, u) (((c)->tg_on[u] & 1) ? (c)->tg_mode[u][0] : ((c)->tg_on[u] & 2) ? (c)->tg_mode[u][1] \
+                           : (c)->tg_r_mode[u] ? (c)->tg_r_mode[u] : (ULONG) GL_EYE_LINEAR)
 /* Fog (fog.c): defaults; the shadows forgotten at D_INIT; the TCL's fog
  * mode bits for UCP_VERT_BLEND_CTL; what D_FOG asks for */
 void  Fog_Defaults(struct Core *c);
@@ -110,8 +115,11 @@ ULONG Hw_Rare(struct Core *c, ULONG d);
 #ifdef __GNUC__
 #define CORE_FILL(name, n) \
     static void __attribute__((used, noinline)) name(void) { __asm__ volatile (".skip " #n); }
+#define CORE_FILL0(name) \
+    static void __attribute__((used, noinline)) name(void) { }     /* two bytes */
 #else
 #define CORE_FILL(name, n)
+#define CORE_FILL0(name)
 #endif
 
 /* RB3D_PLANEMASK for glColorMask's bits in a colour format (hwstate.c). */

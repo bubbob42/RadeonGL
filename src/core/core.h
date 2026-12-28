@@ -593,7 +593,8 @@ struct Core
     ULONG tg_eyepos;                /* units that need the eye position (modelview in the TCL) */
     ULONG tcl_tex;                  /* units whose coordinates the TCL computes (COMP_SEL) */
     ULONG hw_tg[5];                 /* TEX_PROC_CTL_2, _3, _0, _1, CYL_WRAP as last emitted */
-    float hw_tm[CORE_UNITS][16];    /* each unit's TCL matrix as last uploaded */
+    ULONG hw_tm[CORE_UNITS][16];    /* each unit's TCL matrix as last uploaded: its rows, as bits
+                                     * (tg_known: whether) */
 
     /* Fog and wide lines (fog.c, 2026-11-07) */
     ULONG fog_mode;                 /* GL_LINEAR, GL_EXP, GL_EXP2 */
@@ -611,7 +612,10 @@ struct Core
      * keep. At the end too, for the same reason as lighting's. */
     ULONG pack_row, pack_skip_px, pack_skip_rows, pack_swap, pack_lsb;
     ULONG unpack_row, unpack_skip_px, unpack_skip_rows, unpack_swap, unpack_lsb;
-    ULONG free_fields[CORE_UNITS * 4];      /* nothing, since 2026-12-28 (a copy of the colours that
+    ULONG tg_look;                          /* units whose texture matrix or texgen changed since
+                                             * Texgen_Update last ran (texfinal.c) */
+    ULONG tg_known;                         /* units whose matrix hw_tm is the card's */
+    ULONG free_fields[CORE_UNITS * 4 - 2];  /* nothing, since 2026-12-28 (a copy of the colours that
                                              * nothing read): every place stays */
     ULONG tf_color[CORE_UNITS];             /* GL_TEXTURE_ENV_COLOR, per unit, as PP_TFACTOR_n wants
                                              * it: A R G B bytes */
