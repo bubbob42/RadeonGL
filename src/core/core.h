@@ -959,7 +959,7 @@ void Core_GetMaterialfv(struct Core *c, ULONG face, ULONG pname, float *v);
 void Core_Fogfv(struct Core *c, ULONG pname, const float *v, ULONG n);
 void Core_LineWidth(struct Core *c, float w);
 
-/* --- Texture coordinate generation (texgen.c) ----------------------------------- */
+/* --- Texture coordinate generation (texproj.c) ---------------------------------- */
 
 void Core_TexGenfv(struct Core *c, ULONG coord, ULONG pname, const float *v, ULONG n);
 void Core_TexGeni(struct Core *c, ULONG coord, ULONG pname, ULONG param);
