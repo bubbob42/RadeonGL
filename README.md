@@ -183,16 +183,20 @@ needs.
   draws at most 2048 pixels wide. Read when the screen opens; a program may
   set it for itself as a local variable. The Radeon does the extra work,
   not the 68060: GLQuake's demo1 at 640 x 480 runs at 33.4 fps with it and
-  33.7 without (at 1280 x 720 with 1x2: 32.2 against 34.1). Not combined
-  with three buffers (the frame is copied, as with two); off, with a line
-  in the log, when the card has no room for the bigger picture. Since 0.26
-  a program can ask what its screen got: `glGetString(GL_RGL_SUPERSAMPLE)`
-  (`0x52474C07`, RadeonGL's extension `GL_RGL_supersample`) answers `2x2`,
-  `1x2`, `off`, or `off: ` and the reason (beyond 2048 pixels, no room on
-  the card). GLQuake for R200 68k 1.8 offers it under Video Options >
+  33.7 without (at 1280 x 720 with 1x2: 32.2 against 34.1). With three
+  buffers the frame is filtered into the hidden one and shown by panning,
+  without tearing; up to 0.77, and still with `RadeonGLFlip=csb`, it is
+  copied onto the screen, as with two. Off, with a line in the log, when the
+  card has no room for the bigger picture. Since 0.26 a program can ask what
+  its screen got: `glGetString(GL_RGL_SUPERSAMPLE)` (`0x52474C07`,
+  RadeonGL's extension `GL_RGL_supersample`) answers `2x2`, `1x2`, `off`, or
+  `off: ` and the reason (beyond 2048 pixels, no room on the card).
+  `GL_RGL_supersample_flip` among the extensions says that this library pans
+  with supersampling: a program that asked for two buffers because of it may
+  ask for three. GLQuake for R200 68k 1.8 offers it under Video Options >
   Supersampling (Off, 2x, 4x) and shows what the screen got. GLQuake,
-  without (left) and with 2x2 (right), and below a part of each, four
-  times enlarged:
+  without (left) and with 2x2 (right), and below a part of each, four times
+  enlarged:
 
   ![GLQuake e1m1 at 640 x 480 without and with supersampling](images/supersampling-e1m1-640.png)
 
@@ -347,11 +351,11 @@ afterwards. `GL_FALSE` means the size stayed: `glGetString(GL_RGL_RESIZE_ERROR)`
 (`0x52474C05`, RadeonGL's extension `GL_RGL_resize_error`) says why, for
 example "not enough memory for the back buffer". The same size asked for
 again reopens the screen when the program changed its buffering (two or
-three buffers, `RadeonGLFlip`) or when the screen is supersampled (its
-back buffer is bigger than the size asked for). A program that sets
-`RadeonGLSupersample` for a screen of the same size that is not
-supersampled yet changes its buffering for that reopen, as GLQuake does:
-asked for three buffers with supersampling, the library draws two.
+three buffers, `RadeonGLFlip`) or `RadeonGLSupersample`, or when the screen
+is supersampled (its back buffer is bigger than the size asked for). Up to
+0.77 `RadeonGLSupersample` alone did not count on a screen that was not
+supersampled yet: a program that is to run with these too changes its
+buffering for that reopen.
 
 ### Ending, and starting again
 

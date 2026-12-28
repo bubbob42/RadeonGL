@@ -222,7 +222,8 @@ struct Card
 
     /* 2026-11-12, triple buffering (lib/cardflip.c): the screen kind draws
      * into three screen buffers, b[CARD_SCREEN] the one the frame being
-     * built draws into, and shows them in turn -- no present copy */
+     * built draws into, and shows them in turn -- no present copy.
+     * 0, CARD_FLIP_DIRECT or CARD_FLIP_RESOLVE (below) */
     ULONG flip_on;
     struct CardFlip *flip;      /* asked for three buffers: the state (kept over a resize) */
     ULONG scr_intui;            /* the GL screen is Intuition's (CloseScreen, not p96CloseScreen) */
@@ -490,6 +491,20 @@ void Card_Target(const struct Card *k, struct CoreTarget *t);
 
 /* After Core_Init: the hooks and the staging buffer. */
 void Card_Attach(struct Card *k, struct Core *c);
+
+/* k->flip_on, triple buffering's two ways (any value but 0: the thirds are
+ * shown in turn, every flush locks the screen):
+ *   direct   the core draws straight into the hidden third;
+ *   resolve  (2026-12-28, supersampling with panning) the core draws into
+ *            the doubled back buffer of its own, as without triple buffering,
+ *            and the present filters it down into the hidden third.
+ * Where the frame is, its address and its rows, only direct moves to the
+ * screen. The sign tells the two apart: a test of it is as long as the
+ * test for 0 it replaced, and card.o keeps its size. */
+#define CARD_FLIP_DIRECT    1UL
+#define CARD_FLIP_RESOLVE   0x80000000UL
+#define CARD_DIRECT(k)      ((LONG) (k)->flip_on > 0)
+#define CARD_RESOLVE(k)     ((LONG) (k)->flip_on < 0)
 
 /* Run what the core built; with present, show the back buffer on the
  * screen. R2_OK, or the error that lost the context (k->lost set). */

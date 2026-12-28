@@ -1438,6 +1438,13 @@ static const struct BeamMode beam_mode_rb = { "1920x1080@50 RB", 1111.0, 1080.0,
                                      * until the beam is back above the reference */
 #define RX_NOHOLDPAIR 4096          /* PanPace without its own line-time pairs (0.16): FlipLine
                                      * learns only from BeamSampleB's pan-to-kick pair */
+/* 2026-12-28, supersampled (CARD_FLIP_RESOLVE): every pass goes into a back
+ * buffer of its own (R_OWN), and the flush with the present filters it, last
+ * of all, into the third. Only that flush asks about the third */
+#define RX_RESOLVE   8192
+#define RX_WAITLATE  16384          /* the Radeon's wait right in front of the resolve, not first */
+#define RX_MIDWAIT   32768          /* every flush asks, as when the core draws into the third */
+#define R_OWN        FLIP_N
 
 static double r_low = 0.95;         /* RX_R2LOW's refresh, of the true one */
 
@@ -1544,6 +1551,8 @@ struct RStats
                                  * back above the reference, 4 the beam in the blank, 5 gave up */
     long shared_by[6];          /* pans a blank took after the pan before, by how PanPace passed */
     long shared_latch[LATCHES]; /* ... by the latch model */
+    long mid_waits;             /* waits in flushes that draw into no third */
+    long over;                  /* waits past the blank the kick saw coming: a refresh for nothing */
     double stall, call_us, seconds;
     double pans_rate;           /* pans a refresh: the highest of the runs' means */
 };
@@ -1574,7 +1583,7 @@ struct RModel
     ULONG job_third;            /* the engine's job: its third, NONE */
     double job_end;
     long job_frame;             /* the frame it finishes, -2 part of one */
-    long content[FLIP_N];       /* the finished frame in each third, -1 none, -2 partly drawn */
+    long content[FLIP_N + 1];   /* the finished frame in each third, -1 none, -2 partly drawn */
     long last_shown;
     ULONG pending;              /* k->pending */
     double clock_base;          /* the E clock's offset */
@@ -2217,8 +2226,12 @@ static void RFlush(struct RModel *m, struct RStats *st, const struct RCfg *c, in
     double ep;
     double u;
     double t_safe;
+    double draw;
+    double t1;
     long k;
+    int into;
 
+    into = (present || !(m->var & RX_RESOLVE));
     st->flushes++;
     if (m->hs_at_safe)
     {
@@ -2263,7 +2276,7 @@ static void RFlush(struct RModel *m, struct RStats *st, const struct RCfg *c, in
     if (m->sm.leave != NONE)
         st->leave_bad++;
     d = m->sm.draw;
-    if (!(m->var & RX_NOB) && d < FLIP_N && (m->beam_left & (1UL << d)) != 0)
+    if (!(m->var & RX_NOB) && (into || (m->var & RX_MIDWAIT)) && d < FLIP_N && (m->beam_left & (1UL << d)) != 0)
         RBeamRef(m, st);
     /* the checker (off), OvLock; the locks: Radeon.card idles the engine */
     m->t += Rand(300.0, 1500.0);
@@ -2299,6 +2312,11 @@ static void RFlush(struct RModel *m, struct RStats *st, const struct RCfg *c, in
     /* the job: from the CP's arrival, or behind B's packet from the blank
      * of the mode the CRTC shows */
     tcp = m->t + Rand(2.0, 60.0);
+    /* a resolve: the frame's rest in the back buffer first */
+    draw = ((m->var & RX_RESOLVE) && present) ? gpu * Rand(0.0, 0.9) : 0.0;
+    t1 = tcp;
+    if (m->var & RX_WAITLATE)
+        tcp += draw;
     ts = tcp;
     if (wait)
     {
@@ -2311,13 +2329,24 @@ static void RFlush(struct RModel *m, struct RStats *st, const struct RCfg *c, in
                 ts = ep + BeamBlank(b, k + 1);
         }
         st->stall += ts - tcp;
+        if (!into)
+            st->mid_waits++;
+        if (ts - t1 > b->T)
+            st->over++;
     }
+    if (!(m->var & RX_WAITLATE))
+        ts += draw;                 /* what follows is the first pixel of the third */
+    if (!into)
+        d = R_OWN;
     /* on show until U, or until a hide RSync has not applied yet */
-    u = m->U[d];
-    if (d != m->reg && !m->hide_done && m->hs <= ts && m->hs < u)
-        u = m->hs;
-    if (ts < u)
-        st->tears++;
+    if (into)
+    {
+        u = m->U[d];
+        if (d != m->reg && !m->hide_done && m->hs <= ts && m->hs < u)
+            u = m->hs;
+        if (ts < u)
+            st->tears++;
+    }
     if (present)
     {
         if (frame - m->last_shown == 1)
@@ -2328,7 +2357,7 @@ static void RFlush(struct RModel *m, struct RStats *st, const struct RCfg *c, in
             st->age_more++;
     }
     m->job_third = d;
-    m->job_end = ts + gpu;
+    m->job_end = ts + gpu - draw;
     m->job_frame = present ? frame : -2;
     m->content[d] = -2;
     if (c->overlap)
@@ -2640,6 +2669,62 @@ static void RPrint(const char *tag, const char *name, const struct RStats *st)
                st->key_skips, st->line_across, st->line_hidden, st->ref_across);
 }
 
+/* Supersampled: the same bookkeeping, the third written by the last pass of
+ * the frame's last flush alone */
+static void TestResolve(void)
+{
+    static char name[200];
+    struct RStats st;
+    long over;
+    long waits;
+    double stall;
+    int ri;
+
+    over = 0;
+    waits = 0;
+    stall = 0.0;
+    for (ri = 0; ri < R_REGIMES; ri++)
+    {
+        RunRegime(ri, RX_R2 | RX_RESOLVE, 2000, &st);
+        sprintf(name, "supersampled, %s", r_regimes[ri].name);
+        regime = name;
+        RCheckAll(&st);
+        RCheckPace(&st, 0);
+        CHECK(st.mid_waits == 0, "a flush in the middle of a frame waited for the blank");
+        CHECK(st.over == 0, "the wait stood past the blank the kick saw coming");
+        printf("test_flip: supersampled, %-38s tears %ld, B waited in %ld of %ld frames, in mid-frame %ld\n",
+               r_regimes[ri].name, st.tears, st.b_waits, st.frames, st.mid_waits);
+        waits += st.b_waits;
+        stall += st.stall;
+    }
+    printf("test_flip: supersampled, the wait first in the flush: %ld waits, mean %.1f ms\n", waits,
+           waits ? stall / (double) waits / 1000.0 : 0.0);
+    /* the wait in front of the resolve instead: no tear either, but where
+     * the drawing before it outlasts the blank the kick saw coming, it
+     * stands until the next one */
+    waits = 0;
+    stall = 0.0;
+    for (ri = 0; ri < R_REGIMES; ri++)
+    {
+        RunRegime(ri, RX_R2 | RX_RESOLVE | RX_WAITLATE, 2000, &st);
+        sprintf(name, "supersampled, the wait in front of the resolve, %s", r_regimes[ri].name);
+        regime = name;
+        CHECK(st.tears == 0, "a tear");
+        waits += st.b_waits;
+        stall += st.stall;
+        over += st.over;
+    }
+    regime = "supersampled";
+    CHECK(over > 0, "the model sees no refresh lost with the wait in front of the resolve");
+    printf("test_flip: supersampled, the wait in front of the resolve instead: %ld waits, mean %.1f ms, %ld of them "
+           "past the blank the kick saw coming\n", waits, waits ? stall / (double) waits / 1000.0 : 0.0, over);
+    RunRegime(R_NEAR60, RX_R2 | RX_RESOLVE | RX_MIDWAIT, 2000, &st);
+    CHECK(st.mid_waits > 0, "the model sees no wait in mid-frame when every flush asks");
+    printf("test_flip: supersampled, every flush asking: %ld waits in mid-frame\n", st.mid_waits);
+    RunRegime(R_FAST, RX_NOB | RX_NOPACE | RX_RESOLVE, 2000, &st);
+    CHECK(st.tears > 0, "the model sees no tear without cure B");
+}
+
 static void TestRunR(void)
 {
     static char name[200];
@@ -2899,6 +2984,7 @@ static void TestRunR(void)
     printf("test_flip: R2 with a bound under the refresh tears near the refresh: 0.95 T in B without PanPace %ld; in B "
            "and PanPace 0.95 T %ld, 0.8 T %ld\n",
            tears[0], tears[1], tears[2]);
+    TestResolve();
 }
 
 /* 3. TestBeam's rows for R: the third rests a 68k frame before the next

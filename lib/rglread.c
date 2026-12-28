@@ -95,18 +95,19 @@ static void RowArgb(ULONG *out, const UBYTE *p, ULONG n, ULONG fmt)
 /* The frame's bitmap: k->b[]'s index */
 static ULONG FrameIndex(const struct Card *k)
 {
-    return (k->kind == CARD_KIND_BITMAP || k->flip_on) ? CARD_SCREEN : CARD_TARGET;
+    return (k->kind == CARD_KIND_BITMAP || CARD_DIRECT(k)) ? CARD_SCREEN : CARD_TARGET;
 }
 
 /* Triple buffering: the byte offset of the third drawn into (shot: the
  * newest finished frame -- kicked (now finished), else waiting to be shown,
- * else shown); 0 otherwise */
-static ULONG FrameThird(const struct Card *k, ULONG shot)
+ * else shown); 0 otherwise -- supersampled too: the frame is in the doubled
+ * back buffer, the third holds what the present made of it */
+static ULONG FrameThird(const struct Card *k, ULONG idx, ULONG shot)
 {
     struct CardFlip *f;
     ULONG i;
 
-    if (!k->flip_on)
+    if (idx != CARD_SCREEN || k->kind == CARD_KIND_BITMAP)
         return 0;
     f = k->flip;
     i = f->sm.draw;
@@ -116,14 +117,14 @@ static ULONG FrameThird(const struct Card *k, ULONG shot)
     return i * f->panel;
 }
 
-/* Inside a lock of the frame's bitmap (ri from it): the frame's first
- * pixel (the top row), bytes a row, colour format */
-static UBYTE *FrameBase(const struct Card *k, const struct RenderInfo *ri, ULONG third,
+/* Inside a lock of the frame's bitmap (ri from it; idx: FrameIndex's): the
+ * frame's first pixel (the top row), bytes a row, colour format */
+static UBYTE *FrameBase(const struct Card *k, ULONG idx, const struct RenderInfo *ri, ULONG third,
                         ULONG *bpr, ULONG *fmt)
 {
     ULONG gpu;
 
-    if (k->kind == CARD_KIND_BITMAP || k->flip_on)
+    if (idx == CARD_SCREEN)
     {
         *bpr = (ULONG) ri->BytesPerRow;
         *fmt = k->show_format;
@@ -149,7 +150,7 @@ static BOOL ReadRows(struct Rgl *r, LONG x0, LONG x1, LONG y0, LONG y1,
     struct RenderInfo ri;
     ULONG *buf;
     UBYTE *base;
-    ULONG bpr, bpp, fmt, i;
+    ULONG bpr, bpp, fmt, i, idx;
     LONG lock;
     LONG row;
 
@@ -169,9 +170,10 @@ static BOOL ReadRows(struct Rgl *r, LONG x0, LONG x1, LONG y0, LONG y1,
     }
     Card_Obtain();                  /* no other card's frame while this one is read (W3) */
     (void) Card_WaitIdle(k);
-    b = &k->b[FrameIndex(k)];
+    idx = FrameIndex(k);
+    b = &k->b[idx];
     bm = b->bm;
-    i = FrameThird(k, read_shot);   /* the third drawn into; for the shot the newest */
+    i = FrameThird(k, idx, read_shot);      /* the third drawn into; for the shot the newest */
     if (bm == NULL || b->lock != 0)
     {
         Card_Release();
@@ -187,7 +189,7 @@ static BOOL ReadRows(struct Rgl *r, LONG x0, LONG x1, LONG y0, LONG y1,
         return FALSE;
     }
     bpp = k->bpp;
-    base = FrameBase(k, &ri, i, &bpr, &fmt);
+    base = FrameBase(k, idx, &ri, i, &bpr, &fmt);
     for (row = y0; row < y1; row++)
     {
         RowArgb(buf, base + (ULONG) ((LONG) k->height - 1 - row) * bpr + (ULONG) x0 * bpp,
@@ -695,7 +697,7 @@ GLboolean Hook_MGLLockBack(GLcontext context, MGLLockInfo *info)
     (void) Card_WaitIdle(k);
     idx = FrameIndex(k);
     b = &k->b[idx];
-    third = FrameThird(k, 0);
+    third = FrameThird(k, idx, 0);
     if (k->lost != 0 || b->bm == NULL || b->lock != 0)
     {
         Card_Release();
@@ -711,7 +713,7 @@ GLboolean Hook_MGLLockBack(GLcontext context, MGLLockInfo *info)
     b->lock = lock;                 /* the card's slot: its flushes leave the bitmap alone */
     r->lb_lock = lock;
     r->lb_index = idx;
-    base = FrameBase(k, &ri, third, &bpr, &fmt);
+    base = FrameBase(k, idx, &ri, third, &bpr, &fmt);
     Card_Release();
     LockInfo(r, info, base, bpr, fmt);
     return GL_TRUE;
@@ -1136,6 +1138,7 @@ static void VramRequester(const char *msg)
     EasyRequest(NULL, &es, NULL, (ULONG) msg);
 }
 
-/* rglread.o at 8664 bytes, 0.75's size (as cardview.c's pad, 2026-12-24):
+/* rglread.o at 8664 bytes, 0.75's size (as vprog.c's pad, 2026-12-24; 8
+ * until 2026-12-28, FrameIndex's result handed on instead of three tests):
  * nothing reads it */
-const char RglRead_LayoutPad[8] = "pad";
+const char RglRead_LayoutPad[32] = "layout pad (rglread.c)";

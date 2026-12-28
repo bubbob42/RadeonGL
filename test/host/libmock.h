@@ -24,12 +24,12 @@ typedef LONG BPTR;
 #define MODE_NEWFILE    1006L
 #define OFFSET_END      1L
 
-struct MsgPort { int mp; };
+struct MsgPort { APTR mp_SigTask; UBYTE mp_SigBit; };
 struct EClockVal { ULONG ev_hi, ev_lo; };
 struct FileHandle { APTR fh_Type; };
 #define NT_PROCESS      13
-struct Node { char *ln_Name; UBYTE ln_Type; };
-struct Task { struct Node tc_Node; };
+struct Node { char *ln_Name; UBYTE ln_Type; BYTE ln_Pri; };
+struct Task { struct Node tc_Node; APTR tc_UserData; };
 struct Process { struct Task pr_Task; BPTR pr_CLI; };
 struct CommandLineInterface { LONG cli_CommandName; };
 struct SignalSemaphore { struct Node ss_Link; };
@@ -59,5 +59,7 @@ void SetWindowTitles(struct Window *w, UBYTE *title, UBYTE *screen);
 ULONG GetVPModeID(struct ViewPort *vp);
 #define P96BD_LargestFreeMemory 0x80020065UL
 void p96GetBoardDataTagList(ULONG board, struct TagItem *t);
+
+#include "cardmock.h"
 
 #endif

@@ -1263,7 +1263,8 @@ build/host/test_fboprog: build/host/test_fboprog.o build/host/r200sim.o $(HOST_C
 LIBSHIM := build/host/libshim
 LIBSHIM_H := exec/interrupts exec/tasks exec/memory exec/ports dos/dos dos/dosextens dos/var intuition/intuition \
              intuition/intuitionbase intuition/screens graphics/gfx devices/timer proto/exec proto/dos proto/intuition \
-             proto/graphics libraries/Picasso96 proto/Picasso96
+             proto/graphics libraries/Picasso96 proto/Picasso96 exec/io dos/dostags utility/tagitem graphics/view \
+             graphics/rastport graphics/modeid graphics/displayinfo hardware/intbits proto/timer
 LIBSHIM_CFLAGS := -O1 -std=gnu99 -Wall -Wextra -Werror -fno-strict-aliasing -ffp-contract=off \
                   -Wno-pointer-sign -Wno-pointer-to-int-cast -Wno-int-to-pointer-cast \
                   -ffunction-sections -fdata-sections
@@ -1275,7 +1276,7 @@ LIBSHIM_LINK := -Wl,-dead_strip
 endif
 LIBSHIM_INC = $(HOST_INC) -Ilib -Ibuild/rgl -Ibuild/host -I$(LIBSHIM) -I$(MGL31_SDK_INC)
 LIBSHIM_DEPS := $(wildcard lib/*.h) $(CORE_HDRS) $(R200_HDRS) build/rgl/rgl_dispatch.h test/host/libmock.h \
-                test/host/p96mock.h $(LIBSHIM)/made
+                test/host/p96mock.h test/host/cardmock.h $(LIBSHIM)/made
 $(LIBSHIM)/made: Makefile
 	@for h in $(LIBSHIM_H); do mkdir -p $(LIBSHIM)/$$(dirname $$h); \
 	    echo '#include "libmock.h"' > $(LIBSHIM)/$$h.h; done; touch $@
@@ -1299,6 +1300,22 @@ build/host/test_ss: build/host/test_ss.o build/host/lib_rglss.o build/host/lib_r
                     build/host/lib_rglglut.o build/host/lib_rgltable.o build/host/lib_rgldlist.o build/host/lib_rglsplit.o \
                     build/host/r200sim.o $(HOST_CORE_OBJS) $(HOST_R200_OBJS)
 	$(HOSTCC) $^ $(LIBSHIM_LINK) -o $@ -lm
+# Supersampling with triple buffering by panning (2026-12-28): the library's
+# own card.c, cardflip.c, cardwait.c, rglss.c, rglread.c and the rest around
+# them on a model of the board -- video RAM, the command processor, the beam,
+# ScrollVPort. The two with 68k assembler get noasm.h; rglread.c's lock has a
+# name of its own here (the 68k reads the pixels as bytes)
+SSF_LIB := card cardflip cardwait cardview cardheap cardmem rgl rglss rgl31 rgldlist rgltable rglglut rglsplit
+SSF_OBJS := $(if $(filter Linux,$(shell uname)),$(SSF_LIB:%=build/host/lib_%.o) build/host/ssf_rglread.o)
+build/host/lib_card.o build/host/lib_cardwait.o: LIBSHIM_CFLAGS += -include test/host/noasm.h -Wno-unused-variable
+build/host/lib_card.o build/host/lib_cardwait.o: test/host/noasm.h
+build/host/ssf_rglread.o: lib/rglread.c $(LIBSHIM_DEPS)
+	$(HOSTCC) $(LIBSHIM_CFLAGS) $(LIBSHIM_INC) -Dp96LockBitMap=ReadLockBitMap -c $< -o $@
+build/host/test_ssflip.o: test/host/test_ssflip.c test/host/testkit.h test/host/r200sim.h $(LIBSHIM_DEPS)
+	$(HOSTCC) $(LIBSHIM_CFLAGS) $(LIBSHIM_INC) -c $< -o $@
+build/host/test_ssflip: build/host/test_ssflip.o $(SSF_OBJS) build/host/r200sim.o $(HOST_CORE_OBJS) \
+                        $(filter-out build/host/r2cp.o build/host/r2ucode.o,$(HOST_R200_OBJS))
+	$(HOSTCC) $^ $(LIBSHIM_LINK) -o $@ -lm
 # Large vertex programs through the library's own rglprog.c (2026-12-27): the
 # limits, the errors, the memory
 build/host/test_vplib.o: test/host/test_vplib.c test/host/testkit.h $(LIBSHIM_DEPS) $(VPLARGE_H) \
@@ -1318,7 +1335,7 @@ build/host/r200view: build/host/r200view.o build/host/r200sim.o
 	$(HOSTCC) $^ -o $@ -lm
 
 .PHONY: test
-test: build/host/test_r200 build/host/test_core build/host/test_sim build/host/test_pvs build/host/test_tex13 build/host/test_fshader build/host/test_afs build/host/test_vprog build/host/test_sprite build/host/test_fog build/host/test_fogsame build/host/test_vplarge build/host/test_vplib build/host/test_fboprog build/host/test_fbolist build/host/test_ss build/host/test_split build/host/test_autolock build/host/r200view build/host/test_flip build/host/test_cardmem build/host/test_prefs
+test: build/host/test_r200 build/host/test_core build/host/test_sim build/host/test_pvs build/host/test_tex13 build/host/test_fshader build/host/test_afs build/host/test_vprog build/host/test_sprite build/host/test_fog build/host/test_fogsame build/host/test_vplarge build/host/test_vplib build/host/test_fboprog build/host/test_fbolist build/host/test_ss build/host/test_ssflip build/host/test_split build/host/test_autolock build/host/r200view build/host/test_flip build/host/test_cardmem build/host/test_prefs
 	./build/host/test_r200
 	./build/host/test_core
 	./build/host/test_sim
@@ -1336,6 +1353,7 @@ test: build/host/test_r200 build/host/test_core build/host/test_sim build/host/t
 	./build/host/test_fboprog
 	./build/host/test_fbolist
 	./build/host/test_ss
+	./build/host/test_ssflip
 	./build/host/test_split
 	./build/host/test_autolock
 	./build/host/test_flip

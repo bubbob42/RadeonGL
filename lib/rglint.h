@@ -134,7 +134,8 @@ MGLDispatchTable *Shell_TaskTable(void);
 /* rgl.c: the bodies of four hooks whose Hook_ entries are rglread.c's
  * (they give mglLockBack's lock back first; rgl.o keeps its size) */
 void Rgl_DeleteContext(GLcontext context);
-void Rgl_SwitchDisplay(GLcontext context);
+void Rgl_SwitchDisplay(GLcontext context);              /* rglss.c, then: */
+void Rgl_SwitchDisplayBase(GLcontext context);          /* rgl.c */
 void Rgl_UnlockDisplay(GLcontext context);
 GLboolean Rgl_ResizeContext(GLcontext context, GLsizei width, GLsizei height);     /* rglss.c, round */
 GLboolean Rgl_ResizeContextBase(GLcontext context, GLsizei width, GLsizei height);

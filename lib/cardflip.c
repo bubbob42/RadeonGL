@@ -51,6 +51,15 @@
  * 32.1 fps at 1280 x 720 (vsync copy 29.9, the copy without vsync 32.2),
  * 30.6 at 1920 x 1080 (22.4, 28.7). ChangeScreenBuffer keeps one above.
  *
+ * With supersampling (2026-12-28; card.h CARD_FLIP_RESOLVE) the core draws
+ * into the doubled back buffer of its own, over one flush or several, and
+ * the flush that carries the present filters it down into the third that
+ * is neither shown nor about to be (rglss.c CardFlip_Present, src/core/
+ * ssaa.c). The bookkeeping, the pan at the next flush's start and cure B
+ * are the same; only that last flush may wait for the third. Up to 0.77
+ * supersampling switched triple buffering off; with RadeonGLFlip=csb it
+ * still does.
+ *
  * RadeonGLFlip=csb (2026-11-12): the corrected ChangeScreenBuffer way, to
  * be measured against the panning on the card -- the NDK's documented
  * recipe (docs/p96-changescreenbuffer-audit.md, route 1):
@@ -344,7 +353,7 @@ static void Pan(struct Card *k, ULONG i)
 
     vp = &k->scr->ViewPort;
     vp->RasInfo->RxOffset = 0;
-    vp->RasInfo->RyOffset = (WORD) (i * k->height);
+    vp->RasInfo->RyOffset = (WORD) (i * k->show_h);     /* (k->height: twice that supersampled) */
     ScrollVPort(vp);
 }
 
@@ -1920,8 +1929,15 @@ void CardFlip_Safe(struct Card *k)
 {
     struct CardFlip *f;
     ULONG to;
+    BOOL into;
 
     f = k->flip;
+    /* does this flush draw into the third? Always when the core draws
+     * straight into it; supersampled (CARD_FLIP_RESOLVE) only the one with
+     * the present, whose last pass fills it: a flush in the middle of a
+     * frame pans, and waits for nothing else */
+    into = (BOOL) (!CARD_RESOLVE(k) || f->swap != 0);
+    f->swap = 0;
     f->beam_go = 0;                 /* a flush that left before its kick decided nothing */
     f->a_valid = 0;
     if (f->mode == CARD_FLIP_CSB)
@@ -1935,7 +1951,7 @@ void CardFlip_Safe(struct Card *k)
     {
         /* 0.15's way (RadeonGLHelperPri set): the helper pans */
         Expire(f);
-        if (FlipSm_MustWait(&f->sm))
+        if (into && FlipSm_MustWait(&f->sm))
             WaitSafe(k, f);
     }
     else if ((f->sm.kick != NONE || f->sm.ready != NONE) && EngineIdle(k, f))
@@ -1963,8 +1979,12 @@ void CardFlip_Safe(struct Card *k)
             }
         }
     }
-    /* the third drawn into, by the beam (cure B) */
-    if (f->sm.draw < CARD_FLIP_N && (f->beam_left & (1UL << f->sm.draw)) != 0)
+    /* the third drawn into, by the beam (cure B). The Radeon's wait goes
+     * first in this flush's part of the ring with a resolve too, not right
+     * in front of it: the engine is idle at the kick, so the CP is at the
+     * wait before the blank the 68k saw coming. Behind the frame's drawing
+     * it might get there after that blank, and would stand a whole refresh */
+    if (into && f->sm.draw < CARD_FLIP_N && (f->beam_left & (1UL << f->sm.draw)) != 0)
         BeamRef(k, f);
 }
 
@@ -2058,7 +2078,9 @@ void CardFlip_Settled(struct Card *k)
     FlipSm_Settled(&f->sm);
 }
 
-void CardFlip_Present(struct Card *k)
+/* (2026-12-28: rglss.c's CardFlip_Present is in front of it: supersampled,
+ * the resolve first) */
+void CardFlip_PresentBase(struct Card *k)
 {
     struct CardFlip *f;
     struct BitMap *bm;
@@ -2138,7 +2160,7 @@ void CardFlip_After(struct Card *k)
          * the next frame draws into the third the present chose */
         old = f->sm.draw;
         FlipSm_Ran(&f->sm, (BOOL) (k->pending != 0), f->next);
-        if (f->sm.draw != old)
+        if (f->sm.draw != old && !CARD_RESOLVE(k))      /* (a resolve: the core's target stays) */
         {
             if (f->mode == CARD_FLIP_CSB)
                 k->b[CARD_SCREEN].bm = f->sb[f->sm.draw]->sb_BitMap;   /* the next flush locks it */

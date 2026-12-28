@@ -713,11 +713,11 @@ static void DisplayPriority(struct Card *k);
 
 static void TargetAt(struct Card *k, ULONG *color, ULONG *depth)
 {
-    if (k->kind == CARD_KIND_BITMAP || k->flip_on)
+    if (k->kind == CARD_KIND_BITMAP || CARD_DIRECT(k))
     {
         /* W1: the program's bitmap is the colour buffer, ours the depth
          * (triple buffering: the third of the GL screen drawn into) */
-        *color = k->b[CARD_SCREEN].gpu + (k->flip_on ? k->flip->sm.draw * k->flip->panel : 0UL);
+        *color = k->b[CARD_SCREEN].gpu + (CARD_DIRECT(k) ? k->flip->sm.draw * k->flip->panel : 0UL);
         *depth = Align4k(k->b[CARD_TARGET].gpu);
         return;
     }
@@ -1152,7 +1152,7 @@ static LONG CardFlush(struct Card *k, BOOL present, BOOL wait)
     scr_ok = FALSE;
     if (k->flip_on)
         CardFlip_Safe(k);           /* the buffer drawn into off the display */
-    tail = ~0UL;
+    tail = (ULONG) ~0UL;
     /* a window's frame is blitted, a bitmap's read by the program, right
      * after this: the Radeon must have finished the copy (no overlap) */
     if (present && k->kind != CARD_KIND_SCREEN)
@@ -1271,8 +1271,9 @@ static LONG CardFlush(struct Card *k, BOOL present, BOOL wait)
     if (present && (k->kind == CARD_KIND_BITMAP || k->flip_on))
     {
         /* drawn into the program's bitmap (or the screen buffer) already:
-         * nothing to copy; triple buffering ends the frame and takes the
-         * next one's buffer from this lock */
+         * nothing to copy; triple buffering ends the frame (supersampled:
+         * filters it into its third first) and takes the next one's buffer
+         * from this lock */
         if (k->flip_on)
             CardFlip_Present(k);
         k->presents++;
@@ -1476,7 +1477,7 @@ unlock:
     rgl_pending = k->pending;
 #endif
     WHERE(10, k->pending);
-    if (tail != ~0UL)
+    if (tail != (ULONG) ~0UL)
         OvUnlock(k, tail);
     us = HwClock(k);
     if (us > k->lock_us_max)
@@ -1780,7 +1781,7 @@ static BOOL OpenInputWindow(struct Card *k)
     t[0].ti_Tag = WA_CustomScreen;  t[0].ti_Data = (ULONG) k->scr;
     t[1].ti_Tag = WA_Left;          t[1].ti_Data = 0;
     t[2].ti_Tag = WA_Top;           t[2].ti_Data = 0;
-    t[3].ti_Tag = WA_Width;         t[3].ti_Data = k->width;
+    t[3].ti_Tag = WA_Width;         t[3].ti_Data = k->show_w;   /* (k->width: twice that supersampled) */
     t[4].ti_Tag = WA_Height;        t[4].ti_Data = (ULONG) k->scr->Height;   /* triple buffering: all three thirds */
     t[5].ti_Tag = WA_Backdrop;      t[5].ti_Data = TRUE;
     t[6].ti_Tag = WA_Borderless;    t[6].ti_Data = TRUE;
@@ -1856,8 +1857,10 @@ static struct Screen *OpenIntuiScreen(struct Card *k, ULONG id, ULONG w, ULONG h
 
 /* 2026-12-24: what went from here to cardmem.c (FormatWhy) less what was
  * added since 0.75; CardFlush, which GCC emits behind this, keeps its place
- * (tools/hot_layout.py). Code added in front of it: take it from here. */
-const UBYTE Card_LayoutPad[380] = { 0 };
+ * (tools/hot_layout.py). Code added in front of it: take it from here.
+ * (380 until 2026-12-28: CARD_DIRECT's tests made AllocTarget and Card_Open
+ * 44 bytes shorter.) */
+const UBYTE Card_LayoutPad[424] = { 0 };
 
 /* The GL screen closed the way it was opened; FALSE while a visitor window
  * holds it */
@@ -1971,7 +1974,7 @@ static BOOL AllocTarget(struct Card *k, char *why, ULONG whylen)
 
     k->depth_pitch = (k->width + 63) & ~63UL;
     k->depth_bytes = Align4k(k->depth_pitch * ((k->height + 15) & ~15UL) * 2);
-    if (k->kind == CARD_KIND_BITMAP || k->flip_on)
+    if (k->kind == CARD_KIND_BITMAP || CARD_DIRECT(k))
     {
         /* W1: the colour buffer is the program's bitmap (k->pitch from its
          * rows, Card_OpenBitMap) or the tall GL screen (CardFlip_Open);
@@ -2512,7 +2515,7 @@ static ULONG CardOpen(struct Card *k, ULONG w, ULONG h, ULONG depth, ULONG modei
         res = OpenRest(k, check, why, whylen);
     /* triple buffering: the first screen buffer's address (OpenRest's lock
      * had the target only) */
-    if (res == CARD_OK && k->flip_on && LockBm(k, CARD_SCREEN, FALSE))
+    if (res == CARD_OK && CARD_DIRECT(k) && LockBm(k, CARD_SCREEN, FALSE))
     {
         k->color_gpu = k->b[CARD_SCREEN].gpu + k->flip->sm.draw * k->flip->panel;
         UnlockBm(k, CARD_SCREEN);
