@@ -115,7 +115,8 @@ static struct Rgl *snap_rgl[RGLPORT_MAXCTX];    /* rp_Ctx[i] is snap_rgl[i]'s */
 /* what a context holds on the board: its target (colour + depth), ring and
  * texture heap, a screen's buffers (three with triple buffering), a
  * window's own show bitmap; a bitmap context's colour buffer is the
- * program's */
+ * program's. The screen at its own size: supersampling doubles the target
+ * alone (up to 0.77 it was counted at the target's) */
 static ULONG CtxBytes(struct Rgl *r)
 {
     struct Card *k;
@@ -126,7 +127,7 @@ static ULONG CtxBytes(struct Rgl *r)
     k = &r->rad;
     n = k->b[CARD_TARGET].bytes + k->b[CARD_RING].bytes + k->b[CARD_HEAP].bytes;
     if (k->kind == CARD_KIND_SCREEN)
-        n += k->width * k->height * k->bpp * (k->flip_on ? 3UL : 1UL);
+        n += k->show_w * k->show_h * k->bpp * (k->flip_on ? 3UL : 1UL);
     else if (k->kind == CARD_KIND_WINDOW)
         n += k->b[CARD_SCREEN].bytes;
     return n;

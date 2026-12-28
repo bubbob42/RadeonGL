@@ -1780,7 +1780,7 @@ static BOOL OpenInputWindow(struct Card *k)
     t[0].ti_Tag = WA_CustomScreen;  t[0].ti_Data = (ULONG) k->scr;
     t[1].ti_Tag = WA_Left;          t[1].ti_Data = 0;
     t[2].ti_Tag = WA_Top;           t[2].ti_Data = 0;
-    t[3].ti_Tag = WA_Width;         t[3].ti_Data = k->width;
+    t[3].ti_Tag = WA_Width;         t[3].ti_Data = k->show_w;   /* (k->width: twice that supersampled) */
     t[4].ti_Tag = WA_Height;        t[4].ti_Data = (ULONG) k->scr->Height;   /* triple buffering: all three thirds */
     t[5].ti_Tag = WA_Backdrop;      t[5].ti_Data = TRUE;
     t[6].ti_Tag = WA_Borderless;    t[6].ti_Data = TRUE;
