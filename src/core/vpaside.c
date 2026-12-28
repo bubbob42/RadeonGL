@@ -26,8 +26,9 @@
 #include "core.h"
 #include "coreint.h"
 
-/* outside glBegin; the answer is for VProg_AsideEnd */
-ULONG VProg_Aside(struct Core *c)
+/* outside glBegin; the answer is for VProg_AsideEnd. Both come through
+ * texproj.c, which takes a generated Q aside as well (2026-12-28) */
+ULONG VProg_AsideBase(struct Core *c)
 {
     struct CoreVPState *s;
     ULONG was;
@@ -43,7 +44,7 @@ ULONG VProg_Aside(struct Core *c)
     return was;
 }
 
-void VProg_AsideEnd(struct Core *c, ULONG was)
+void VProg_AsideEndBase(struct Core *c, ULONG was)
 {
     if (was & 1)
         VProg_Enable(c, 1);

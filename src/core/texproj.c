@@ -37,6 +37,15 @@
  * shader the kinds are the shader's (vprog.c FsSend), the four coordinates
  * stay: it reads the q of the matrix with an STQ swizzle.
  *
+ * glTexGen for R and Q. The planes are the rows of the TCL's matrix, and up to
+ * 0.77 only S's and T's were: glTexGen took R's and Q's without an error and
+ * without an effect. The classic projection, a light's or a shadow's picture
+ * thrown on the scene, is all four, with or without a texture matrix behind
+ * them.
+ * Now they are rows 2 and 3 (Generated, Texgen_Update), and a q row they make
+ * is divided by as a texture matrix's own. What the TCL cannot do is under
+ * Generated.
+ *
  * Texgen_Update, a unit's texture matrix and planes as the TCL's matrix, came
  * from texfinal.c, glTexGen from texgen.c. What texgen.c says of the registers
  * holds here.
@@ -193,7 +202,93 @@ void Sprite_Post(struct Core *c)
 
 /* --- glTexGen, glEnable(GL_TEXTURE_GEN_S ..) ------------------------------------------------ */
 
+#define TG_INPUT_OBJ    8UL
+#define TG_INPUT_EYE    9UL
+#define TG_INPUT_NORMAL 0xaUL       /* GL_NORMAL_MAP (GL 1.3 phase 1, tex13.c) */
+#define TG_INPUT_REFLECT 0xbUL      /* GL_REFLECTION_MAP */
+#define TG_INPUT_SPHERE 0xdUL
+#define TG_COMP_S       1UL         /* tg_on's bits, too */
+#define TG_COMP_T       2UL
+#define TG_COMP_R       4UL
+#define TG_COMP_Q       8UL
+
 static const float ident[16] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
+
+/* What R and Q have more than struct Core's fields for S and T, from the first
+ * plane of theirs a program sets (most set none) */
+struct CoreTexgen
+{
+    ULONG q_mode[CORE_UNITS];           /* 0: GL_EYE_LINEAR (R's: tg_r_mode) */
+    float obj[CORE_UNITS][2][4];        /* GL_OBJECT_PLANE of R and Q */
+    float eye[CORE_UNITS][2][4];        /* GL_EYE_PLANE, in eye coordinates */
+};
+
+/* Coordinate k's plane (0 S .. 3 Q) for a linear mode; R's and Q's are 0 0 0 0
+ * until they are set */
+static const float *Plane(const struct Core *c, ULONG u, ULONG k, ULONG mode)
+{
+    static const float none[4] = { 0, 0, 0, 0 };
+
+    if (k < 2)
+        return (mode == GL_OBJECT_LINEAR) ? c->tg_obj[u][k] : c->tg_eye[u][k];
+    if (c->tg_more == NULL)
+        return none;
+    return (mode == GL_OBJECT_LINEAR) ? c->tg_more->obj[u][k - 2] : c->tg_more->eye[u][k - 2];
+}
+
+static ULONG ModeOf(const struct Core *c, ULONG u, ULONG k)
+{
+    ULONG mode;
+
+    if (k < 2)
+        return c->tg_mode[u][k];
+    mode = (k == 2) ? c->tg_r_mode[u] : (c->tg_more != NULL) ? c->tg_more->q_mode[u] : 0UL;
+    return (mode != 0) ? mode : (ULONG) GL_EYE_LINEAR;
+}
+
+/* A unit's texgen mode: that of the first of S, T, R, Q that is on (they share
+ * one input) */
+static ULONG Mode(const struct Core *c, ULONG u)
+{
+    ULONG k;
+
+    for (k = 0; k < 3; k++)
+        if ((c->tg_on[u] >> k) & 1)
+            break;
+    return ModeOf(c, u, k);
+}
+
+/* The coordinates the TCL generates of those that are on. S and T are, by the
+ * unit's mode. R as a part of a reflection or normal map; R and Q by a plane of
+ * their own (Mesa r200_validate_texgen; 2026-12-28, stored only before) when
+ * the unit's mode is linear and theirs, too. The planes read the texgen input
+ * behind COMP: x and y are the position's only where S and T are generated, so
+ * a plane of R or Q with an x beside an S of the vertex cannot be done (Mesa
+ * falls back to software), nor a plane beside a sphere, reflection or normal
+ * map. Such an R or Q is the vertex's, as up to 0.77 */
+static ULONG Generated(const struct Core *c, ULONG u, ULONG mode)
+{
+    const float *p;
+    ULONG on;
+    ULONG gen;
+    ULONG k;
+
+    on = c->tg_on[u];
+    gen = on & (TG_COMP_S | TG_COMP_T);
+    if (mode == GL_REFLECTION_MAP || mode == GL_NORMAL_MAP)
+        return gen | (on & TG_COMP_R);
+    if (mode == GL_SPHERE_MAP)
+        return gen;
+    for (k = 2; k < 4; k++)
+    {
+        if (!((on >> k) & 1) || ModeOf(c, u, k) != mode)
+            continue;
+        p = Plane(c, u, k, mode);
+        if ((p[0] == 0.0f || (on & TG_COMP_S)) && (p[1] == 0.0f || (on & TG_COMP_T)))
+            gen |= 1UL << k;
+    }
+    return gen;
+}
 
 /* Which units take a sphere map (they need normals and the local viewer),
  * and whether any needs the eye position (sphere or eye linear) */
@@ -206,9 +301,11 @@ static void Needs(struct Core *c)
     c->tg_eyepos = 0;
     for (u = 0; u < CORE_UNITS; u++)
     {
-        if ((c->tg_on[u] & 7) == 0)
+        if (c->tg_on[u] == 0)
             continue;
-        m = TEXGEN_MODE(c, u);
+        m = Mode(c, u);
+        if ((c->tg_on[u] & 7) == 0 && Generated(c, u, m) == 0)
+            continue;               /* a Q alone that stays the vertex's */
         /* tg_sphere: the units whose coordinates need the normals (and the
          * local viewer): sphere, reflection and normal maps */
         if (m == GL_SPHERE_MAP || m == GL_REFLECTION_MAP || m == GL_NORMAL_MAP)
@@ -292,11 +389,61 @@ static BOOL Invert(float *out, const float *m)
     return TRUE;
 }
 
+static BOOL More(struct Core *c)
+{
+    if (c->tg_more == NULL)
+        c->tg_more = (struct CoreTexgen *) c->env.alloc(c->env.env, sizeof(struct CoreTexgen));
+    if (c->tg_more != NULL)
+        return TRUE;
+    Core_Error(c, GL_OUT_OF_MEMORY);
+    return FALSE;
+}
+
+/* Core_Free's call: a context's end */
+void Compat_Free(struct Core *c)
+{
+    if (c->tg_more != NULL)
+        c->env.free(c->env.env, c->tg_more, sizeof(struct CoreTexgen));
+    c->tg_more = NULL;
+    Compat_FreeBase(c);
+}
+
+/* A rectangle of the library's own (rgl31.c PxBegin): it turns unit 0's S and T
+ * off, and a Q by its plane would divide the picture's coordinates. In the
+ * answer it is 8, above the bits of vpaside.c */
+static void UnitQ(struct Core *c, ULONG on)
+{
+    ULONG u;
+
+    u = c->active_unit;
+    c->active_unit = 0;
+    Core_TexGenEnable(c, GL_TEXTURE_GEN_Q, on);
+    c->active_unit = u;
+}
+
+ULONG VProg_Aside(struct Core *c)
+{
+    ULONG q;
+
+    q = c->tg_on[0] & TG_COMP_Q;
+    if (q)
+        UnitQ(c, 0);
+    return VProg_AsideBase(c) | q;
+}
+
+void VProg_AsideEnd(struct Core *c, ULONG was)
+{
+    if (was & TG_COMP_Q)
+        UnitQ(c, 1);
+    VProg_AsideEndBase(c, was & ~TG_COMP_Q);
+}
+
 void Core_TexGenfv(struct Core *c, ULONG coord, ULONG pname, const float *v, ULONG n)
 {
     ULONG u;
     ULONG k;
     ULONG mode;
+    float *p;
     float inv[16];
 
     if (IN_BEGIN(c))
@@ -310,69 +457,51 @@ void Core_TexGenfv(struct Core *c, ULONG coord, ULONG pname, const float *v, ULO
         return;
     }
     u = c->active_unit;
-    if (coord == GL_R || coord == GL_Q)
+    k = (coord == GL_S) ? 0 : (coord == GL_T) ? 1 : (coord == GL_R) ? 2 : 3;
+    if (pname == GL_TEXTURE_GEN_MODE)
     {
-        /* R: reflection and normal maps for cube maps (GL 1.3 phase 1);
-         * linear modes and Q are stored, not generated */
-        if (pname == GL_TEXTURE_GEN_MODE)
-        {
-            mode = (ULONG) v[0];
-            if (mode != GL_OBJECT_LINEAR && mode != GL_EYE_LINEAR && mode != GL_REFLECTION_MAP
-                && mode != GL_NORMAL_MAP && (mode != GL_SPHERE_MAP || coord == GL_Q))
-            {
-                Core_Error(c, GL_INVALID_ENUM);
-                return;
-            }
-            if (coord == GL_R)
-                c->tg_r_mode[u] = mode;
-        }
-        else if ((pname != GL_OBJECT_PLANE && pname != GL_EYE_PLANE) || n < 4)
+        mode = (ULONG) v[0];
+        if (mode != GL_OBJECT_LINEAR && mode != GL_EYE_LINEAR && mode != GL_REFLECTION_MAP
+            && mode != GL_NORMAL_MAP && (mode != GL_SPHERE_MAP || coord == GL_Q))
         {
             Core_Error(c, GL_INVALID_ENUM);
             return;
         }
-        Changed(c);
-        return;
-    }
-    k = (coord == GL_S) ? 0 : 1;
-    switch (pname)
-    {
-        case GL_TEXTURE_GEN_MODE:
-            mode = (ULONG) v[0];
-            if (mode != GL_OBJECT_LINEAR && mode != GL_EYE_LINEAR && mode != GL_SPHERE_MAP
-                && mode != GL_REFLECTION_MAP && mode != GL_NORMAL_MAP)
-            {
-                Core_Error(c, GL_INVALID_ENUM);
-                return;
-            }
+        if (k < 2)
             c->tg_mode[u][k] = mode;
-            break;
-        case GL_OBJECT_PLANE:
-            if (n < 4)
-            {
-                Core_Error(c, GL_INVALID_ENUM);
+        else if (k == 2)
+            c->tg_r_mode[u] = mode;
+        else if (ModeOf(c, u, 3) != mode)
+        {
+            if (!More(c))
                 return;
-            }
-            c->tg_obj[u][k][0] = v[0];
-            c->tg_obj[u][k][1] = v[1];
-            c->tg_obj[u][k][2] = v[2];
-            c->tg_obj[u][k][3] = v[3];
-            break;
-        case GL_EYE_PLANE:
-            if (n < 4)
-            {
-                Core_Error(c, GL_INVALID_ENUM);
-                return;
-            }
+            c->tg_more->q_mode[u] = mode;
+        }
+    }
+    else
+    {
+        if ((pname != GL_OBJECT_PLANE && pname != GL_EYE_PLANE) || n < 4)
+        {
+            Core_Error(c, GL_INVALID_ENUM);
+            return;
+        }
+        if (k >= 2 && !More(c))
+            return;
+        if (pname == GL_OBJECT_PLANE)
+        {
+            p = (k < 2) ? c->tg_obj[u][k] : c->tg_more->obj[u][k - 2];
+            for (n = 0; n < 4; n++)
+                p[n] = v[n];
+        }
+        else
+        {
             /* GL: the plane times the inverse of the modelview of the call */
+            p = (k < 2) ? c->tg_eye[u][k] : c->tg_more->eye[u][k - 2];
             (void) Invert(inv, c->mv[c->mv_top].m);
             for (n = 0; n < 4; n++)
-                c->tg_eye[u][k][n] = v[0] * inv[n * 4 + 0] + v[1] * inv[n * 4 + 1]
-                                   + v[2] * inv[n * 4 + 2] + v[3] * inv[n * 4 + 3];
-            break;
-        default:
-            Core_Error(c, GL_INVALID_ENUM);
-            return;
+                p[n] = v[0] * inv[n * 4 + 0] + v[1] * inv[n * 4 + 1]
+                     + v[2] * inv[n * 4 + 2] + v[3] * inv[n * 4 + 3];
+        }
     }
     Changed(c);
 }
@@ -391,17 +520,6 @@ void Core_TexGeni(struct Core *c, ULONG coord, ULONG pname, ULONG param)
 }
 
 /* --- Texture coordinate generation and texture matrices --------------------------------- */
-
-#define TG_INPUT_OBJ    8UL
-#define TG_INPUT_EYE    9UL
-#define TG_INPUT_NORMAL 0xaUL       /* GL_NORMAL_MAP (GL 1.3 phase 1, tex13.c) */
-#define TG_INPUT_REFLECT 0xbUL      /* GL_REFLECTION_MAP */
-#define TG_INPUT_SPHERE 0xdUL
-#define TG_COMP_S       1UL
-#define TG_COMP_T       2UL
-#define TG_COMP_R       4UL
-#define TG_COMP_Q       8UL
-#define TG_ON_R         4UL         /* tg_on: S 1, T 2, R 4, Q 8 (Q stored only) */
 
 static BOOL IsIdentity(const float *m)
 {
@@ -469,8 +587,7 @@ ULONG Texgen_Update(struct Core *c)
     float m[16];
     float pl[16];
     const float *tm;
-    const float *s;
-    const float *t;
+    const float *p;
     ULONG look;
     ULONG comp;
     ULONG units;
@@ -478,7 +595,9 @@ ULONG Texgen_Update(struct Core *c)
     ULONG sh;
     ULONG u;
     ULONG i;
+    ULONG k;
     ULONG mode;
+    ULONG gen;
     ULONG need;
     ULONG old;
     ULONG rows;
@@ -508,17 +627,20 @@ ULONG Texgen_Update(struct Core *c)
             continue;               /* RadeonGLTexgenFix: a disabled unit */
 #endif
         tm = c->texm[u][c->tex_top[u]].m;
-        if ((c->tg_on[u] & 7) != 0)
+        gen = 0;
+        mode = 0;
+        if (c->tg_on[u] != 0)
         {
-            mode = TEXGEN_MODE(c, u);
+            mode = Mode(c, u);
+            gen = Generated(c, u, mode);
+        }
+        if (gen != 0 || (c->tg_on[u] & 7) != 0)
+        {
             input &= ~(0xfUL << sh);
-            /* the components passed through: Q always, R unless a reflection
-             * or normal map generates it (the linear modes take z and w from
-             * the position below, where a plane reads them) */
-            comp &= ~(0xfUL << sh);
-            comp |= (TG_COMP_Q | ((c->tg_on[u] & 1) ? 0 : TG_COMP_S) | ((c->tg_on[u] & 2) ? 0 : TG_COMP_T)
-                     | (((c->tg_on[u] & TG_ON_R) && (mode == GL_REFLECTION_MAP || mode == GL_NORMAL_MAP))
-                        ? 0 : TG_COMP_R)) << sh;
+            /* the components passed through: all that are not generated (the
+             * linear modes take z and w from the position below, where a
+             * plane reads them) */
+            comp &= ~(gen << sh);
             units |= 1UL << u;
             if (mode == GL_SPHERE_MAP)
                 input |= TG_INPUT_SPHERE << sh;
@@ -539,14 +661,8 @@ ULONG Texgen_Update(struct Core *c)
             {
                 input |= ((mode == GL_OBJECT_LINEAR) ? TG_INPUT_OBJ : TG_INPUT_EYE) << sh;
                 /* the planes as the matrix's rows (Mesa set_texgen_matrix),
-                 * S and T from the planes when generated, else the identity */
-                s = (mode == GL_OBJECT_LINEAR) ? c->tg_obj[u][0] : c->tg_eye[u][0];
-                t = (mode == GL_OBJECT_LINEAR) ? c->tg_obj[u][1] : c->tg_eye[u][1];
-                if (!(c->tg_on[u] & 1))
-                    s = ident;
-                if (!(c->tg_on[u] & 2))
-                    t = ident + 4;
-                /* the input's z and w from the position wherever a generated
+                 * the identity's where a coordinate is not generated.
+                 * The input's z and w from the position wherever a generated
                  * plane reads them (Mesa r200_need_dis_texgen). R's output is
                  * then 0, GL's default r (the vertex's own r is lost, as in
                  * Mesa, which gives the position's z); Q's the position's w,
@@ -554,18 +670,23 @@ ULONG Texgen_Update(struct Core *c)
                  * plane, cannot be done this way (Mesa falls back to software
                  * there): that axis stays the vertex's coordinate. */
                 need = 0;
-                if (((c->tg_on[u] & 1) && s[2] != 0.0f) || ((c->tg_on[u] & 2) && t[2] != 0.0f))
-                    need |= TG_COMP_R;
-                if (((c->tg_on[u] & 1) && s[3] != 0.0f) || ((c->tg_on[u] & 2) && t[3] != 0.0f))
-                    need |= TG_COMP_Q;
-                comp &= ~(need << sh);
-                for (i = 0; i < 4; i++)
+                for (k = 0; k < 4; k++)
                 {
-                    pl[i * 4 + 0] = s[i];
-                    pl[i * 4 + 1] = t[i];
-                    pl[i * 4 + 2] = (need & TG_COMP_R) ? 0.0f : ident[8 + i];
-                    pl[i * 4 + 3] = ident[12 + i];
+                    p = ident + 4 * k;
+                    if ((gen >> k) & 1)
+                    {
+                        p = Plane(c, u, k, mode);
+                        if (p[2] != 0.0f)
+                            need |= TG_COMP_R;
+                        if (p[3] != 0.0f)
+                            need |= TG_COMP_Q;
+                    }
+                    for (i = 0; i < 4; i++)
+                        pl[i * 4 + k] = p[i];
                 }
+                comp &= ~(need << sh);
+                if (need & ~gen & TG_COMP_R)
+                    pl[2 * 4 + 2] = 0.0f;
                 units |= 0x100UL << u;
                 if (!IsIdentity(tm))
                 {

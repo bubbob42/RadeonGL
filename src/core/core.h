@@ -586,7 +586,7 @@ struct Core
 
     /* Texture coordinate generation and texture matrices (texgen.c,
      * 2026-11-07): per unit, S and T */
-    ULONG tg_on[CORE_UNITS];        /* bit 0 S, bit 1 T: glEnable(GL_TEXTURE_GEN_S/T) */
+    ULONG tg_on[CORE_UNITS];        /* S 1, T 2, R 4, Q 8: glEnable(GL_TEXTURE_GEN_S ..) */
     ULONG tg_mode[CORE_UNITS][2];   /* GL_OBJECT_LINEAR, GL_EYE_LINEAR, GL_SPHERE_MAP */
     float tg_obj[CORE_UNITS][2][4]; /* object planes */
     float tg_eye[CORE_UNITS][2][4]; /* eye planes, in eye coordinates */
@@ -620,7 +620,8 @@ struct Core
                                              * 0 0 0 1 (texproj.c) */
     ULONG q_aside;                          /* ... whose coordinates a draw's point sprites make */
     ULONG fmt_more;                         /* not 0: Hw_VertexFormat asks Proj_Format, too */
-    ULONG free_fields[CORE_UNITS * 4 - 5];  /* nothing, since 2026-12-28 (a copy of the colours that
+    struct CoreTexgen *tg_more;             /* R's and Q's planes, once a program sets one (texproj.c) */
+    ULONG free_fields[CORE_UNITS * 4 - 6];  /* nothing, since 2026-12-28 (a copy of the colours that
                                              * nothing read): every place stays */
     ULONG tf_color[CORE_UNITS];             /* GL_TEXTURE_ENV_COLOR, per unit, as PP_TFACTOR_n wants
                                              * it: A R G B bytes */
@@ -793,8 +794,11 @@ void  VProg_FsBind(struct Core *c, const struct CoreFShader *f);  /* NULL: none 
 void  VProg_FsEnable(struct Core *c, ULONG on);
 void  VProg_FsChanged(struct Core *c);                     /* the bound shader was redefined */
 void  VProg_Quiet(struct Core *c, ULONG on);               /* around a clear or present (lib/rgltable.c) */
-ULONG VProg_Aside(struct Core *c);                         /* both off for a draw of the library's own (vpaside.c) */
+ULONG VProg_Aside(struct Core *c);                         /* both off for a draw of the library's own, unit 0's
+                                                            * generated Q, too (texproj.c) */
 void  VProg_AsideEnd(struct Core *c, ULONG was);           /* ... and on again, was Aside's answer */
+ULONG VProg_AsideBase(struct Core *c);                     /* the two alone (vpaside.c) */
+void  VProg_AsideEndBase(struct Core *c, ULONG was);
 ULONG VProg_Prepare(struct Core *c);                       /* before a draw; nonzero: refused, skip it */
 ULONG VProg_Rare(struct Core *c, ULONG d);                 /* Hw_Rare's end (light.c) */
 void  VProg_Extras(struct Core *c);                        /* Core_Extras' end (extras.c) */
@@ -963,7 +967,7 @@ void Core_LineWidth(struct Core *c, float w);
 
 void Core_TexGenfv(struct Core *c, ULONG coord, ULONG pname, const float *v, ULONG n);
 void Core_TexGeni(struct Core *c, ULONG coord, ULONG pname, ULONG param);
-void Core_TexGenEnable(struct Core *c, ULONG cap, ULONG on);     /* GL_TEXTURE_GEN_S/T, active unit */
+void Core_TexGenEnable(struct Core *c, ULONG cap, ULONG on);     /* GL_TEXTURE_GEN_S .. Q, active unit */
 ULONG Core_TexGenEnabled(struct Core *c, ULONG cap);
 
 /* --- Textures (texture.c) ------------------------------------------------------- */
@@ -1100,7 +1104,8 @@ void Core_BlendFuncSeparate(struct Core *c, ULONG sr, ULONG dr, ULONG sa, ULONG 
 void Compat_BlendFuncReset(struct Core *c);     /* state.c: glBlendFunc after a separate one */
 void Compat_EmitBlend(struct Core *c);          /* hwstate.c: D_BLEND with blend_x */
 void Compat_HangWait(struct Core *c);           /* hwstate.c Core_Validate: the R200 hang's waits */
-void Compat_Free(struct Core *c);               /* Core_Free: what compat.c allocated */
+void Compat_Free(struct Core *c);               /* Core_Free: what compat.c allocated, */
+void Compat_FreeBase(struct Core *c);           /* ... and texproj.c, which calls this */
 
 /* glPolygonMode (polymode.c). The library's hooks call the ...X calls in
  * place of the plain ones: with every polygon filled they pass the call on

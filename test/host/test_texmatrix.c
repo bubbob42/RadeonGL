@@ -5,13 +5,15 @@
  * both have shows here only.
  *
  * The program keeps GL's state itself, in double: a stack of texture matrices
- * for two units, the object planes, the current coordinates. The two are 0 and
+ * for two units, the planes, the current coordinates. The two are 0 and
  * 1 in every second picture, else any other pair of the six. Between any
  * two draws it changes some of it through the library's calls: glLoadMatrixf,
  * glLoadIdentity, glMultMatrixf, glTranslatef, glScalef, glRotatef,
  * glPushMatrix and glPopMatrix on GL_TEXTURE, glActiveTextureARB, the units on
- * and off (the first off with the second on as well), GL_OBJECT_LINEAR,
- * glBindTexture (another of the same size, one of 48 x 40, which clamps).
+ * and off (the first off with the second on as well), glTexGen for S, T, R
+ * and Q in GL_OBJECT_LINEAR and GL_EYE_LINEAR, all four, some or one of them
+ * (gltexgen.h: which the TCL can do), eye planes under a modelview of their
+ * own, glBindTexture (another of the same size, one of 48 x 40, which clamps).
  * Every draw has a cell of its own in a 32-bit picture and samples textures
  * whose texels say where they are: the first unit's column in red and row in
  * green, the second's in blue and alpha. A third of the matrices loaded have a q row of their own: s'
@@ -37,6 +39,7 @@
 #include "r200reg.h"
 #include "r200sim.h"
 #include "fshader.h"
+#include "gltexgen.h"
 #include "vp_transform.h"
 
 #define CELL_W      16
@@ -74,8 +77,7 @@ struct Unit
 {
     double m[DEPTH_MAX][16];            /* column-major, as GL has them */
     ULONG top;
-    double plane[2][4];                 /* GL_OBJECT_PLANE of S and T */
-    ULONG gen;                          /* 1: S and T from them */
+    struct GlTexGen g;
     ULONG on;
     double tc[4];                       /* the coordinates in the quad's middle, */
     double slope[2];                    /* s to the right of it and t above */
@@ -224,28 +226,107 @@ static void Active(ULONG u)
     Core_ActiveTexture(&core, GL_TEXTURE0_ARB + at[u]);
 }
 
+static const ULONG coord[4] = { GL_S, GL_T, GL_R, GL_Q };
+
+/* the coordinates of bits on or off, as glEnable and glDisable have them */
+static void GenOn(ULONG on)
+{
+    static const ULONG cap[4] = { GL_TEXTURE_GEN_S, GL_TEXTURE_GEN_T, GL_TEXTURE_GEN_R, GL_TEXTURE_GEN_Q };
+    ULONG k;
+
+    for (k = 0; k < 4; k++)
+        if (((gl[unit].g.on ^ on) >> k) & 1)
+            Core_Enable(&core, cap[k], (on >> k) & 1);
+    gl[unit].g.on = on;
+}
+
+/* a plane for coordinate k: slow in the eye's coordinates, which are the
+ * picture's pixels; an R or Q with an x and a y in every second one, a Q that
+ * stays away from 0 */
+static void GenPlane(ULONG k, ULONG eye)
+{
+    double p[4], mv[16], b[16], a;
+    float f[4];
+    ULONG i, far;
+
+    far = (k >= 2) ? Rand(2) : 0;
+    for (i = 0; i < 3; i++)
+        p[i] = (i == 2) ? Some() : far ? 0.0 : Some() / (eye ? 512 : 16);
+    p[3] = (k == 3) ? 1.0 + (double) Rand(5) / 4.0 : Some() + 23.0 / 4096;
+    if (k == 3)
+        p[2] /= 8;
+    for (i = 0; i < 4; i++)
+        f[i] = (float) p[i];
+    if (!eye)
+    {
+        Core_TexGenfv(&core, coord[k], GL_OBJECT_PLANE, f, 4);
+        memcpy(gl[unit].g.plane[0][k], p, sizeof(p));
+        return;
+    }
+    Core_MatrixMode(&core, GL_MODELVIEW);
+    Core_LoadIdentity(&core);
+    Ident(mv);
+    if (Rand(2))
+    {
+        Ident(b);
+        b[12] = 8.0 * Rand(9); b[13] = -4.0 * (double) Rand(9); b[14] = Some();
+        Core_Translatef(&core, (float) b[12], (float) b[13], (float) b[14]);
+        Mul(mv, b);
+    }
+    if (Rand(2))
+    {
+        i = 30 * Rand(12);
+        a = (double) i * 3.14159265358979323846 / 180.0;
+        Ident(b);
+        b[0] = cos(a); b[1] = sin(a); b[4] = -sin(a); b[5] = cos(a);
+        Core_Rotatef(&core, (float) i, 0, 0, 1);
+        Mul(mv, b);
+    }
+    if (Rand(2))
+    {
+        Ident(b);
+        b[0] = 2.0; b[5] = 0.5; b[10] = -1.0;
+        Core_Scalef(&core, 2.0f, 0.5f, -1.0f);
+        Mul(mv, b);
+    }
+    Core_TexGenfv(&core, coord[k], GL_EYE_PLANE, f, 4);
+    GlTexGen_EyePlane(&gl[unit].g, (int) k, p, mv);
+}
+
 static void PlaneCall(void)
 {
+    static const UBYTE sets[16] = { 0, 0, 0, 3, 3, 3, 15, 15, 11, 11, 8, 8, 4, 12, 7, 9 };
     struct Unit *u;
-    float f[4];
-    ULONG k, i;
+    ULONG k, m;
 
     u = &gl[unit];
-    if (Rand(3) == 0)
+    switch (Rand(8))
     {
-        u->gen ^= 1;
-        Core_TexGenEnable(&core, GL_TEXTURE_GEN_S, u->gen);
-        Core_TexGenEnable(&core, GL_TEXTURE_GEN_T, u->gen);
+        case 0: case 1: case 2: GenOn(sets[Rand(16)]); break;
+        case 3:
+            /* one mode for all, now and then for one alone */
+            m = Rand(2) ? GL_OBJECT_LINEAR : GL_EYE_LINEAR;
+            if (Rand(6) == 0)
+            {
+                k = Rand(4);
+                Core_TexGeni(&core, coord[k], GL_TEXTURE_GEN_MODE, m);
+                u->g.mode[k] = m;
+                break;
+            }
+            for (k = 0; k < 4; k++)
+            {
+                Core_TexGeni(&core, coord[k], GL_TEXTURE_GEN_MODE, m);
+                u->g.mode[k] = m;
+            }
+            break;
+        case 4:
+            /* a projection's four */
+            m = Rand(2);
+            for (k = 0; k < 4; k++)
+                GenPlane(k, m);
+            break;
+        default: GenPlane(Rand(4), Rand(2)); break;
     }
-    k = Rand(2);
-    for (i = 0; i < 4; i++)
-    {
-        u->plane[k][i] = (i < 2) ? Some() / 16 : Some();
-        if (i == 3)
-            u->plane[k][i] += 23.0 / 4096;
-        f[i] = (float) u->plane[k][i];
-    }
-    Core_TexGenfv(&core, k ? GL_T : GL_S, GL_OBJECT_PLANE, f, 4);
 }
 
 static void Bind(void)
@@ -273,24 +354,34 @@ static void Units(void)
 
 /* --- Draws ----------------------------------------------------------------------------------- */
 
-/* what unit u samples at object coordinates (x, y, z), in texels; FALSE when
- * it is too near a texel's edge to be told, or q' to 0 */
-static int Expect(ULONG u, double x, double y, double z, ULONG *col, ULONG *row)
+static float CellX(ULONG n) { return (float) (CELL_W * (n % COLS)) + 7.5f; }
+static float CellY(ULONG n) { return (float) (CELL_H * (n / COLS)) + 5.5f; }
+
+/* what unit u samples in the middle of cell n's quad at depth z, in texels;
+ * FALSE when it is too near a texel's edge to be told, or q' to 0, or its
+ * planes are none of the TCL's. *done: the coordinates generated, *proj: the
+ * matrix behind them has a q row of its own */
+static int Expect(ULONG u, ULONG n, double z, ULONG *col, ULONG *row, ULONG *done, ULONG *proj)
 {
     const struct Unit *g;
     const double *m;
-    double in[4], out[4], v;
+    double in[4], out[4], obj[4], eye[4], v;
+    unsigned long d;
     ULONG r;
     int k;
 
     g = &gl[u];
     m = g->m[g->top];
-    memcpy(in, g->tc, sizeof(in));
-    if (g->gen)
-    {
-        in[0] = g->plane[0][0] * x + g->plane[0][1] * y + g->plane[0][2] * z + g->plane[0][3];
-        in[1] = g->plane[1][0] * x + g->plane[1][1] * y + g->plane[1][2] * z + g->plane[1][3];
-    }
+    obj[0] = obj[1] = 0.0;
+    eye[0] = CellX(n);
+    eye[1] = CellY(n);
+    obj[2] = eye[2] = z;
+    obj[3] = eye[3] = 1.0;
+    k = GlTexGen_Coord(&g->g, obj, eye, g->tc, in, &d);
+    *done = (ULONG) d;
+    *proj = ((d & 8) || m[3] != 0.0 || m[7] != 0.0 || m[11] != 0.0 || m[15] != 1.0) ? 1UL : 0UL;
+    if (!k)
+        return 0;
     for (r = 0; r < 4; r++)
         out[r] = m[r] * in[0] + m[4 + r] * in[1] + m[8 + r] * in[2] + m[12 + r] * in[3];
     if (fabs(out[3]) < 0.2)
@@ -321,15 +412,6 @@ static ULONG Prep(ULONG mode)
     return VProg_Enabled(&core) ? VProg_Prepare(&core) : 0;
 }
 
-/* unit u's matrix has a q row of its own */
-static ULONG Projects(ULONG u)
-{
-    const double *m;
-
-    m = gl[u].m[gl[u].top];
-    return (m[3] != 0.0 || m[7] != 0.0 || m[11] != 0.0 || m[15] != 1.0) ? 1UL : 0UL;
-}
-
 /* a quad in cell n, its middle on the middle of a pixel */
 static void Quad(ULONG n, ULONG how, double z)
 {
@@ -339,8 +421,8 @@ static void Quad(ULONG n, ULONG how, double z)
     ULONG i, u;
 
     /* the modelview takes object (0, 0) to the quad's middle */
-    cx = (float) (CELL_W * (n % COLS)) + 7.5f;
-    cy = (float) (CELL_H * (n / COLS)) + 5.5f;
+    cx = CellX(n);
+    cy = CellY(n);
     Core_MatrixMode(&core, GL_MODELVIEW);
     Core_LoadIdentity(&core);
     Core_Translatef(&core, cx, cy, 0);
@@ -559,12 +641,10 @@ static void Fresh(ULONG seed)
         }
         /* 0: its texel; 1: added to it, or to black, the alphas multiplied */
         Core_TexEnvi(&core, GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, u ? GL_ADD : GL_REPLACE);
-        Core_TexGeni(&core, GL_S, GL_TEXTURE_GEN_MODE, GL_OBJECT_LINEAR);
-        Core_TexGeni(&core, GL_T, GL_TEXTURE_GEN_MODE, GL_OBJECT_LINEAR);
         Core_Enable(&core, GL_TEXTURE_2D, 1);
         memset(&gl[u], 0, sizeof(gl[u]));
         Ident(gl[u].m[0]);
-        gl[u].plane[0][0] = gl[u].plane[1][1] = 1.0;
+        GlTexGen_Init(&gl[u].g);
         gl[u].on = 1;
         gl[u].tc[3] = 1.0;
     }
@@ -582,12 +662,13 @@ static void Fresh(ULONG seed)
     CHECK_INT(Core_GetError(&core), GL_NO_ERROR);
 }
 
-struct Want { ULONG on, known[2], col[2], row[2], tex[2], how, gen, proj; };
+struct Want { ULONG on, known[2], col[2], row[2], tex[2], gen[2], proj[2], how; };
 
 static ULONG checked[4], unknown;       /* by the units that were on */
 static ULONG projected;                 /* ... with a q row of their own, */
 static ULONG beside, high, sized;       /* ... with the other unit on without one, on a unit above
                                          * 1, with a texture of 48 x 40 */
+static ULONG made[3];                   /* a generated Q, a generated R, either with the vertex's s, t */
 
 static ULONG frame(ULONG seed)
 {
@@ -619,11 +700,10 @@ static ULONG frame(ULONG seed)
         z = Some();
         want[n].on = gl[0].on | (gl[1].on << 1);
         want[n].how = Rand(5);
-        want[n].gen = gl[0].gen | (gl[1].gen << 1);
-        want[n].proj = Projects(0) | (Projects(1) << 1);
         for (u = 0; u < 2; u++)
         {
-            want[n].known[u] = (ULONG) Expect(u, 0, 0, z, &want[n].col[u], &want[n].row[u]);
+            want[n].known[u] = (ULONG) Expect(u, n, z, &want[n].col[u], &want[n].row[u], &want[n].gen[u],
+                                              &want[n].proj[u]);
             want[n].tex[u] = gl[u].tex;
         }
         Quad(n, want[n].how, z);
@@ -654,10 +734,13 @@ static ULONG frame(ULONG seed)
                 continue;
             }
             checked[want[n].on]++;
-            if ((want[n].proj >> u) & 1)
+            made[0] += (want[n].gen[u] >> 3) & 1;
+            made[1] += (want[n].gen[u] >> 2) & 1;
+            made[2] += want[n].gen[u] != 0 && (want[n].gen[u] & 3) == 0;
+            if (want[n].proj[u])
             {
                 projected++;
-                beside += (want[n].on == 3 && want[n].proj != 3) ? 1 : 0;
+                beside += (want[n].on == 3 && !want[n].proj[1 - u]) ? 1 : 0;
                 high += (at[u] > 1) ? 1 : 0;
                 sized += (want[n].tex[u] == 2) ? 1 : 0;
             }
@@ -666,9 +749,9 @@ static ULONG frame(ULONG seed)
                 continue;
             tk_fail++;
             if (bad++ < 4)
-                printf("FAIL frame %lu cell %lu unit %lu (units %lu, planes %lu, q rows %lu, texture %lu, draw %lu): texel %lu %lu, want %lu %lu\n",
+                printf("FAIL frame %lu cell %lu unit %lu (units %lu, planes %lu, q row %lu, texture %lu, draw %lu): texel %lu %lu, want %lu %lu\n",
                        (unsigned long) seed, (unsigned long) n, (unsigned long) at[u], (unsigned long) want[n].on,
-                       (unsigned long) want[n].gen, (unsigned long) want[n].proj, (unsigned long) want[n].tex[u],
+                       (unsigned long) want[n].gen[u], (unsigned long) want[n].proj[u], (unsigned long) want[n].tex[u],
                        (unsigned long) want[n].how,
                        (unsigned long) got[u][0], (unsigned long) got[u][1], (unsigned long) want[n].col[u],
                        (unsigned long) want[n].row[u]);
@@ -693,7 +776,10 @@ int main(int argc, char **argv)
            (unsigned long) unknown, (unsigned long) bad);
     printf("  projected %lu: %lu beside a unit that is not, %lu above unit 1, %lu from 48 x 40\n",
            (unsigned long) projected, (unsigned long) beside, (unsigned long) high, (unsigned long) sized);
+    printf("  generated: Q %lu, R %lu, one of them with the vertex's s and t %lu\n", (unsigned long) made[0],
+           (unsigned long) made[1], (unsigned long) made[2]);
     CHECK(checked[1] > 20 * n && checked[2] > 20 * n && checked[3] > 40 * n && projected > 40 * n);
     CHECK(beside > 20 * n && high > 10 * n && sized > 5 * n);
+    CHECK(made[0] > 20 * n && made[1] > 20 * n && made[2] > 5 * n);
     return tk_done("test_texmatrix");
 }

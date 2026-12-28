@@ -14,14 +14,18 @@
  *
  *   kinds      in both: which units divide by q, from the card's matrices
  *              (texproj.c)
+ *   planes     in both: a place and a vertex's own coordinates through the
+ *              card's texgen registers and matrices, against glTexGen as GL
+ *              has it (gltexgen.h); the memory R's and Q's planes take
  *
  * The first context's stream goes through the packet checker as well. The
  * calls: environment colours, modes and combiner state, texture matrices and
- * their stack, texgen modes and planes, units on and off, binds of textures
- * of every base format and of a cube map, point sprites, a fragment shader and its
- * constants, vertex programs, lights, fog, clears, presents, the library's
- * own rectangles (VProg_Aside), and in the first context alone the card's
- * state lost, between the draws and in the middle of one.
+ * their stack, texgen modes and planes for S, T, R and Q, units on and off,
+ * binds of textures of every base format and of a cube map, point sprites, a
+ * fragment shader and its constants, vertex programs, lights, fog, clears,
+ * presents, the library's own rectangles (VProg_Aside), and in the first
+ * context alone the card's state lost, between the draws and in the middle of
+ * one.
  */
 
 #include <stdio.h>
@@ -37,6 +41,7 @@
 #include "r2pm4.h"
 #include "r2check.h"
 #include "fshader.h"
+#include "gltexgen.h"
 #include "r2pvs.h"
 #include "vp_transform.h"
 #include "vpr_93.h"
@@ -88,6 +93,7 @@ struct World
     struct State st;
     ULONG vec_at, scal_at;
     ULONG seen;                         /* the stream up to here ran */
+    struct GlTexGen gen[CORE_UNITS];    /* GL's state, kept by Texgen */
     ULONG stream[STREAM_DW];
     ULONG *vram;
 };
@@ -100,6 +106,7 @@ static ULONG call, snap_at;
 static ULONG whole;                     /* 1: w is the context that forgets */
 static ULONG lossy;                     /* the first loses the card's state now and then */
 static ULONG draws, flushes, lost, oracle_tf, oracle_tm, errors_shown;
+static ULONG made[4];                   /* a generated R or Q, by S 1 and T 2 beside it */
 static ULONG narrow;                    /* draws that the narrow validate has */
 static ULONG divided[2], sprites;       /* units with a q row in one, two coordinates; replaced */
 static ULONG step_no, run_no;
@@ -111,8 +118,27 @@ static ULONG rnd, rnd_card;
 static ULONG Next(ULONG *r, ULONG n) { *r = (*r * 1103515245UL + 12345UL) & 0xffffffffUL; return (*r >> 16) % n; }
 static ULONG Rand(ULONG n) { return Next(&rnd, n); }
 
-static APTR HostAlloc(APTR env, ULONG size) { (void) env; return calloc(1, size); }
-static void HostFree(APTR env, APTR mem, ULONG size) { (void) env; (void) size; free(mem); }
+static ULONG refuse;                    /* 1: no memory */
+static LONG held[2];                    /* the library's blocks and their bytes */
+
+static APTR HostAlloc(APTR env, ULONG size)
+{
+    (void) env;
+    if (refuse)
+        return NULL;
+    held[0]++;
+    held[1] += (LONG) size;
+    return calloc(1, size);
+}
+
+static void HostFree(APTR env, APTR mem, ULONG size)
+{
+    (void) env;
+    held[0]--;
+    held[1] -= (LONG) size;
+    free(mem);
+}
+
 static LONG HostIdle(APTR env) { (void) env; return 0; }
 
 /* the PP_TFACTOR_n that the combiner stages that are on read */
@@ -260,9 +286,10 @@ static void Oracle(void)
 {
     const struct State *s;
     struct Core *c;
-    ULONG pp, u, u2, i, r, q;
+    ULONG pp, u, i, r, q, bit, input;
+    unsigned long done;
     const float *m;
-    float want, pl[4][4], z;
+    double obj[4], eye[4], tc[4], in[4], hw[4], want, got, size;
 
     s = &w->st;
     c = &w->core;
@@ -281,43 +308,66 @@ static void Oracle(void)
     }
     if (c->vp != NULL && c->vp->active)
         return;
+    if (!(s->val[R_SE_VAP_CNTL >> 2] & R_VAP_TCL_ENABLE))
+        return;                                     /* a clear, a present */
     pp = s->val[R_SE_TCL_TEX_PROC_CTL_0 >> 2];
+    for (i = 0; i < 4; i++)
+    {
+        obj[i] = (i == 3) ? 1.0 : (double) (1 + draws % 7 + 3 * i) / 5.0 - 1.0;
+        tc[i] = (i == 3) ? 1.0 : (i == 2) ? 0.0 : (double) (1 + draws % 5 + 4 * i) / 4.0 - 1.0;
+    }
+    m = c->mv[c->mv_top].m;
+    for (r = 0; r < 4; r++)
+        eye[r] = m[r] * obj[0] + m[4 + r] * obj[1] + m[8 + r] * obj[2] + m[12 + r] * obj[3];
     for (u = 0; u < CORE_UNITS; u++)
     {
-        if (!((pp >> (8 + u)) & 1))
-            continue;
-        oracle_tm++;
+        /* a unit's coordinates from a place and a vertex's own: GL's here */
         m = c->texm[u][c->tex_top[u]].m;
-        u2 = c->tg_on[u] & 7;
-        i = c->tg_mode[u][(u2 & 1) ? 0 : 1];
-        if (!(u2 & 3))
-            i = c->tg_r_mode[u] ? c->tg_r_mode[u] : GL_EYE_LINEAR;
-        for (r = 0; r < 4; r++)
-            for (q = 0; q < 4; q++)
-                pl[r][q] = (r == q) ? 1.0f : 0.0f;
-        if (u2 && (i == GL_OBJECT_LINEAR || i == GL_EYE_LINEAR))
+        bit = (pp >> (8 + u)) & 1;
+        if (!GlTexGen_Coord(&w->gen[u], obj, eye, tc, in, &done))
         {
-            z = 0.0f;
-            for (r = 0; r < 2; r++)
-                if (u2 & (1UL << r))
+            if (!bit)
+                continue;
+            i = (ULONG) GlTexGen_Mode(&w->gen[u]);
+            if (i == GL_OBJECT_LINEAR || i == GL_EYE_LINEAR)
+                continue;                           /* S or T cannot be done */
+            /* a sphere map or its like: the texture matrix as it is */
+            for (r = 0; r < 4; r++)
+                for (q = 0; q < 4; q++)
                 {
-                    for (q = 0; q < 4; q++)
-                        pl[r][q] = (i == GL_OBJECT_LINEAR) ? c->tg_obj[u][r][q] : c->tg_eye[u][r][q];
-                    if (pl[r][2] != 0.0f)
-                        z = 1.0f;
+                    i = ST_VEC + (R_VS_MATRIX_3_TEX0 + 4 * u + r) * 4 + q;
+                    if (!s->known[i] || !(fabs((double) F(s->val[i]) - m[4 * q + r]) <= 0.0))
+                        Fail("a texture matrix", i, s->val[i], Bits(m[4 * q + r]));
                 }
-            if (z != 0.0f)
-                pl[2][2] = 0.0f;                    /* z feeds the planes, r is 0 */
+            oracle_tm++;
+            continue;
         }
+        /* ... and the card's: each component of its input the vertex's or the
+         * place's (TEX_PROC_CTL_2, _1), through the matrix or not */
+        input = (s->val[R_SE_TCL_TEX_PROC_CTL_1 >> 2] >> (4 * u)) & 15;
+        for (i = 0; i < 4; i++)
+        {
+            hw[i] = tc[i];
+            if (((pp >> u) & 1) && !((s->val[R_SE_TCL_TEX_PROC_CTL_2 >> 2] >> (4 * u + i)) & 1))
+                hw[i] = (input == 8) ? obj[i] : (input == 9) ? eye[i] : 1e9;
+        }
+        oracle_tm++;
+        made[done & 3] += (done >> 2) != 0;
         for (r = 0; r < 4; r++)
+        {
+            want = got = size = 0.0;
             for (q = 0; q < 4; q++)
             {
-                want = m[r] * pl[0][q] + m[4 + r] * pl[1][q] + m[8 + r] * pl[2][q] + m[12 + r] * pl[3][q];
                 i = ST_VEC + (R_VS_MATRIX_3_TEX0 + 4 * u + r) * 4 + q;
-                z = F(s->val[i]);
-                if (!s->known[i] || !(fabs((double) z - (double) want) <= 1e-4 * (1.0 + fabs((double) want))))
-                    Fail("a texture matrix", i, s->val[i], Bits(want));
+                want += m[4 * q + r] * in[q];
+                got += (bit ? F(s->val[i]) : (r == q)) * hw[q];
+                size += fabs(m[4 * q + r] * in[q]) + fabs((bit ? F(s->val[i]) : (r == q)) * hw[q]);
+                if (bit && !s->known[i])
+                    got = 1e9;
             }
+            if (!(fabs(got - want) <= 1e-4 * (1.0 + size)))
+                Fail("a texture coordinate, unit and s t r q", 16 * u + r, Bits((float) got), Bits((float) want));
+        }
     }
 }
 
@@ -600,6 +650,8 @@ static void Fresh(ULONG n, ULONG dwords)
     vram = w->vram;
     memset(w, 0, sizeof(*w));
     memset(vram, 0, VRAM_SIZE);
+    for (i = 0; i < CORE_UNITS; i++)
+        GlTexGen_Init(&w->gen[i]);
     w->vram = vram;
     R2Cs_InitBuffer(&w->cs, w->stream, dwords, 1);
     w->cs.need = Need;
@@ -829,37 +881,95 @@ static void Matrix(void)
     Core_MatrixMode(&w->core, GL_MODELVIEW);
 }
 
-static void Texgen(void)
+/* glEnable(GL_TEXTURE_GEN_S ..) and glTexGen for coordinate k (0 S .. 3 Q) of
+ * the active unit, to the library and to the model */
+static const ULONG coord[4] = { GL_S, GL_T, GL_R, GL_Q };
+
+static void GenOn(ULONG k, ULONG on)
 {
     static const ULONG cap[4] = { GL_TEXTURE_GEN_S, GL_TEXTURE_GEN_T, GL_TEXTURE_GEN_R, GL_TEXTURE_GEN_Q };
-    static const ULONG coord[4] = { GL_S, GL_T, GL_R, GL_Q };
+    struct GlTexGen *g;
+
+    g = &w->gen[w->core.active_unit];
+    Core_TexGenEnable(&w->core, cap[k], on);
+    g->on = (g->on & ~(1UL << k)) | (on << k);
+}
+
+static void GenMode(ULONG k, ULONG mode)
+{
+    Core_TexGeni(&w->core, coord[k], GL_TEXTURE_GEN_MODE, mode);
+    if (k != 3 || mode != GL_SPHERE_MAP)            /* (an error) */
+        w->gen[w->core.active_unit].mode[k] = mode;
+}
+
+/* an eye plane under a modelview of its own, one that floats invert to the
+ * last bit: a term that comes out as 0 in the model is 0 in the library */
+static void GenPlane(ULONG k, ULONG eye, const float *v)
+{
+    static const float view[4][16] = {
+        { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 },
+        { 0, 2, 0, 0, -2, 0, 0, 0, 0, 0, 2, 0, 0.5f, 0.25f, -0.125f, 1 },
+        { 0.5f, 0, 0, 0, 0, 0, 1, 0, 0, -1, 0, 0, 3, 0, 1, 1 },
+        { 1, 0, 0, 0, 0, 4, 0, 0, 0.5f, 0, 1, 0, 0, -2, 0, 1 } };
+    struct GlTexGen *g;
+    struct Core *c;
+    float was[16];
+    double p[4], mv[16];
+    ULONG i, n;
+
+    c = &w->core;
+    g = &w->gen[c->active_unit];
+    for (i = 0; i < 4; i++)
+        p[i] = v[i];
+    if (!eye)
+    {
+        Core_TexGenfv(c, coord[k], GL_OBJECT_PLANE, v, 4);
+        memcpy(g->plane[0][k], p, sizeof(p));
+        return;
+    }
+    n = Rand(4);
+    for (i = 0; i < 16; i++)
+        mv[i] = view[n][i];
+    memcpy(was, c->mv[c->mv_top].m, sizeof(was));
+    Core_MatrixMode(c, GL_MODELVIEW);
+    Core_LoadMatrixf(c, view[n]);
+    Core_TexGenfv(c, coord[k], GL_EYE_PLANE, v, 4);
+    Core_LoadMatrixf(c, was);
+    GlTexGen_EyePlane(g, (int) k, p, mv);
+}
+
+static void Texgen(void)
+{
     static const ULONG mode[7] = { GL_OBJECT_LINEAR, GL_OBJECT_LINEAR, GL_EYE_LINEAR, GL_OBJECT_LINEAR, GL_SPHERE_MAP,
                                    GL_REFLECTION_MAP, GL_NORMAL_MAP };
     static const float some[6] = { 0.0f, 0.0f, 1.0f, 0.5f, -1.0f, 2.0f };
     float v[4];
-    ULONG i, k, m;
+    ULONG i, k, m, n;
 
     switch (Rand(5))
     {
         case 0:
+            /* one, or the four a projection has */
             k = Rand(10);
-            Core_TexGenEnable(&w->core, cap[k > 7 ? k - 6 : k & 1], Rand(2));
+            k = (k < 4) ? k & 1 : (k < 8) ? k - 4 : 4;
+            m = Rand(2);
+            for (i = 0; i < 4; i++)
+                if (i == k || k == 4)
+                    GenOn(i, m);
             break;
         case 1:
-            k = Rand(8);
+            k = Rand(12);
             m = mode[Rand(7)];
-            if (Rand(3))
-            {
-                Core_TexGeni(&w->core, GL_S, GL_TEXTURE_GEN_MODE, m);
-                Core_TexGeni(&w->core, GL_T, GL_TEXTURE_GEN_MODE, m);
-            }
-            else
-                Core_TexGeni(&w->core, coord[k > 5 ? k - 4 : k & 1], GL_TEXTURE_GEN_MODE, m);
+            n = (k < 5) ? 3 : (k < 8) ? 15 : 1UL << (k - 8);        /* S and T, all, one */
+            for (i = 0; i < 4; i++)
+                if ((n >> i) & 1)
+                    GenMode(i, m);
             break;
         default:
+            k = Rand(4);
             for (i = 0; i < 4; i++)
-                v[i] = some[Rand(6)];
-            Core_TexGenfv(&w->core, Rand(2) ? GL_S : GL_T, Rand(3) ? GL_OBJECT_PLANE : GL_EYE_PLANE, v, 4);
+                v[i] = (k >= 2 && i < 2 && Rand(2)) ? 0.0f : some[Rand(6)];
+            GenPlane(k, Rand(3) == 0, v);
             break;
     }
 }
@@ -871,7 +981,7 @@ static void Step(void)
     static const ULONG funcs[4] = { GL_LESS, GL_LEQUAL, GL_GREATER, GL_ALWAYS };
     static const UWORD split[4] = { 3, 30, 300, 3000 };
     float v[4];
-    ULONG n, u, was;
+    ULONG n, u, was, q;
     struct Core *c;
 
     c = &w->core;
@@ -940,9 +1050,16 @@ static void Step(void)
     else if (n < 73) Present();
     else if (n < 74)
     {
+        /* unit 0's Q goes with the program and the shader (its S and T are
+         * rgl31.c's to switch off) */
+        q = w->gen[0].on & 8;
+        w->gen[0].on &= ~8UL;
+        u = (c->vp != NULL) ? c->vp->enabled + 2 * c->vp->fs_enabled : 0;
         was = VProg_Aside(c);
         Draw(GL_QUADS, 4);
         VProg_AsideEnd(c, was);
+        w->gen[0].on |= q;
+        CHECK_INT((c->vp != NULL) ? c->vp->enabled + 2 * c->vp->fs_enabled : 0, u);
     }
     else if (n < 75)
     {
@@ -1005,11 +1122,13 @@ static void test_worlds(ULONG runs, ULONG steps)
     CHECK(draws > runs * steps / 6);
     CHECK(flushes > runs && lost > runs);
     CHECK(oracle_tf > draws / 40 && oracle_tm > draws / 40);
-    CHECK(narrow > draws / 10);
+    CHECK(narrow > draws / 10 && made[0] > draws / 100 && made[1] + made[2] > draws / 100 && made[3] > draws / 100);
     CHECK(divided[0] > draws / 40 && divided[1] > draws / 200 && sprites > draws / 2000);
     printf("  %lu draws the same, %lu flushes, %lu times the state lost, %lu constants, %lu matrices\n",
            (unsigned long) draws, (unsigned long) flushes, (unsigned long) lost, (unsigned long) oracle_tf,
            (unsigned long) oracle_tm);
+    printf("  R or Q generated: %lu beside the vertex's s and t, %lu beside one of them, %lu beside S and T\n",
+           (unsigned long) made[0], (unsigned long) (made[1] + made[2]), (unsigned long) made[3]);
     printf("  %lu units with a q row, %lu under a shader, %lu as point sprites; %lu draws in the narrow context\n",
            (unsigned long) divided[0], (unsigned long) divided[1], (unsigned long) sprites, (unsigned long) narrow);
 }
@@ -1037,10 +1156,10 @@ static void PassState(void)
     Core_Enable(c, GL_TEXTURE_2D, 1);
     Core_BindTexture(c, GL_TEXTURE_2D, 1);
     Env(GL_TEXTURE_ENV_MODE, GL_MODULATE);
-    Core_TexGeni(c, GL_S, GL_TEXTURE_GEN_MODE, GL_OBJECT_LINEAR);
-    Core_TexGeni(c, GL_T, GL_TEXTURE_GEN_MODE, GL_OBJECT_LINEAR);
-    Core_TexGenEnable(c, GL_TEXTURE_GEN_S, 1);
-    Core_TexGenEnable(c, GL_TEXTURE_GEN_T, 1);
+    GenMode(0, GL_OBJECT_LINEAR);
+    GenMode(1, GL_OBJECT_LINEAR);
+    GenOn(0, 1);
+    GenOn(1, 1);
     Core_ActiveTexture(c, GL_TEXTURE0_ARB);
     Core_Enable(c, GL_TEXTURE_2D, 1);
     Core_BindTexture(c, GL_TEXTURE_2D, 5);
@@ -1081,9 +1200,9 @@ static void PassPlane(ULONG i)
 
     Core_ActiveTexture(&w->core, GL_TEXTURE1_ARB);
     v[0] = 0.25f; v[1] = 0.0f; v[2] = 0.5f; v[3] = (float) i;
-    Core_TexGenfv(&w->core, GL_S, GL_OBJECT_PLANE, v, 4);
+    GenPlane(0, 0, v);
     v[0] = 0.0f; v[1] = 0.75f; v[2] = 0.0f; v[3] = (float) (i + 1);
-    Core_TexGenfv(&w->core, GL_T, GL_OBJECT_PLANE, v, 4);
+    GenPlane(1, 0, v);
     Core_ActiveTexture(&w->core, GL_TEXTURE0_ARB);
 }
 
@@ -1214,7 +1333,8 @@ static void test_lightpass(void)
 }
 
 /* A q row costs when it comes and when it goes; the draws between send what
- * any send. how: 1 it comes and goes, 2 another one a draw */
+ * any send. how: 1 it comes and goes, 2 another one a draw, 3 the same by Q's
+ * plane */
 static ULONG projecting(ULONG how, const char *what, const char *back)
 {
     static const float m[2][16] = { { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 },
@@ -1232,14 +1352,23 @@ static ULONG projecting(ULONG how, const char *what, const char *back)
     Core_EnableClientState(&w->core, GL_TEXTURE_COORD_ARRAY, 1);
     Core_LockArrays(&w->core, 0, 4);
     Core_MatrixMode(&w->core, GL_TEXTURE);
+    for (i = 0; how == 3 && i < 4; i += 1 + (i == 1))       /* S, T and Q */
+    {
+        GenMode(i, GL_OBJECT_LINEAR);
+        GenOn(i, 1);
+    }
     n[1] = n[2] = 0;
     for (i = 0; i < 20; i++)
     {
-        memcpy(v, m[(how == 1) ? i & 1 : (how != 0)], sizeof(v));
+        memcpy(v, m[(how == 1) ? i & 1 : (how == 2)], sizeof(v));
         if (how == 2)
             v[3] = (float) (i + 1) / 64.0f;
-        if (how != 0 || i == 0)
+        if (how == 1 || how == 2 || i == 0)
             Core_LoadMatrixf(&w->core, v);
+        v[0] = v[1] = 0.0f;
+        v[2] = (float) (i + 1) / 64.0f;
+        if (how == 3)
+            GenPlane(3, 0, v);
         at = (ULONG) (w->cs.ptr - w->stream);
         PassDraw();
         n[0] = Dump((i & 1) ? what : back, at, i == 3 || (how == 1 && i == 4));
@@ -1262,6 +1391,74 @@ static void test_project(void)
     n = projecting(1, "a q row comes", "a q row goes");
     CHECK_INT((n & 0xffff) - none, WANT_TEXGEN + WANT_KIND + WANT_FORMAT + WANT_OUT);
     CHECK_INT((n >> 16) - none, WANT_TEXGEN + WANT_KIND + WANT_FORMAT);
+}
+
+/* What a projection by planes costs: Q's new, and one that asks for w alone.
+ * R's and Q's planes are kept from the first one set: no memory until then,
+ * one block a context, given back with it. Without the memory the call is
+ * GL_OUT_OF_MEMORY and changes nothing */
+static void test_planes(void)
+{
+    static const float q[4] = { 0.0f, 0.0f, 0.25f, 1.0f };
+    static const float x[4] = { 1.0f, 0.0f, 0.25f, 1.0f };
+    LONG was[2];
+    ULONG none, n;
+
+    none = projecting(0, "nothing new", "") & 0xffff;
+    n = projecting(3, "a new plane for Q", "a new plane for Q");
+    CHECK_INT((n & 0xffff) - none, WANT_QROW + WANT_FORMAT + WANT_OUT);     /* (any plane: the format) */
+
+    Fresh(0, STREAM_DW);
+    memcpy(was, held, sizeof(was));
+    Core_TexGeni(&w->core, GL_S, GL_TEXTURE_GEN_MODE, GL_OBJECT_LINEAR);
+    Core_TexGenfv(&w->core, GL_T, GL_OBJECT_PLANE, q, 4);
+    Core_TexGeni(&w->core, GL_R, GL_TEXTURE_GEN_MODE, GL_REFLECTION_MAP);
+    Core_TexGeni(&w->core, GL_Q, GL_TEXTURE_GEN_MODE, GL_EYE_LINEAR);
+    Core_TexGenEnable(&w->core, GL_TEXTURE_GEN_Q, 1);
+    CHECK_INT(held[0], was[0]);
+    refuse = 1;
+    Core_TexGenfv(&w->core, GL_Q, GL_OBJECT_PLANE, q, 4);
+    CHECK_INT(Core_GetError(&w->core), GL_OUT_OF_MEMORY);
+    Core_TexGeni(&w->core, GL_Q, GL_TEXTURE_GEN_MODE, GL_OBJECT_LINEAR);
+    CHECK_INT(Core_GetError(&w->core), GL_OUT_OF_MEMORY);
+    refuse = 0;
+    CHECK(w->core.tg_more == NULL);
+    Core_TexGeni(&w->core, GL_Q, GL_TEXTURE_GEN_MODE, GL_SPHERE_MAP);
+    CHECK_INT(Core_GetError(&w->core), GL_INVALID_ENUM);
+    Core_TexGenfv(&w->core, GL_Q, GL_OBJECT_PLANE, q, 1);
+    CHECK_INT(Core_GetError(&w->core), GL_INVALID_ENUM);
+    Core_TexGenfv(&w->core, GL_Q, GL_TEXTURE_2D, q, 4);
+    CHECK_INT(Core_GetError(&w->core), GL_INVALID_ENUM);
+    CHECK_INT(held[0], was[0]);
+    /* a Q alone that the TCL cannot make: not a register for it */
+    Core_Enable(&w->core, GL_TEXTURE_2D, 1);
+    Core_BindTexture(&w->core, GL_TEXTURE_2D, 1);
+    Core_VertexPointer(&w->core, 3, GL_FLOAT, 0, pos);
+    Core_EnableClientState(&w->core, GL_VERTEX_ARRAY, 1);
+    Core_TexCoordPointer(&w->core, 2, GL_FLOAT, 0, st);
+    Core_EnableClientState(&w->core, GL_TEXTURE_COORD_ARRAY, 1);
+    GenOn(3, 0);
+    PassDraw();
+    none = w->core.hw_tg[0];
+    GenPlane(3, 0, x);
+    GenMode(3, GL_OBJECT_LINEAR);
+    GenOn(3, 1);
+    PassDraw();
+    CHECK_HEX(w->core.hw_tg[0], none);
+    CHECK_HEX(w->core.hw_tg[2], 0);
+    CHECK_HEX(w->core.q_rows, 0);
+    GenPlane(3, 0, q);
+    PassDraw();
+    CHECK_HEX(w->core.hw_tg[2], 0x101);
+    CHECK_HEX(w->core.q_rows, 1);
+    Core_TexGenfv(&w->core, GL_R, GL_EYE_PLANE, q, 4);
+    Core_ActiveTexture(&w->core, GL_TEXTURE5_ARB);
+    Core_TexGenfv(&w->core, GL_Q, GL_EYE_PLANE, q, 4);
+    CHECK_INT(Core_GetError(&w->core), GL_NO_ERROR);
+    CHECK_INT(held[0], was[0] + 1);
+    Fresh(0, STREAM_DW);                    /* the context ends, the next begins */
+    CHECK_INT(held[0], was[0]);
+    CHECK_INT(held[1], was[1]);
 }
 
 /* GL_BLEND's constant once: the combiner runs for each new texture and finds
@@ -1382,6 +1579,7 @@ int main(int argc, char **argv)
         test_colours();
         test_lightpass();
         test_project();
+        test_planes();
         test_blend();
     }
     test_worlds(runs, 4000);

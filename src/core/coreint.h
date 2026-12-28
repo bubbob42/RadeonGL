@@ -106,9 +106,6 @@ void  Proj_Format(struct Core *c, ULONG units);
 ULONG Proj_Fmt1(struct Core *c, ULONG units);
 void  Proj_Program(struct Core *c);         /* a vertex program goes on or off: Core_UpdateVnorm, too */
 #define TG_ALL ((1UL << CORE_UNITS) - 1)    /* tg_look: every unit */
-/* A unit's texgen mode: that of the first of S, T, R generated (they share one input) */
-#define TEXGEN_MODE(c, u) (((c)->tg_on[u] & 1) ? (c)->tg_mode[u][0] : ((c)->tg_on[u] & 2) ? (c)->tg_mode[u][1] \
-                           : (c)->tg_r_mode[u] ? (c)->tg_r_mode[u] : (ULONG) GL_EYE_LINEAR)
 /* Fog (fog.c): defaults; the shadows forgotten at D_INIT; the TCL's fog
  * mode bits for UCP_VERT_BLEND_CTL; what D_FOG asks for */
 void  Fog_Defaults(struct Core *c);

@@ -1770,7 +1770,7 @@ void Core_ColorTable(struct Core *c, ULONG target, ULONG internal, LONG width, U
     c->pal_base = base;
 }
 
-void Compat_Free(struct Core *c)
+void Compat_FreeBase(struct Core *c)
 {
     if (c->pal != NULL)
     {

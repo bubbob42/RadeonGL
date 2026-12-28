@@ -1341,7 +1341,7 @@ build/host/r200view: build/host/r200view.o build/host/r200sim.o
 
 # Texture matrices and planes against values worked out in the test, in the
 # reference rasteriser's pictures (2026-12-28)
-build/host/test_texmatrix.o: test/host/test_texmatrix.c build/host/vp_transform.h
+build/host/test_texmatrix.o: test/host/test_texmatrix.c test/host/gltexgen.h build/host/vp_transform.h
 	@mkdir -p build/host
 	$(HOSTCC) $(HOST_TST_CFLAGS) $(HOST_INC) -Isrc/core -Ibuild/host -c $< -o $@
 build/host/test_texmatrix: build/host/test_texmatrix.o build/host/r200sim.o $(HOST_CORE_OBJS) $(HOST_R200_OBJS)
@@ -1350,7 +1350,7 @@ build/host/test_texmatrix: build/host/test_texmatrix.o build/host/r200sim.o $(HO
 # What changes with every draw of a textured pass, sent alone (src/core/
 # texfinal.c, 2026-12-28): a context that sends the whole state at every draw
 # beside one that does not, each with a model of the card
-build/host/test_texfinal.o: test/host/test_texfinal.c build/host/vp_transform.h build/host/vpr_93.h \
+build/host/test_texfinal.o: test/host/test_texfinal.c test/host/gltexgen.h build/host/vp_transform.h build/host/vpr_93.h \
                             build/host/vpr_94.h build/host/vp_largerows.h build/host/vp_long.h
 	@mkdir -p build/host
 	$(HOSTCC) $(HOST_TST_CFLAGS) $(HOST_INC) -Isrc/core -Ibuild/host -c $< -o $@

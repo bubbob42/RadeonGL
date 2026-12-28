@@ -29,8 +29,9 @@
  *   the matrices at R_VS_MATRIX_3_TEX0 + 4 u; OUTPUT_TEX_u in the vertex
  *   format's COMP_SEL (hwstate.c Hw_VertexFormat, from c->tcl_tex)
  *
- * S and T share one input on the R200: a unit whose S and T ask for
- * different modes is drawn with S's (Mesa falls back to software there).
+ * S, T, R and Q share one input on the R200: a unit whose S and T ask for
+ * different modes is drawn with S's (Mesa falls back to software there), and
+ * an R or Q in another linear mode is the vertex's (texproj.c Generated).
  * A sphere map needs the normals in the vertices (c->vnorm) and the
  * local viewer (light.c), and both it and GL_EYE_LINEAR need the modelview
  * in the TCL (light.c Light_Matrices).
