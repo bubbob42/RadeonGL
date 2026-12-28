@@ -827,7 +827,9 @@ void Back_ClientGoneBase(struct Task *task)
  * old single context's name now means the argument */
 #define rgl ((struct Rgl *) context)
 
-void Rgl_SwitchDisplay(GLcontext context)
+/* (2026-12-28: the name changed alone, this object keeps its bytes; the old
+ * name is rglss.c's, which tells triple buffering that a present comes) */
+void Rgl_SwitchDisplayBase(GLcontext context)
 {
     struct Rgl *r;
     ULONG seq;

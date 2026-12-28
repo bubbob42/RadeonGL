@@ -165,6 +165,12 @@ struct CardFlip
     ULONG pace_sleeps;          /* ... 1 ms sleeps */
     ULONG pace_gaveup;          /* ... CF_PACE_SLEEPS and still not known: panned anyway */
     ULONG pace_samples;         /* ... line-time pairs their reads gave FlipLine (no bound yet) */
+
+    /* 2026-12-28, supersampling with panning (card.h CARD_FLIP_RESOLVE):
+     * sm.draw is the third the present filters the doubled back buffer
+     * into, not the core's target. Appended, as step R's */
+    ULONG swap;                 /* the flush about to come carries the present (rglss.c) */
+    ULONG resolves;             /* presents filtered into a third (the log) */
 };
 
 /* mglChooseNumberOfBuffers: the next screen context's wish (reset when a
@@ -193,7 +199,9 @@ BOOL CardFlip_Switching(struct Card *k);
 BOOL CardFlip_Tall(struct Card *k);
 void CardFlip_TallFailed(struct Card *k);
 /* The GL screen just opened: if it is the tall one and suits the Radeon,
- * k->flip_on and k->pitch (its rows); anything else leaves the copy path */
+ * k->flip_on and k->pitch (its rows); anything else leaves the copy path.
+ * Base takes k->width and height for the screen's: rglss.c doubles them for
+ * supersampling after it */
 void CardFlip_Open(struct Card *k);                          /* rglss.c, then: */
 void CardFlip_OpenBase(struct Card *k);
 /* The GL screen goes (resize, close): the display back on the top third,
@@ -211,10 +219,14 @@ void CardFlip_Free(struct Card *k);
  * reference, at most 8, or without a beam the rest of FLIP_BEAM_AGED_US. Settled: in the lock, after the last frame was
  * settled. Present: in the lock, the frame's end and the next frame's
  * third. After: after the unlock, the next frame retargeted and the
- * finished frame shown. */
+ * finished frame shown.
+ * Supersampled (CARD_FLIP_RESOLVE) only the present's flush draws into the
+ * third: Safe waits for it, and prepares Beam, in that flush alone; Present
+ * filters the back buffer into it first; After retargets nothing. */
 void CardFlip_Safe(struct Card *k);
 void CardFlip_Settled(struct Card *k);
-void CardFlip_Present(struct Card *k);
+void CardFlip_Present(struct Card *k);          /* rglss.c, then: */
+void CardFlip_PresentBase(struct Card *k);      /* cardflip.c */
 void CardFlip_After(struct Card *k);
 /* Beam: in the lock, right before the frame's commands go into the ring.
  * Acts on Safe's preparation only: a flush that draws into a third a pan

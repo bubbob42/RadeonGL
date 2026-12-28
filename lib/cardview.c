@@ -331,7 +331,6 @@ void Rgl_ViewsAttachBase(struct Rgl *r)
     r->core.view_close = r->real ? RealClose : NullClose;
 }
 
-/* cardview.o at 2164 bytes, 0.75's size: the wide draws (widelock.c) and
- * everything else linked behind it keep their places (2026-12-24, as
- * vprog.c's pad): nothing reads it */
-const char CardView_LayoutPad[40] = "layout pad (cardview.c)";
+/* (cardview.o had a filler of 40 bytes here from 2026-12-24 on: the wide
+ * draws, widelock.c, and everything else linked behind it keep their places.
+ * Since 2026-12-28 cardflip.o in front of it is 40 bytes longer instead) */

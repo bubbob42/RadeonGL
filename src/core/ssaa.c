@@ -10,7 +10,9 @@
  * filter: the screen rectangle's texture coordinates run over the whole
  * back buffer, so each screen pixel's centre falls where two (1 x 2) or
  * four (2 x 2) texels meet, and the filter returns their mean -- the box
- * filter of the samples.
+ * filter of the samples. The screen is the visible one, or (2026-12-28)
+ * the hidden third of triple buffering's, shown by a pan afterwards
+ * (rglss.c CardFlip_Present).
  *
  * Core_Present here is the entry card.c calls; frame.c's own copy is
  * Core_PresentBase (renamed, its bytes unchanged) and runs for every other
