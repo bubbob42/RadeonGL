@@ -160,12 +160,15 @@ static void Changed(struct Core *c)
 {
     if (c->matrix_mode == GL_TEXTURE)
     {
-        c->dirty |= D_TEXGEN;       /* the TCL applies it (texgen.c) */
+        Core_TexmChanged(c);        /* the TCL applies it (texfinal.c) */
         return;
     }
     c->dirty |= D_MATRIX;
     Core_TopMatrix(c, c->matrix_mode)->ver = ++c->mat_ver;
 }
+
+/* 2026-12-28: the jump is two bytes shorter than the bit was */
+CORE_FILL0(Matrix_Fill0)
 
 /* The current matrix of the mode, or NULL (an error raised) inside
  * glBegin. */
@@ -298,7 +301,7 @@ void Core_PopMatrix(struct Core *c)
     if (c->matrix_mode != GL_TEXTURE)
         c->dirty |= D_MATRIX;
     else
-        c->dirty |= D_TEXGEN;
+        Changed(c);                 /* the unit's, as long as the bit it was */
 }
 
 void Core_Translatef(struct Core *c, float x, float y, float z)

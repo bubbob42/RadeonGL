@@ -224,7 +224,9 @@ struct CoreArray
 #define D_LIGHT     0x00080000UL    /* TCL lighting: controls, lights, materials (light.c) */
 #define D_TEXGEN    0x00100000UL    /* TCL texgen and texture matrices (texgen.c) */
 #define D_FOG       0x00200000UL    /* fog colour and coefficients, line width (fog.c) */
-#define D_ALL       0xfc3fffffUL    /* (bits 11, 12, 22..25 unused) */
+#define D_ALL       0xfc3fffffUL    /* (bits 11, 12, 23..25 unused) */
+#define D_TFACTOR   0x00400000UL    /* a GL_TEXTURE_ENV_COLOR alone (texfinal.c); not in D_ALL: D_COMBINE
+                                     * sends the colours of the units it runs for itself */
 
 /* Enables (struct Core.enables) */
 #define EN_ALPHA_TEST   0x0001UL
@@ -591,7 +593,8 @@ struct Core
     ULONG tg_eyepos;                /* units that need the eye position (modelview in the TCL) */
     ULONG tcl_tex;                  /* units whose coordinates the TCL computes (COMP_SEL) */
     ULONG hw_tg[5];                 /* TEX_PROC_CTL_2, _3, _0, _1, CYL_WRAP as last emitted */
-    float hw_tm[CORE_UNITS][16];    /* each unit's TCL matrix as last uploaded */
+    ULONG hw_tm[CORE_UNITS][16];    /* each unit's TCL matrix as last uploaded: its rows, as bits
+                                     * (tg_known: whether) */
 
     /* Fog and wide lines (fog.c, 2026-11-07) */
     ULONG fog_mode;                 /* GL_LINEAR, GL_EXP, GL_EXP2 */
@@ -609,8 +612,13 @@ struct Core
      * keep. At the end too, for the same reason as lighting's. */
     ULONG pack_row, pack_skip_px, pack_skip_rows, pack_swap, pack_lsb;
     ULONG unpack_row, unpack_skip_px, unpack_skip_rows, unpack_swap, unpack_lsb;
-    float tex_env_color[CORE_UNITS][4];     /* GL_TEXTURE_ENV_COLOR, per unit */
-    ULONG tf_color[CORE_UNITS];             /* ... as PP_TFACTOR_n wants it: A R G B bytes */
+    ULONG tg_look;                          /* units whose texture matrix or texgen changed since
+                                             * Texgen_Update last ran (texfinal.c) */
+    ULONG tg_known;                         /* units whose matrix hw_tm is the card's */
+    ULONG free_fields[CORE_UNITS * 4 - 2];  /* nothing, since 2026-12-28 (a copy of the colours that
+                                             * nothing read): every place stays */
+    ULONG tf_color[CORE_UNITS];             /* GL_TEXTURE_ENV_COLOR, per unit, as PP_TFACTOR_n wants
+                                             * it: A R G B bytes */
     ULONG draw_buffer, read_buffer;         /* glDrawBuffer, glReadBuffer */
     ULONG single_buffer;                    /* a window or bitmap context (the library sets it) */
     ULONG cur_edge;                         /* glEdgeFlag */
@@ -681,7 +689,8 @@ struct Core
         ULONG scale_rgb, scale_a;           /* log2 of GL_RGB_SCALE / GL_ALPHA_SCALE: 0, 1, 2 */
     } comb[CORE_UNITS];
     ULONG hw_txx[CORE_UNITS][7];            /* BORDER_COLOR, CUBIC_FACES, CUBIC_OFFSET_F1..F5 */
-    ULONG hw_tfs[CORE_UNITS];               /* PP_TFACTOR_n as tex13.c's combiner last sent it */
+    ULONG hw_tfs[CORE_UNITS];               /* PP_TFACTOR_n as last sent; ~tf_color[n]: not known, or
+                                             * not sent yet (texfinal.c) */
     ULONG unpack_done;                      /* compat.c laid the rows out: GL's default unpack */
     ULONG spec_sep;                         /* GL_SEPARATE_SPECULAR_COLOR */
     ULONG rescale;                          /* GL_RESCALE_NORMAL */
@@ -1213,6 +1222,7 @@ void  Tex13_TexImage2D(struct Core *c, ULONG target, LONG level, LONG internal, 
                        LONG border, ULONG format, ULONG type, const void *pixels);
 void  Tex13_TexSubImage2D(struct Core *c, ULONG target, LONG level, LONG x, LONG y, LONG w,
                           LONG h, ULONG format, ULONG type, const void *pixels);
+void  Core_TexEnvRare(struct Core *c, ULONG target, ULONG pname, LONG param);      /* texfinal.c */
 void  Tex13_TexEnvi(struct Core *c, ULONG target, ULONG pname, LONG param);        /* sprite.c */
 void  Tex13_TexEnvfv(struct Core *c, ULONG target, ULONG pname, const float *v);
 void  Tex13_TexEnviBase(struct Core *c, ULONG target, ULONG pname, LONG param);    /* tex13.c */

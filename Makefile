@@ -663,7 +663,7 @@ glquake glquake-data clean-glquake:
 
 # The GL core's modules (src/core): defined here, before the probe rules
 # that list them as prerequisites (those expand when the Makefile is read).
-CORE_MODULES    := core vram state matrix hwstate vertex texture get frame array light texgen fog arraylit compat polymode texview ucgrow tex13 arrayrun widelock extras ssaa vprog fshader arraysplit hangwait vpfinal clrfinal core31 vpparam texlost sprite vplarge autolock fogfinal vpaside texrow
+CORE_MODULES    := core vram state matrix hwstate vertex texture get frame array light texgen fog arraylit compat polymode texview ucgrow tex13 arrayrun widelock extras ssaa vprog fshader arraysplit hangwait vpfinal clrfinal core31 vpparam texlost sprite vplarge autolock fogfinal vpaside texfinal texrow
 CORE_HDRS       := $(wildcard src/core/*.h)
 
 # --- Probes: the day-one tools for the real machine (docs/probes.md) --------
@@ -1339,8 +1339,26 @@ build/host/test_split: build/host/test_split.o build/host/r200sim.o $(HOST_CORE_
 build/host/r200view: build/host/r200view.o build/host/r200sim.o
 	$(HOSTCC) $^ -o $@ -lm
 
+# Texture matrices and planes against values worked out in the test, in the
+# reference rasteriser's pictures (2026-12-28)
+build/host/test_texmatrix.o: test/host/test_texmatrix.c build/host/vp_transform.h
+	@mkdir -p build/host
+	$(HOSTCC) $(HOST_TST_CFLAGS) $(HOST_INC) -Isrc/core -Ibuild/host -c $< -o $@
+build/host/test_texmatrix: build/host/test_texmatrix.o build/host/r200sim.o $(HOST_CORE_OBJS) $(HOST_R200_OBJS)
+	$(HOSTCC) $^ -o $@ -lm
+
+# What changes with every draw of a textured pass, sent alone (src/core/
+# texfinal.c, 2026-12-28): a context that sends the whole state at every draw
+# beside one that does not, each with a model of the card
+build/host/test_texfinal.o: test/host/test_texfinal.c build/host/vp_transform.h build/host/vpr_93.h \
+                            build/host/vpr_94.h build/host/vp_largerows.h build/host/vp_long.h
+	@mkdir -p build/host
+	$(HOSTCC) $(HOST_TST_CFLAGS) $(HOST_INC) -Isrc/core -Ibuild/host -c $< -o $@
+build/host/test_texfinal: build/host/test_texfinal.o $(HOST_CORE_OBJS) $(HOST_R200_OBJS)
+	$(HOSTCC) $^ -o $@ -lm
+
 .PHONY: test
-test: build/host/test_r200 build/host/test_core build/host/test_sim build/host/test_pvs build/host/test_tex13 build/host/test_texrow build/host/test_fshader build/host/test_afs build/host/test_vprog build/host/test_sprite build/host/test_fog build/host/test_fogsame build/host/test_vplarge build/host/test_vplib build/host/test_fboprog build/host/test_fbolist build/host/test_ss build/host/test_ssflip build/host/test_split build/host/test_autolock build/host/r200view build/host/test_flip build/host/test_cardmem build/host/test_prefs
+test: build/host/test_r200 build/host/test_core build/host/test_sim build/host/test_pvs build/host/test_tex13 build/host/test_texrow build/host/test_fshader build/host/test_afs build/host/test_vprog build/host/test_sprite build/host/test_fog build/host/test_fogsame build/host/test_texmatrix build/host/test_texfinal build/host/test_vplarge build/host/test_vplib build/host/test_fboprog build/host/test_fbolist build/host/test_ss build/host/test_ssflip build/host/test_split build/host/test_autolock build/host/r200view build/host/test_flip build/host/test_cardmem build/host/test_prefs
 	./build/host/test_r200
 	./build/host/test_core
 	./build/host/test_sim
@@ -1354,6 +1372,8 @@ test: build/host/test_r200 build/host/test_core build/host/test_sim build/host/t
 	./build/host/test_sprite
 	./build/host/test_fog
 	./build/host/test_fogsame
+	./build/host/test_texmatrix
+	./build/host/test_texfinal
 	./build/host/test_vplarge
 	./build/host/test_vplib
 	./build/host/test_fboprog
@@ -1476,18 +1496,19 @@ CORE_FINAL := hangwait vpfinal clrfinal vpparam
 # --late-from) -- linked behind everything, CORE_FINAL included: a new hook
 # there moves none of GLQuake's code
 # core31.o (src/core/core31.c, the core's part of the 31 slots) comes first
-CORE_V31   := core31 texlost sprite vplarge autolock fogfinal vpaside texrow
+CORE_V31   := core31 texlost sprite vplarge autolock fogfinal vpaside texfinal texrow
 # 2026-12-24: cardmem.o behind all of them -- bitmaps without P96's copy in
 # fast RAM (lib/cardmem.c); 2026-12-26: core_sprite.o behind those -- point
 # sprites, a vertex program's point size (src/core/sprite.c); 2026-12-27:
 # core_vplarge.o behind those -- vertex programs over 64 instructions or 96
 # parameters (src/core/vplarge.c); core_autolock.o -- unlocked draws that lock
 # their own range (src/core/autolock.c); core_fogfinal.o -- the fog's
-# registers as one group (src/core/fogfinal.c); core_vpaside.o -- program
-# and shader off for the library's own rectangles (src/core/vpaside.c);
-# 2026-12-28: core_texrow.o last -- rows of texels into 16-bit textures, two
-# a dword (src/core/texrow.c)
-RGL31_LAST := core_core31 rgl31 rgl_dispatch31 cardmem core_texlost core_sprite core_vplarge core_autolock core_fogfinal core_vpaside core_texrow
+# registers as one group (src/core/fogfinal.c); core_vpaside.o -- program and
+# shader off for the library's own rectangles (src/core/vpaside.c); 2026-12-28:
+# core_texfinal.o -- the texture environment's rare ways, a colour of its alone
+# (src/core/texfinal.c); core_texrow.o last -- rows of texels into 16-bit
+# textures, two a dword (src/core/texrow.c)
+RGL31_LAST := core_core31 rgl31 rgl_dispatch31 cardmem core_texlost core_sprite core_vplarge core_autolock core_fogfinal core_vpaside core_texfinal core_texrow
 # 2026-12-03, r200shaders: vertex-program objects and r200shaders.library's door (rglprog.c)
 # The dispatch object shrinks by a stub for every slot that becomes a hook
 # (the 29.1 calls of 2026-11-08: 708 bytes less), and the core in front of

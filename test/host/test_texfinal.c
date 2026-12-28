@@ -1,0 +1,1229 @@
+/*
+ * test_texfinal.c -- what changes with every draw of a textured pass, sent
+ * alone (src/core/texfinal.c, 2026-12-28): a texture environment colour, the
+ * rows of a texture matrix.
+ *
+ *   worlds     the same random calls to two contexts, each with a model of
+ *              the card that runs its stream. The second forgets everything
+ *              before each draw and sends it whole. At every draw packet of
+ *              the first every register and every dword of the TCL's memory
+ *              the second one sent must be what the second's card has, and
+ *              the constants its combiners read the colours GL was given
+ *   lightpass  what GLQuake's light pass sends for a draw, dword for dword
+ *   colours    the bytes of a colour against Core_Unit255's arithmetic
+ *
+ * The first context's stream goes through the packet checker as well. The
+ * calls: environment colours, modes and combiner state, texture matrices and
+ * their stack, texgen modes and planes, units on and off, binds of textures
+ * of every base format and of a cube map, a fragment shader and its
+ * constants, vertex programs, lights, fog, clears, presents, the library's
+ * own rectangles (VProg_Aside), and in the first context alone the card's
+ * state lost, between the draws and in the middle of one.
+ */
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <math.h>
+#include "testkit.h"
+#include "core.h"
+#include "coreint.h"
+#include "core31.h"
+#include "sprite.h"
+#include "r200reg.h"
+#include "r2pm4.h"
+#include "r2check.h"
+#include "fshader.h"
+#include "r2pvs.h"
+#include "vp_transform.h"
+#include "vpr_93.h"
+#include "vpr_94.h"
+#include "vp_largerows.h"
+#include "vp_long.h"
+
+#define W_          320
+#define H_          240
+#define COLOR_GPU   0x00100000UL
+#define DEPTH_GPU   0x00200000UL
+#define SCREEN_GPU  0x00300000UL
+#define TEX_GPU     0x00400000UL
+#define TEX_SIZE    0x00200000UL
+#define VRAM_SIZE   0x00800000UL
+#define STREAM_DW   131072UL
+#define PROGS       5
+#define TEXTURES    8
+
+/* what the light pass's parts add to a draw, in dwords */
+#define WANT_COLOUR 2                   /* PP_TFACTOR_0 */
+#define WANT_MATRIX 13                  /* the rows for s and t */
+#define WANT_PLANE  20                  /* the same, and the vertex format again */
+
+/* --- The card ----------------------------------------------------------------------------- */
+
+#define ST_VEC      8192UL              /* behind the registers: the TCL's vector memory */
+#define ST_SCAL     (ST_VEC + 2048UL)
+#define ST_N        (ST_SCAL + 512UL)
+#define SNAPS       64
+
+struct State
+{
+    ULONG val[ST_N];
+    UBYTE known[ST_N];                  /* written since the state was last lost */
+};
+
+struct World
+{
+    struct Core core;
+    struct R2Cs cs;
+    struct CoreVProg *prog[PROGS];
+    struct CoreFShader fs[2];
+    struct State st;
+    ULONG vec_at, scal_at;
+    ULONG seen;                         /* the stream up to here ran */
+    ULONG stream[STREAM_DW];
+    ULONG *vram;
+};
+
+static struct World *wo[2];
+static struct World *w;
+static struct State *snap;              /* the second context's state at a step's draw packets, */
+static ULONG snap_call[SNAPS], snaps;   /* and which of the step's calls each was in */
+static ULONG call, snap_at;
+static ULONG whole;                     /* 1: w is the context that forgets */
+static ULONG lossy;                     /* the first loses the card's state now and then */
+static ULONG draws, flushes, lost, oracle_tf, oracle_tm, errors_shown;
+static ULONG step_no, run_no;
+static struct R2ChkCfg chk;
+static struct R2ChkState chk_st;
+
+static ULONG rnd, rnd_card;
+static ULONG Next(ULONG *r, ULONG n) { *r = (*r * 1103515245UL + 12345UL) & 0xffffffffUL; return (*r >> 16) % n; }
+static ULONG Rand(ULONG n) { return Next(&rnd, n); }
+
+static APTR HostAlloc(APTR env, ULONG size) { (void) env; return calloc(1, size); }
+static void HostFree(APTR env, APTR mem, ULONG size) { (void) env; (void) size; free(mem); }
+static LONG HostIdle(APTR env) { (void) env; return 0; }
+
+/* the PP_TFACTOR_n that the combiner stages that are on read */
+static ULONG Constants(const struct State *s)
+{
+    ULONG k, j, sh, n, cb, sel, read;
+
+    read = 0;
+    for (k = 0; k < 8; k++)
+        if ((s->val[R_PP_CNTL >> 2] >> (12 + k)) & 1)   /* TEX_BLEND_n */
+            for (j = 0; j < 2; j++)                     /* TXCBLEND, TXABLEND */
+            {
+                cb = s->val[(R_PP_TXCBLEND_0 + 16 * k + 8 * j) >> 2];
+                sel = s->val[(R_PP_TXCBLEND_0 + 16 * k + 8 * j + 4) >> 2];
+                for (sh = 0; sh < 15; sh += 5)
+                {
+                    n = (cb >> sh) & 31;
+                    if (n == 8 || n == 9)               /* TFACTOR_COLOR, _ALPHA */
+                        read |= 1UL << (sel & 7);
+                    else if (n == 26 || n == 27)        /* TFACTOR1_COLOR, _ALPHA */
+                        read |= 1UL << ((sel >> 4) & 7);
+                }
+            }
+    return read;
+}
+
+/* what says nothing about a draw: ports, waits, flushes. A clear has the TCL
+ * off; with a vertex program on count its code and parameters, not the
+ * fixed function's lights and texgen (vprog.c HoldFixed) */
+static int Port(const struct State *s, ULONG i)
+{
+    ULONG n, first, last, vap;
+
+    vap = s->val[R_SE_VAP_CNTL >> 2];
+    if (!(vap & R_VAP_TCL_ENABLE) || (vap & R2PVS_VAP_PROG_VTX_SHADER_ENABLE))
+    {
+        if (i >= ST_SCAL || ((i << 2) >= R_SE_TCL_LIGHT_MODEL_CTL_0 && (i << 2) <= R_SE_TC_TEX_CYL_WRAP_CTL))
+            return 1;
+        if (i >= ST_VEC && !(vap & R_VAP_TCL_ENABLE))
+            return 1;
+        if (i >= ST_VEC)
+        {
+            i = (i - ST_VEC) / 4;
+            n = (i & 0x7f) + ((i & 0x100) ? ((i & 0x80) ? 64 : 96) : 0);    /* the second bank */
+            if (i & 0x80)
+            {
+                first = s->val[R2PVS_VAP_PVS_CNTL_1 >> 2] & 0x3ff;
+                last = (s->val[R2PVS_VAP_PVS_CNTL_1 >> 2] >> R2PVS_CNTL_1_PROGRAM_END_SHIFT) & 0x3ff;
+            }
+            else
+            {
+                last = (s->val[R2PVS_VAP_PVS_CNTL_2 >> 2] >> R2PVS_CNTL_2_PARAM_COUNT_SHIFT) - 1;
+                first = last + 1 - w->core.vp->prog->nparams;
+            }
+            return n < first || n > last;
+        }
+    }
+    if (i >= ST_VEC)
+        return 0;
+    if (((i << 2) == R2PVS_VAP_PVS_CNTL_1 || (i << 2) == R2PVS_VAP_PVS_CNTL_2) && !(vap & R2PVS_VAP_PROG_VTX_SHADER_ENABLE))
+        return 1;
+    if ((i << 2) >= R_PP_TXCBLEND_0 && (i << 2) < R_PP_TXCBLEND_0 + 6 * 16)     /* a stage that is off */
+        return !((s->val[R_PP_CNTL >> 2] >> (12 + (i - (R_PP_TXCBLEND_0 >> 2)) / 4)) & 1);
+    if ((i << 2) == R_PP_FOG_COLOR && !(s->val[R_PP_CNTL >> 2] & 0x00400000UL))     /* FOG_ENABLE */
+        return 1;
+    /* RE_CNTL's bits per coordinate set, in a clear without any; and with a
+     * shader the output format, which vprog.c FsFormat does not send again
+     * when the state is lost in the middle of a glBegin (it was so before) */
+    if ((i << 2) == R_RE_CNTL && (s->val[R_PP_CNTL >> 2] & (0x3fUL * R_TEX_0_ENABLE)) == 0)
+        return 1;
+    if (((i << 2) == R_RE_CNTL || (i << 2) == R_SE_TCL_OUTPUT_VTX_FMT_1) && w->core.vp != NULL && w->core.vp->fs_active)
+        return 1;
+    /* the constants: under a shader its own, all it sent (vprog.c FsSend); a
+     * clear (no TCL) has it off */
+    if ((i << 2) >= R_PP_TFACTOR_0 && (i << 2) < R_PP_TFACTOR_0 + 8 * 4)
+        return !(w->core.vp != NULL && w->core.vp->fs_active && (vap & R_VAP_TCL_ENABLE))
+               && !((Constants(s) >> (i - (R_PP_TFACTOR_0 >> 2))) & 1);
+    switch (i << 2)
+    {
+        case R_SE_TCL_VECTOR_INDX_REG:
+        case R_SE_TCL_VECTOR_DATA_REG:
+        case R_SE_TCL_SCALAR_INDX_REG:
+        case R_SE_TCL_SCALAR_DATA_REG:
+        case R_SE_TCL_STATE_FLUSH:
+        case R_WAIT_UNTIL:
+            return 1;
+    }
+    return 0;
+}
+
+static float F(ULONG bits)
+{
+    float f;
+
+    memcpy(&f, &bits, 4);
+    return f;
+}
+
+static ULONG Bits(float f)
+{
+    ULONG b = 0;
+
+    memcpy(&b, &f, 4);
+    return b;
+}
+
+static void Fail(const char *what, ULONG i, ULONG got, ULONG want)
+{
+    tk_run++;
+    tk_fail++;
+    if (errors_shown++ < 12)
+        printf("FAIL run %lu step %lu: %s %s 0x%lx: 0x%08lx, want 0x%08lx\n", (unsigned long) run_no,
+               (unsigned long) step_no, what, i < ST_VEC ? "register" : i < ST_SCAL ? "vector dword" : "scalar",
+               (unsigned long) (i < ST_VEC ? i << 2 : i < ST_SCAL ? i - ST_VEC : i - ST_SCAL),
+               (unsigned long) got, (unsigned long) want);
+}
+
+/* the first difference, ST_N: none; 0 and -0 in the TCL's memory are none */
+static ULONG Differ(const struct State *a, const struct State *b)
+{
+    ULONG i;
+
+    for (i = 0; i < ST_N; i++)
+        if (b->known[i] && (!a->known[i] || a->val[i] != b->val[i])
+            && !(a->known[i] && i >= ST_VEC && ((a->val[i] | b->val[i]) & 0x7fffffffUL) == 0) && !Port(b, i))
+            return i;
+    return ST_N;
+}
+
+/* The constants the combiners read are GL's colours; the matrices the TCL
+ * applies are GL's: the texture matrix, on a linear texgen the matrix times
+ * the planes. The fixed function's alone */
+static void Oracle(void)
+{
+    const struct State *s;
+    struct Core *c;
+    ULONG pp, u, u2, i, r, q;
+    const float *m;
+    float want, pl[4][4], z;
+
+    s = &w->st;
+    c = &w->core;
+    if (c->vp == NULL || !c->vp->fs_active)
+    {
+        pp = Constants(s);
+        for (u = 0; u < 6; u++)
+        {
+            i = (R_PP_TFACTOR_0 >> 2) + u;
+            if (!((pp >> u) & 1))
+                continue;
+            oracle_tf++;
+            if (!s->known[i] || s->val[i] != c->tf_color[u])
+                Fail("a combiner's constant", i, s->val[i], c->tf_color[u]);
+        }
+    }
+    if (c->vp != NULL && c->vp->active)
+        return;
+    pp = s->val[R_SE_TCL_TEX_PROC_CTL_0 >> 2];
+    for (u = 0; u < CORE_UNITS; u++)
+    {
+        if (!((pp >> (8 + u)) & 1))
+            continue;
+        oracle_tm++;
+        m = c->texm[u][c->tex_top[u]].m;
+        u2 = c->tg_on[u] & 7;
+        i = c->tg_mode[u][(u2 & 1) ? 0 : 1];
+        if (!(u2 & 3))
+            i = c->tg_r_mode[u] ? c->tg_r_mode[u] : GL_EYE_LINEAR;
+        for (r = 0; r < 4; r++)
+            for (q = 0; q < 4; q++)
+                pl[r][q] = (r == q) ? 1.0f : 0.0f;
+        if (u2 && (i == GL_OBJECT_LINEAR || i == GL_EYE_LINEAR))
+        {
+            z = 0.0f;
+            for (r = 0; r < 2; r++)
+                if (u2 & (1UL << r))
+                {
+                    for (q = 0; q < 4; q++)
+                        pl[r][q] = (i == GL_OBJECT_LINEAR) ? c->tg_obj[u][r][q] : c->tg_eye[u][r][q];
+                    if (pl[r][2] != 0.0f)
+                        z = 1.0f;
+                }
+            if (z != 0.0f)
+                pl[2][2] = 0.0f;                    /* z feeds the planes, r is 0 */
+        }
+        for (r = 0; r < 4; r++)
+            for (q = 0; q < 4; q++)
+            {
+                want = m[r] * pl[0][q] + m[4 + r] * pl[1][q] + m[8 + r] * pl[2][q] + m[12 + r] * pl[3][q];
+                i = ST_VEC + (R_VS_MATRIX_3_TEX0 + 4 * u + r) * 4 + q;
+                z = F(s->val[i]);
+                if (!s->known[i] || !(fabs((double) z - (double) want) <= 1e-4 * (1.0 + fabs((double) want))))
+                    Fail("a texture matrix", i, s->val[i], Bits(want));
+            }
+    }
+}
+
+static void AtDraw(void)
+{
+    ULONG i, k;
+
+    if (whole)
+    {
+        if (snaps < SNAPS)
+        {
+            snap[snaps] = w->st;
+            snap_call[snaps++] = call;
+        }
+        else
+            Fail("draws in one call", 0, snaps, SNAPS);
+        return;
+    }
+    draws++;
+    tk_run++;
+    /* a call's draws in their order; one the buffer's end cut in two is the
+     * same state twice */
+    while (snap_at < snaps && snap_call[snap_at] < call)
+        snap_at++;
+    for (k = snap_at; k < snaps && snap_call[k] == call; k++)
+        if (Differ(&w->st, &snap[k]) == ST_N)
+        {
+            snap_at = k;
+            break;
+        }
+    if (k == snaps || snap_call[k] != call)
+    {
+        if (snap_at >= snaps || snap_call[snap_at] != call)
+            Fail("a draw the other context has not", 0, 0, 0);
+        else
+        {
+            i = Differ(&w->st, &snap[snap_at]);
+            Fail(w->st.known[i] ? "stale" : "never sent since the state was lost", i, w->st.val[i], snap[snap_at].val[i]);
+        }
+    }
+    Oracle();
+}
+
+/* the stream since the last time through the card */
+static void Run(void)
+{
+    ULONG n, i, h, cnt, k, reg, v, op;
+    struct State *s;
+    struct R2ChkError err;
+
+    s = &w->st;
+    n = (ULONG) (w->cs.ptr - w->stream);
+    if (!whole && n > w->seen)
+    {
+        k = (ULONG) R2Chk_Run(&chk, &chk_st, w->stream + w->seen, n - w->seen, w->cs.swap, 0, &err);
+        if (k != R2CE_OK)
+            printf("  checker: %s at %lu\n", R2Chk_ErrorName((LONG) k), (unsigned long) err.at);
+        CHECK_INT(k, R2CE_OK);
+    }
+    for (i = w->seen; i < n; )
+    {
+        h = R2Cs_Swap32(w->stream[i]);
+        if (R2_PKT_TYPE(h) == 2)
+        {
+            i++;
+            continue;
+        }
+        cnt = R2_PKT_COUNT(h) + 1;
+        if (R2_PKT_TYPE(h) == 0)
+            for (k = 0; k < cnt; k++)
+            {
+                reg = R2_PKT0_ONE_REG_WR(h) ? R2_PKT0_REG(h) : R2_PKT0_REG(h) + 4 * k;
+                v = R2Cs_Swap32(w->stream[i + 1 + k]);
+                if (reg == R_SE_TCL_VECTOR_INDX_REG)
+                    w->vec_at = (v & 0xffff) * 4;
+                else if (reg == R_SE_TCL_VECTOR_DATA_REG)
+                {
+                    if (w->vec_at < 2048)
+                    {
+                        s->val[ST_VEC + w->vec_at] = v;
+                        s->known[ST_VEC + w->vec_at] = 1;
+                        /* the second bank (r200sim.c FF_COPY) */
+                        if (w->vec_at < 0x60 * 4 || (w->vec_at >= 0x80 * 4 && w->vec_at < 0xc0 * 4))
+                        {
+                            s->val[ST_VEC + w->vec_at + 0x400] = v;
+                            s->known[ST_VEC + w->vec_at + 0x400] = 1;
+                        }
+                    }
+                    w->vec_at++;
+                }
+                else if (reg == R_SE_TCL_SCALAR_INDX_REG)
+                    w->scal_at = v & 0xffff;
+                else if (reg == R_SE_TCL_SCALAR_DATA_REG)
+                {
+                    if (w->scal_at < 512)
+                    {
+                        s->val[ST_SCAL + w->scal_at] = v;
+                        s->known[ST_SCAL + w->scal_at] = 1;
+                    }
+                    w->scal_at++;
+                }
+                s->val[reg >> 2] = v;
+                s->known[reg >> 2] = 1;
+            }
+        else if (R2_PKT_TYPE(h) == 3)
+        {
+            op = R2_PKT3_OPCODE(h);
+            if (op == R2_OP_3D_DRAW_IMMD_2 || op == R2_OP_3D_DRAW_VBUF_2 || op == R2_OP_3D_DRAW_INDX_2)
+                AtDraw();
+        }
+        i += 1 + cnt;
+    }
+    w->seen = n;
+}
+
+/* the card's state is gone (another program, a rebase) */
+static void Lose(void)
+{
+    ULONG i;
+
+    for (i = 0; i < ST_N; i++)
+    {
+        w->st.val[i] = 0xdead0000UL | i;
+        w->st.known[i] = 0;
+    }
+    Core_Forget(&w->core);
+}
+
+/* cs.need (lib/card.c): the buffer goes, and now and then the card's state */
+static LONG Need(struct R2Cs *s, ULONG n)
+{
+    if (n > (ULONG) (s->end - w->stream))
+        return R2_ETOOBIG;
+    Run();
+    s->ptr = w->stream;
+    s->immd = NULL;
+    w->seen = 0;
+    flushes++;
+    if (!whole && lossy && Next(&rnd_card, 6) == 0)
+    {
+        Lose();
+        lost++;
+    }
+    return R2_OK;
+}
+
+static LONG Peek(APTR ctx, ULONG gpu, ULONG *val)
+{
+    (void) ctx;
+    if (gpu + 4 > VRAM_SIZE)
+        return -1;
+    *val = wo[0]->vram[gpu / 4];
+    return 0;
+}
+
+/* --- The two contexts ----------------------------------------------------------------------- */
+
+static void Program(ULONG n, const unsigned char *blob, ULONG size)
+{
+    const char *why = NULL;
+
+    w->prog[n] = VProgL_NewProg(&w->core);
+    CHECK(w->prog[n] != NULL);
+    CHECK_INT(VProgL_Load(&w->core, w->prog[n], blob, size, &why), 0);
+}
+
+/* shader 0 reads a global constant and a local one, 1 none */
+static void Shader(ULONG n)
+{
+    static const float con[4] = { 0.25f, 0.5f, 0.75f, 1.0f };
+    struct CoreFSArg a[2];
+    struct CoreFShader *f;
+
+    f = &w->fs[n];
+    FShader_Init(f);
+    CHECK_INT(FShader_Begin(f), 0);
+    CHECK_INT(FShader_SampleMap(f, R2AFS_GL_REG_0_ATI, GL_TEXTURE0_ARB, R2AFS_GL_SWIZZLE_STR_ATI), 0);
+    memset(a, 0, sizeof(a));
+    a[0].index = R2AFS_GL_REG_0_ATI;
+    if (n == 0)
+    {
+        CHECK_INT(FShader_SetConstant(f, R2AFS_GL_CON_0_ATI + 1, con), 0);
+        a[1].index = R2AFS_GL_CON_0_ATI;
+        CHECK_INT(FShader_ColorOp(f, R2AFS_GL_MUL_ATI, R2AFS_GL_REG_0_ATI, GL_NONE, 0, 2, a), 0);
+        a[1].index = R2AFS_GL_CON_0_ATI + 1;
+        CHECK_INT(FShader_ColorOp(f, R2AFS_GL_MUL_ATI, R2AFS_GL_REG_0_ATI, GL_NONE, 0, 2, a), 0);
+    }
+    else
+        CHECK_INT(FShader_ColorOp(f, R2AFS_GL_MOV_ATI, R2AFS_GL_REG_0_ATI, GL_NONE, 0, 1, a), 0);
+    CHECK_INT(FShader_End(f), 0);
+}
+
+static void Fresh(ULONG n, ULONG dwords)
+{
+    static const ULONG fmt[TEXTURES - 1] = { GL_RGBA, GL_RGB, GL_LUMINANCE, GL_ALPHA, GL_INTENSITY,
+                                             GL_LUMINANCE_ALPHA, GL_RGBA };
+    static UBYTE px[8 * 8 * 4];
+    struct CoreTarget t;
+    struct CoreEnv e;
+    ULONG i, *vram;
+
+    if (wo[n] == NULL)
+    {
+        wo[n] = (struct World *) calloc(1, sizeof(struct World));
+        wo[n]->vram = (ULONG *) calloc(1, VRAM_SIZE);
+    }
+    w = wo[n];
+    whole = n;
+    if (w->core.cs != NULL)
+    {
+        for (i = 0; i < PROGS; i++)
+            VProgL_FreeProg(&w->core, w->prog[i]);
+        VProg_Free(&w->core);
+        Core31_Free(&w->core);
+        Core_Free(&w->core);
+    }
+    vram = w->vram;
+    memset(w, 0, sizeof(*w));
+    memset(vram, 0, VRAM_SIZE);
+    w->vram = vram;
+    R2Cs_InitBuffer(&w->cs, w->stream, dwords, 1);
+    w->cs.need = Need;
+    memset(&t, 0, sizeof(t));
+    t.width = W_;
+    t.height = H_;
+    t.color_gpu = COLOR_GPU;
+    t.color_pitch = W_;
+    t.color_format = R_COLOR_FORMAT_RGB565;
+    t.depth_gpu = DEPTH_GPU;
+    t.depth_pitch = W_;
+    memset(&e, 0, sizeof(e));
+    e.alloc = HostAlloc;
+    e.free = HostFree;
+    e.wait_idle = HostIdle;
+    CHECK_INT(Core_Init(&w->core, &w->cs, &e, &t, TEX_GPU, vram + TEX_GPU / 4, TEX_SIZE), GL_NO_ERROR);
+    Core_Viewport(&w->core, 0, 0, W_, H_);
+    Program(0, vp_transform, sizeof(vp_transform));
+    Program(1, vpr_93, sizeof(vpr_93));
+    Program(2, vpr_94, sizeof(vpr_94));
+    Program(3, vp_largerows, sizeof(vp_largerows));
+    /* 64 instructions: they lie on all of the fixed function's vectors, the
+     * shorter ones end in front of the texture matrices (vpfinal.c) */
+    Program(4, vp_long, sizeof(vp_long));
+    Shader(0);
+    Shader(1);
+    for (i = 0; i < sizeof(px); i++)
+        px[i] = (UBYTE) (i * 7);
+    for (i = 1; i < TEXTURES; i++)
+    {
+        Core_BindTexture(&w->core, GL_TEXTURE_2D, i);
+        Core_TexImage2D(&w->core, GL_TEXTURE_2D, 0, (LONG) fmt[i - 1], 8, 8, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
+        Core_TexParameteri(&w->core, GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    }
+    Core_BindTexture(&w->core, GL_TEXTURE_CUBE_MAP, TEXTURES);
+    for (i = 0; i < 6; i++)
+        Core_TexImage2D(&w->core, GL_TEXTURE_CUBE_MAP_POSITIVE_X + i, 0, GL_RGBA, 8, 8, 0, GL_RGBA,
+                        GL_UNSIGNED_BYTE, px);
+    Core_TexParameteri(&w->core, GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    CHECK_INT(Core_GetError(&w->core), GL_NO_ERROR);
+}
+
+/* --- Draws ------------------------------------------------------------------------------------ */
+
+/* in front of a call that draws */
+static void Before(void)
+{
+    call++;
+    if (whole)
+        Lose();
+}
+
+/* ... and behind it: the card has it, with GL's state as the draw had it */
+static void After(void)
+{
+    Sprite_Post(&w->core);
+    Core31_Post(&w->core);
+    Run();
+}
+
+static ULONG Prep(ULONG mode)
+{
+    if (Sprite_Active(&w->core) || Core31_Active(&w->core))
+    {
+        Sprite_Sync(&w->core);
+        (void) Core31_Prep(&w->core);
+        Sprite_Points(&w->core, mode);
+    }
+    return VProg_Enabled(&w->core) ? VProg_Prepare(&w->core) : 0;
+}
+
+static void Draw(ULONG mode, ULONG n)
+{
+    ULONG i;
+
+    Before();
+    if (Prep(mode))
+        return;
+    Core_Begin(&w->core, mode);
+    for (i = 0; i < n; i++)
+        Core_Vertex3f(&w->core, (i & 1) ? 0.5f : -0.5f, (i & 2) ? 0.5f : -0.5f, 0.0f);
+    Core_End(&w->core);
+    After();
+}
+
+static const float pos[12] = { -1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0 };
+static const float st[8] = { 0, 0, 1, 0, 1, 1, 0, 1 };
+static const UWORD idx[6] = { 0, 1, 2, 0, 2, 3 };
+
+static void Elements(ULONG lock, ULONG times)
+{
+    ULONG i;
+
+    Core_VertexPointer(&w->core, 3, GL_FLOAT, 0, pos);
+    Core_EnableClientState(&w->core, GL_VERTEX_ARRAY, 1);
+    Core_TexCoordPointer(&w->core, 2, GL_FLOAT, 0, st);
+    Core_EnableClientState(&w->core, GL_TEXTURE_COORD_ARRAY, 1);
+    if (lock)
+        Core_LockArrays(&w->core, 0, 4);
+    for (i = 0; i < times; i++)
+    {
+        Before();
+        if (Prep(GL_TRIANGLES))
+            break;
+        Core_DrawElements(&w->core, GL_TRIANGLES, 6, GL_UNSIGNED_SHORT, idx);
+        After();
+    }
+    if (lock)
+        Core_UnlockArrays(&w->core);
+    Core_EnableClientState(&w->core, GL_VERTEX_ARRAY, 0);
+    Core_EnableClientState(&w->core, GL_TEXTURE_COORD_ARRAY, 0);
+}
+
+static void Present(void)
+{
+    struct CoreScreen scr;
+
+    memset(&scr, 0, sizeof(scr));
+    scr.gpu = SCREEN_GPU;
+    scr.pitch = W_;
+    scr.format = R_COLOR_FORMAT_RGB565;
+    scr.width = W_;
+    scr.height = H_;
+    Before();
+    VProg_Quiet(&w->core, 1);
+    Core_Present(&w->core, &scr, 0, 0);
+    VProg_Quiet(&w->core, 0);
+    Run();
+}
+
+/* --- State -------------------------------------------------------------------------------------- */
+
+static void EnvColour(void)
+{
+    static const float v[5][4] = { { 1, 1, 1, 1 }, { 0, 0, 0, 0 }, { 0.25f, 0.5f, 0.75f, 1 },
+                                   { 2.0f, -1.0f, 0.1f, 0.9f }, { 0.5f, 0.5f, 0.5f, 0.5f } };
+    float x[4];
+    ULONG i;
+
+    if (Rand(3))
+        Core_TexEnvfv(&w->core, GL_TEXTURE_ENV, GL_TEXTURE_ENV_COLOR, v[Rand(5)]);
+    else
+    {
+        for (i = 0; i < 4; i++)
+            x[i] = (float) Rand(1000) / 999.0f;
+        Core_TexEnvfv(&w->core, GL_TEXTURE_ENV, GL_TEXTURE_ENV_COLOR, x);
+    }
+}
+
+static void Env(ULONG pname, ULONG v) { Core_TexEnvi(&w->core, GL_TEXTURE_ENV, pname, (LONG) v); }
+
+static void EnvMode(void)
+{
+    static const ULONG mode[8] = { GL_MODULATE, GL_REPLACE, GL_DECAL, GL_BLEND, GL_BLEND, GL_ADD, GL_COMBINE,
+                                   GL_COMBINE };
+    static const ULONG op[8] = { GL_REPLACE, GL_MODULATE, GL_ADD, GL_ADD_SIGNED, GL_INTERPOLATE,
+                                 GL_SUBTRACT, GL_DOT3_RGB, GL_DOT3_RGBA };
+    static const ULONG src[7] = { GL_TEXTURE, GL_CONSTANT, GL_CONSTANT, GL_PRIMARY_COLOR,
+                                  GL_PREVIOUS, GL_TEXTURE0_ARB, GL_TEXTURE1_ARB };
+    static const ULONG opr[4] = { GL_SRC_COLOR, GL_ONE_MINUS_SRC_COLOR, GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA };
+    ULONG k;
+
+    k = Rand(3);
+    switch (Rand(7))
+    {
+        case 0:
+        case 1:
+            Env(GL_TEXTURE_ENV_MODE, mode[Rand(8)]);
+            break;
+        case 2: Env(GL_COMBINE_RGB, op[Rand(8)]); break;
+        case 3: Env(GL_COMBINE_ALPHA, op[Rand(6)]); break;
+        case 4: Env((Rand(2) ? GL_SOURCE0_RGB : GL_SOURCE0_ALPHA) + k, src[Rand(7)]); break;
+        case 5:
+            if (Rand(2))
+                Env(GL_OPERAND0_RGB + k, opr[Rand(4)]);
+            else
+                Env(GL_OPERAND0_ALPHA + k, opr[2 + Rand(2)]);
+            break;
+        default: Env(Rand(2) ? GL_RGB_SCALE : GL_ALPHA_SCALE, 1UL << Rand(3)); break;
+    }
+}
+
+static void Matrix(void)
+{
+    static const float some[8] = { 0.0f, -0.0f, 1.0f, 1.0f, 0.5f, -2.0f, 3.25f, 1.0e-3f };
+    float m[16];
+    ULONG i, k;
+
+    Core_MatrixMode(&w->core, Rand(12) ? GL_TEXTURE : GL_MODELVIEW);
+    switch (Rand(10))
+    {
+        case 0: Core_LoadIdentity(&w->core); break;
+        case 1: Core_Translatef(&w->core, some[Rand(8)], some[Rand(8)], some[Rand(8)]); break;
+        case 2: Core_Scalef(&w->core, some[2 + Rand(6)], some[2 + Rand(6)], some[2 + Rand(6)]); break;
+        case 3: Core_PushMatrix(&w->core); break;
+        case 4: Core_PopMatrix(&w->core); break;
+        case 5: Core_Rotatef(&w->core, (float) (30 * Rand(12)), 0, 0, 1); break;
+        default:
+            /* the identity with a few elements changed, or as GLQuake's: two rows */
+            for (i = 0; i < 16; i++)
+                m[i] = (i % 5 == 0) ? 1.0f : 0.0f;
+            for (k = Rand(4); k > 0; k--)
+                m[Rand(16)] = some[Rand(8)];
+            if (Rand(2))
+                for (i = 0; i < 4; i++)
+                {
+                    m[4 * i] = some[Rand(8)];
+                    m[4 * i + 1] = some[Rand(8)];
+                }
+            if (Rand(4) == 0)
+                Core_MultMatrixf(&w->core, m);
+            else
+                Core_LoadMatrixf(&w->core, m);
+            break;
+    }
+    Core_MatrixMode(&w->core, GL_MODELVIEW);
+}
+
+static void Texgen(void)
+{
+    static const ULONG cap[4] = { GL_TEXTURE_GEN_S, GL_TEXTURE_GEN_T, GL_TEXTURE_GEN_R, GL_TEXTURE_GEN_Q };
+    static const ULONG coord[4] = { GL_S, GL_T, GL_R, GL_Q };
+    static const ULONG mode[7] = { GL_OBJECT_LINEAR, GL_OBJECT_LINEAR, GL_EYE_LINEAR, GL_OBJECT_LINEAR, GL_SPHERE_MAP,
+                                   GL_REFLECTION_MAP, GL_NORMAL_MAP };
+    static const float some[6] = { 0.0f, 0.0f, 1.0f, 0.5f, -1.0f, 2.0f };
+    float v[4];
+    ULONG i, k, m;
+
+    switch (Rand(5))
+    {
+        case 0:
+            k = Rand(10);
+            Core_TexGenEnable(&w->core, cap[k > 7 ? k - 6 : k & 1], Rand(2));
+            break;
+        case 1:
+            k = Rand(8);
+            m = mode[Rand(7)];
+            if (Rand(3))
+            {
+                Core_TexGeni(&w->core, GL_S, GL_TEXTURE_GEN_MODE, m);
+                Core_TexGeni(&w->core, GL_T, GL_TEXTURE_GEN_MODE, m);
+            }
+            else
+                Core_TexGeni(&w->core, coord[k > 5 ? k - 4 : k & 1], GL_TEXTURE_GEN_MODE, m);
+            break;
+        default:
+            for (i = 0; i < 4; i++)
+                v[i] = some[Rand(6)];
+            Core_TexGenfv(&w->core, Rand(2) ? GL_S : GL_T, Rand(3) ? GL_OBJECT_PLANE : GL_EYE_PLANE, v, 4);
+            break;
+    }
+}
+
+static void LightPass(void);
+
+static void Step(void)
+{
+    static const ULONG funcs[4] = { GL_LESS, GL_LEQUAL, GL_GREATER, GL_ALWAYS };
+    static const UWORD split[4] = { 3, 30, 300, 3000 };
+    float v[4];
+    ULONG n, u, was;
+    struct Core *c;
+
+    c = &w->core;
+    n = Rand(100);
+    if (n < 16) EnvColour();
+    else if (n < 28) EnvMode();
+    else if (n < 40) Matrix();
+    else if (n < 47) Texgen();
+    else if (n < 54)
+    {
+        /* mostly units 0 and 1: the narrow context */
+        u = Rand(12);
+        Core_ActiveTexture(c, GL_TEXTURE0_ARB + (u < 6 ? u : u & 1));
+    }
+    else if (n < 59)
+    {
+        if (Rand(5) == 0)
+            Core_Enable(c, GL_TEXTURE_CUBE_MAP, Rand(3) == 0);
+        else if (c->active_unit < 2)
+            Core_Enable(c, GL_TEXTURE_2D, Rand(3) != 0);
+        else
+            Core_Enable(c, GL_TEXTURE_2D, Rand(3) == 0);
+    }
+    else if (n < 63)
+    {
+        if (Rand(10) == 0)
+            Core_BindTexture(c, GL_TEXTURE_CUBE_MAP, TEXTURES);
+        else
+            Core_BindTexture(c, GL_TEXTURE_2D, Rand(TEXTURES));     /* 0: none */
+    }
+    else if (n < 66)
+    {
+        if (Rand(3))
+            VProg_FsEnable(c, Rand(3) == 0);
+        else
+        {
+            for (u = 0; u < 4; u++)
+                v[u] = (float) Rand(4) / 3.0f;
+            CHECK(VProg_State(c) != NULL);
+            (void) FShader_SetGlobalConstant(&c->vp->fs_global[0][0], R2AFS_GL_CON_0_ATI + Rand(3), v);
+            VProg_FsChanged(c);
+        }
+        if (Rand(4) == 0)
+            VProg_FsBind(c, Rand(6) ? &w->fs[Rand(2)] : NULL);
+    }
+    else if (n < 68)
+    {
+        if (Rand(3) == 0)
+            VProg_Bind(c, w->prog[Rand(PROGS)]);
+        VProg_Enable(c, Rand(3) == 0);
+    }
+    else if (n < 69) Core_Enable(c, Rand(2) ? GL_LIGHTING : GL_FOG, Rand(3) == 0);
+    else if (n < 70)
+    {
+        Core_AlphaFunc(c, funcs[Rand(4)], 0.5f);
+        Core_Enable(c, Rand(2) ? GL_ALPHA_TEST : GL_BLEND, Rand(2));
+    }
+    else if (n < 72)
+    {
+        Before();
+        VProg_Quiet(c, 1);
+        Core_Clear(c, GL_COLOR_BUFFER_BIT | (Rand(2) ? GL_DEPTH_BUFFER_BIT : 0));
+        VProg_Quiet(c, 0);
+        Run();
+    }
+    else if (n < 73) Present();
+    else if (n < 74)
+    {
+        was = VProg_Aside(c);
+        Draw(GL_QUADS, 4);
+        VProg_AsideEnd(c, was);
+    }
+    else if (n < 75)
+    {
+        if (!whole && lossy && Next(&rnd_card, 3) == 0)
+        {
+            Lose();
+            lost++;
+        }
+    }
+    else if (n < 77) LightPass();
+    else if (n < 82) Elements(Rand(2), 1 + Rand(3));
+    else if (n < 84) Draw(GL_TRIANGLES, split[Rand(4)]);
+    else Draw(GL_TRIANGLE_STRIP, 4);
+    (void) Core_GetError(c);            /* both make the same ones */
+}
+
+static void test_worlds(ULONG runs, ULONG steps)
+{
+    static const ULONG size[4] = { 10007, 12288, 16384, 65536 };
+    ULONG saved, i;
+
+    for (run_no = 1; run_no <= runs; run_no++)
+    {
+        Fresh(1, STREAM_DW);
+        Fresh(0, size[run_no % 4]);
+        R2Chk_Reset(&chk_st);
+        lossy = (run_no % 3 != 0);
+        rnd = run_no * 7919;
+        rnd_card = run_no;
+        for (step_no = 0; step_no < steps; step_no++)
+        {
+            saved = rnd;
+            w = wo[1];
+            whole = 1;
+            snaps = call = 0;
+            Step();
+            Run();                      /* a program or shader switched off writes too */
+            w->cs.ptr = w->stream;
+            w->seen = 0;
+            i = rnd;
+            rnd = saved;
+            w = wo[0];
+            whole = 0;
+            snap_at = call = 0;
+            Step();
+            Run();
+            CHECK_INT(rnd, i);
+        }
+        CHECK_INT(wo[0]->cs.error, R2_OK);
+        CHECK_INT(wo[1]->cs.error, R2_OK);
+    }
+    CHECK(draws > runs * steps / 6);
+    CHECK(flushes > runs && lost > runs);
+    CHECK(oracle_tf > draws / 40 && oracle_tm > draws / 40);
+    printf("  %lu draws the same, %lu flushes, %lu times the state lost, %lu constants, %lu matrices\n",
+           (unsigned long) draws, (unsigned long) flushes, (unsigned long) lost, (unsigned long) oracle_tf,
+           (unsigned long) oracle_tm);
+}
+
+/* --- GLQuake's light pass (gl_dlightpass 1) ------------------------------------------------------- */
+
+static void PassColour(ULONG i)
+{
+    float v[4];
+
+    v[0] = (float) (i % 97) / 96.0f;
+    v[1] = (float) (i % 89) / 88.0f;
+    v[2] = (float) (i % 83) / 82.0f;
+    v[3] = 1.0f;
+    Core_TexEnvfv(&w->core, GL_TEXTURE_ENV, GL_TEXTURE_ENV_COLOR, v);
+}
+
+/* S and T from the light's place and size: the rows 0 and 1 */
+static void PassState(void)
+{
+    struct Core *c;
+
+    c = &w->core;
+    Core_ActiveTexture(c, GL_TEXTURE1_ARB);
+    Core_Enable(c, GL_TEXTURE_2D, 1);
+    Core_BindTexture(c, GL_TEXTURE_2D, 1);
+    Env(GL_TEXTURE_ENV_MODE, GL_MODULATE);
+    Core_TexGeni(c, GL_S, GL_TEXTURE_GEN_MODE, GL_OBJECT_LINEAR);
+    Core_TexGeni(c, GL_T, GL_TEXTURE_GEN_MODE, GL_OBJECT_LINEAR);
+    Core_TexGenEnable(c, GL_TEXTURE_GEN_S, 1);
+    Core_TexGenEnable(c, GL_TEXTURE_GEN_T, 1);
+    Core_ActiveTexture(c, GL_TEXTURE0_ARB);
+    Core_Enable(c, GL_TEXTURE_2D, 1);
+    Core_BindTexture(c, GL_TEXTURE_2D, 5);
+    Env(GL_TEXTURE_ENV_MODE, GL_COMBINE);
+    Env(GL_COMBINE_RGB, GL_MODULATE);
+    Env(GL_SOURCE0_RGB, GL_TEXTURE);
+    Env(GL_OPERAND0_RGB, GL_SRC_COLOR);
+    Env(GL_SOURCE1_RGB, GL_CONSTANT);
+    Env(GL_OPERAND1_RGB, GL_SRC_COLOR);
+    Env(GL_RGB_SCALE, 4);
+    Env(GL_COMBINE_ALPHA, GL_REPLACE);
+    Env(GL_SOURCE0_ALPHA, GL_TEXTURE);
+}
+
+static void PassMatrix(ULONG i)
+{
+    float m[16];
+    ULONG k;
+
+    for (k = 0; k < 16; k++)
+        m[k] = (k % 5 == 0) ? 1.0f : 0.0f;
+    m[0] = 0.01f + 0.001f * (float) (i % 13);
+    m[4] = 0.002f * (float) (i % 7);
+    m[8] = 0.003f * (float) (i % 5);
+    m[12] = 0.5f + (float) i;
+    m[1] = 0.004f * (float) (i % 3);
+    m[5] = 0.02f;
+    m[9] = 0.001f * (float) (i % 11);
+    m[13] = 0.25f + (float) i;
+    Core_MatrixMode(&w->core, GL_TEXTURE);
+    Core_LoadMatrixf(&w->core, m);
+    Core_MatrixMode(&w->core, GL_MODELVIEW);
+}
+
+static void PassPlane(ULONG i)
+{
+    float v[4];
+
+    Core_ActiveTexture(&w->core, GL_TEXTURE1_ARB);
+    v[0] = 0.25f; v[1] = 0.0f; v[2] = 0.5f; v[3] = (float) i;
+    Core_TexGenfv(&w->core, GL_S, GL_OBJECT_PLANE, v, 4);
+    v[0] = 0.0f; v[1] = 0.75f; v[2] = 0.0f; v[3] = (float) (i + 1);
+    Core_TexGenfv(&w->core, GL_T, GL_OBJECT_PLANE, v, 4);
+    Core_ActiveTexture(&w->core, GL_TEXTURE0_ARB);
+}
+
+static void LightPass(void)
+{
+    ULONG i, n, at;
+
+    PassState();
+    n = 1 + Rand(5);
+    at = Rand(1000);
+    for (i = 0; i < n; i++)
+    {
+        if (Rand(3) == 0)
+            PassPlane(at + i);
+        PassMatrix(at + i);
+        PassColour(at + i);
+        Elements(1, 1);
+    }
+}
+
+/* What a draw sends: dwords of state in front of the draw's own packets, and
+ * the packets by name */
+static ULONG Dump(const char *what, ULONG from, int show)
+{
+    ULONG i, n, h, cnt, k, reg, total;
+
+    n = (ULONG) (w->cs.ptr - w->stream);
+    total = 0;
+    if (show)
+        printf("  %-24s", what);
+    for (i = from; i < n; i += 1 + cnt)
+    {
+        h = R2Cs_Swap32(w->stream[i]);
+        if (R2_PKT_TYPE(h) == 2)
+        {
+            cnt = 0;
+            continue;
+        }
+        cnt = R2_PKT_COUNT(h) + 1;
+        if (R2_PKT_TYPE(h) != 0)
+            continue;
+        total += 1 + cnt;
+        reg = R2_PKT0_REG(h);
+        if (!show)
+            continue;
+        k = R2Cs_Swap32(w->stream[i + 1]);
+        if (reg == R_SE_TCL_VECTOR_INDX_REG)
+            printf(" vec@%02lx", (unsigned long) (k & 0xffff));
+        else
+            printf(" %s:%lu", R2Chk_RegName(reg) ? R2Chk_RegName(reg) : "?", (unsigned long) (1 + cnt));
+    }
+    if (show)
+        printf("  = %lu dwords\n", (unsigned long) total);
+    return total;
+}
+
+static void PassDraw(void)
+{
+    if (VProg_Enabled(&w->core) && VProg_Prepare(&w->core))
+        return;
+    Core_DrawElements(&w->core, GL_TRIANGLES, 6, GL_UNSIGNED_SHORT, idx);
+}
+
+static ULONG passing(ULONG colour, ULONG matrix, ULONG plane, ULONG shader, const char *what)
+{
+    ULONG i, at, n, first;
+
+    Fresh(0, STREAM_DW);
+    lossy = 0;
+    PassState();
+    PassColour(1);
+    PassMatrix(1);
+    PassPlane(1);
+    Core_VertexPointer(&w->core, 3, GL_FLOAT, 0, pos);
+    Core_EnableClientState(&w->core, GL_VERTEX_ARRAY, 1);
+    Core_TexCoordPointer(&w->core, 2, GL_FLOAT, 0, st);
+    Core_EnableClientState(&w->core, GL_TEXTURE_COORD_ARRAY, 1);
+    Core_LockArrays(&w->core, 0, 4);
+    if (shader)
+    {
+        VProg_FsBind(&w->core, &w->fs[0]);
+        VProg_FsEnable(&w->core, 1);
+    }
+    for (i = 0; i < 4; i++)
+        PassDraw();
+    /* unit 1's colour, which nobody reads: once, not with each of unit 0's */
+    Core_ActiveTexture(&w->core, GL_TEXTURE1_ARB);
+    PassColour(50);
+    Core_ActiveTexture(&w->core, GL_TEXTURE0_ARB);
+    PassDraw();
+    first = 0;
+    for (i = 0; i < 20; i++)
+    {
+        if (plane)
+            PassPlane(i + 2);
+        if (matrix)
+            PassMatrix(i + 2);
+        if (colour)
+            PassColour(i + 2);
+        at = (ULONG) (w->cs.ptr - w->stream);
+        PassDraw();
+        n = Dump(what, at, i == 0);
+        if (i == 0)
+            first = n;
+        CHECK_INT(n, first);
+    }
+    Core_UnlockArrays(&w->core);
+    CHECK_INT(Core_GetError(&w->core), GL_NO_ERROR);
+    return first;
+}
+
+static void test_lightpass(void)
+{
+    ULONG none, colour, matrix, plane, both;
+
+    none = passing(0, 0, 0, 0, "nothing new");
+    colour = passing(1, 0, 0, 0, "a new colour");
+    matrix = passing(0, 1, 0, 0, "a new matrix");
+    plane = passing(0, 0, 1, 0, "new planes");
+    both = passing(1, 1, 0, 0, "colour and matrix");
+    CHECK_INT(colour - none, WANT_COLOUR);
+    CHECK_INT(matrix - none, WANT_MATRIX);
+    CHECK_INT(plane - none, WANT_PLANE);
+    CHECK_INT(both - none, WANT_COLOUR + WANT_MATRIX);
+    /* a fragment shader runs: the registers are its constants */
+    none = passing(0, 0, 0, 1, "shader, nothing new");
+    CHECK_INT(passing(1, 0, 0, 1, "shader, a new colour"), none);
+}
+
+/* GL_BLEND's constant once: the combiner runs for each new texture and finds
+ * it on the card */
+static void test_blend(void)
+{
+    ULONG i, at, h, sent;
+
+    Fresh(0, STREAM_DW);
+    lossy = 0;
+    Core_ActiveTexture(&w->core, GL_TEXTURE0_ARB);
+    Core_Enable(&w->core, GL_TEXTURE_2D, 1);
+    Env(GL_TEXTURE_ENV_MODE, GL_BLEND);
+    PassColour(7);
+    Core_VertexPointer(&w->core, 3, GL_FLOAT, 0, pos);
+    Core_EnableClientState(&w->core, GL_VERTEX_ARRAY, 1);
+    Core_TexCoordPointer(&w->core, 2, GL_FLOAT, 0, st);
+    Core_EnableClientState(&w->core, GL_TEXTURE_COORD_ARRAY, 1);
+    sent = 0;
+    for (i = 0; i < 12; i++)
+    {
+        Core_BindTexture(&w->core, GL_TEXTURE_2D, 1 + i % 5);
+        at = (ULONG) (w->cs.ptr - w->stream);
+        Core_DrawElements(&w->core, GL_TRIANGLES, 6, GL_UNSIGNED_SHORT, idx);
+        for (; at < (ULONG) (w->cs.ptr - w->stream); at += 1 + (R2_PKT_TYPE(h) == 2 ? 0 : R2_PKT_COUNT(h) + 1))
+        {
+            h = R2Cs_Swap32(w->stream[at]);
+            if (R2_PKT_TYPE(h) == 0 && R2_PKT0_REG(h) == R_PP_TFACTOR_0)
+                sent++;
+        }
+    }
+    CHECK_INT(sent, 1);
+    CHECK_INT(Core_GetError(&w->core), GL_NO_ERROR);
+}
+
+/* --- The bytes of a colour ---------------------------------------------------------------------------- */
+
+/* Core_TexEnvfv's helper up to 0.77, Core_Floor's rounding */
+static ULONG Byte01(float v)
+{
+    double d;
+    LONG n;
+
+    if (!(v > 0.0f))
+        return 0;
+    if (v >= 1.0f)
+        return 255;
+    v = v * 255.0f + 0.5f;
+    d = (double) v;
+    n = (LONG) d;
+    if ((double) n > d)
+        n--;
+    return (ULONG) n;
+}
+
+static ULONG Colour(float r, float g, float b, float a)
+{
+    float v[4];
+
+    v[0] = r; v[1] = g; v[2] = b; v[3] = a;
+    Core_TexEnvfv(&w->core, GL_TEXTURE_ENV, GL_TEXTURE_ENV_COLOR, v);
+    return w->core.tf_color[0];
+}
+
+static void test_colours(void)
+{
+    static const ULONG odd[14] = { 0, 0x80000000UL, 1, 0x80000001UL, 0x00800000UL, 0x3f7fffffUL, 0x3f800000UL,
+                                   0x3f800001UL, 0x7f7fffffUL, 0x7f800000UL, 0xff800000UL, 0x7fc00000UL,
+                                   0x7f800001UL, 0xffffffffUL };
+    ULONG i, n, bad, b, step;
+    LONG k;
+    float f;
+
+    Fresh(0, STREAM_DW);
+    for (i = 0; i < 14; i++)
+    {
+        n = Byte01(F(odd[i]));
+        CHECK_HEX(Colour(F(odd[i]), 0, 0, 0), n << 16);
+        CHECK_HEX(Colour(0, F(odd[i]), 0, 0), n << 8);
+        CHECK_HEX(Colour(0, 0, F(odd[i]), 0), n);
+        CHECK_HEX(Colour(0, 0, 0, F(odd[i])), n << 24);
+    }
+    bad = 0;
+    step = getenv("TEXFINAL_ALL") != NULL ? 1 : 9973;       /* 1: every float from 0 to 1 */
+    for (b = 0; b <= 0x3f800000UL; b += step)
+        bad += Colour(F(b), 0, 0, 0) != (Byte01(F(b)) << 16);
+    for (i = 0; i < 256; i++)                               /* where the byte changes */
+        for (k = -2000; k <= 2000; k++)
+        {
+            f = F(Bits(((float) i + 0.5f) / 255.0f) + (ULONG) k);
+            bad += Colour(0, 0, f, 0) != Byte01(f);
+        }
+    CHECK_INT(bad, 0);
+    CHECK_HEX(Colour(0.25f, 0.5f, 0.75f, 1.0f), 0xff4080bfUL);
+}
+
+int main(int argc, char **argv)
+{
+    ULONG runs;
+
+    runs = argc > 1 ? (ULONG) atol(argv[1]) : 60;
+    snap = (struct State *) malloc(SNAPS * sizeof(struct State));
+    if (snap == NULL)
+        return 1;
+    memset(&chk, 0, sizeof(chk));
+    chk.range[0].gpu = COLOR_GPU; chk.range[0].size = W_ * H_ * 2; chk.range[0].kinds = R2K_COLOR | R2K_TEXTURE;
+    chk.range[1].gpu = DEPTH_GPU; chk.range[1].size = W_ * H_ * 2; chk.range[1].kinds = R2K_DEPTH;
+    chk.range[2].gpu = TEX_GPU; chk.range[2].size = TEX_SIZE;
+    chk.range[2].kinds = R2K_TEXTURE | R2K_VERTEX | R2K_INDEX;
+    chk.range[3].gpu = SCREEN_GPU; chk.range[3].size = W_ * H_ * 2; chk.range[3].kinds = R2K_COLOR;
+    chk.nranges = 4;
+    chk.fence_reg = R_SCRATCH_REG2;
+    chk.peek = Peek;
+    Fresh(1, STREAM_DW);
+    Fresh(0, STREAM_DW);
+    if (argc <= 2)
+    {
+        test_colours();
+        test_lightpass();
+    test_blend();
+    }
+    test_worlds(runs, 4000);
+    return tk_done("test_texfinal");
+}

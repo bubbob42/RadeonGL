@@ -706,29 +706,8 @@ static void NormalMatrix(float *out, const float *m)
 
 /* Core_Extras: extras.c (2026-11-30, see there) */
 
-ULONG Hw_Rare(struct Core *c, ULONG d)
-{
-    if (d & D_LIGHT)
-        Light_Emit(c);
-    if ((d & D_TEXGEN) && Texgen_Update(c))
-    {
-        Core_Extras(c);
-        d |= D_VTXFMT;              /* COMP_SEL names the units the TCL computes */
-    }
-    if (d & D_FOG)
-        Fog_Emit(c);
-#ifdef RGL_FOGPROBE
-    if ((d & D_FOG) && R2E_FogPend && (R2E_FogProbe & FOGP_FIX) && c->hw_ppcntl != 0xffffffffUL)
-    {
-        R2E_Reg(c->cs, R_WAIT_UNTIL, R_WAIT_3D_IDLE);
-        R2E_Reg(c->cs, R_PP_CNTL, c->hw_ppcntl);
-        R2E_FogExtra += 2;
-    }
-#endif
-    if (c->vp != NULL)
-        d = VProg_Rare(c, d);       /* r200shaders: a running program back after a rebase (vprog.c) */
-    return d;
-}
+/* Hw_Rare: texfinal.c (2026-12-28). Light_Matrices stays where it was */
+CORE_FILL(Light_Fill0, 128)
 
 void Light_Matrices(struct Core *c)
 {
