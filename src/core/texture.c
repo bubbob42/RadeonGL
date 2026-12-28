@@ -318,14 +318,14 @@ static void HwOf(ULONG base, ULONG deep, ULONG *hwfmt, ULONG *cpp)
 }
 
 /* Source layouts */
-#define SRC_RGBA    1
+#define SRC_RGBA    TEX_SRC_RGBA    /* 1 (coreint.h) */
 #define SRC_RGB     2
 #define SRC_L       3
 #define SRC_A       4
 #define SRC_LA      5
 #define SRC_4444    6   /* big-endian A4R4G4B4 words */
 #define SRC_565     7   /* big-endian R5G6B5 words */
-#define SRC_ARGB32  8   /* GL_BGRA + GL_UNSIGNED_INT_8_8_8_8_REV: native 0xAARRGGBB words */
+#define SRC_ARGB32  TEX_SRC_ARGB32  /* 8: GL_BGRA + GL_UNSIGNED_INT_8_8_8_8_REV: native 0xAARRGGBB words */
 
 /* One native 32-bit word (the host tests' byte order is the host's, as GL
  * means for a packed type); the source is longword aligned (GL's unpack
@@ -656,8 +656,17 @@ static void WriteRow(struct Core *c, struct CoreTex *t, ULONG l, ULONG x, ULONG 
     }
 }
 
-static void Upload(struct Core *c, struct CoreTex *t, ULONG l, ULONG x, ULONG y,
-                   ULONG w, ULONG h, ULONG src, ULONG bpp, const UBYTE *pixels)
+/* The rows one by one. Tex_Upload (texrow.c) calls it for all it does not
+ * take itself (2026-12-28: 32-bit pixels into RGB565 and ARGB4444). GCC put
+ * this function among the cold ones while it was static; told so, it makes
+ * the same code at the same place, GLQuake's lightmap loops among it. */
+#if defined(__GNUC__) && defined(__mc68000__)
+#define UP_PLACE __attribute__((cold))
+#else
+#define UP_PLACE
+#endif
+UP_PLACE void Upload(struct Core *c, struct CoreTex *t, ULONG l, ULONG x, ULONG y,
+                     ULONG w, ULONG h, ULONG src, ULONG bpp, const UBYTE *pixels)
 {
     ULONG row;
     ULONG stride;
@@ -837,8 +846,8 @@ void Core_TexImage2D(struct Core *c, ULONG target, LONG level, LONG internal,
         }
     }
     if (pixels != NULL)     /* NULL: storage only (MiniGLV3D read address 0 here) */
-        Upload(c, t, (ULONG) level, 0, 0, (ULONG) w, (ULONG) h, src, bpp,
-               (const UBYTE *) pixels);
+        Tex_Upload(c, t, (ULONG) level, 0, 0, (ULONG) w, (ULONG) h, src, bpp,
+                   (const UBYTE *) pixels);
     t->levels |= 1UL << level;
     Touched(c, t);
 }
@@ -879,6 +888,6 @@ void Core_TexSubImage2D(struct Core *c, ULONG target, LONG level, LONG x, LONG y
     }
     if (w == 0 || h == 0 || pixels == NULL)
         return;
-    Upload(c, t, (ULONG) level, (ULONG) x, (ULONG) y, (ULONG) w, (ULONG) h, src, bpp,
-           (const UBYTE *) pixels);
+    Tex_Upload(c, t, (ULONG) level, (ULONG) x, (ULONG) y, (ULONG) w, (ULONG) h, src, bpp,
+               (const UBYTE *) pixels);
 }
