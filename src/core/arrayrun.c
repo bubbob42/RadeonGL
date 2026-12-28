@@ -25,6 +25,18 @@
 #include "core.h"
 #include "coreint.h"
 
+/* 2026-12-28: tex13.o's upload code, the last in front of this file, is
+ * that much shorter since its rows of 16-bit texels went to texrow.c (linked
+ * last): this fills the place, and what is behind stays where 0.77 has it
+ * (the vertex program path among it). Nothing reads it. Recount it when
+ * Upload13 changes (build/rgl/minigl.map: Core_DrawArraysRun at 0x2ccc0). */
+#if defined(__mc68060__) || defined(__mc68040__)
+#define ARRAYRUN_LAYOUT_PAD 652
+#else
+#define ARRAYRUN_LAYOUT_PAD 716
+#endif
+const char ArrayRun_LayoutPad[ARRAYRUN_LAYOUT_PAD] = "layout pad (arrayrun.c)";
+
 void Core_DrawArraysRun(struct Core *c, ULONG mode, LONG first, LONG count)
 {
     UWORD *ix;

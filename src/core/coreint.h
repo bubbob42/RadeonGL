@@ -58,6 +58,12 @@ void  Core_TexHazard(struct Core *c, struct CoreTex *t);
 /* A fresh texture object's GL defaults. */
 void  Tex_Defaults(struct CoreTex *t, ULONG name);
 
+/* texrow.c (last): how a row of pixels goes into 16-bit storage hwfmt two
+ * texels a dword, 0 if not at all (then texel by texel); and a row of w
+ * pixels at p that way to byte offset at of the heap. */
+ULONG Tex_RowWay(ULONG hwfmt, ULONG format, ULONG type, ULONG swap);
+void  Tex_Row16(struct Core *c, ULONG way, ULONG at, ULONG w, const UBYTE *p);
+
 /* An object for name (created on first use), or NULL out of memory. */
 struct CoreTex *Tex_Get(struct Core *c, ULONG name);
 
