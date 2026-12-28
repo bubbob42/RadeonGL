@@ -1152,7 +1152,7 @@ static LONG CardFlush(struct Card *k, BOOL present, BOOL wait)
     scr_ok = FALSE;
     if (k->flip_on)
         CardFlip_Safe(k);           /* the buffer drawn into off the display */
-    tail = ~0UL;
+    tail = (ULONG) ~0UL;
     /* a window's frame is blitted, a bitmap's read by the program, right
      * after this: the Radeon must have finished the copy (no overlap) */
     if (present && k->kind != CARD_KIND_SCREEN)
@@ -1477,7 +1477,7 @@ unlock:
     rgl_pending = k->pending;
 #endif
     WHERE(10, k->pending);
-    if (tail != ~0UL)
+    if (tail != (ULONG) ~0UL)
         OvUnlock(k, tail);
     us = HwClock(k);
     if (us > k->lock_us_max)

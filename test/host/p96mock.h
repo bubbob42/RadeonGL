@@ -10,7 +10,8 @@
 
 #include <exec/types.h>
 
-struct Interrupt { int is; };
+struct IntNode { char *ln_Name; UBYTE ln_Type; BYTE ln_Pri; };
+struct Interrupt { struct IntNode is_Node; APTR is_Data; void (*is_Code)(); };
 struct Library { UWORD lib_Version, lib_Revision; };
 struct Task;
 struct MsgPort;
@@ -33,14 +34,25 @@ struct BitMap                       /* the mock's own insides */
     int live;
 };
 struct RastPort { struct BitMap *BitMap; };
-struct ViewPort { ULONG mode; };
-struct Screen { struct RastPort RastPort; struct ViewPort ViewPort; WORD Width, Height; };
+struct RasInfo { WORD RxOffset, RyOffset; };
+struct ViewPort { ULONG mode; struct RasInfo *RasInfo; };
+struct Screen
+{
+    struct RastPort RastPort;
+    struct ViewPort ViewPort;
+    WORD Width, Height;
+    ULONG Flags;
+    struct Screen *NextScreen;
+};
 struct Window
 {
     WORD LeftEdge, TopEdge, Width, Height;
     BYTE BorderLeft, BorderTop, BorderRight, BorderBottom;
     struct Screen *WScreen;
     struct MsgPort *UserPort;
+    struct RastPort *RPort;
+    ULONG Flags;
+    WORD GZZWidth, GZZHeight;
 };
 struct IntuitionBase { struct Screen *FirstScreen; };
 struct RenderInfo { APTR Memory; WORD BytesPerRow; WORD pad; ULONG RGBFormat; };
