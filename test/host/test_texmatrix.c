@@ -12,11 +12,14 @@
  * and off (unit 0 off with 1 on as well), GL_OBJECT_LINEAR. Every draw has a
  * cell of its own in a 32-bit picture and samples textures whose texels say
  * where they are: unit 0's column in red and row in green, unit 1's in blue
- * and alpha. A matrix with a q row of its own is loaded too, but what it
- * draws is not judged (Expect). In between: the modelview, the state lost, a vertex program and
- * a fragment shader (their draws go to a cell nobody reads), a clear of that
- * cell. The picture is the reference rasteriser's (r200sim.c); the draws go
- * by glBegin, glDrawArrays and glDrawElements, locked and not.
+ * and alpha. A third of the matrices loaded have a q row of their own: s'
+ * and t' are divided by q', at each pixel, which the coordinates' slope over
+ * the quad tells from a division at its corners. In between: the modelview,
+ * the state lost, a vertex program and a fragment shader (their draws go to a
+ * cell nobody reads), a clear of that cell. The picture is the reference
+ * rasteriser's (r200sim.c), which divides where the card does since
+ * 2026-12-28; the draws go by glBegin, glDrawArrays and glDrawElements,
+ * locked and not.
  */
 
 #include <stdio.h>
@@ -71,7 +74,8 @@ struct Unit
     double plane[2][4];                 /* GL_OBJECT_PLANE of S and T */
     ULONG gen;                          /* 1: S and T from them */
     ULONG on;
-    double tc[4];                       /* the current coordinates */
+    double tc[4];                       /* the coordinates in the quad's middle, */
+    double slope[2];                    /* s to the right of it and t above */
 };
 static struct Unit gl[2];
 static ULONG unit;                      /* glActiveTextureARB */
@@ -164,10 +168,17 @@ static void MatrixCall(void)
             }
             b[12] += 27.0 / 4096;               /* off the texels' edges */
             b[13] += 21.0 / 4096;
-            if (Rand(4) == 0)
-                b[15] = 2.0;
-            if (Rand(5) == 0)
-                b[3] = 0.25;
+            switch (Rand(12))
+            {
+                case 0: b[15] = 0.625; break;
+                case 1: b[15] = 2.0; break;
+                case 2: b[7] = 1.0; break;          /* q' = 1 + t */
+                case 3:
+                    for (i = 0; i < 3; i++)
+                        b[4 * i + 3] = Some() / 2;
+                    b[15] = 1.5;
+                    break;
+            }
             for (i = 0; i < 16; i++)
                 f[i] = (float) b[i];
             if (Rand(5) == 0)
@@ -243,7 +254,7 @@ static void Units(void)
 /* --- Draws ----------------------------------------------------------------------------------- */
 
 /* what unit u samples at object coordinates (x, y, z), in texels; FALSE when
- * it is too near a texel's edge to be told, or q' is not 1 */
+ * it is too near a texel's edge to be told, or q' to 0 */
 static int Expect(ULONG u, double x, double y, double z, ULONG *col, ULONG *row)
 {
     const struct Unit *g;
@@ -262,15 +273,12 @@ static int Expect(ULONG u, double x, double y, double z, ULONG *col, ULONG *row)
     }
     for (r = 0; r < 4; r++)
         out[r] = m[r] * in[0] + m[4 + r] * in[1] + m[8 + r] * in[2] + m[12 + r] * in[3];
-    /* the card does not divide by q' (GLBench on Hamiller, 0.77: the TCL hands
-     * on two coordinates a unit, no PROJ in TXFORMAT_X), the reference
-     * rasteriser's TCL does: nothing to be told from a picture here. That such
-     * a row reaches the card whole is test_texfinal's */
-    if (m[3] != 0.0 || m[7] != 0.0 || m[11] != 0.0 || m[15] != 1.0)
+    if (fabs(out[3]) < 0.2)
         return 0;
     for (k = 0; k < 2; k++)
     {
-        v = (out[k] - floor(out[k])) * TEX_N;           /* GL_REPEAT */
+        v = out[k] / out[3];
+        v = (v - floor(v)) * TEX_N;                     /* GL_REPEAT */
         if (v - floor(v) < 0.05 || v - floor(v) > 0.95)
             return 0;
         *(k ? row : col) = (ULONG) v % TEX_N;
@@ -287,6 +295,15 @@ static ULONG Prep(ULONG mode)
         Sprite_Points(&core, mode);
     }
     return VProg_Enabled(&core) ? VProg_Prepare(&core) : 0;
+}
+
+/* unit u's matrix has a q row of its own */
+static ULONG Projects(ULONG u)
+{
+    const double *m;
+
+    m = gl[u].m[gl[u].top];
+    return (m[3] != 0.0 || m[7] != 0.0 || m[11] != 0.0 || m[15] != 1.0) ? 1UL : 0UL;
 }
 
 /* a quad in cell n, its middle on the middle of a pixel */
@@ -310,8 +327,8 @@ static void Quad(ULONG n, ULONG how, double z)
         pos[3 * i + 2] = (float) z;
         for (u = 0; u < 2; u++)
         {
-            st[u][2 * i] = (float) gl[u].tc[0];
-            st[u][2 * i + 1] = (float) gl[u].tc[1];
+            st[u][2 * i] = (float) (gl[u].tc[0] + ((i == 1 || i == 2) ? gl[u].slope[0] : -gl[u].slope[0]));
+            st[u][2 * i + 1] = (float) (gl[u].tc[1] + ((i >= 2) ? gl[u].slope[1] : -gl[u].slope[1]));
         }
     }
     if (how == 0)
@@ -488,9 +505,10 @@ static void Fresh(void)
     CHECK_INT(Core_GetError(&core), GL_NO_ERROR);
 }
 
-struct Want { ULONG on, known[2], col[2], row[2], how, gen, matrix; };
+struct Want { ULONG on, known[2], col[2], row[2], how, gen, proj; };
 
 static ULONG checked[4], unknown;       /* by the units that were on */
+static ULONG projected;                 /* ... with a q row of their own */
 
 static ULONG frame(ULONG seed)
 {
@@ -514,11 +532,15 @@ static ULONG frame(ULONG seed)
         for (u = 0; u < 2; u++)
             for (k = 0; k < 2; k++)
                 if (Rand(3))
+                {
                     gl[u].tc[k] = (double) Rand(64) / 32.0 + 29.0 / 4096;
+                    gl[u].slope[k] = (double) Rand(16) / 32.0;
+                }
         z = Some();
         want[n].on = gl[0].on | (gl[1].on << 1);
         want[n].how = Rand(5);
         want[n].gen = gl[0].gen | (gl[1].gen << 1);
+        want[n].proj = Projects(0) | (Projects(1) << 1);
         for (u = 0; u < 2; u++)
             want[n].known[u] = (ULONG) Expect(u, 0, 0, z, &want[n].col[u], &want[n].row[u]);
         Quad(n, want[n].how, z);
@@ -549,15 +571,17 @@ static ULONG frame(ULONG seed)
                 continue;
             }
             checked[want[n].on]++;
+            projected += (want[n].proj >> u) & 1;
             tk_run++;
             if (got[u][0] == want[n].col[u] && got[u][1] == want[n].row[u])
                 continue;
             tk_fail++;
             if (bad++ < 4)
-                printf("FAIL frame %lu cell %lu unit %lu (units %lu, planes %lu, draw %lu): texel %lu %lu, want %lu %lu\n",
+                printf("FAIL frame %lu cell %lu unit %lu (units %lu, planes %lu, q rows %lu, draw %lu): texel %lu %lu, want %lu %lu\n",
                        (unsigned long) seed, (unsigned long) n, (unsigned long) u, (unsigned long) want[n].on,
-                       (unsigned long) want[n].gen, (unsigned long) want[n].how, (unsigned long) got[u][0],
-                       (unsigned long) got[u][1], (unsigned long) want[n].col[u], (unsigned long) want[n].row[u]);
+                       (unsigned long) want[n].gen, (unsigned long) want[n].proj, (unsigned long) want[n].how,
+                       (unsigned long) got[u][0], (unsigned long) got[u][1], (unsigned long) want[n].col[u],
+                       (unsigned long) want[n].row[u]);
         }
     }
     return bad;
@@ -574,9 +598,9 @@ int main(int argc, char **argv)
     bad = 0;
     for (i = 1; i <= n; i++)
         bad += frame(i);
-    printf("  texels as GL says: unit 0 alone %lu, unit 1 alone %lu, both %lu; %lu not told, %lu wrong\n",
-           (unsigned long) checked[1], (unsigned long) checked[2], (unsigned long) checked[3], (unsigned long) unknown,
-           (unsigned long) bad);
-    CHECK(checked[1] > 20 * n && checked[2] > 20 * n && checked[3] > 40 * n);
+    printf("  texels as GL says: unit 0 alone %lu, unit 1 alone %lu, both %lu, %lu of them projected; %lu not told, %lu wrong\n",
+           (unsigned long) checked[1], (unsigned long) checked[2], (unsigned long) checked[3],
+           (unsigned long) projected, (unsigned long) unknown, (unsigned long) bad);
+    CHECK(checked[1] > 20 * n && checked[2] > 20 * n && checked[3] > 40 * n && projected > 40 * n);
     return tk_done("test_texmatrix");
 }

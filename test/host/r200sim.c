@@ -125,7 +125,7 @@ struct V
 {
     float x, y, z, w;           /* clip (TCL) or window (no TCL) */
     float col[4];
-    float st[6][3];             /* s, t, r (a cube map's three) */
+    float st[6][4];             /* s, t, r, q */
     float col1[4];              /* colour 1: carried, not added (no colour sum) */
     float fog;                  /* the fog coordinate: carried, not applied */
     float psize;                /* a program's point size: carried, not applied */
@@ -179,6 +179,8 @@ static void Unpack(struct Sim *s, const ULONG *d, struct V *v, float *in)
     memset(v, 0, sizeof(*v));
     v->col[0] = v->col[1] = v->col[2] = v->col[3] = 1.0f;
     v->col1[3] = 1.0f;
+    for (u = 0; u < 6; u++)
+        v->st[u][3] = 1.0f;
     v->x = FBits(d[k++]);
     v->y = FBits(d[k++]);
     v->z = (f0 & R_VTX_Z0) ? FBits(d[k++]) : 0.0f;
@@ -231,6 +233,7 @@ static void Unpack(struct Sim *s, const ULONG *d, struct V *v, float *in)
         if (n >= 1) v->st[u][0] = FBits(d[k]);
         if (n >= 2) v->st[u][1] = FBits(d[k + 1]);
         if (n >= 3) v->st[u][2] = FBits(d[k + 2]);
+        if (n >= 4) v->st[u][3] = FBits(d[k + 3]);
         if (in != NULL)
             for (j = 0; j < n; j++)
                 in[(R2PVS_IN_TEX0 + u) * 4 + j] = FBits(d[k + j]);
@@ -270,9 +273,10 @@ static void ToWindow(struct Sim *s, struct V *v)
  * (MATRIX_0_MV) -- but each component whose TEX_PROC_CTL_2 bit is set
  * from the vertex's own coordinates (the set TEX_PROC_CTL_3 names; r 0,
  * q 1 where it has none); then through the unit's matrix when
- * TEX_PROC_CTL_0 bit 8 + u (MATRIX_3_TEX0 + 4 u, four rows); s, t, r over
- * q. The sphere, normal and reflection inputs are not modelled
- * (TclOutputs counts them). */
+ * TEX_PROC_CTL_0 bit 8 + u (MATRIX_3_TEX0 + 4 u, four rows). Nothing is
+ * divided here: what leaves the TCL is TexOut's, who divides is Unit's.
+ * The sphere, normal and reflection inputs are not modelled (TclOutputs
+ * counts them). */
 static void TexGen(struct Sim *s, struct V *v)
 {
     ULONG ctl0 = REG(s, R_SE_TCL_TEX_PROC_CTL_0);
@@ -288,7 +292,7 @@ static void TexGen(struct Sim *s, struct V *v)
         src[u][0] = v->st[u][0];
         src[u][1] = v->st[u][1];
         src[u][2] = v->st[u][2];
-        src[u][3] = 1.0f;
+        src[u][3] = v->st[u][3];
     }
     for (u = 0; u < 6; u++)
     {
@@ -327,15 +331,30 @@ static void TexGen(struct Sim *s, struct V *v)
         else
             for (k = 0; k < 4; k++)
                 out[k] = in[k];
-        if (out[3] != 0.0f && out[3] != 1.0f)
-        {
-            out[0] /= out[3];
-            out[1] /= out[3];
-            out[2] /= out[3];
-        }
-        v->st[u][0] = out[0];
-        v->st[u][1] = out[1];
-        v->st[u][2] = out[2];
+        for (k = 0; k < 4; k++)
+            v->st[u][k] = out[k];
+    }
+}
+
+/* What of a vertex's coordinates leaves the TCL (2026-12-28): the components
+ * SE_TCL_OUTPUT_VTX_FMT_1 gives the set, three bits a set. With two of them
+ * the third the rasteriser gets is 1 for q and 0 for r, with three q is 1.
+ * MEASURED on the card (GLBench state.envmat.q on Hamiller, 0.77): a matrix
+ * with q' = 0.6 or 1 + t behind two components showed s' and t' undivided. Up to
+ * then this file divided in the TCL, whatever the format said, and showed
+ * what the card does not. Mesa gives every set four (r200_texstate.c). A
+ * set with none: Mesa's r200_tcl.c says the chip hangs when it is sampled
+ * (Point counts that for sprites); zeros here. */
+static void TexOut(struct Sim *s, struct V *v)
+{
+    ULONG fmt = REG(s, R_SE_TCL_OUTPUT_VTX_FMT_1);
+    ULONG u, k, n;
+
+    for (u = 0; u < 6; u++)
+    {
+        n = (fmt >> (3 * u)) & 7;
+        for (k = n; k < 4; k++)
+            v->st[u][k] = (k == 3) ? 1.0f : 0.0f;
     }
 }
 
@@ -431,9 +450,9 @@ static void Transform(struct Sim *s, struct V *v)
  * SE_TCL_OUTPUT_VTX_COMP_SEL selects them, else the vertex's own values
  * pass through -- the fixed-function model (TclOutputs), ASSUMED to hold
  * with a program too. Colours are clamped to [0, 1] (GL's rule; the
- * interpolators are fixed point). A texture coordinate's q divides s, t, r
- * when it is neither 0 nor 1, as TexGen does. An output COMP_SEL selects
- * that the program never wrote is a fault.
+ * interpolators are fixed point). A texture coordinate goes on whole, q
+ * included, as far as the output format lets it (TexOut). An output
+ * COMP_SEL selects that the program never wrote is a fault.
  */
 
 #define PVS_ADDR_REL    0x10UL          /* a source's relative-address bit (Mesa) */
@@ -909,8 +928,8 @@ static void PvsVertex(struct Sim *s, const float *in, struct V *v)
         if (!(sel & (R_OUTPUT_TEX_0 << u)))
             continue;
         t = r.out[SIM_PVS_OUT_TEX0 + u];
-        for (c = 0; c < 3; c++)
-            v->st[u][c] = (t[3] != 0.0f && t[3] != 1.0f) ? t[c] / t[3] : t[c];
+        for (c = 0; c < 4; c++)
+            v->st[u][c] = t[c];
     }
     if (sel & SIM_OUTPUT_DISCRETE_FOG)
         v->fog = r.out[SIM_PVS_OUT_FOG][0];
@@ -934,6 +953,8 @@ static void Vertex(struct Sim *s, const ULONG *d, struct V *v)
         Unpack(s, d, v, NULL);
         Transform(s, v);
     }
+    if (REG(s, R_SE_VAP_CNTL) & R_VAP_TCL_ENABLE)
+        TexOut(s, v);
 }
 
 /* --- Pixels ------------------------------------------------------------------------- */
@@ -1472,8 +1493,8 @@ static void Slot(struct Sim *s, ULONG k, const float *diff, const float *spec, f
 }
 
 /* An interpolated coordinate set as (s, t, third): the third r with
- * RE_CNTL's STQn_D3D for the set, else q -- 1 in the sim */
-static void Interp(struct Sim *s, ULONG set, float st[6][3], float *src)
+ * RE_CNTL's STQn_D3D for the set, else q (Mesa set_re_cntl_d3d) */
+static void Interp(struct Sim *s, ULONG set, float st[6][4], float *src)
 {
     if (set > 5)
     {
@@ -1482,7 +1503,7 @@ static void Interp(struct Sim *s, ULONG set, float st[6][3], float *src)
     }
     src[0] = st[set][0];
     src[1] = st[set][1];
-    src[2] = (REG(s, R_RE_CNTL) & (R_VTX_STQ0_D3D << (2 * set))) ? st[set][2] : 1.0f;
+    src[2] = (REG(s, R_RE_CNTL) & (R_VTX_STQ0_D3D << (2 * set))) ? st[set][2] : st[set][3];
 }
 
 /* A value for a register: [-8, 8], NaN 0 */
@@ -1494,7 +1515,9 @@ static float Clamp88(float v)
 }
 
 /* Texture unit u's setup into reg: coordinates src = (s, t, third) of
- * kind (TEXCOORD_* >> 16), sampled, or -- lookup 0 -- passed on */
+ * kind (TEXCOORD_* >> 16), sampled, or -- lookup 0 -- passed on. PROJ alone
+ * divides by the third (Mesa: 2D, 1D and rectangle textures), NONPROJ does
+ * not look at it, CUBIC_ENV and VOLUME take three as they are */
 static void Unit(struct Sim *s, ULONG u, ULONG kind, int lookup, const float *src, float *reg)
 {
     float c[3];
@@ -1550,7 +1573,7 @@ static int SlotOn(ULONG pp, ULONG k)
 
 /* One fragment's texture units and combiner slots, one pass or two:
  * the registers into r (R0 the colour), the first pass's into p1 */
-static void Shade(struct Sim *s, const float *diff, const float *spec, float st[6][3],
+static void Shade(struct Sim *s, const float *diff, const float *spec, float st[6][4],
                   float r[6][4], float p1[6][4])
 {
     ULONG pp = REG(s, R_PP_CNTL);
@@ -1629,7 +1652,7 @@ static float Factor(ULONG f, const float *src, const float *dst, int ch)
 }
 
 static void Frag(struct Sim *s, LONG x, LONG y, float z, const float *col, const float *spec,
-                 float st[6][3])
+                 float st[6][4])
 {
     ULONG rb = REG(s, R_RB3D_CNTL);
     ULONG zs = REG(s, R_RB3D_ZSTENCILCNTL);
@@ -1739,7 +1762,7 @@ static void Raster(struct Sim *s, const struct V *v0, const struct V *v1, const 
     LONG sx0 = (LONG) (tl & 0xffff), sy0 = (LONG) (tl >> 16);
     LONG sx1 = (LONG) (br & 0xffff), sy1 = (LONG) (br >> 16);
     float area, minx, maxx, miny, maxy, px, py, w0, w1, w2, iw, z;
-    float col[4], spec[4], st[6][3];
+    float col[4], spec[4], st[6][4];
     LONG x, y, x0, x1, y0, y1;
     int ch, u;
     int flat = ((REG(s, R_SE_CNTL) >> 8) & 3) == 1;
@@ -1785,6 +1808,7 @@ static void Raster(struct Sim *s, const struct V *v0, const struct V *v1, const 
                 st[u][0] = (w0 * v0->st[u][0] * q0 + w1 * v1->st[u][0] * q1 + w2 * v2->st[u][0] * q2) / iw;
                 st[u][1] = (w0 * v0->st[u][1] * q0 + w1 * v1->st[u][1] * q1 + w2 * v2->st[u][1] * q2) / iw;
                 st[u][2] = (w0 * v0->st[u][2] * q0 + w1 * v1->st[u][2] * q1 + w2 * v2->st[u][2] * q2) / iw;
+                st[u][3] = (w0 * v0->st[u][3] * q0 + w1 * v1->st[u][3] * q1 + w2 * v2->st[u][3] * q2) / iw;
             }
             Frag(s, x, y, z, col, spec, st);
         }
@@ -1823,6 +1847,7 @@ static void Lerp(struct V *o, const struct V *a, const struct V *b, float t)
         o->st[u][0] = a->st[u][0] + (b->st[u][0] - a->st[u][0]) * t;
         o->st[u][1] = a->st[u][1] + (b->st[u][1] - a->st[u][1]) * t;
         o->st[u][2] = a->st[u][2] + (b->st[u][2] - a->st[u][2]) * t;
+        o->st[u][3] = a->st[u][3] + (b->st[u][3] - a->st[u][3]) * t;
     }
     for (ch = 0; ch < 4; ch++)
         o->col1[ch] = a->col1[ch] + (b->col1[ch] - a->col1[ch]) * t;
@@ -1903,7 +1928,9 @@ static void Tri(struct Sim *s, struct V a, struct V b, struct V c)
  *     LIN_ATT_ZERO (Mesa); one pixel with anything else;
  *   - no point is larger than RE_POINTSIZE's upper half;
  *   - PS_GEN_TEX_n: set n is (0, 0) at the point's upper left corner,
- *     (1, 1) at its lower right one. PERSPECTIVE_ENABLE multiplies it by w;
+ *     (1, 1) at its lower right one. PERSPECTIVE_ENABLE multiplies it by w.
+ *     Its q is 1; whether the card keeps the vertex's is not known, so a
+ *     unit that divides (PROJ) with a vertex's q of its own is unsupported;
  *   - a unit that samples a set the output format does not have: the chip
  *     locks up (Mesa r200_tcl.c): unsupported. */
 static void Point(struct Sim *s, struct V p, int sprite)
@@ -1915,7 +1942,7 @@ static void Point(struct Sim *s, struct V p, int sprite)
     float size = (float) (REG(s, R_RE_POINTSIZE) & 0xffff) / 16.0f;
     float maxsize = (float) (REG(s, R_RE_POINTSIZE) >> R_MAXPOINTSIZE_SHIFT) / 16.0f;
     float half, wx, wy, q;
-    float st[6][3];
+    float st[6][4];
     LONG x, y, x0, y0, x1, y1;
     ULONG u;
     int tcl = (REG(s, R_SE_VAP_CNTL) & R_VAP_TCL_ENABLE) != 0;
@@ -1928,6 +1955,12 @@ static void Point(struct Sim *s, struct V p, int sprite)
     if (sprite && tcl)
         for (u = 0; u < 6; u++)
             if ((REG(s, R_PP_CNTL) & (R_TEX_0_ENABLE << u)) && ((out1 >> (3 * u)) & 7) == 0)
+                s->unsupported++;
+    if (sprite)
+        for (u = 0; u < 6; u++)
+            if ((ps & (1UL << (R_PS_GEN_TEX_0_SHIFT + u))) && (REG(s, R_PP_CNTL) & (R_TEX_0_ENABLE << u))
+                && (REG(s, R_PP_TXFORMAT_X_0 + u * R_PP_TXUNIT_STRIDE) & R200_TEXCOORD_MASK) == R200_TEXCOORD_PROJ
+                && p.st[u][3] != 1.0f)
                 s->unsupported++;
     if (!sprite)
         size = 1.0f;
@@ -1969,6 +2002,7 @@ static void Point(struct Sim *s, struct V p, int sprite)
                     st[u][0] = wx;
                     st[u][1] = wy;
                     st[u][2] = 0.0f;
+                    st[u][3] = 1.0f;
                 }
             Frag(s, x, y, p.z, p.col, p.col1, st);
         }
@@ -2619,9 +2653,14 @@ LONG Sim_LoadRvp(struct Sim *s, const void *blob, ULONG size, const struct SimRv
 
 void Sim_Shade(struct Sim *s, const struct SimFragIn *in, struct SimFragOut *res)
 {
-    float st[6][3];
+    float st[6][4];
+    int u;
 
-    memcpy(st, in->st, sizeof(st));
+    for (u = 0; u < 6; u++)
+    {
+        memcpy(st[u], in->st[u], sizeof(in->st[u]));
+        st[u][3] = 1.0f;
+    }
     Shade(s, in->col, in->spec, st, res->reg, res->pass1);
     memcpy(res->out, res->reg[0], sizeof(res->out));
 }

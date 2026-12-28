@@ -199,6 +199,66 @@ static void test_texgen_linear(void)
     CHECK_HEX(Px(80, 80), 0xffffffUL);
 }
 
+/* Who divides by a computed q (2026-12-28; r200sim.c TexOut, Interp, Unit):
+ * the unit, by the third coordinate, with the PROJ kind alone, and the third
+ * is what the output format and RE_CNTL let through. A texture matrix makes
+ * r' 0.5 and q' 0.25 of s = t = 0.14 on 8 x 8 texels: 1 undivided, 2 over r',
+ * 4 over q', 0 when the third is an r the TCL did not give. The registers
+ * are set here, not the library's */
+static void test_who_divides(void)
+{
+    static const struct { ULONG comps, proj, d3d, texel; } c[10] = {
+        { 2, 0, 0, 1 }, { 2, 1, 0, 1 }, { 2, 1, 1, 0 },
+        { 3, 0, 1, 1 }, { 3, 1, 0, 1 }, { 3, 1, 1, 2 },
+        { 4, 0, 0, 1 }, { 4, 0, 1, 1 }, { 4, 1, 0, 4 }, { 4, 1, 1, 2 }
+    };
+    static UBYTE tex[8 * 8 * 4];
+    static float m[16] = { 1, 0, 0, 0,  0, 1, 0, 0,  0, 0, 1, 0,  0, 0, 0.5f, 0.25f };
+    ULONG i, at, px;
+
+    for (i = 0; i < 64; i++)
+    {
+        tex[4 * i] = (UBYTE) ((i & 7) * 32 + 16);
+        tex[4 * i + 1] = (UBYTE) ((i >> 3) * 32 + 16);
+        tex[4 * i + 2] = 0;
+        tex[4 * i + 3] = 255;
+    }
+    Fresh();
+    Ortho();
+    Core_BindTexture(&core, GL_TEXTURE_2D, 1);
+    Core_TexImage2D(&core, GL_TEXTURE_2D, 0, 3, 8, 8, 0, GL_RGBA, GL_UNSIGNED_BYTE, tex);
+    Core_TexParameteri(&core, GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    Core_TexParameteri(&core, GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    Core_Enable(&core, GL_TEXTURE_2D, 1);
+    Core_TexEnvi(&core, GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_REPLACE);
+    Core_TexCoord2f(&core, 0.14f, 0.14f);
+    Core_MatrixMode(&core, GL_TEXTURE);
+    Core_LoadMatrixf(&core, m);
+    Core_MatrixMode(&core, GL_MODELVIEW);
+    at = 0;
+    for (i = 0; i < 2; i++)
+    {
+        at = (ULONG) (cs.ptr - stream);         /* the second: the draw's packets alone */
+        Core_Begin(&core, GL_QUADS);
+        Core_Vertex3f(&core, 20, 20, 0); Core_Vertex3f(&core, 60, 20, 0);
+        Core_Vertex3f(&core, 60, 60, 0); Core_Vertex3f(&core, 20, 60, 0);
+        Core_End(&core);
+    }
+    Sim_Init(&sim, vram, 0, VRAM_SIZE, stream_swap, 1);
+    Sim_Run(&sim, stream, at);
+    for (i = 0; i < 10; i++)
+    {
+        sim.reg[R_SE_TCL_OUTPUT_VTX_FMT_1 >> 2] = c[i].comps;
+        sim.reg[R_PP_TXFORMAT_X_0 >> 2] = c[i].proj ? 3UL << 16 : 0;
+        sim.reg[R_RE_CNTL >> 2] = R_PERSPECTIVE_ENABLE | R_SCISSOR_ENABLE | (c[i].d3d ? R_VTX_STQ0_D3D : 0);
+        Sim_Run(&sim, stream + at, (ULONG) (cs.ptr - stream) - at);
+        px = Px(40, 40);
+        CHECK_INT((px >> 21) & 7, c[i].texel);
+        CHECK_INT((px >> 13) & 7, c[i].texel);
+    }
+    CHECK_INT(sim.unsupported, 0);
+}
+
 static void test_textures(void)
 {
     UBYTE chk[8 * 8 * 4];
@@ -983,6 +1043,7 @@ int main(void)
     test_dump();
     test_polygon_mode();
     test_texgen_linear();
+    test_who_divides();
     Core_Free(&core);
     free(vram);
     return tk_done("test_sim");
