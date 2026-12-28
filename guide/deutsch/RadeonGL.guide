@@ -857,14 +857,17 @@ durchscheinen lässt, setzt der Einsteller mit Use so eine Vorgabe
     2x2; 1280 x 720: 34,1 ohne, 32,2 mit 1x2. Eine Karte, die schon
     ausgelastet ist, etwa eine 9000 mit halb so schnellem Speicher,
     verliert viel mehr. Gelesen, wenn das Programm seinen Bildschirm
-    öffnet; ein Programm kann es für sich als lokale Variable setzen. Drei
-    Puffer werden damit nicht benutzt (das Bild wird auf den Bildschirm
-    kopiert, wie bei zweien). Hat die Karte keinen Platz für das größere
-    Bild (bei 640 x 480 etwa 5 MB neben einem 16-MB-Texturspeicher),
-    bleibt es aus, und die Protokolldatei sagt warum. Ein Programm kann
-    fragen, was sein Bildschirm bekommen hat (GL_RGL_supersample, seit
-    0.26); GLQuake for R200 68k 1.8 stellt es unter Video Options >
-    Supersampling ein und zeigt die Antwort.
+    öffnet; ein Programm kann es für sich als lokale Variable setzen. Mit
+    drei Puffern durch Verschieben wird das Bild in den verborgenen Puffer
+    heruntergerechnet; bis 0.77, und mit RadeonGLFlip csb weiterhin, wird
+    es auf den Bildschirm kopiert, wie bei zweien. Hat die Karte keinen
+    Platz für das größere Bild (bei 640 x 480 etwa 5 MB neben einem
+    16-MB-Texturspeicher), bleibt es aus, und die Protokolldatei sagt
+    warum. Ein Programm kann fragen, was sein Bildschirm bekommen hat
+    (GL_RGL_supersample, seit 0.26), und ob die Bibliothek damit
+    verschiebt (die Erweiterung GL_RGL_supersample_flip); GLQuake for R200
+    68k 1.8 stellt es unter Video Options > Supersampling ein und zeigt
+    die Antwort.
 
     Die Grenzen: mglLockBack gibt das größere Bild heraus, mit dessen
     Breite und Höhe; mit 1x2 behalten Linien und Punkte ihre Breite im
