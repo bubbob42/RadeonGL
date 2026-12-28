@@ -1149,6 +1149,11 @@ build/host/test_pvs: build/host/test_pvs.o build/host/r200sim.o $(HOST_CORE_OBJS
 build/host/test_tex13: build/host/test_tex13.o build/host/r200sim.o $(HOST_CORE_OBJS) $(HOST_R200_OBJS)
 	$(HOSTCC) $^ -o $@ -lm
 
+# Texel uploads of every layout into every storage against a slow reference
+# (src/core/texrow.c, texture.c, tex13.c)
+build/host/test_texrow: build/host/test_texrow.o $(HOST_CORE_OBJS) $(HOST_R200_OBJS)
+	$(HOSTCC) $^ -o $@ -lm
+
 # ATI_fragment_shader (src/core/fshader.c, r200shaders phase 4): the API's
 # state machine and errors, the register images word for word against Mesa
 build/host/test_fshader: build/host/test_fshader.o build/host/core_fshader.o
@@ -1335,12 +1340,13 @@ build/host/r200view: build/host/r200view.o build/host/r200sim.o
 	$(HOSTCC) $^ -o $@ -lm
 
 .PHONY: test
-test: build/host/test_r200 build/host/test_core build/host/test_sim build/host/test_pvs build/host/test_tex13 build/host/test_fshader build/host/test_afs build/host/test_vprog build/host/test_sprite build/host/test_fog build/host/test_fogsame build/host/test_vplarge build/host/test_vplib build/host/test_fboprog build/host/test_fbolist build/host/test_ss build/host/test_ssflip build/host/test_split build/host/test_autolock build/host/r200view build/host/test_flip build/host/test_cardmem build/host/test_prefs
+test: build/host/test_r200 build/host/test_core build/host/test_sim build/host/test_pvs build/host/test_tex13 build/host/test_texrow build/host/test_fshader build/host/test_afs build/host/test_vprog build/host/test_sprite build/host/test_fog build/host/test_fogsame build/host/test_vplarge build/host/test_vplib build/host/test_fboprog build/host/test_fbolist build/host/test_ss build/host/test_ssflip build/host/test_split build/host/test_autolock build/host/r200view build/host/test_flip build/host/test_cardmem build/host/test_prefs
 	./build/host/test_r200
 	./build/host/test_core
 	./build/host/test_sim
 	./build/host/test_pvs
 	./build/host/test_tex13
+	./build/host/test_texrow
 	./build/host/test_fshader
 
 	./build/host/test_afs
