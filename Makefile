@@ -1342,8 +1342,18 @@ build/host/test_texmatrix.o: test/host/test_texmatrix.c build/host/vp_transform.
 build/host/test_texmatrix: build/host/test_texmatrix.o build/host/r200sim.o $(HOST_CORE_OBJS) $(HOST_R200_OBJS)
 	$(HOSTCC) $^ -o $@ -lm
 
+# What changes with every draw of a textured pass, sent alone (src/core/
+# texfinal.c, 2026-12-28): a context that sends the whole state at every draw
+# beside one that does not, each with a model of the card
+build/host/test_texfinal.o: test/host/test_texfinal.c build/host/vp_transform.h build/host/vpr_93.h \
+                            build/host/vpr_94.h build/host/vp_largerows.h
+	@mkdir -p build/host
+	$(HOSTCC) $(HOST_TST_CFLAGS) $(HOST_INC) -Isrc/core -Ibuild/host -c $< -o $@
+build/host/test_texfinal: build/host/test_texfinal.o $(HOST_CORE_OBJS) $(HOST_R200_OBJS)
+	$(HOSTCC) $^ -o $@ -lm
+
 .PHONY: test
-test: build/host/test_r200 build/host/test_core build/host/test_sim build/host/test_pvs build/host/test_tex13 build/host/test_fshader build/host/test_afs build/host/test_vprog build/host/test_sprite build/host/test_fog build/host/test_fogsame build/host/test_texmatrix build/host/test_vplarge build/host/test_vplib build/host/test_fboprog build/host/test_fbolist build/host/test_ss build/host/test_ssflip build/host/test_split build/host/test_autolock build/host/r200view build/host/test_flip build/host/test_cardmem build/host/test_prefs
+test: build/host/test_r200 build/host/test_core build/host/test_sim build/host/test_pvs build/host/test_tex13 build/host/test_fshader build/host/test_afs build/host/test_vprog build/host/test_sprite build/host/test_fog build/host/test_fogsame build/host/test_texmatrix build/host/test_texfinal build/host/test_vplarge build/host/test_vplib build/host/test_fboprog build/host/test_fbolist build/host/test_ss build/host/test_ssflip build/host/test_split build/host/test_autolock build/host/r200view build/host/test_flip build/host/test_cardmem build/host/test_prefs
 	./build/host/test_r200
 	./build/host/test_core
 	./build/host/test_sim
@@ -1357,6 +1367,7 @@ test: build/host/test_r200 build/host/test_core build/host/test_sim build/host/t
 	./build/host/test_fog
 	./build/host/test_fogsame
 	./build/host/test_texmatrix
+	./build/host/test_texfinal
 	./build/host/test_vplarge
 	./build/host/test_vplib
 	./build/host/test_fboprog
@@ -1488,8 +1499,8 @@ CORE_V31   := core31 texlost sprite vplarge autolock fogfinal vpaside texfinal
 # their own range (src/core/autolock.c); core_fogfinal.o -- the fog's
 # registers as one group (src/core/fogfinal.c); core_vpaside.o -- program and
 # shader off for the library's own rectangles (src/core/vpaside.c); 2026-12-28:
-# core_texfinal.o last -- the texture environment's rare ways and its colours
-# (src/core/texfinal.c)
+# core_texfinal.o last -- the texture environment's rare ways, a colour of its
+# alone (src/core/texfinal.c)
 RGL31_LAST := core_core31 rgl31 rgl_dispatch31 cardmem core_texlost core_sprite core_vplarge core_autolock core_fogfinal core_vpaside core_texfinal
 # 2026-12-03, r200shaders: vertex-program objects and r200shaders.library's door (rglprog.c)
 # The dispatch object shrinks by a stub for every slot that becomes a hook

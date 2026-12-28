@@ -592,8 +592,8 @@ static LONG HWV(ValidateOnce)(struct Core *c)
     }
     if ((d & D_MATRIX) && c->x_eye)
         Light_Matrices(c);          /* lighting, fog, eye texgen: MV and its inverse transpose */
-    if (d & (D_LIGHT | D_TEXGEN | D_FOG))
-        d = Hw_Rare(c, d);          /* light.c */
+    if (d & (D_LIGHT | D_TEXGEN | D_FOG | D_TFACTOR))
+        d = Hw_Rare(c, d);          /* texfinal.c */
 #ifdef RGL_FOGPROBE
     if ((fog & 2) && (R2E_FogProbe & FOGP_UCP_AGAIN))
     {

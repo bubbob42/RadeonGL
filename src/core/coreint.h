@@ -102,8 +102,8 @@ extern CoreStateHook core_state_hook;
 void VProg_Update(struct Core *c, struct CoreVPState *s, ULONG force);    /* vpfinal.c: a program on or off */
 /* The x_ fields from lighting, fog, texgen, line width (light.c) */
 void  Core_Extras(struct Core *c);
-/* Validate's rare part: lighting, texgen, fog (light.c); d back, with
- * D_VTXFMT when the units the TCL computes changed */
+/* Validate's rare part: lighting, texgen, fog, an environment colour alone
+ * (texfinal.c); d back, with D_VTXFMT when the units the TCL computes changed */
 ULONG Hw_Rare(struct Core *c, ULONG d);
 /* A function of n + 2 bytes, never called, in the place of one that went to
  * a module linked behind everything: what follows it stays in its cache sets */

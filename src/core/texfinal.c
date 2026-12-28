@@ -1,25 +1,48 @@
 /*
- * texfinal.c -- the texture environment's rare ways, and its colours
- * (2026-12-28).
+ * texfinal.c -- the texture environment's rare ways and its colours, a new
+ * colour alone (2026-12-28).
  *
  * The rule for GL_TEXTURE_ENV_COLOR, unit u's in PP_TFACTOR_u:
  *
  *   c->hw_tfs[u] == c->tf_color[u] only if the card's PP_TFACTOR_u is that.
  *
- * So whoever writes the register says so in hw_tfs (the combiner in tex13.c,
- * Core_CombExtra, a fragment shader's constants in vprog.c), and where the
- * registers are lost (D_INIT: Texgen_Forget) or the colour is new hw_tfs gets
- * the complement. Up to 0.77 it was tex13.c's alone: Core_CombExtra sent
- * GL_BLEND's constant without a word, so a unit that went to GL_COMBINE with
- * the colour of its last GL_COMBINE drew with GL_BLEND's; after the card's
- * state was lost a colour could stay away; and a shader left the shadow
- * 0xffffffff, which is white too.
+ * So whoever writes the register says so in hw_tfs (Colors here, the combiner
+ * in tex13.c, Core_CombExtra, a fragment shader's constants in vprog.c), and
+ * where the registers are lost (D_INIT: Texgen_Forget) or the colour is new
+ * hw_tfs gets the complement. Up to 0.77 it was tex13.c's alone:
+ * Core_CombExtra sent GL_BLEND's constant without a word, so a unit that went
+ * to GL_COMBINE with the colour of its last GL_COMBINE drew with GL_BLEND's;
+ * after the card's state was lost a colour could stay away; and a shader left
+ * the shadow 0xffffffff, which is white too.
+ *
+ * A new colour alone: GLQuake's light pass (gl_dlightpass 1) draws every lit
+ * surface again with a new constant colour on unit 0. The colour marked
+ * D_COMBINE and forgot the combiner stage, so each of these draws worked out
+ * the blend words of every unit again and sent the stage with them. MEASURED
+ * on Hamiller (0.77, demo3, 21,900 such draws): 1.58 s in tex13.c and 0.42 s
+ * in compat.c, whose Core_TexEnvfv turned each component into its byte twice
+ * and divided four times for a copy nothing read. Now the colour has a dirty
+ * bit of its own, D_TFACTOR, and PP_TFACTOR_n goes out alone, one register.
+ * The combiner looks at hw_tfs whenever it runs (D_COMBINE: a unit switched,
+ * another texture, another environment), for the units it runs for; D_TFACTOR
+ * is for the draws where nothing of that changed. It is no part of D_ALL:
+ * after D_INIT the combiner sends the colours.
+ *
+ * While a fragment shader runs, PP_TFACTOR_n are its constants: a colour marks
+ * nothing then (the rare part of a state block ends in VProg_Rare, which sends
+ * a running shader whole). It stays unequal, and the combiner sends it when
+ * the shader goes off (vprog.c FsOff marks D_COMBINE).
+ *
+ * Hw_Rare came from light.c with this: the rare part of the state block, for
+ * this bit too. ValidateOnce's test for it names one bit more, the same
+ * instruction, so a draw without any of them runs what it ran.
  *
  * Linked behind everything (Makefile CORE_V31), so that no code moves.
  */
 
 #include "core.h"
 #include "coreint.h"
+#include "r200reg.h"
 
 /* What Core_TexEnvi (state.c) does not take itself: every mode while a unit
  * is in GL_COMBINE, and what is no GL 1.1 mode.
@@ -61,23 +84,51 @@ void Core_TexEnvRare(struct Core *c, ULONG target, ULONG pname, LONG param)
 
 /* --- GL_TEXTURE_ENV_COLOR ------------------------------------------------------------- */
 
-static ULONG Byte01(float v)
-{
-    if (!(v > 0.0f))
-        return 0;
-    if (v >= 1.0f)
-        return 255;
-    return (ULONG) Core_Floor(v * 255.0f + 0.5f);
-}
-
 void Core_TexEnvfv(struct Core *c, ULONG target, ULONG pname, const float *v)
 {
-    ULONG u;
+    const float *p;
+    float x;
+    ULONG col;
+    ULONG b;
     ULONG i;
+    ULONG u;
+    LONG n;
 
     if (v == NULL)
     {
         Core_Error(c, GL_INVALID_ENUM);
+        return;
+    }
+    if (target == GL_TEXTURE_ENV && pname == GL_TEXTURE_ENV_COLOR)
+    {
+        /* A R G B, each as Core_Unit255 has it. The bits tell 0 and 1, what is
+         * outside and a NaN (0) without the FPU; the compare is Core_Floor's:
+         * right whichever way the compiler converts */
+        col = 0;
+        p = v + 3;
+        for (i = 0; i < 4; i++)
+        {
+            b = R2_FBITS(*p);
+            if (b >= 0x3f800000UL)
+                b = (b <= 0x7f800000UL) ? 255UL : 0UL;
+            else if (b != 0)
+            {
+                x = *p * 255.0f + 0.5f;
+                n = (LONG) x;
+                if ((float) n > x)
+                    n--;
+                b = (ULONG) n;
+            }
+            col = (col << 8) | b;
+            p = v + i;
+        }
+        u = c->active_unit;
+        if (col == c->tf_color[u])
+            return;
+        c->tf_color[u] = col;
+        c->hw_tfs[u] = ~col;            /* not on the card */
+        if (c->vp == NULL || !c->vp->fs_active)
+            c->dirty |= D_TFACTOR;
         return;
     }
     if (target == GL_TEXTURE_ENV && pname == GL_TEXTURE_ENV_MODE)
@@ -85,18 +136,7 @@ void Core_TexEnvfv(struct Core *c, ULONG target, ULONG pname, const float *v)
         Core_TexEnvi(c, target, pname, Core_Floor(v[0] + 0.5f));
         return;
     }
-    if (target != GL_TEXTURE_ENV || pname != GL_TEXTURE_ENV_COLOR)
-    {
-        Tex13_TexEnvfv(c, target, pname, v);    /* the combiner's, the LOD bias (tex13.c) */
-        return;
-    }
-    u = c->active_unit;
-    for (i = 0; i < 4; i++)
-        c->tex_env_color[u][i] = (float) Byte01(v[i]) / 255.0f;
-    c->tf_color[u] = (Byte01(v[3]) << 24) | (Byte01(v[0]) << 16) | (Byte01(v[1]) << 8) | Byte01(v[2]);
-    c->hw_tfs[u] = ~c->tf_color[u];         /* not on the card */
-    c->hw_comb[u][0] = 0xffffffffUL;        /* the stage goes out with it */
-    c->dirty |= D_COMBINE;
+    Tex13_TexEnvfv(c, target, pname, v);    /* the combiner's, the LOD bias (tex13.c) */
 }
 
 /* D_INIT: the texgen registers as R2E_TclDefaults leaves them; the matrices
@@ -117,4 +157,48 @@ void Texgen_Forget(struct Core *c)
             c->hw_tm[u][i] = -12345.0f;
         c->hw_tfs[u] = ~c->tf_color[u];
     }
+}
+
+/* D_TFACTOR: the new colours of the units that are on. One that is off gets
+ * its colour with its stage, when it is switched on (D_COMBINE) */
+static void Colors(struct Core *c)
+{
+    ULONG u;
+
+    if (c->vp != NULL && c->vp->fs_active)
+        return;
+    for (u = 0; u < CORE_UNITS; u++)
+        if (c->hw_tfs[u] != c->tf_color[u] && c->tex_enabled[u])
+        {
+            c->hw_tfs[u] = c->tf_color[u];
+            (void) R2E_Reg(c->cs, R_PP_TFACTOR_0 + R_PP_TFACTOR_STRIDE * u, c->tf_color[u]);
+        }
+}
+
+/* --- The rare part of the state block --------------------------------------------------- */
+
+ULONG Hw_Rare(struct Core *c, ULONG d)
+{
+    if (d & D_TFACTOR)
+        Colors(c);
+    if (d & D_LIGHT)
+        Light_Emit(c);
+    if ((d & D_TEXGEN) && Texgen_Update(c))
+    {
+        Core_Extras(c);
+        d |= D_VTXFMT;              /* COMP_SEL names the units the TCL computes */
+    }
+    if (d & D_FOG)
+        Fog_Emit(c);
+#ifdef RGL_FOGPROBE
+    if ((d & D_FOG) && R2E_FogPend && (R2E_FogProbe & FOGP_FIX) && c->hw_ppcntl != 0xffffffffUL)
+    {
+        R2E_Reg(c->cs, R_WAIT_UNTIL, R_WAIT_3D_IDLE);
+        R2E_Reg(c->cs, R_PP_CNTL, c->hw_ppcntl);
+        R2E_FogExtra += 2;
+    }
+#endif
+    if (c->vp != NULL)
+        d = VProg_Rare(c, d);       /* r200shaders: a running program back after a rebase (vprog.c) */
+    return d;
 }

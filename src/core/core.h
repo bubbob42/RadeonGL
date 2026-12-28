@@ -224,7 +224,9 @@ struct CoreArray
 #define D_LIGHT     0x00080000UL    /* TCL lighting: controls, lights, materials (light.c) */
 #define D_TEXGEN    0x00100000UL    /* TCL texgen and texture matrices (texgen.c) */
 #define D_FOG       0x00200000UL    /* fog colour and coefficients, line width (fog.c) */
-#define D_ALL       0xfc3fffffUL    /* (bits 11, 12, 22..25 unused) */
+#define D_ALL       0xfc3fffffUL    /* (bits 11, 12, 23..25 unused) */
+#define D_TFACTOR   0x00400000UL    /* a GL_TEXTURE_ENV_COLOR alone (texfinal.c); not in D_ALL: D_COMBINE
+                                     * sends the colours of the units it runs for itself */
 
 /* Enables (struct Core.enables) */
 #define EN_ALPHA_TEST   0x0001UL
@@ -609,8 +611,10 @@ struct Core
      * keep. At the end too, for the same reason as lighting's. */
     ULONG pack_row, pack_skip_px, pack_skip_rows, pack_swap, pack_lsb;
     ULONG unpack_row, unpack_skip_px, unpack_skip_rows, unpack_swap, unpack_lsb;
-    float tex_env_color[CORE_UNITS][4];     /* GL_TEXTURE_ENV_COLOR, per unit */
-    ULONG tf_color[CORE_UNITS];             /* ... as PP_TFACTOR_n wants it: A R G B bytes */
+    ULONG free_fields[CORE_UNITS * 4];      /* nothing, since 2026-12-28 (a copy of the colours that
+                                             * nothing read): every place stays */
+    ULONG tf_color[CORE_UNITS];             /* GL_TEXTURE_ENV_COLOR, per unit, as PP_TFACTOR_n wants
+                                             * it: A R G B bytes */
     ULONG draw_buffer, read_buffer;         /* glDrawBuffer, glReadBuffer */
     ULONG single_buffer;                    /* a window or bitmap context (the library sets it) */
     ULONG cur_edge;                         /* glEdgeFlag */
