@@ -105,6 +105,14 @@ void  Core_Extras(struct Core *c);
 /* Validate's rare part: lighting, texgen, fog (light.c); d back, with
  * D_VTXFMT when the units the TCL computes changed */
 ULONG Hw_Rare(struct Core *c, ULONG d);
+/* A function of n + 2 bytes, never called, in the place of one that went to
+ * a module linked behind everything: what follows it stays in its cache sets */
+#ifdef __GNUC__
+#define CORE_FILL(name, n) \
+    static void __attribute__((used, noinline)) name(void) { __asm__ volatile (".skip " #n); }
+#else
+#define CORE_FILL(name, n)
+#endif
 
 /* RB3D_PLANEMASK for glColorMask's bits in a colour format (hwstate.c). */
 ULONG Core_PlaneMask(ULONG format, ULONG m);

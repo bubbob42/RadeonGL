@@ -616,7 +616,9 @@ static void FsFormat(struct Core *c, struct CoreVPState *s, ULONG units)
 
 /* Off: PP_CNTL_X back to 0 (the core never writes it), the core's pixel-side
  * shadows forgotten -- its block sends the fixed function's values again,
- * Hw_VertexFormat its format and RE_CNTL */
+ * Hw_VertexFormat its format and RE_CNTL. hw_tfs stays: it says which of the
+ * shader's constants the card has in PP_TFACTOR_n, and the combiner sends the
+ * environment colours that differ (texfinal.c) */
 static void FsOff(struct Core *c, struct CoreVPState *s)
 {
     ULONG u, k;
@@ -629,7 +631,6 @@ static void FsOff(struct Core *c, struct CoreVPState *s)
         c->hw_tex[u][1] = 0xffffffffUL;
         c->hw_tex[u][2] = 0xffffffffUL;
         c->hw_tex[u][5] = 0xffffffffUL;
-        c->hw_tfs[u] = 0xffffffffUL;
         for (k = 0; k < 4; k++)
             c->hw_comb[u][k] = 0xffffffffUL;
     }
@@ -744,5 +745,6 @@ void VProg_FsChanged(struct Core *c)
 
 /* vprog.o at 10,896 bytes, 0.73's size (see VProg_Update above; the
  * parameters went to vpparam.c 2026-12-23; 216 until VProg_Quiet's flush,
- * 2026-12-24, +24): nothing reads it */
-const char VProg_LayoutPad[192] = "layout pad (vprog.c)";
+ * 2026-12-24, +24; 192 until FsOff left hw_tfs alone, 2026-12-28, -8):
+ * nothing reads it */
+const char VProg_LayoutPad[200] = "layout pad (vprog.c)";

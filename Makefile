@@ -1479,7 +1479,8 @@ CORE_V31   := core31 texlost sprite vplarge autolock fogfinal vpaside texfinal
 # their own range (src/core/autolock.c); core_fogfinal.o -- the fog's
 # registers as one group (src/core/fogfinal.c); core_vpaside.o -- program and
 # shader off for the library's own rectangles (src/core/vpaside.c); 2026-12-28:
-# core_texfinal.o last -- the texture environment's rare ways (src/core/texfinal.c)
+# core_texfinal.o last -- the texture environment's rare ways and its colours
+# (src/core/texfinal.c)
 RGL31_LAST := core_core31 rgl31 rgl_dispatch31 cardmem core_texlost core_sprite core_vplarge core_autolock core_fogfinal core_vpaside core_texfinal
 # 2026-12-03, r200shaders: vertex-program objects and r200shaders.library's door (rglprog.c)
 # The dispatch object shrinks by a stub for every slot that becomes a hook

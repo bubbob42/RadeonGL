@@ -73,21 +73,8 @@ void Texgen_Defaults(struct Core *c)
     Texgen_Forget(c);
 }
 
-void Texgen_Forget(struct Core *c)
-{
-    ULONG u;
-    ULONG i;
-
-    /* the registers as R2E_TclDefaults leaves them; the matrices unknown */
-    c->hw_tg[0] = 0x00ffffffUL;
-    c->hw_tg[1] = 0x00543210UL;
-    c->hw_tg[2] = 0;
-    c->hw_tg[3] = 0x00543210UL;
-    c->hw_tg[4] = 0;
-    for (u = 0; u < CORE_UNITS; u++)
-        for (i = 0; i < 16; i++)
-            c->hw_tm[u][i] = -12345.0f;
-}
+/* Texgen_Forget: texfinal.c (2026-12-28). What is behind it stays where it was */
+CORE_FILL(Texgen_Fill0, 118)
 
 /* A unit's mode: the first of S, T, R generated (they share one input) */
 static ULONG Mode(struct Core *c, ULONG u)

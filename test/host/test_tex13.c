@@ -556,12 +556,34 @@ static void Card(void)
     card_at = n;
 }
 
+/* whether a combiner stage that is on reads PP_TFACTOR_n */
+static int Constant(ULONG n)
+{
+    ULONG k, j, sh, arg, sel;
+
+    for (k = 0; k < CORE_UNITS; k++)
+        if (card[R_PP_CNTL >> 2] & (R_TEX_BLEND_0_ENABLE << k))
+            for (j = 0; j < 2; j++)
+                for (sh = 0; sh < 15; sh += 5)
+                {
+                    arg = (card[(R_PP_TXCBLEND_0 + k * R_PP_TXBLEND_STRIDE + 8 * j) >> 2] >> sh) & 31;
+                    sel = card[(R_PP_TXCBLEND2_0 + k * R_PP_TXBLEND_STRIDE + 8 * j) >> 2];
+                    if ((arg == 8 || arg == 9) && ((sel >> R_TXC_TFACTOR_SEL_SHIFT) & 7) == n)
+                        return 1;
+                }
+    return 0;
+}
+
 /* a register that takes part in the picture as it is now: PP_CNTL, the stages
- * that are on, the registers of the units that are, vertex formats, depth,
- * stencil and what else the wide validate writes its own way */
+ * that are on, the constants they read, the registers of the units that are,
+ * vertex formats, depth, stencil and what else the wide validate writes its
+ * own way */
 static int Matters(ULONG reg)
 {
     ULONG u;
+
+    if (reg >= R_PP_TFACTOR_0 && reg < R_PP_TFACTOR_0 + CORE_UNITS * R_PP_TFACTOR_STRIDE)
+        return Constant((reg - R_PP_TFACTOR_0) / R_PP_TFACTOR_STRIDE);
 
     for (u = 0; u < CORE_UNITS; u++)
         if (reg >= R_PP_TXCBLEND_0 + u * R_PP_TXBLEND_STRIDE && reg < R_PP_TXCBLEND_0 + (u + 1) * R_PP_TXBLEND_STRIDE)
@@ -585,10 +607,79 @@ static int Matters(ULONG reg)
 static ULONG pack_rnd;
 static ULONG Rnd(ULONG n) { pack_rnd = (pack_rnd * 1103515245UL + 12345UL) & 0xffffffffUL; return (pack_rnd >> 16) % n; }
 
+static void Colour(ULONG u, float r, float g, float b)
+{
+    float v[4];
+
+    v[0] = r; v[1] = g; v[2] = b; v[3] = 1.0f;
+    Core_ActiveTexture(&core, GL_TEXTURE0_ARB + u);
+    Core_TexEnvfv(&core, GL_TEXTURE_ENV, GL_TEXTURE_ENV_COLOR, v);
+}
+
+static void Combine(ULONG u)            /* the unit's constant colour alone */
+{
+    Core_ActiveTexture(&core, GL_TEXTURE0_ARB + u);
+    Core_TexEnvi(&core, GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_COMBINE);
+    Core_TexEnvi(&core, GL_TEXTURE_ENV, GL_COMBINE_RGB, GL_REPLACE);
+    Core_TexEnvi(&core, GL_TEXTURE_ENV, GL_SOURCE0_RGB, GL_CONSTANT);
+}
+
+/* GL_BLEND's constant and GL_COMBINE's are one register: a colour that was
+ * GL_COMBINE's before GL_BLEND had another; and one from before the card's
+ * state was lost, for a unit that comes on after it */
+static void test_env_colours(void)
+{
+    ULONG u, i;
+
+    for (u = 0; u < 2; u++)
+    {
+        Fresh();
+        Ortho();
+        Core_Color4ub(&core, 255, 255, 255, 255);
+        Solid(u, 1 + u, 255, 255, 255, 255);
+        Combine(u);
+        Colour(u, 0, 1, 0);
+        Quad(0, 0, 40, 1UL << u);
+        Core_TexEnvi(&core, GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_BLEND);
+        Colour(u, 1, 0, 0);
+        Quad(40, 0, 40, 1UL << u);
+        Combine(u);
+        Colour(u, 0, 1, 0);
+        Quad(80, 0, 40, 1UL << u);
+        Render("colours");
+        CHECK_PX(20, 20, 0, 255, 0);
+        CHECK_PX(60, 20, 255, 0, 0);
+        CHECK_PX(100, 20, 0, 255, 0);
+    }
+    Fresh();
+    Ortho();
+    card_at = 0;
+    for (u = 0; u < 2; u++)
+    {
+        Solid(u, 1 + u, 255, 255, 255, 255);
+        Combine(u);
+        Colour(u, 0, u ? 1.0f : 0.0f, u ? 0.0f : 1.0f);
+    }
+    Quad(0, 0, 40, 3);
+    Card();
+    for (i = 0; i < CARD_N; i++)
+        card[i] = 0xdeadbeefUL;                 /* another program's */
+    Core_Forget(&core);
+    Core_ActiveTexture(&core, GL_TEXTURE0_ARB);
+    Core_Enable(&core, GL_TEXTURE_2D, 0);
+    Quad(40, 0, 40, 2);
+    Core_Enable(&core, GL_TEXTURE_2D, 1);
+    Quad(80, 0, 40, 3);
+    Card();
+    CHECK_HEX(card[R_PP_TFACTOR_0 >> 2], 0xff0000ffUL);
+    CHECK_HEX(card[(R_PP_TFACTOR_0 + R_PP_TFACTOR_STRIDE) >> 2], 0xff00ff00UL);
+    CHECK_INT(Checked(), R2CE_OK);
+}
+
 /* A mode or a target that goes over from tex13.c's combiner to the GL 1.1 one
  * or back, units on and off, the wide validate for other reasons (a cube map,
- * a LOD bias, V30's arrays, a 24-bit depth buffer): what the card has at a
- * draw is what it has when everything is sent again */
+ * a LOD bias, V30's arrays, a 24-bit depth buffer), the units' colours, the
+ * card's state lost: what the card has at a draw is what it has when everything is sent again */
 static void test_env_packing(void)
 {
     static const ULONG mode[8] = { GL_MODULATE, GL_REPLACE, GL_BLEND, GL_ADD, GL_DECAL, GL_COMBINE, GL_COMBINE, GL_COMBINE };
@@ -649,8 +740,14 @@ static void test_env_packing(void)
         {
             u = Rnd(Rnd(4) ? 2 : CORE_UNITS);
             Core_ActiveTexture(&core, GL_TEXTURE0_ARB + u);
-            switch (Rnd(10))
+            switch (Rnd(13))
             {
+                case 10: case 11:
+                    Colour(u, 0, (float) Rnd(2), 1);
+                    break;
+                case 12:
+                    Combine(u);
+                    break;
                 case 0: case 1: case 2: case 3:
                     Core_TexEnvi(&core, GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, (LONG) mode[Rnd(8)]);
                     break;
@@ -673,6 +770,13 @@ static void test_env_packing(void)
                         Core_BindTexture(&core, GL_TEXTURE_2D, 10 + Rnd(7));    /* 16: no image */
                     break;
             }
+        }
+        if (Rnd(9) == 0)
+        {
+            Card();
+            for (r = 0; r < CARD_N; r++)
+                card[r] = 0xdeadbeefUL;         /* another program had the card */
+            Core_Forget(&core);
         }
         on = Core_UnitsOn(&core);
         Quad(0, 0, 10, on);
@@ -1805,6 +1909,7 @@ int main(void)
     test_wide_locked();
     test_narrow_untouched();
     test_combine_regs();
+    test_env_colours();
     test_env_packing();
     test_crossbar_regs();
     test_cube_regs();

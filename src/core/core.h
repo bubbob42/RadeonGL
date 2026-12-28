@@ -681,7 +681,8 @@ struct Core
         ULONG scale_rgb, scale_a;           /* log2 of GL_RGB_SCALE / GL_ALPHA_SCALE: 0, 1, 2 */
     } comb[CORE_UNITS];
     ULONG hw_txx[CORE_UNITS][7];            /* BORDER_COLOR, CUBIC_FACES, CUBIC_OFFSET_F1..F5 */
-    ULONG hw_tfs[CORE_UNITS];               /* PP_TFACTOR_n as tex13.c's combiner last sent it */
+    ULONG hw_tfs[CORE_UNITS];               /* PP_TFACTOR_n as last sent; ~tf_color[n]: not known, or
+                                             * not sent yet (texfinal.c) */
     ULONG unpack_done;                      /* compat.c laid the rows out: GL's default unpack */
     ULONG spec_sep;                         /* GL_SEPARATE_SPECULAR_COLOR */
     ULONG rescale;                          /* GL_RESCALE_NORMAL */

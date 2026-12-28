@@ -699,47 +699,13 @@ void Core_TexSubImage2DX(struct Core *c, ULONG target, LONG level, LONG x, LONG 
 
 /* --- The texture environment colour: GL_BLEND and RGBA GL_DECAL ----------------------- */
 
-static ULONG Byte01(float v)
-{
-    if (!(v > 0.0f))
-        return 0;
-    if (v >= 1.0f)
-        return 255;
-    return (ULONG) Core_Floor(v * 255.0f + 0.5f);
-}
-
-void Core_TexEnvfv(struct Core *c, ULONG target, ULONG pname, const float *v)
-{
-    ULONG u;
-    ULONG i;
-
-    if (v == NULL)
-    {
-        Core_Error(c, GL_INVALID_ENUM);
-        return;
-    }
-    if (target == GL_TEXTURE_ENV && pname == GL_TEXTURE_ENV_MODE)
-    {
-        Core_TexEnvi(c, target, pname, Core_Floor(v[0] + 0.5f));
-        return;
-    }
-    if (target != GL_TEXTURE_ENV || pname != GL_TEXTURE_ENV_COLOR)
-    {
-        Tex13_TexEnvfv(c, target, pname, v);    /* the combiner's, the LOD bias (tex13.c) */
-        return;
-    }
-    u = c->active_unit;
-    for (i = 0; i < 4; i++)
-        c->tex_env_color[u][i] = (float) Byte01(v[i]) / 255.0f;
-    c->tf_color[u] = (Byte01(v[3]) << 24) | (Byte01(v[0]) << 16) | (Byte01(v[1]) << 8) | Byte01(v[2]);
-    c->hw_comb[u][0] = 0xffffffffUL;        /* the stage and its TFACTOR go out again */
-    c->dirty |= D_COMBINE;
-}
+/* Core_TexEnvfv: texfinal.c (2026-12-28). What is behind it here stays where it was */
+CORE_FILL(Compat_Fill0, 542)
 
 /* hwstate.c's EmitCombiner, for a stage s with GL_DECAL or GL_BLEND: the
  * colour and alpha blends into *cb and *ab (they hold the pass-through on
- * entry), and the stage's TFACTOR when the stage goes out (a changed
- * colour forgets the stage, Core_TexEnvfv). The arguments EmitCombiner
+ * entry), and the stage's TFACTOR when the card has another one (hw_tfs:
+ * texfinal.c). The arguments EmitCombiner
  * uses are worked out again here, so that its call stays small: hwstate.o
  * keeps 0.9's size, and GLQuake's code its places (the 68060 layout note
  * at the top). texc is the texture's colour argument (its alpha is texc + 1
@@ -748,7 +714,7 @@ void Core_TexEnvfv(struct Core *c, ULONG target, ULONG pname, const float *v)
  * returns it. */
 void Core_CombExtra(struct Core *c, ULONG s, ULONG *cb, ULONG *ab)
 {
-    ULONG texc, prevc, preva, out, base;
+    ULONG texc, prevc, preva, base;
     struct CoreTex *t;
 
     t = Core_Texture(c, s);
@@ -758,7 +724,6 @@ void Core_CombExtra(struct Core *c, ULONG s, ULONG *cb, ULONG *ab)
     texc = R_TXC_ARG_R0_COLOR + 2 * s;
     prevc = (s == 0) ? R_TXC_ARG_DIFFUSE_COLOR : R_TXC_ARG_R0_COLOR;
     preva = (s == 0) ? R_TXA_ARG_DIFFUSE_ALPHA : R_TXA_ARG_R0_ALPHA;
-    out = R_TXC_CLAMP_0_1 | R_TXC_OUTPUT_REG_R0 | (s << R_TXC_TFACTOR_SEL_SHIFT);
     if (c->tex_env[s] == GL_DECAL)
     {
         /* GL 1.1: RGB C = Ct; RGBA C = Cf (1 - At) + Ct At; A = Af. The
@@ -780,10 +745,14 @@ void Core_CombExtra(struct Core *c, ULONG s, ULONG *cb, ULONG *ab)
             | (texc << R_TXC_ARG_C_SHIFT) | R_TXC_OP_LERP;
     else if (base == GL_RGBA || base == GL_ALPHA || base == GL_LUMINANCE_ALPHA)
         *ab = (texc << R_TXC_ARG_A_SHIFT) | (preva << R_TXC_ARG_B_SHIFT) | R_TXC_OP_MADD;
-    if (c->hw_comb[s][0] != *cb || c->hw_comb[s][1] != out || c->hw_comb[s][2] != *ab
-        || c->hw_comb[s][3] != out)
+    if (c->hw_tfs[s] != c->tf_color[s])
+    {
+        c->hw_tfs[s] = c->tf_color[s];
         (void) R2E_Reg(c->cs, R_PP_TFACTOR_0 + 4 * s, c->tf_color[s]);
+    }
 }
+
+CORE_FILL(Compat_Fill1, 66)
 
 /* --- Vertices: glArrayElement, glMultiDrawArrays, glTexCoord4f ------------------------- */
 
@@ -1839,3 +1808,7 @@ void Compat_HangWaitLayout(struct Core *c)
     else if (waited)
         c->blend_since = 0;
 }
+
+/* 2026-12-28: the helper of Core_TexEnvfv (texfinal.c) was here: what is behind
+ * and what is linked behind keeps its place */
+const unsigned char Compat_Pad[36] = { 0x52 };
