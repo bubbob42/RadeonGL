@@ -26,6 +26,7 @@
 #include "rglport.h"
 #include <proto/intuition.h>
 #include "rgltable.h"
+#include "rglvbo.h"
 
 extern const MGLDispatchTable MiniGLDispatchTable;     /* rgl_dispatch.c */
 
@@ -386,8 +387,9 @@ void Hook_GLGetColorTableParameteriv(GLcontext context, GLenum target, GLenum pn
  * can point its arrays again (in the order they were set: an interleaved
  * call and a later single pointer). glDrawElements with an element array
  * buffer bound takes an offset too: rgltable.c's EBO group (TAB_EBO) sends
- * it to V31_Ebo_GLDrawElements while one is bound, in front of whatever
- * else the table needs (vertex programs, polygon modes, big locks). */
+ * it to V31_Ebo_GLDrawElements, in front of whatever else the table needs
+ * (vertex programs, polygon modes, big locks). 2026-12-29: that one and all
+ * else about the draws is rglvbo.c, from the first buffer bound on. */
 
 #define V31_VA      0
 #define V31_CA      1
@@ -397,21 +399,6 @@ void Hook_GLGetColorTableParameteriv(GLcontext context, GLenum target, GLenum pn
 #define V31_IL      5                       /* glInterleavedArrays */
 #define V31_TA      6                       /* + the client unit */
 #define V31_ARRAYS  (V31_TA + CORE_UNITS)
-
-struct V31Buf
-{
-    struct V31Buf *next;
-    ULONG name;
-    ULONG size;
-    ULONG usage;
-    UBYTE *data;                /* AllocVec'd, size bytes; NULL: no storage yet */
-    ULONG mapped, access;
-    ULONG bound_once;           /* a name from glGenBuffers is a buffer from its first bind */
-    ULONG gen;                  /* counts writes to it */
-    /* the last element draw's index range (V31_Ebo_GLDrawElements), valid
-     * while gen is r_gen and the draw the same */
-    ULONG r_gen, r_off, r_count, r_type, r_min, r_max, r_valid;
-};
 
 struct V31Arr
 {
@@ -461,7 +448,7 @@ struct V31Ctx
 {
     struct V31Ctx *next;
     struct Rgl *r;
-    struct V31Buf *bufs;
+    struct RglVbo *x;           /* the buffers (rglvbo.h), NULL: none yet */
     ULONG next_name;
     ULONG bind_array, bind_element;
     ULONG seq;
@@ -534,7 +521,9 @@ static struct V31Buf *FindBuf(struct V31Ctx *v, ULONG name)
 {
     struct V31Buf *b;
 
-    for (b = v->bufs; b != NULL && b->name != name; b = b->next)
+    if (v->x == NULL)
+        return NULL;
+    for (b = v->x->hash[name & (VBO_HASH - 1)]; b != NULL && b->name != name; b = b->next)
         ;
     return b;
 }
@@ -542,18 +531,22 @@ static struct V31Buf *FindBuf(struct V31Ctx *v, ULONG name)
 static struct V31Buf *MakeBuf(struct V31Ctx *v, ULONG name)
 {
     struct V31Buf *b;
+    struct V31Buf **pp;
 
     b = FindBuf(v, name);
     if (b != NULL)
         return b;
+    if (v->x == NULL && (v->x = Vbo_Make(v->r, v)) == NULL)
+        return NULL;
     b = (struct V31Buf *) AllocVec(sizeof(*b), MEMF_ANY | MEMF_CLEAR);
     if (b == NULL)
         return NULL;
     b->name = name;
     b->usage = GL_STATIC_DRAW;
     b->access = GL_READ_WRITE;
-    b->next = v->bufs;
-    v->bufs = b;
+    pp = &v->x->hash[name & (VBO_HASH - 1)];
+    b->next = *pp;
+    *pp = b;
     return b;
 }
 
@@ -583,7 +576,7 @@ static void ArrPoint(struct Rgl *r, ULONG kind, const struct V31Arr *a, const GL
         MiniGLDispatchTable.GLClientActiveTextureARB(ctx, GL_TEXTURE0_ARB + unit);
 }
 
-static const GLvoid *ArrAddr(struct V31Ctx *v, const struct V31Arr *a)
+static __attribute__((noinline, noclone)) const GLvoid *ArrAddr(struct V31Ctx *v, const struct V31Arr *a)
 {
     struct V31Buf *b;
 
@@ -595,28 +588,52 @@ static const GLvoid *ArrAddr(struct V31Ctx *v, const struct V31Arr *a)
     return (const GLvoid *) (b->data + a->off);
 }
 
+/* rglvbo.c's note of the buffer an array points into (it looks itself
+ * whether the pointer does) */
+static void ArrFrom(struct RglVbo *x, ULONG kind, struct V31Buf *b)
+{
+    x->ok = 0;
+    if (kind >= V31_TA)
+        x->src[3 + kind - V31_TA] = b;
+    else if (kind <= V31_NA)
+        x->src[kind] = b;
+    else if (kind == V31_IL)
+        x->src[0] = x->src[1] = x->src[2] = x->src[3 + x->r->core.client_unit] = b;
+}
+
 /* A pointer call while the task's slots point here */
 static void ArrSet(GLcontext ctx, ULONG kind, LONG size, ULONG type, LONG stride, const GLvoid *p)
 {
     struct Rgl *r;
+    struct RglVbo *x;
     struct V31Ctx *v;
     struct V31Arr *a;
     struct V31Arr tmp;
+    struct V31Buf *b;
 
     if ((r = (struct Rgl *) ctx) == NULL)
         return;
     if (kind == V31_TA)
         kind = V31_TA + r->core.client_unit;
-    v = V31Of(r, FALSE);
-    a = (v != NULL) ? &v->arr[kind] : &tmp;
+    x = r->vbo;
+    b = NULL;
+    a = &tmp;                       /* (another context's of the task: it has no buffers) */
+    if (x != NULL)
+    {
+        v = x->v;
+        a = &v->arr[kind];
+        a->buf = v->bind_array;
+        a->seq = ++v->seq;
+        b = x->ab;
+        ArrFrom(x, kind, b);
+    }
     a->size = size;
     a->type = type;
     a->stride = stride;
     a->off = (ULONG) p;
-    a->buf = (v != NULL) ? v->bind_array : 0;
-    if (v != NULL)
-        a->seq = ++v->seq;
-    ArrPoint(r, kind, a, (v != NULL) ? ArrAddr(v, a) : p);
+    if (b != NULL && b->data != NULL)
+        p = (const GLvoid *) (b->data + (ULONG) p);
+    ArrPoint(r, kind, a, p);
 }
 
 static void V31_GLVertexPointer(GLcontext c, GLint size, GLenum type, GLsizei stride, const GLvoid *p)
@@ -673,6 +690,7 @@ static BOOL Install(struct V31Ctx *v)
     t->GLEdgeFlagPointer = V31_GLEdgeFlagPointer;
     t->GLInterleavedArrays = V31_GLInterleavedArrays;
     v->table = t;
+    Vbo_Slots(v->x, t);                 /* the draws' */
     return TRUE;
 }
 
@@ -724,32 +742,28 @@ static void Err(struct Rgl *r, ULONG e, const char *where)
 }
 
 /* New bytes at a buffer's address, or the address freed: the upload cache's
- * address keys (glHint GL_RGL_STATIC_ARRAYS/INDICES, which GLBench sets) take
- * an array's bytes as promised unchanged -- a new generation forgets them
- * (as GL_FASTEST does), so the next draw reads the buffer again */
-static void Changed(struct V31Ctx *v, struct V31Buf *b)
+ * address keys under the program's own hints (glHint GL_RGL_STATIC_ARRAYS and
+ * _INDICES) take an array's bytes as promised unchanged -- a new generation
+ * forgets them (as GL_FASTEST does), so the next draw reads the buffer again.
+ * The buffers' own generations are rglvbo.c's */
+static void Changed(struct V31Ctx *v)
 {
     v->r->core.static_gen++;
-    if (b != NULL)
-        b->gen++;
+    v->r->core.lk_valid = 0;            /* and in a lock of the program's */
 }
 
-/* the buffer bound to target; NULL with the error said */
-static struct V31Buf *Bound(struct V31Ctx *v, GLenum target, const char *where)
+/* the buffer bound to target; NULL with the error said. (Not cloned, as
+ * ArrAddr: a clone's place is the object's end, in front of others) */
+static __attribute__((noinline, noclone)) struct V31Buf *Bound(struct V31Ctx *v, GLenum target, const char *where)
 {
-    ULONG name;
     struct V31Buf *b;
 
-    if (target == GL_ARRAY_BUFFER)
-        name = v->bind_array;
-    else if (target == GL_ELEMENT_ARRAY_BUFFER)
-        name = v->bind_element;
-    else
+    if (target != GL_ARRAY_BUFFER && target != GL_ELEMENT_ARRAY_BUFFER)
     {
         Err(v->r, GL_INVALID_ENUM, where);
         return NULL;
     }
-    b = (name != 0) ? FindBuf(v, name) : NULL;
+    b = (v->x == NULL) ? NULL : (target == GL_ARRAY_BUFFER) ? v->x->ab : v->x->eb;
     if (b == NULL)
         Err(v->r, GL_INVALID_OPERATION, where);
     return b;
@@ -790,7 +804,9 @@ void Hook_GLDeleteBuffers(GLcontext context, GLsizei n, const GLuint *buffers)
     struct V31Ctx *v;
     struct V31Buf *b;
     struct V31Buf **pp;
+    struct RglVbo *x;
     GLsizei i;
+    ULONG k;
 
     if ((v = Ctx31(context)) == NULL)
         return;
@@ -799,25 +815,30 @@ void Hook_GLDeleteBuffers(GLcontext context, GLsizei n, const GLuint *buffers)
         Err(v->r, GL_INVALID_VALUE, "glDeleteBuffers");
         return;
     }
-    if (buffers == NULL)
+    if (buffers == NULL || (x = v->x) == NULL)
         return;
     for (i = 0; i < n; i++)
     {
         if (buffers[i] == 0)
             continue;
-        for (pp = &v->bufs; *pp != NULL && (*pp)->name != buffers[i]; pp = &(*pp)->next)
+        for (pp = &x->hash[buffers[i] & (VBO_HASH - 1)]; *pp != NULL && (*pp)->name != buffers[i];
+             pp = &(*pp)->next)
             ;
         if ((b = *pp) == NULL)
             continue;
         /* GL 1.5 2.9: every binding to it in this context back to 0 */
-        if (v->bind_array == b->name)
+        if (x->ab == b)
+        {
             v->bind_array = 0;
-        if (v->bind_element == b->name)
+            x->ab = NULL;
+        }
+        if (x->eb == b)
         {
             v->bind_element = 0;
-            Rgltab_TableReset(v->r);
+            x->eb = NULL;
         }
-        Changed(v, NULL);
+        Changed(v);
+        Vbo_Storage(x, b);
         if (b->data != NULL)
         {
             /* the arrays first (their records are kept, the buffer gone) */
@@ -826,10 +847,13 @@ void Hook_GLDeleteBuffers(GLcontext context, GLsizei n, const GLuint *buffers)
             old = b->data;
             b->data = NULL;
             ArrRepoint(v, b->name, 1);
-            FreeVec(old);
+            b->data = old;
         }
+        for (k = 0; k < VBO_KINDS; k++)
+            if (x->src[k] == b)
+                x->src[k] = NULL;
         *pp = b->next;
-        FreeVec(b);
+        Vbo_FreeBuf(x, b);
     }
 }
 
@@ -848,15 +872,16 @@ void Hook_GLBindBuffer(GLcontext context, GLenum target, GLuint buffer)
 {
     struct V31Ctx *v;
     struct V31Buf *b;
-    ULONG was;
 
-    if ((v = Ctx31(context)) == NULL)
+    if ((v = (context != NULL && ((struct Rgl *) context)->vbo != NULL) ? ((struct Rgl *) context)->vbo->v
+                                                                        : Ctx31(context)) == NULL)
         return;
     if (target != GL_ARRAY_BUFFER && target != GL_ELEMENT_ARRAY_BUFFER)
     {
         Err(v->r, GL_INVALID_ENUM, "glBindBuffer");
         return;
     }
+    b = NULL;
     if (buffer != 0)
     {
         if ((b = MakeBuf(v, buffer)) == NULL)
@@ -871,21 +896,17 @@ void Hook_GLBindBuffer(GLcontext context, GLenum target, GLuint buffer)
         }
         b->bound_once = 1;
     }
+    /* (rgltable.c's EBO group needs no word: V31_Want) */
     if (target == GL_ARRAY_BUFFER)
-    {
         v->bind_array = buffer;
-        return;
-    }
-    was = v->bind_element;
-    v->bind_element = buffer;
-    if (buffer != 0)
-        core31_tab_used = 1;                /* rgltable.c asks V31_Want from now on */
-    if ((was != 0) != (buffer != 0))
-    {
-        /* rgltable.c's EBO group on or off */
-        Rgltab_Arm(&v->r->core);
-        Rgltab_TableReset(v->r);
-    }
+    else
+        v->bind_element = buffer;
+    if (v->x == NULL)
+        return;                         /* 0 bound, no buffer yet */
+    if (target == GL_ARRAY_BUFFER)
+        v->x->ab = b;
+    else
+        v->x->eb = b;
 }
 
 static ULONG UsageOk(GLenum usage)
@@ -916,7 +937,12 @@ void Hook_GLBufferData(GLcontext context, GLenum target, GLsizeiptr size, const 
     }
     if ((b = Bound(v, target, "glBufferData")) == NULL)
         return;
-    b->mapped = 0;
+    if (b->mapped)
+    {
+        b->mapped = 0;
+        Changed(v);                     /* (the program may have written, and no memory be left below) */
+        Vbo_Written(v->x, b);
+    }
     if ((ULONG) size != b->size)
     {
         nd = NULL;
@@ -926,6 +952,7 @@ void Hook_GLBufferData(GLcontext context, GLenum target, GLsizeiptr size, const 
             return;
         }
         old = b->data;
+        Vbo_Storage(v->x, b);
         b->data = nd;
         b->size = (ULONG) size;
         ArrRepoint(v, b->name, 0);
@@ -935,7 +962,8 @@ void Hook_GLBufferData(GLcontext context, GLenum target, GLsizeiptr size, const 
     if (data != NULL && size > 0)
         CopyMem((APTR) data, b->data, (ULONG) size);
     b->usage = usage;
-    Changed(v, b);
+    Changed(v);
+    Vbo_Written(v->x, b);
 }
 
 void Hook_GLBufferSubData(GLcontext context, GLenum target, GLintptr offset, GLsizeiptr size, const GLvoid *data)
@@ -959,7 +987,8 @@ void Hook_GLBufferSubData(GLcontext context, GLenum target, GLintptr offset, GLs
     }
     if (data != NULL && size > 0)
         CopyMem((APTR) data, b->data + offset, (ULONG) size);
-    Changed(v, b);
+    Changed(v);
+    Vbo_Written(v->x, b);
 }
 
 void Hook_GLGetBufferParameteriv(GLcontext context, GLenum target, GLenum pname, GLint *params)
@@ -1004,6 +1033,7 @@ GLvoid *Hook_GLMapBuffer(GLcontext context, GLenum target, GLenum access)
         return NULL;                        /* no storage to give */
     b->mapped = 1;
     b->access = access;
+    Vbo_State(v->x, b);
     return (GLvoid *) b->data;
 }
 
@@ -1023,13 +1053,18 @@ GLboolean Hook_GLUnmapBuffer(GLcontext context, GLenum target)
     }
     b->mapped = 0;
     if (b->access != GL_READ_ONLY)
-        Changed(v, b);
+    {
+        Changed(v);
+        Vbo_Written(v->x, b);
+    }
+    else
+        Vbo_State(v->x, b);
     return GL_TRUE;
 }
 
 /* --- rgltable.c's EBO group ----------------------------------------------------- */
 
-/* rgltable.c's groups for r: TAB_EBO (16) while an element buffer is bound,
+/* rgltable.c's groups for r: TAB_EBO (16) from the first buffer bound on,
  * TAB_X31 (32) while the logic op, the stipple or a clip plane is on */
 ULONG V31_Want(struct Rgl *r)
 {
@@ -1038,7 +1073,7 @@ ULONG V31_Want(struct Rgl *r)
     if (!core31_tab_used)
         return 0;                       /* 2026-12-13: nothing of it used yet (core31.h) */
     v = V31Of(r, FALSE);
-    return ((v != NULL && v->bind_element != 0) ? 16UL : 0UL)
+    return ((v != NULL && v->table != NULL) ? 16UL : 0UL)
          | (Core31_Active(&r->core) ? 32UL : 0UL)     /* (palettes: the glEnable watch, 2026-12-13) */
          | (Core31_VbOn(&r->core) ? TAB_VB : 0UL)          /* M9 */
          | ((v != NULL && v->tex_r) ? TAB_R : 0UL);
@@ -1071,87 +1106,19 @@ static ULONG IndexBytes(GLenum type)
          : (type == GL_UNSIGNED_INT) ? 4UL : 0UL;
 }
 
-void V31_Ebo_GLDrawElements(GLcontext context, GLenum mode, GLsizei count, GLenum type, const GLvoid *indices)
+static void AimOurs(MGLDispatchTable *t, ULONG want);
+
+/* V31_Aim's: the draws from buffers in the table (rglvbo.c), then blending's
+ * in front of them */
+static __attribute__((noinline)) void AimDraws(MGLDispatchTable *t, ULONG want)
 {
-    struct V31Ctx *v;
-    struct V31Buf *b;
-    ULONG off;
-    ULONG n;
-
-    if (context == NULL)
-        return;
-    v = V31Of((struct Rgl *) context, FALSE);
-    if (v == NULL || v->bind_element == 0)
-    {
-        Rgltab_DrawElementsNoEbo(context, mode, count, type, indices);
-        return;
-    }
-    b = FindBuf(v, v->bind_element);
-    off = (ULONG) indices;
-    n = IndexBytes(type);
-    if (count < 0)
-    {
-        Err(v->r, GL_INVALID_VALUE, "glDrawElements");
-        return;
-    }
-    /* the indices must lie in the buffer (else the draw would read past it) */
-    if (b == NULL || b->data == NULL || b->mapped || n == 0 || off + n * (ULONG) count > b->size)
-    {
-        Err(v->r, (n == 0) ? GL_INVALID_ENUM : GL_INVALID_OPERATION, "glDrawElements (element buffer)");
-        return;
-    }
-    if (((struct Rgl *) context)->core.lock_count != 0 || count == 0)
-    {
-        /* the program's own lock holds the arrays: as it is */
-        Rgltab_DrawElementsNoEbo(context, mode, count, type, b->data + off);
-        return;
-    }
-    /* Locked for the draw: RadeonGL's fast route for indexed draws takes a
-     * lock (the vertices go to the card once, in the upload cache, and the
-     * indices point into them); unlocked it sends vertex after vertex
-     * (GLBench 2026-12-12: geom.vbo.static 0.036 Mtri/s, the same mesh
-     * locked 0.226). The range comes from the indices, kept per buffer
-     * while its bytes and the draw stay the same. */
-    if (!(b->r_valid && b->r_gen == b->gen && b->r_off == off && b->r_count == (ULONG) count
-          && b->r_type == type))
-    {
-        ULONG i, lo, hi, x;
-        const UBYTE *p8;
-        const UWORD *p16;
-        const ULONG *p32;
-
-        lo = 0xffffffffUL;
-        hi = 0;
-        p8 = b->data + off;
-        p16 = (const UWORD *) (const void *) p8;
-        p32 = (const ULONG *) (const void *) p8;
-        for (i = 0; i < (ULONG) count; i++)
-        {
-            x = (n == 1) ? p8[i] : (n == 2) ? p16[i] : p32[i];
-            if (x < lo)
-                lo = x;
-            if (x > hi)
-                hi = x;
-        }
-        b->r_min = lo;
-        b->r_max = hi;
-        b->r_gen = b->gen;
-        b->r_off = off;
-        b->r_count = (ULONG) count;
-        b->r_type = type;
-        b->r_valid = 1;
-    }
-    {
-        MGLDispatchTable *t;
-
-        t = Shell_TaskTable();
-        if (t == NULL)
-            t = (MGLDispatchTable *) &MiniGLDispatchTable;
-        t->GLLockArrays(context, b->r_min, (GLsizei) (b->r_max - b->r_min + 1));
-        Rgltab_DrawElementsNoEbo(context, mode, count, type, b->data + off);
-        t->GLUnlockArrays(context);
-    }
+    Vbo_Aim(t);
+    AimOurs(t, want);
 }
+
+/* the place of the draw that went to rglvbo.c (and in two more below, where
+ * finding a buffer got shorter): what follows stays in its cache sets */
+CORE_FILL(V31_Fill0, 456)
 
 static void PalFree(struct V31Ctx *v);  /* M1b, below */
 
@@ -1243,7 +1210,6 @@ void Hook_MGLDeleteContext(GLcontext context)
     BOOL tell;
     struct V31Ctx **pp;
     struct V31Ctx *o;
-    struct V31Buf *b;
     BOOL other;
 
     tell = LostText((struct Rgl *) context, msg, sizeof(msg));
@@ -1278,16 +1244,12 @@ void Hook_MGLDeleteContext(GLcontext context)
             v->table->GLInterleavedArrays = MiniGLDispatchTable.GLInterleavedArrays;
         }
         PalFree(v);
-        while ((b = v->bufs) != NULL)
-        {
-            v->bufs = b->next;
-            if (b->data != NULL)
-                FreeVec(b->data);
-            FreeVec(b);
-        }
+        if (v->x != NULL)
+            Vbo_Free(v->x);
         FreeVec(v);
     }
     RglHook_MGLDeleteContext(context);
+    Vbo_Again();                            /* (rgltable.c has aimed the table) */
     AutoBack();                             /* glDrawElements without a lock, for the next one */
     PortLost();                             /* the port's list has moved up */
     if (tell)                               /* its screen has gone */
@@ -4336,6 +4298,8 @@ static void VbElement(struct Rgl *r, struct V31Ctx *v, ULONG i)
     Core_ArrayElement(c, (LONG) i);
 }
 
+CORE_FILL(V31_Fill1, 92)
+
 static void Vb_GLArrayElement(GLcontext context, GLint i)
 {
     struct Rgl *r;
@@ -4393,6 +4357,8 @@ static void Vb_GLMultiDrawArrays(GLcontext context, GLenum mode, const GLint *fi
     for (k = 0; k < primcount; k++)
         Vb_GLDrawArrays(context, mode, first[k], count[k]);
 }
+
+CORE_FILL(V31_Fill2, 10)
 
 static void Vb_GLDrawElements(GLcontext context, GLenum mode, GLsizei count, GLenum type,
                               const GLvoid *indices)
@@ -4822,7 +4788,7 @@ static __attribute__((noinline)) void AimElements(MGLDispatchTable *t, ULONG wan
     if (!(want & 16UL) && !TaskLocks())
         t->GLDrawElements = Hook_GLDrawElements;
     if (core31_tab_used)
-        AimOurs(t, want);
+        AimDraws(t, want);
 }
 
 /* rgltable.c's Aim, at its end, at each switch of a program or shader: two
@@ -4832,7 +4798,7 @@ void V31_Aim(MGLDispatchTable *t, ULONG want)
     if (t != locks_table)
         AimElements(t, want);
     else if (core31_tab_used)
-        AimOurs(t, want);               /* 2026-12-13: blending never on, no slot of ours */
+        AimDraws(t, want);              /* 2026-12-13: blending never on, no slot of ours */
 }
 
 /* --- point sprites and a vertex program's point size (sprite.c), 2026-12-26 --------- */

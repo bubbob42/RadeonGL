@@ -14,6 +14,7 @@
 #include "rgl_dispatch.h"
 
 struct RglDL;                   /* rgldlist.c */
+struct RglVbo;                  /* rglvbo.h */
 
 struct Rgl
 {
@@ -89,6 +90,7 @@ struct Rgl
     /* 2026-12-24 (rgl31.c Rgl_HeapLoss, texlost.c): the program's textures
      * that went with a texture heap, and those it loaded again; at the end */
     ULONG tex_lost, tex_back;
+    struct RglVbo *vbo;         /* 2026-12-29: its vertex buffer objects (rglvbo.h); at the end */
 };
 
 /* rgl.c: every context, newest first (W3) */

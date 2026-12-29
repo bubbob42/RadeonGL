@@ -1294,7 +1294,8 @@ build/host/test_fbolist.o: test/host/test_fbolist.c test/host/testkit.h test/hos
                            build/host/vp_sprite.h build/host/vp_transform.h build/host/vp_long.h
 	$(HOSTCC) $(LIBSHIM_CFLAGS) $(LIBSHIM_INC) -c $< -o $@
 build/host/test_fbolist: build/host/test_fbolist.o build/host/lib_rgldlist.o build/host/lib_rgltable.o \
-                         build/host/lib_rgl31.o build/host/lib_rglsplit.o build/host/lib_rglglut.o build/host/r200sim.o \
+                         build/host/lib_rgl31.o build/host/lib_rglvbo.o build/host/lib_rglsplit.o build/host/lib_rglglut.o \
+                         build/host/r200sim.o \
                          $(HOST_CORE_OBJS) $(HOST_R200_OBJS)
 	$(HOSTCC) $^ $(LIBSHIM_LINK) -o $@ -lm
 # Supersampling as a program sees it (2026-12-27): off, 1x2 and 2x2 through
@@ -1303,14 +1304,14 @@ build/host/test_ss.o: test/host/test_ss.c test/host/testkit.h $(LIBSHIM_DEPS) bu
 	$(HOSTCC) $(LIBSHIM_CFLAGS) $(LIBSHIM_INC) -c $< -o $@
 build/host/test_ss: build/host/test_ss.o build/host/lib_rglss.o build/host/lib_rglread.o build/host/lib_rgl31.o \
                     build/host/lib_rglglut.o build/host/lib_rgltable.o build/host/lib_rgldlist.o build/host/lib_rglsplit.o \
-                    build/host/r200sim.o $(HOST_CORE_OBJS) $(HOST_R200_OBJS)
+                    build/host/lib_rglvbo.o build/host/r200sim.o $(HOST_CORE_OBJS) $(HOST_R200_OBJS)
 	$(HOSTCC) $^ $(LIBSHIM_LINK) -o $@ -lm
 # Supersampling with triple buffering by panning (2026-12-28): the library's
 # own card.c, cardflip.c, cardwait.c, rglss.c, rglread.c and the rest around
 # them on a model of the board -- video RAM, the command processor, the beam,
 # ScrollVPort. The two with 68k assembler get noasm.h; rglread.c's lock has a
 # name of its own here (the 68k reads the pixels as bytes)
-SSF_LIB := card cardflip cardwait cardview cardheap cardmem rgl rglss rgl31 rgldlist rgltable rglglut rglsplit
+SSF_LIB := card cardflip cardwait cardview cardheap cardmem rgl rglss rgl31 rglvbo rgldlist rgltable rglglut rglsplit
 SSF_OBJS := $(if $(filter Linux,$(shell uname)),$(SSF_LIB:%=build/host/lib_%.o) build/host/ssf_rglread.o)
 build/host/lib_card.o build/host/lib_cardwait.o: LIBSHIM_CFLAGS += -include test/host/noasm.h -Wno-unused-variable
 build/host/lib_card.o build/host/lib_cardwait.o: test/host/noasm.h
@@ -1507,9 +1508,10 @@ CORE_V31   := core31 texlost sprite vplarge autolock fogfinal vpaside texfinal t
 # shader off for the library's own rectangles (src/core/vpaside.c); 2026-12-28:
 # core_texfinal.o -- the texture environment's rare ways, a colour of its alone
 # (src/core/texfinal.c); core_texrow.o -- rows of texels into 16-bit
-# textures, two a dword (src/core/texrow.c); core_texproj.o last -- the texture
-# coordinates the TCL computes (src/core/texproj.c)
-RGL31_LAST := core_core31 rgl31 rgl_dispatch31 cardmem core_texlost core_sprite core_vplarge core_autolock core_fogfinal core_vpaside core_texfinal core_texrow core_texproj
+# textures, two a dword (src/core/texrow.c); core_texproj.o -- the texture
+# coordinates the TCL computes (src/core/texproj.c); 2026-12-29: rglvbo.o last --
+# the draws from vertex buffer objects (lib/rglvbo.c)
+RGL31_LAST := core_core31 rgl31 rgl_dispatch31 cardmem core_texlost core_sprite core_vplarge core_autolock core_fogfinal core_vpaside core_texfinal core_texrow core_texproj rglvbo
 # 2026-12-03, r200shaders: vertex-program objects and r200shaders.library's door (rglprog.c)
 # The dispatch object shrinks by a stub for every slot that becomes a hook
 # (the 29.1 calls of 2026-11-08: 708 bytes less), and the core in front of
@@ -1589,7 +1591,7 @@ build/rgl/rgl_dispatch.c build/rgl/rgl_dispatch31.c build/rgl/rgl_dispatch.h &: 
 	    --prefix Rgl_ --direct Rgl_Unimpl --flags 0 --context '&Rgl_CurrentContext' --pad $(RGL_DISPATCH_PAD) \
 	    --include rgl.h --hooks $(RGL_HOOKS) --late-from 205 --late-out build/rgl/rgl_dispatch31
 
-build/rgl/%.o: lib/%.c lib/backend.h lib/rgl.h lib/rglint.h lib/rglport.h lib/rglprog.h lib/rglview.h lib/rgltable.h lib/nullcard.h lib/card.h lib/cardflip.h lib/cardflip_sm.h build/rgl/rgl_dispatch.h $(CORE_HDRS) $(R200_HDRS) \
+build/rgl/%.o: lib/%.c lib/backend.h lib/rgl.h lib/rglint.h lib/rglport.h lib/rglprog.h lib/rglview.h lib/rgltable.h lib/rglvbo.h lib/nullcard.h lib/card.h lib/cardflip.h lib/cardflip_sm.h build/rgl/rgl_dispatch.h $(CORE_HDRS) $(R200_HDRS) \
                src/RadeonGL_rev.h
 	@mkdir -p build/rgl
 	$(GCC_CC) $(RGL_CFLAGS) -c $< -o $@
@@ -1669,7 +1671,7 @@ RGL030_LIB    := dist/Libs/RadeonGL030/minigl.library
 RGL030_CFLAGS := $(filter-out -DRGL_CPU_040,$(subst -m68060,-m68030,$(RGL_CFLAGS)))
 RGL030_OBJS   := $(patsubst build/rgl/%,build/rgl030/%,$(RGL_OBJS))
 
-build/rgl030/%.o: lib/%.c lib/backend.h lib/rgl.h lib/rglint.h lib/rglport.h lib/rglprog.h lib/rglview.h lib/rgltable.h lib/nullcard.h lib/card.h lib/cardflip.h lib/cardflip_sm.h build/rgl/rgl_dispatch.h $(CORE_HDRS) \
+build/rgl030/%.o: lib/%.c lib/backend.h lib/rgl.h lib/rglint.h lib/rglport.h lib/rglprog.h lib/rglview.h lib/rgltable.h lib/rglvbo.h lib/nullcard.h lib/card.h lib/cardflip.h lib/cardflip_sm.h build/rgl/rgl_dispatch.h $(CORE_HDRS) \
                   $(R200_HDRS) src/RadeonGL_rev.h
 	@mkdir -p build/rgl030
 	$(GCC_CC) $(RGL030_CFLAGS) -c $< -o $@
