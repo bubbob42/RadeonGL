@@ -807,26 +807,8 @@ void Core_MultiDrawArrays(struct Core *c, ULONG mode, const LONG *first, const L
         Core_DrawArraysX(c, mode, first[i], count[i]);
 }
 
-/* s/q and t/q, as 29.1 keeps them (exact at the vertices; the R200 is not
- * given q, so a q that varies across a primitive interpolates linearly).
- * A q of about 0 carries no perspective: s and t as they are. */
-void Core_TexCoord4f(struct Core *c, float s, float t, float r, float q)
-{
-    float sq;
-    float tq;
-
-    if (q > -1.0e-8f && q < 1.0e-8f)
-    {
-        Core_TexCoord2f(c, s, t);
-        c->cur_r[0] = r;            /* a cube map's third coordinate (tex13.c) */
-        return;
-    }
-    sq = s / q;                 /* float locals: SAS/C passes a float expression as a double */
-    tq = t / q;
-    Core_TexCoord2f(c, sq, tq);
-    sq = r / q;
-    c->cur_r[0] = sq;
-}
+/* (glTexCoord4f: coord4.c) */
+CORE_FILL(Compat_Fill2, 130)
 
 /* --- GLU: gluPerspective, gluLookAt ----------------------------------------------------- */
 
@@ -1305,7 +1287,7 @@ static void QVert(struct Core *c, const struct CoreQuadric *q, const float *n, f
     if (q->normals != GLU_NONE_Q)
         Core_Normal3f(c, n[0], n[1], n[2]);
     if (q->texture)
-        Core_TexCoord2f(c, s, t);
+        Coord4_TexCoord2f(c, s, t);
     Core_Vertex3f(c, v[0], v[1], v[2]);
 }
 

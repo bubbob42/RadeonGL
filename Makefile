@@ -663,7 +663,7 @@ glquake glquake-data clean-glquake:
 
 # The GL core's modules (src/core): defined here, before the probe rules
 # that list them as prerequisites (those expand when the Makefile is read).
-CORE_MODULES    := core vram state matrix hwstate vertex texture get frame array light texgen fog arraylit compat polymode texview ucgrow tex13 arrayrun widelock extras ssaa vprog fshader arraysplit hangwait vpfinal clrfinal core31 vpparam texlost sprite vplarge autolock fogfinal vpaside texfinal texrow texproj
+CORE_MODULES    := core vram state matrix hwstate vertex texture get frame array light texgen fog arraylit compat polymode texview ucgrow tex13 arrayrun widelock extras ssaa vprog fshader arraysplit hangwait vpfinal clrfinal core31 vpparam texlost sprite vplarge autolock fogfinal vpaside texfinal texrow texproj coord4
 CORE_HDRS       := $(wildcard src/core/*.h)
 
 # --- Probes: the day-one tools for the real machine (docs/probes.md) --------
@@ -1294,7 +1294,7 @@ build/host/test_fbolist.o: test/host/test_fbolist.c test/host/testkit.h test/hos
                            build/host/vp_sprite.h build/host/vp_transform.h build/host/vp_long.h
 	$(HOSTCC) $(LIBSHIM_CFLAGS) $(LIBSHIM_INC) -c $< -o $@
 build/host/test_fbolist: build/host/test_fbolist.o build/host/lib_rgldlist.o build/host/lib_rgltable.o \
-                         build/host/lib_rgl31.o build/host/lib_rglsplit.o build/host/lib_rglglut.o build/host/r200sim.o \
+                         build/host/lib_rgl31.o build/host/lib_rglcoord4.o build/host/lib_rglsplit.o build/host/lib_rglglut.o build/host/r200sim.o \
                          $(HOST_CORE_OBJS) $(HOST_R200_OBJS)
 	$(HOSTCC) $^ $(LIBSHIM_LINK) -o $@ -lm
 # Supersampling as a program sees it (2026-12-27): off, 1x2 and 2x2 through
@@ -1302,7 +1302,7 @@ build/host/test_fbolist: build/host/test_fbolist.o build/host/lib_rgldlist.o bui
 build/host/test_ss.o: test/host/test_ss.c test/host/testkit.h $(LIBSHIM_DEPS) build/host/vp_sprite.h
 	$(HOSTCC) $(LIBSHIM_CFLAGS) $(LIBSHIM_INC) -c $< -o $@
 build/host/test_ss: build/host/test_ss.o build/host/lib_rglss.o build/host/lib_rglread.o build/host/lib_rgl31.o \
-                    build/host/lib_rglglut.o build/host/lib_rgltable.o build/host/lib_rgldlist.o build/host/lib_rglsplit.o \
+                    build/host/lib_rglglut.o build/host/lib_rgltable.o build/host/lib_rgldlist.o build/host/lib_rglsplit.o build/host/lib_rglcoord4.o \
                     build/host/r200sim.o $(HOST_CORE_OBJS) $(HOST_R200_OBJS)
 	$(HOSTCC) $^ $(LIBSHIM_LINK) -o $@ -lm
 # Supersampling with triple buffering by panning (2026-12-28): the library's
@@ -1310,7 +1310,7 @@ build/host/test_ss: build/host/test_ss.o build/host/lib_rglss.o build/host/lib_r
 # them on a model of the board -- video RAM, the command processor, the beam,
 # ScrollVPort. The two with 68k assembler get noasm.h; rglread.c's lock has a
 # name of its own here (the 68k reads the pixels as bytes)
-SSF_LIB := card cardflip cardwait cardview cardheap cardmem rgl rglss rgl31 rgldlist rgltable rglglut rglsplit
+SSF_LIB := card cardflip cardwait cardview cardheap cardmem rgl rglss rgl31 rglcoord4 rgldlist rgltable rglglut rglsplit
 SSF_OBJS := $(if $(filter Linux,$(shell uname)),$(SSF_LIB:%=build/host/lib_%.o) build/host/ssf_rglread.o)
 build/host/lib_card.o build/host/lib_cardwait.o: LIBSHIM_CFLAGS += -include test/host/noasm.h -Wno-unused-variable
 build/host/lib_card.o build/host/lib_cardwait.o: test/host/noasm.h
@@ -1496,7 +1496,7 @@ CORE_FINAL := hangwait vpfinal clrfinal vpparam
 # --late-from) -- linked behind everything, CORE_FINAL included: a new hook
 # there moves none of GLQuake's code
 # core31.o (src/core/core31.c, the core's part of the 31 slots) comes first
-CORE_V31   := core31 texlost sprite vplarge autolock fogfinal vpaside texfinal texrow texproj
+CORE_V31   := core31 texlost sprite vplarge autolock fogfinal vpaside texfinal texrow texproj coord4
 # 2026-12-24: cardmem.o behind all of them -- bitmaps without P96's copy in
 # fast RAM (lib/cardmem.c); 2026-12-26: core_sprite.o behind those -- point
 # sprites, a vertex program's point size (src/core/sprite.c); 2026-12-27:
@@ -1507,9 +1507,11 @@ CORE_V31   := core31 texlost sprite vplarge autolock fogfinal vpaside texfinal t
 # shader off for the library's own rectangles (src/core/vpaside.c); 2026-12-28:
 # core_texfinal.o -- the texture environment's rare ways, a colour of its alone
 # (src/core/texfinal.c); core_texrow.o -- rows of texels into 16-bit
-# textures, two a dword (src/core/texrow.c); core_texproj.o last -- the texture
-# coordinates the TCL computes (src/core/texproj.c)
-RGL31_LAST := core_core31 rgl31 rgl_dispatch31 cardmem core_texlost core_sprite core_vplarge core_autolock core_fogfinal core_vpaside core_texfinal core_texrow core_texproj
+# textures, two a dword (src/core/texrow.c); core_texproj.o -- the texture
+# coordinates the TCL computes (src/core/texproj.c); 2026-12-29: core_coord4.o
+# -- vertices with more than two coordinates a unit (src/core/coord4.c), and
+# rglcoord4.o last -- glTexCoord2f with r and q set back (lib/rglcoord4.c)
+RGL31_LAST := core_core31 rgl31 rgl_dispatch31 cardmem core_texlost core_sprite core_vplarge core_autolock core_fogfinal core_vpaside core_texfinal core_texrow core_texproj core_coord4 rglcoord4
 # 2026-12-03, r200shaders: vertex-program objects and r200shaders.library's door (rglprog.c)
 # The dispatch object shrinks by a stub for every slot that becomes a hook
 # (the 29.1 calls of 2026-11-08: 708 bytes less), and the core in front of

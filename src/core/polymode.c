@@ -40,14 +40,12 @@
 #include "r200reg.h"
 #include "r2pm4.h"
 
-#define PM_DW       8192UL                  /* the private stream: a glBegin's state and
-                                             * a full packet (vertex.c asks for at most
-                                             * CORE_STATE_MAX + 2 + 11 x 257 at once) */
+#define PM_DW       CORE_PM_DW              /* the private stream (coreint.h) */
 #define PM_MAXV     (CORE_IMMD_VERTS + 1)   /* vertices a collected packet holds */
 #define PM_OUT      256UL                   /* vertices one drawn packet holds */
 #define PM_EV       2048UL                  /* edge flag changes kept per buffer */
 #define PM_POLYS    0x3f0UL                 /* GL_TRIANGLES (4) .. GL_POLYGON (9) */
-#define PM_VDW      16UL                    /* dwords a vertex has at most (11 now) */
+#define PM_VDW      CORE_SPLIT_VD_MAX       /* dwords a vertex has at most */
 #define PM_SPOLY    1024UL                  /* static outline: polygons whose forms are kept */
 #define PM_SIDX     8192UL                  /* ... and the index list drawn for them */
 
@@ -765,7 +763,7 @@ static ULONG Static(struct Core *c, ULONG mode, LONG count, ULONG type, const vo
 /* the draw calls: polygons not filled go the glArrayElement way, through
  * the ...X glBegin (the checks are Core_DrawElements' and Core_DrawArrays');
  * static locked arrays through Static */
-void Core_DrawElementsX(struct Core *c, ULONG mode, LONG count, ULONG type, const void *idx)
+void Core_DrawElementsXBase(struct Core *c, ULONG mode, LONG count, ULONG type, const void *idx)
 {
     struct PmCurrent cur;
     LONG i;
@@ -802,7 +800,7 @@ void Core_DrawElementsX(struct Core *c, ULONG mode, LONG count, ULONG type, cons
     RestoreCurrent(c, &cur);
 }
 
-void Core_DrawArraysX(struct Core *c, ULONG mode, LONG first, LONG count)
+void Core_DrawArraysXBase(struct Core *c, ULONG mode, LONG first, LONG count)
 {
     struct PmCurrent cur;
     LONG i;

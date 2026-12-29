@@ -1584,10 +1584,13 @@ static void test_compat(void)
     CHECK_INT(Core_GetError(&core), GL_NO_ERROR);
 
     /* glTexCoord4f, glMultiDrawArrays, buffers, residency */
-    Core_TexCoord4f(&core, 2.0f, 4.0f, 0.0f, 2.0f);
-    CHECK(core.cur_st[0][0] == 1.0f && core.cur_st[0][1] == 2.0f);
-    Core_TexCoord4f(&core, 3.0f, 5.0f, 0.0f, 0.0f);
-    CHECK(core.cur_st[0][0] == 3.0f && core.cur_st[0][1] == 5.0f);
+    Core_TexCoord4f(&core, 2.0f, 4.0f, 0.0f, 2.0f);     /* (as they are: the card divides, coord4.c) */
+    Coord4_Current(&core, fv);
+    CHECK(fv[0] == 2.0f && fv[1] == 4.0f && fv[2] == 0.0f && fv[3] == 2.0f);
+    Core_TexCoord4f(&core, 3.0f, 5.0f, 7.0f, 0.0f);
+    Coord4_Current(&core, fv);
+    CHECK(fv[0] == 3.0f && fv[1] == 5.0f && fv[2] == 7.0f && fv[3] == 0.0f);
+    Core_TexCoord4f(&core, 3.0f, 5.0f, 0.0f, 1.0f);
     Core_MultiDrawArrays(&core, GL_TRIANGLES, NULL, NULL, -1);
     CHECK_INT(Core_GetError(&core), GL_INVALID_VALUE);
     Core_DrawBuffer(&core, GL_FRONT);

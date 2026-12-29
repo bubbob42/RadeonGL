@@ -368,7 +368,7 @@ static const struct Layout layouts[] = {
     { "xyz st st",    3, GL_FLOAT, 0,  0, 0, 0,                   3, 3, 2, GL_FLOAT, 0,  0, 1 },
     { "strides",      3, GL_FLOAT, 20, 4, MGL_UBYTE_BGRA, 8,      3, 3, 2, GL_FLOAT, 12, 0, 1 },
     { "ub3",          3, GL_FLOAT, 16, 3, GL_UNSIGNED_BYTE, 4,    0, 0, 2, GL_FLOAT, 0,  0, 1 },
-    { "strq",         3, GL_FLOAT, 0,  4, GL_UNSIGNED_BYTE, 0,    1, 1, 4, GL_FLOAT, 0,  0, 1 },
+    { "strq",         3, GL_FLOAT, 0,  4, GL_UNSIGNED_BYTE, 0,    1, 1, 4, GL_FLOAT, 0,  0, 0 },    /* (a q: wide) */
     { "unit 1 only",  3, GL_FLOAT, 0,  4, GL_UNSIGNED_BYTE, 0,    2, 2, 2, GL_FLOAT, 0,  0, 1 },
     { "no st array",  3, GL_FLOAT, 0,  4, GL_UNSIGNED_BYTE, 0,    3, 1, 2, GL_FLOAT, 0,  0, 1 },
     { "st unused",    3, GL_FLOAT, 0,  4, GL_UNSIGNED_BYTE, 0,    0, 3, 2, GL_FLOAT, 0,  0, 1 },

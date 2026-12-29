@@ -488,11 +488,9 @@ struct V31Ctx
      * glMatrixIndexPointerARB), the table armed */
     struct V31Arr vb_wa, vb_ma;
     ULONG vb_armed;
-    ULONG tex_r;                /* TAB_R: cube maps or 3D textures were on */
 };
 
 #define TAB_VB  64UL                /* rgltable.c's groups: blending on (V31_Want, V31_Aim) */
-#define TAB_R   128UL               /* ... glTexCoord2f and glMultiTexCoord2f set r to 0 */
 #define TAB_VB_VP 4UL               /* ... and its TAB_VP: a vertex program runs */
 #define TAB_VERTEX (1UL | TAB_R)    /* TAB_LIT, TAB_R: single vertices' slots only, no array draw's */
 
@@ -1041,7 +1039,7 @@ ULONG V31_Want(struct Rgl *r)
     return ((v != NULL && v->bind_element != 0) ? 16UL : 0UL)
          | (Core31_Active(&r->core) ? 32UL : 0UL)     /* (palettes: the glEnable watch, 2026-12-13) */
          | (Core31_VbOn(&r->core) ? TAB_VB : 0UL)          /* M9 */
-         | ((v != NULL && v->tex_r) ? TAB_R : 0UL);
+         | (r->core.q_slots & TAB_R);               /* (rglcoord4.c) */
 }
 
 static void PalPrep(struct Rgl *r);     /* M1b, below */
@@ -4451,76 +4449,10 @@ static void Vb_GLDrawElements(GLcontext context, GLenum mode, GLsizei count, GLe
     V31_Post(r);
 }
 
-/* --- r and the two-coordinate calls, 2026-12-23 --------------------------------
- * GL: glTexCoord2f and glMultiTexCoord2f set r to 0. rgl.c's hooks (GLQuake's
- * every vertex) leave it, so an earlier glTexCoord3f's r went on into a cube
- * map's or 3D texture's lookup (GLBench tnl.blend.4.cube4). Nothing else
- * reads r: from the first glEnable of such a target on, the task's table
- * has these, to the context's end. (With the target off again they stay: a
- * glTexCoord3f, then a glTexCoord2f, must leave r at 0 for the next glEnable.)
- * V31_TexR, at this file's end, decides. */
+/* --- r, q and the two-coordinate calls: rglcoord4.c (2026-12-29) -------------- */
 
-static void R_GLTexCoord2f(GLcontext context, GLfloat s, GLfloat t)
-{
-    MiniGLDispatchTable.GLTexCoord2f(context, s, t);
-    if (context != NULL)
-        ((struct Core *) context)->cur_r[0] = 0.0f;
-}
-
-static void R_GLTexCoord2fv(GLcontext context, GLfloat *v)
-{
-    MiniGLDispatchTable.GLTexCoord2fv(context, v);
-    if (context != NULL)
-        ((struct Core *) context)->cur_r[0] = 0.0f;
-}
-
-static void R_GLMultiTexCoord2fARB(GLcontext context, GLenum unit, GLfloat s, GLfloat t)
-{
-    MiniGLDispatchTable.GLMultiTexCoord2fARB(context, unit, s, t);
-    if (context != NULL && unit - GL_TEXTURE0_ARB < CORE_UNITS)
-        ((struct Core *) context)->cur_r[unit - GL_TEXTURE0_ARB] = 0.0f;
-}
-
-static void R_GLMultiTexCoord2fvARB(GLcontext context, GLenum unit, GLfloat *v)
-{
-    MiniGLDispatchTable.GLMultiTexCoord2fvARB(context, unit, v);
-    if (context != NULL && unit - GL_TEXTURE0_ARB < CORE_UNITS)
-        ((struct Core *) context)->cur_r[unit - GL_TEXTURE0_ARB] = 0.0f;
-}
-
-/* (noinline: what follows here keeps its place, AutoDraw below was measured) */
-static __attribute__((noinline)) void TexRSlots(struct Core *c)
-{
-    struct V31Ctx *v;
-
-    v = V31Of((struct Rgl *) c, TRUE);
-    if (v == NULL || v->tex_r)
-        return;
-    v->tex_r = 1;
-    core31_tab_used = 1;                /* rgltable.c asks V31_Want from now on */
-    if (((struct Rgl *) c)->tab_armed)
-        Rgltab_TableReset((struct Rgl *) c);
-    else
-        Rgltab_Arm(c);
-}
-
-static void AimR(MGLDispatchTable *t, ULONG want)
-{
-    if (want & TAB_R)
-    {
-        t->GLTexCoord2f = R_GLTexCoord2f;
-        t->GLTexCoord2fv = R_GLTexCoord2fv;
-        t->GLMultiTexCoord2fARB = R_GLMultiTexCoord2fARB;
-        t->GLMultiTexCoord2fvARB = R_GLMultiTexCoord2fvARB;
-    }
-    else if (t->GLTexCoord2f == R_GLTexCoord2f)
-    {
-        t->GLTexCoord2f = MiniGLDispatchTable.GLTexCoord2f;
-        t->GLTexCoord2fv = MiniGLDispatchTable.GLTexCoord2fv;
-        t->GLMultiTexCoord2fARB = MiniGLDispatchTable.GLMultiTexCoord2fARB;
-        t->GLMultiTexCoord2fvARB = MiniGLDispatchTable.GLMultiTexCoord2fvARB;
-    }
-}
+/* (AutoDraw, below, was measured where it is) */
+CORE_FILL(V31_Fill0, 284)
 
 /* --- M9 in display lists, 2026-12-23 --------------------------------------------
  * rgldlist.c's recorders know the 29.1 calls. The weights, the matrix
@@ -4663,9 +4595,9 @@ APTR V31_Replay(GLcontext x, APTR fn)
 
     c = (struct Core *) x;
     if (fn == (APTR) MiniGLDispatchTable.GLTexCoord2f)
-        return (APTR) R_GLTexCoord2f;
+        return rgl_list_tc2f;
     if (fn == (APTR) MiniGLDispatchTable.GLMultiTexCoord2fARB)
-        return (APTR) R_GLMultiTexCoord2fARB;
+        return rgl_list_mtc2f;
     if (fn != (APTR) MiniGLDispatchTable.GLVertex4f && fn != (APTR) Rgltab_GLBegin && fn != (APTR) Rgltab_GLEnd)
         return fn;
     if (c == NULL)
@@ -4790,7 +4722,6 @@ static void AutoBack(void)
  * whatever else the table chose for them */
 static __attribute__((noinline)) void AimOurs(MGLDispatchTable *t, ULONG want)
 {
-    AimR(t, want);
     /* a vertex program replaces the TCL's blend: its own draws (TAB_VP) */
     if (!(want & TAB_VB) || (want & TAB_VB_VP))
     {
@@ -4801,18 +4732,22 @@ static __attribute__((noinline)) void AimOurs(MGLDispatchTable *t, ULONG want)
             t->GLVertex4fv = MiniGLDispatchTable.GLVertex4fv;
         if (t->GLArrayElement == Vb_GLArrayElement)
             t->GLArrayElement = MiniGLDispatchTable.GLArrayElement;
-        return;
     }
-    t->GLBegin = Vb_GLBegin;
-    t->GLEnd = Vb_GLEnd;
-    t->GLVertex4f = Vb_GLVertex4f;
-    t->GLVertex2fv = Vb_GLVertex2fv;
-    t->GLVertex3fv = Vb_GLVertex3fv;
-    t->GLVertex4fv = Vb_GLVertex4fv;
-    t->GLArrayElement = Vb_GLArrayElement;
-    t->GLDrawArrays = Vb_GLDrawArrays;
-    t->GLMultiDrawArrays = Vb_GLMultiDrawArrays;
-    t->GLDrawElements = Vb_GLDrawElements;
+    else
+    {
+        t->GLBegin = Vb_GLBegin;
+        t->GLEnd = Vb_GLEnd;
+        t->GLVertex4f = Vb_GLVertex4f;
+        t->GLVertex2fv = Vb_GLVertex2fv;
+        t->GLVertex3fv = Vb_GLVertex3fv;
+        t->GLVertex4fv = Vb_GLVertex4fv;
+        t->GLArrayElement = Vb_GLArrayElement;
+        t->GLDrawArrays = Vb_GLDrawArrays;
+        t->GLMultiDrawArrays = Vb_GLMultiDrawArrays;
+        t->GLDrawElements = Vb_GLDrawElements;
+    }
+    if ((want & TAB_R) || t->GLTexCoord2f != Hook_GLTexCoord2f)
+        V31_AimRQ(t, want);             /* glTexCoord2f's slots (rglcoord4.c) */
 }
 
 /* A table whose task has locked nothing: the hook in front of what the table
@@ -4902,13 +4837,14 @@ static ULONG AutoElementsCost(ULONG def)
 
 /* rglport.c's Port_Add, once at the library's start: rglprog.c's calls,
  * sprite.c told how to reach the table, core31.c how supersampling counts
- * pixels, autolock.c how to ask for its switch */
+ * pixels, autolock.c how to ask for its switch, coord4.c for its slots */
 const struct RglProgIface *RglProg_Iface(void)
 {
     sprite_tell = SpriteTell;
     core31_units = Ss_Window;
     core_auto_ask = AutoLockMin;
     core_autoix_ask = AutoElementsCost;
+    core_coord4_slots = Coord4_Slots;       /* rglcoord4.c */
     return RglProg_IfaceBase();
 }
 
@@ -4978,16 +4914,5 @@ void Rgl_LineNow(struct Core *c, const char *s)
     (void) Close(fh);
 }
 
-/* tex13.c Tex13_Enable, after every glEnable and glDisable of a cube map or a
- * 3D texture, the masks as they are now. Until 2026-12-27 a glDisable with
- * none ever on set the slots for good, too: 0.6 us a glTexCoord2f for a
- * program that only makes sure cube maps are off */
-void V31_TexR(struct Core *c)
-{
-    if (c->cube_on == 0 && c->vol_on == 0)
-        return;
-    TexRSlots(c);
-}
-
 /* what is linked behind keeps its place in the 68060's cache sets */
-const unsigned char Rgl31_Pad[68] = { 0x52 };
+const unsigned char Rgl31_Pad[146] = { 0x52 };

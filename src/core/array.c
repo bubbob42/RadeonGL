@@ -57,22 +57,27 @@ void Core_ColorPointer(struct Core *c, LONG size, ULONG type, LONG stride, const
     SetArray(c, &c->ca, size, type, stride, p, 3);
 }
 
+/* One to three floats, what the programs have, here; four coordinates, the
+ * other types and the errors in coord4.c. (glNormalPointer went there, too:
+ * nothing behind this moves) */
 void Core_TexCoordPointer(struct Core *c, LONG size, ULONG type, LONG stride, const void *p)
 {
-    SetArray(c, &c->ta[c->client_unit], size, type, stride, p, 1);
-}
+    struct CoreArray *a;
 
-/* glNormalPointer: three components of GL_BYTE, GL_SHORT, GL_INT, GL_FLOAT
- * or GL_DOUBLE (lighting, light.c) */
-void Core_NormalPointer(struct Core *c, ULONG type, LONG stride, const void *p)
-{
-    if (type != GL_BYTE && type != GL_SHORT && type != GL_INT && type != GL_FLOAT && type != GL_DOUBLE)
+    if (type != GL_FLOAT || (ULONG) (size - 1) > 2 || stride < 0)
     {
-        Core_Error(c, GL_INVALID_ENUM);
+        Coord4_Pointer(c, size, type, stride, p);
         return;
     }
-    SetArray(c, &c->na, 3, type, stride, p, 3);
+    c->lk_valid = 0;            /* (SetArray) */
+    a = &c->ta[c->client_unit];
+    a->size = (ULONG) size;
+    a->type = type;
+    a->stride = (ULONG) stride;
+    a->ptr = (const UBYTE *) p;
 }
+
+CORE_FILL(Array_Fill0, 42)
 
 void Core_EnableClientState(struct Core *c, ULONG array, ULONG on)
 {

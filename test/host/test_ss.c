@@ -232,7 +232,7 @@ static void T_GLBegin(GLcontext x, GLenum m) { (void) x; Core_Begin(&core, m); }
 static void T_GLEnd(GLcontext x) { (void) x; Core_End(&core); }
 static void T_GLVertex4f(GLcontext x, GLfloat a, GLfloat b, GLfloat c, GLfloat d) { (void) x; Core_Vertex4f(&core, a, b, c, d); }
 static void T_GLColor4f(GLcontext x, GLfloat r, GLfloat g, GLfloat b, GLfloat a) { (void) x; Core_Color4f(&core, r, g, b, a); }
-static void T_GLTexCoord2f(GLcontext x, GLfloat s, GLfloat t) { (void) x; Core_TexCoord2f(&core, s, t); }
+void Hook_GLTexCoord2f(GLcontext x, GLfloat s, GLfloat t) { (void) x; Core_TexCoord2f(&core, s, t); }
 static void T_GLMatrixMode(GLcontext x, GLenum m) { (void) x; Core_MatrixMode(&core, m); }
 static void T_GLLoadIdentity(GLcontext x) { (void) x; Core_LoadIdentity(&core); }
 static void T_GLPushMatrix(GLcontext x) { (void) x; Core_PushMatrix(&core); }
@@ -281,7 +281,7 @@ const MGLDispatchTable MiniGLDispatchTable =
 {
     .currentContext = &Rgl_CurrentContext,
     .GLBegin = T_GLBegin, .GLEnd = T_GLEnd, .GLVertex4f = T_GLVertex4f, .GLColor4f = T_GLColor4f,
-    .GLTexCoord2f = T_GLTexCoord2f, .GLMatrixMode = T_GLMatrixMode, .GLLoadIdentity = T_GLLoadIdentity,
+    .GLTexCoord2f = Hook_GLTexCoord2f, .GLMatrixMode = T_GLMatrixMode, .GLLoadIdentity = T_GLLoadIdentity,
     .GLPushMatrix = T_GLPushMatrix, .GLPopMatrix = T_GLPopMatrix, .GLOrtho = T_GLOrtho,
     .GLBindTexture = T_GLBindTexture, .GLTexEnvi = T_GLTexEnvi, .GLTexParameteri = T_GLTexParameteri,
     .GLActiveTextureARB = T_GLActiveTextureARB, .GLAlphaFunc = T_GLAlphaFunc, .GLPixelStorei = T_GLPixelStorei,
