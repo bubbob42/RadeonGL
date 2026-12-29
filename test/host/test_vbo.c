@@ -44,6 +44,11 @@
  *   random    all of it, in any order
  *   alone     a list of a mesh that is drawn without the others from now on
  *   current   a mesh on the short way, and another current value in its middle
+ *   showroom  parts that are lit, that have a colour each, that have a sphere
+ *             map, many small meshes: GLBench's cars
+ *   few       a few parts of a mesh in each frame, in a layout without a key
+ *   far       parts with vertices from all over a large mesh
+ *   same      one place in a list with hundreds of counts and modes
  *
  * The memory AllocVec gives has 32 bit addresses and comes back at once, the
  * last freed first: the same address as often as can be.
@@ -837,10 +842,22 @@ static void Sound(void)
     const struct RglVbo *x;
     const struct V31Buf *b, *o;
     const struct VboRange *e;
+    MGLDispatchTable now;
     ULONG h, i, k, found;
 
     if ((x = cur->rgl.vbo) == NULL)
         return;
+    if (cur->rgl.tab_armed && (cur->rgl.tab_hooks & 4) == 0)
+    {
+        /* (rglvbo.c Vbo_Sync changes four slots: the same table as from the start. With
+         * a program it leaves that to rgltable.c, whose LIT may stay a while then:
+         * vprog.c has a normal for its own draw. Its slots ask for one themselves) */
+        now = *T;
+        h = cur->rgl.tab_hooks;
+        Rgltab_TableReset(&cur->rgl);
+        CHECK_INT(memcmp(&now, T, sizeof(now)), 0);
+        CHECK_HEX(cur->rgl.tab_hooks, h);
+    }
     for (h = 0; h < VBO_HASH; h++)
         for (b = x->hash[h]; b != NULL; b = b->next)
             if (b->range != NULL)
@@ -856,7 +873,7 @@ static void Sound(void)
                       || ((const UBYTE *) b->link > (const UBYTE *) b->range
                           && (const UBYTE *) b->link < (const UBYTE *) (b->range + b->range_size)));
             }
-    if (core.lk_valid != VBO_HELD)
+    if ((core.lk_valid & VBO_HELD) == 0)
         return;
     CHECK(x->hold_n == x->hold_hi - x->hold_lo + 1 && x->hold_n <= 12288);
     for (k = 0; k < VBO_KINDS; k++)
@@ -3835,19 +3852,26 @@ static void Cut(ULONG n, ULONG mode)
     }
 }
 
-#define HELD    (core.lk_valid == VBO_HELD)
+#define HELD    ((core.lk_valid & VBO_HELD) != 0)
 
 /* one of them. (short_way: rglvbo.c Part has drawn it. The core's way and Hold
  * lock the range for the draw, and what that word had is gone) */
 static ULONG short_way;
+static ULONG again;                 /* ... with no block held in front of it: a draw it knew (VboDraw) */
+static ULONG own_colours;           /* a current colour for each part, and what E_GREEN adds */
+static float own_more;
 
 static ULONG PShot(ULONG k, const char *name)
 {
-    ULONG sent;
+    ULONG sent, held;
 
+    if (own_colours)
+        now_green = 0.15f * (float) (k % 5 + 1) + own_more;
+    held = HELD;
     core.lock_first = 0x123456L;
     sent = Shot(&part[k], HOW_ELEMENTS, ib, PartOff(k), name);
     short_way = core.lock_first == 0x123456L;
+    again += short_way && !held;
     return sent;
 }
 
@@ -3895,7 +3919,8 @@ static void test_parts(void)
                             CHECK_INT(sent, part[k].count * 2);
                         if (frame >= 2)
                             CHECK_INT(sent, 0);
-                        CHECK_INT(short_way, frame >= 2 && k > 0);
+                        /* (the first one, too, as soon as it is known: VboDraw. Not under a program) */
+                        CHECK_INT(short_way, frame >= 2 && (k > 0 || (frame == 4 && !vp)));
                     }
                     if (frame == 1 && mode != GL_LINE_LOOP && l < L_KEYED)
                         CHECK(all <= (grid_v * 11 + grid_i / 2) * 4 + part_n * 4);     /* (each vertex once) */
@@ -4055,6 +4080,20 @@ static void DynArray(ULONG k)
     Client(k, 1);
 }
 
+static ULONG bare_stage;            /* the arrays nobody reads are off, not in a buffer that is written */
+
+/* are all the arrays that are on in static buffers? (rglvbo.c Set asks this of
+ * those that are not read, too) */
+static ULONG AllStatic(void)
+{
+    ULONG i;
+
+    for (i = 0; i < NARR; i++)
+        if (arr[i].on && (arr[i].buf == 0 || arr[i].buf == dynb || arr[i].buf == streamb))
+            return 0;
+    return 1;
+}
+
 /* the mesh of the parts and all that the events need */
 static void Stage(ULONG l, ULONG w, ULONG h, ULONG mode)
 {
@@ -4062,6 +4101,7 @@ static void Stage(ULONG l, ULONG w, ULONG h, ULONG mode)
 
     memset(ev_on, 0, sizeof(ev_on));
     now_green = 0.7f;
+    own_more = 0.0f;
     now_nx = 0.0f;
     now_st[0] = now_st[1] = 0.3f;
     now_st[2] = now_st[3] = 0.6f;
@@ -4086,6 +4126,9 @@ static void Stage(ULONG l, ULONG w, ULONG h, ULONG mode)
         DynArray(T0_);
     if (!arr[T1_].on)
         DynArray(T1_);
+    for (i = 0; i < NARR && bare_stage; i++)
+        if (arr[i].buf == dynb)
+            Client(i, 0);           /* (its pointer stays, for the events) */
     for (r = 0; r < 2; r++)
     {
         Enter(r ? RIGHT : TESTED);
@@ -4216,7 +4259,10 @@ static ULONG Event(ULONG e, const char *name)
         EvState(e == E_UNIT1, e == E_LIGHT ? GL_LIGHTING : GL_TEXTURE_2D);
     }
     else if (e == E_GREEN)
+    {
         now_green = on ? 0.2f : 0.7f;
+        own_more = on ? 0.07f : 0.0f;
+    }
     else if (e == E_COORD)
         now_st[(ev_seed >> 1) & 3] = on ? 0.8f : 0.3f;
     else if (e == E_NORMAL)
@@ -4626,15 +4672,19 @@ static ULONG Event(ULONG e, const char *name)
  * all of it lies on the card. (Each with one layout; "ends 0 0": with all) */
 static void test_ends(void)
 {
-    ULONG l, e, turn, i, frame;
+    ULONG l, e, turn, i, frame, way;
     char name[80];
 
     same_place = 0;
+    again = 0;
+    for (way = 0; way < 3; way++)       /* (1: without the arrays nobody reads; 2: and a colour for each part) */
     for (l = 0; l < NLAY; l++)
         for (e = 0; e < NEV; e++)
         {
-            if (!thorough && (e * 3 + l) % NLAY != 0)
+            if (!thorough && (e * 3 + l + way) % NLAY != 0)
                 continue;
+            bare_stage = way != 0;
+            own_colours = way == 2;
             snprintf(name, sizeof(name), "ends-%lu", (unsigned long) e);
             if (e == E_LOCAL && HasColour(l) && !HasNormal(l))
                 continue;
@@ -4659,9 +4709,15 @@ static void test_ends(void)
                     for (i = 0; i < 2; i++)
                     {
                         (void) PShot((turn * 3 + 2 - i) % part_n, name);
-                        /* what the vertices do not have in them does not end it */
-                        if (frame == 2 && (e == E_MATRIX || e == E_TEXTURE || e == E_FLAT || e == E_CULL
-                                           || ((e == E_VP || e == E_LOCAL) && HasProgram(l))
+                        /* what the vertices do not have in them does not end it. (Under a
+                         * program a mesh is held or nothing: not one with a colour for each
+                         * part, and one whose parts were known on their own is so again
+                         * from the first of them on. Nor one that is sent each time, for
+                         * array.c has no key for it) */
+                        if (frame == 2 && (way != 2 || l < L_KEYED || HasColour(l))
+                            && (e == E_MATRIX || e == E_TEXTURE || e == E_FLAT || e == E_CULL
+                                           || ((e == E_VP || e == E_LOCAL) && HasProgram(l)
+                                               && (way == 0 || (way == 1 && (e == E_LOCAL || turn != 0))))
                                            || e == E_CLEAR || e == E_LIST || e == E_RANGE || e == E_HINTS))
                             CHECK(short_way);
                     }
@@ -4672,6 +4728,8 @@ static void test_ends(void)
             }
             unlisted = 0;
         }
+    CHECK(again > 20);
+    bare_stage = own_colours = 0;
     same_place = 1;
     blend_probe = NULL;
     lit_least = 200;
@@ -4769,7 +4827,7 @@ static void test_meshes(void)
                 Pass(k / 2 * 3, 3, "meshes-two");
                 sent += p_sent;
                 if (i >= 3)
-                    CHECK_INT(p_quick, 2);
+                    CHECK_INT(p_quick, 3);
             }
             if (i >= 3)
             {
@@ -4822,7 +4880,7 @@ static void test_meshes(void)
             Whose(0, 0);
             Pass(0, 6, "meshes-many");
         }
-        CHECK_INT(p_quick, 5);
+        CHECK_INT(p_quick, 6);
         /* one part more in each frame: its block grows, and not each time */
         Stage(l, 18, 16, GL_TRIANGLES);
         Cut(12, GL_TRIANGLES);
@@ -5191,7 +5249,7 @@ static void test_meshes(void)
             }
             for (k = 0; k < 4; k++)
                 Pass(0, 8, "meshes-memory");
-            CHECK_INT(p_quick, 7);
+            CHECK_INT(p_quick, 7 + (x->draw != NULL));  /* (VboDraw: the first one) */
         }
         /* a cache that it does not stay in, two of eight parts are drawn: not much more
          * is sent than by each part alone (all of it each time: 2.3 times) */
@@ -5357,12 +5415,14 @@ static void test_between(void)
 
     lit_least = 0;
     same_place = 0;
-    quick = held = draws = 0;
+    quick = held = draws = again = 0;
     for (seed = rand_from; seed < (thorough ? rand_to : rand_from + 12); seed++)
     {
         rseed = seed * 2654435761UL + 99;
         ev_seed = seed;
         l = seed % NLAY;
+        bare_stage = (seed / 2) % 3 != 0;
+        own_colours = (seed / 2) % 3 == 2;
         blend_probe = (seed & 16) ? "8" : NULL;
         snprintf(name, sizeof(name), "between %lu", (unsigned long) seed);
         Stage(l, 14 + Rnd(6), 11 + Rnd(5), GL_TRIANGLES);
@@ -5405,10 +5465,12 @@ static void test_between(void)
         }
         unlisted = 0;
     }
-    printf("  between: %lu parts, %lu the short way, %lu held\n", (unsigned long) draws, (unsigned long) quick,
-           (unsigned long) held);
+    bare_stage = own_colours = 0;
+    printf("  between: %lu parts, %lu the short way (%lu known), %lu held\n", (unsigned long) draws, (unsigned long) quick,
+           (unsigned long) again, (unsigned long) held);
+    CHECK(again != 0 || draws < 4000);
     CHECK(quick != 0);
-    CHECK(quick * 8 > draws || draws < 2000);       /* (a few seeds alone say nothing) */
+    CHECK(quick * 8 > draws || draws < 4000);       /* (a few seeds alone say nothing) */
     same_place = 1;
     blend_probe = NULL;
     lit_least = 200;
@@ -5807,6 +5869,428 @@ static void test_random(void)
     CHECK(rand_quiet * 16 > rand_draws || rand_draws < 1000);
 }
 
+/* --- a car: parts that are lit, that have a colour, that shine --------------------------------------------------------- */
+
+/* GLBench's Car Showroom (vsobj.c VS_Begin, VS_Draw, VS_DrawEnv; carshow.c): the
+ * body, small meshes for what is on it, each in buffers of its own, normals and no
+ * colours; a part has a material and the light, or none and glColor, or is lines;
+ * a polygon offset for each; the same once more, mirrored; those that shine again
+ * with a sphere map. And GLBench's row geom.lay.pcar: one mesh, 12 equal
+ * parts, lit and not in turn, five colours, no lines and no offset */
+#define SMESH   4
+#define SPART   12
+struct SMesh
+{
+    GLuint vb, ib;
+    ULONG nv, ni, n;
+    ULONG vat, iat;                 /* bytes into the buffers */
+    struct Draw d[SPART];
+    ULONG kind[SPART];              /* 0 lit, 1 .. 5 a colour of its own */
+    struct Vert v[600];
+    UWORD l[4000];
+};
+static struct SMesh smesh[SMESH];
+static ULONG show_n;                /* meshes */
+static ULONG show_equal;            /* pcar */
+static float show_more;             /* the third colour is another one */
+static ULONG show_mem;              /* from memory: a lock for each mesh, the program's hints */
+
+static void ShowMesh(ULONG k, ULONG w, ULONG h, ULONG n)
+{
+    struct SMesh *m;
+    ULONG i, per;
+
+    m = &smesh[k];
+    Grid(w, h, 40 + k);
+    CHECK(grid_v <= 600 && grid_i <= 3600 && n <= SPART);
+    memcpy(m->v, mesh, sizeof(m->v));
+    memcpy(m->l, list, sizeof(m->l));
+    m->nv = grid_v;
+    m->ni = grid_i;
+    m->n = n;
+    per = grid_i / n / 6 * 6;
+    for (i = 0; i < n; i++)
+    {
+        m->d[i].mode = GL_TRIANGLES;
+        m->d[i].type = GL_UNSIGNED_SHORT;
+        m->d[i].first = 0;
+        m->d[i].right = m->l + i * per;
+        m->d[i].count = (show_equal || (i & 1)) ? per : per / 12 * 6;
+        m->kind[i] = (i & 1) ? 1 + (i / 2 + k) % 5 : 0;
+    }
+    if (!show_equal)
+    {
+        m->d[n - 1].mode = GL_LINES;
+        m->kind[n - 1] = 3;
+    }
+}
+
+/* the buffers of mesh k; all: one buffer for all of them */
+static void ShowLoad(ULONG k, ULONG all)
+{
+    struct SMesh *m;
+    ULONG i, v, l;
+
+    m = &smesh[k];
+    m->vat = m->iat = 0;
+    if (!all)
+    {
+        m->vb = NewBuf(GL_ARRAY_BUFFER, m->v, m->nv * sizeof(struct Vert), GL_STATIC_DRAW);
+        m->ib = NewBuf(GL_ELEMENT_ARRAY_BUFFER, m->l, m->ni * 2, GL_STATIC_DRAW);
+        return;
+    }
+    if (k == 0)
+    {
+        for (i = v = l = 0; i < show_n; i++)
+        {
+            v += smesh[i].nv * sizeof(struct Vert);
+            l += smesh[i].ni * 2;
+        }
+        m->vb = NewBuf(GL_ARRAY_BUFFER, NULL, v, GL_STATIC_DRAW);
+        m->ib = NewBuf(GL_ELEMENT_ARRAY_BUFFER, NULL, l, GL_STATIC_DRAW);
+    }
+    else
+    {
+        m->vb = m[-1].vb;
+        m->ib = m[-1].ib;
+        m->vat = m[-1].vat + m[-1].nv * sizeof(struct Vert);
+        m->iat = m[-1].iat + m[-1].ni * 2;
+    }
+    T->GLBindBuffer(X, GL_ARRAY_BUFFER, m->vb);
+    T->GLBufferSubData(X, GL_ARRAY_BUFFER, (GLintptr) m->vat, (GLsizeiptr) (m->nv * sizeof(struct Vert)), m->v);
+    T->GLBindBuffer(X, GL_ELEMENT_ARRAY_BUFFER, m->ib);
+    T->GLBufferSubData(X, GL_ELEMENT_ARRAY_BUFFER, (GLintptr) m->iat, (GLsizeiptr) (m->ni * 2), m->l);
+}
+
+/* a part's state, in both contexts */
+static void ShowState(ULONG kind, ULONG i, ULONG shine)
+{
+    static const float paint[4][4] = { { 0.8f, 0.2f, 0.2f, 1.0f }, { 0.2f, 0.7f, 0.3f, 1.0f },
+                                       { 0.3f, 0.3f, 0.8f, 1.0f }, { 0.7f, 0.7f, 0.2f, 1.0f } };
+    static const float green[6] = { 0.0f, 0.5f, 0.6f, 0.1f, 0.3f, 0.4f };
+    ULONG r;
+
+    for (r = 0; r < 2; r++)
+    {
+        if (r != 0 && show_mem)
+            break;
+        Enter(r ? RIGHT : TESTED);
+        T->MGLSetState(X, GL_LIGHTING, (GLboolean) (kind == 0 && !shine));
+        if (kind == 0 && !shine)
+        {
+            Core_Materialfv(&core, GL_FRONT_AND_BACK, GL_AMBIENT_AND_DIFFUSE, paint[i & 3], 4);
+            Core_Materialfv(&core, GL_FRONT_AND_BACK, GL_SPECULAR, paint[(i >> 1) & 3], 4);
+        }
+        if (!show_equal)
+            Core_PolygonOffset(&core, (i & 1) ? 1.0f : 2.0f, (i & 1) ? 2.0f : 4.0f);
+        CHECK_INT(Core_GetError(&core), GL_NO_ERROR);
+    }
+    Enter(TESTED);
+    /* (a lit part has the last one's colour still) */
+    if (shine)
+        now_green = 0.35f;
+    else if (kind != 0)
+        now_green = green[kind] + ((kind == 3) ? show_more : 0.0f);
+}
+
+static void ShowShine(ULONG on)
+{
+    ULONG r;
+
+    for (r = 0; r < 2; r++)
+    {
+        if (r != 0 && show_mem)
+            break;
+        Enter(r ? RIGHT : TESTED);
+        /* (r200sim.c has no sphere map: ShowPacked looks at the vertices) */
+        unseen = 1;
+        Render();
+        unseen = on;
+        cur->sim.unsupported = 0;
+        T->MGLSetState(X, GL_TEXTURE_2D, (GLboolean) on);
+        Core_TexGeni(&core, GL_S, GL_TEXTURE_GEN_MODE, GL_SPHERE_MAP);
+        Core_TexGeni(&core, GL_T, GL_TEXTURE_GEN_MODE, GL_SPHERE_MAP);
+        Core_TexGenEnable(&core, GL_TEXTURE_GEN_S, on);
+        Core_TexGenEnable(&core, GL_TEXTURE_GEN_T, on);
+        CHECK_INT(Core_GetError(&core), GL_NO_ERROR);
+    }
+    Enter(TESTED);
+}
+
+static void ShowMove(float x, float y)
+{
+    Enter(RIGHT);
+    T->GLTranslatef(X, x, y, 0.0f);
+    Enter(TESTED);
+    T->GLTranslatef(X, x, y, 0.0f);
+}
+
+static ULONG show_draws, show_quick, show_sent, show_packed;
+
+/* The simulator has no light and no sphere map, a wrong normal shows in no
+ * picture: the vertices the draw before had on the card, against what is right */
+static void ShowPacked(const struct Draw *d)
+{
+    static ULONG right[600 * 11];
+    const struct RglVbo *x;
+    ULONG i, lo, hi, vd, units, gpu;
+
+    if (core.lk_valid == 0 || !core.vnorm)
+        return;
+    x = cur->rgl.vbo;
+    units = core.lk_units & 3;
+    vd = VertexBytes() / 4;
+    gpu = core.lk_gpu;
+    lo = 0xffffffffUL;
+    for (hi = i = 0; i < d->count; i++)
+    {
+        lo = (Ix(d, i) < lo) ? Ix(d, i) : lo;
+        hi = (Ix(d, i) > hi) ? Ix(d, i) : hi;
+    }
+    if (HELD)
+    {
+        CHECK(x->hold_lo <= lo && x->hold_hi >= hi);
+        lo = x->hold_lo;
+        hi = x->hold_hi;
+    }
+    CHECK(hi < 600);
+    Enter(RIGHT);
+    CHECK_INT(core.vnorm, CORE(&world[TESTED].rgl)->vnorm);
+    Core_PackLit(&core, right, lo, hi - lo + 1, vd, units);
+    Enter(TESTED);
+    CHECK_INT(memcmp(right, cur->vram + gpu / 4, (hi - lo + 1) * vd * 4), 0);
+    show_packed++;
+}
+
+static void ShowDraw(struct SMesh *m, ULONG i, const char *name)
+{
+    ULONG off;
+
+    off = m->iat + (ULONG) ((const UBYTE *) m->d[i].right - (const UBYTE *) m->l);
+    if (name != NULL)
+    {
+        core.lock_first = 0x123456L;
+        show_sent += Shot(&m->d[i], HOW_ELEMENTS, m->ib, off, name);
+        show_quick += core.lock_first == 0x123456L;
+        ShowPacked(&m->d[i]);
+    }
+    else
+    {
+        /* (without a picture: the stream is looked at) */
+        T->GLColor4f(X, 0.9f, now_green, 0.2f, 1.0f);
+        T->GLDrawElements(X, m->d[i].mode, (GLsizei) m->d[i].count, GL_UNSIGNED_SHORT,
+                          show_mem ? m->d[i].right : (const GLvoid *) (size_t) off);
+    }
+    show_draws++;
+}
+
+/* all of it, as the Showroom draws a frame */
+static void ShowFrame(const char *name)
+{
+    static const GLenum cs[3] = { GL_VERTEX_ARRAY, GL_COLOR_ARRAY, GL_NORMAL_ARRAY };
+    struct SMesh *m;
+    ULONG pass, k, i, a;
+
+    show_draws = show_quick = show_sent = 0;
+    for (pass = 0; pass < (show_equal ? 1UL : 2UL); pass++)
+    {
+        for (k = 0; k < show_n; k++)
+        {
+            m = &smesh[k];
+            for (a = 0; a < NARR; a++)
+                if (arr[a].on)
+                {
+                    arr[a].buf = show_mem ? 0 : m->vb;
+                    arr[a].off = (a == VA_ ? AT(p) : a == NA_ ? AT(n) : AT(s0)) + m->vat;
+                    arr[a].copy = (const UBYTE *) m->v + arr[a].off - m->vat;
+                    PointAt(a, 0);
+                    if (a < T0_)
+                        T->GLEnableClientState(X, cs[a]);
+                }
+            if (!show_mem)
+                T->GLBindBuffer(X, GL_ELEMENT_ARRAY_BUFFER, m->ib);
+            else
+                T->GLLockArrays(X, 0, (GLsizei) m->nv);
+            for (i = 0; i < m->n; i++)
+            {
+                ShowState(m->kind[i], i, 0);
+                ShowDraw(m, i, name);
+            }
+            ShowShine(1);
+            for (i = 0; i < m->n; i += show_equal ? 3 : 4)
+            {
+                ShowState(m->kind[i], i, 1);
+                ShowDraw(m, i, name);
+            }
+            ShowShine(0);
+            if (show_mem)
+                T->GLUnlockArrays(X);
+            /* (VS_End) */
+            T->GLDisableClientState(X, GL_NORMAL_ARRAY);
+            T->GLDisableClientState(X, GL_VERTEX_ARRAY);
+            if (!show_mem)
+            {
+                T->GLBindBuffer(X, GL_ARRAY_BUFFER, 0);
+                T->GLBindBuffer(X, GL_ELEMENT_ARRAY_BUFFER, 0);
+            }
+        }
+        if (show_equal)
+            ;                       /* (one pass) */
+        else if (show_mem)
+            T->GLTranslatef(X, pass ? -3.0f : 3.0f, 0.0f, 0.0f);
+        else
+            ShowMove(pass ? -3.0f : 3.0f, 0.0f);
+    }
+}
+
+static void test_showroom(void)
+{
+    static ULONG was_dw[STREAM_DW / 4];
+    struct SMesh *m;
+    ULONG way, lay_, i, k, frame, n, sent, all, was_n, from, at, other;
+    char name[80];
+
+    lit_least = 0;
+    for (way = 0; way < 6; way++)
+    {
+        /* the car, its meshes in buffers of their own or in one; pcar; each with
+         * coordinates of a texture, too (the sphere map does not read them) */
+        lay_ = (way & 1) ? L_LITTEX : L_LIT;
+        was_n = 0;
+        show_equal = way >= 4;
+        all = way == 2 || way == 3;
+        show_n = show_equal ? 1 : SMESH;
+        show_more = 0.0f;
+        show_mem = 0;
+        now_green = 0.7f;
+        now_nx = 0.0f;
+        now_st[0] = now_st[1] = 0.3f;
+        Fresh();
+        for (k = 0; k < show_n; k++)
+            ShowMesh(k, k ? 6 + k : 20, k ? 7 : 18, k ? 3 : show_equal ? 12 : 11);
+        Layout(lay_);
+        for (i = 0; i < 2; i++)
+        {
+            Enter(i ? RIGHT : TESTED);
+            State(0, GL_TEXTURE_2D, 0);
+            T->GLDisableClientState(X, GL_COLOR_ARRAY);
+            if (!show_equal)
+                T->MGLSetState(X, GL_POLYGON_OFFSET_FILL, 1);
+        }
+        Enter(TESTED);
+        for (k = 0; k < show_n; k++)
+            ShowLoad(k, all);
+        for (frame = 0; frame < 22; frame++)
+        {
+            snprintf(name, sizeof(name), "showroom-%lu-%lu", (unsigned long) way, (unsigned long) frame);
+            m = &smesh[(way + frame) % show_n];
+            if (frame == 6 || frame == 8 || frame == 9)
+                show_more += 0.1f;              /* a colour nobody has had */
+            else if (frame == 10)
+                show_more = 0.0f;               /* ... and the first one again */
+            else if (frame == 12 || frame == 14)
+            {
+                /* the vertices, the list: others at the same place */
+                for (i = 0; i < m->nv; i++)
+                {
+                    m->v[i].p[0] = 64.0f - m->v[i].p[0];
+                    m->v[i].n[0] = -m->v[i].n[0];
+                }
+                if (frame == 14)
+                    for (i = 0; i < m->ni; i++)
+                        m->l[i] = (UWORD) ((m->l[i] + 1) % m->nv);
+                T->GLBindBuffer(X, GL_ARRAY_BUFFER, m->vb);
+                T->GLBufferSubData(X, GL_ARRAY_BUFFER, (GLintptr) m->vat, (GLsizeiptr) (m->nv * sizeof(struct Vert)), m->v);
+                T->GLBindBuffer(X, GL_ELEMENT_ARRAY_BUFFER, m->ib);
+                if (frame == 14)
+                    T->GLBufferSubData(X, GL_ELEMENT_ARRAY_BUFFER, (GLintptr) m->iat, (GLsizeiptr) (m->ni * 2), m->l);
+            }
+            else if (frame == 16 && !all)
+            {
+                /* gone, and others made: at the same addresses */
+                T->GLDeleteBuffers(X, 1, &m->vb);
+                T->GLDeleteBuffers(X, 1, &m->ib);
+                for (i = 0; i < m->nv; i++)
+                    m->v[i].p[1] = 64.0f - m->v[i].p[1];
+                ShowLoad((ULONG) (m - smesh), 0);
+            }
+            else if (frame == 18)
+                Core_Rebase(&core, TEX_GPU, COLOR_GPU, DEPTH_GPU);      /* the cache is empty */
+            ShowFrame(name);
+            if (frame == 0)
+                CHECK(show_sent != 0);
+            else if (frame == 1)
+                /* (a part that began with the last one's colour, no mesh as a whole) */
+                CHECK(show_sent * 4 < smesh[0].nv * VertexBytes());
+            else if ((frame >= 2 && frame <= 4) || frame == 10 || frame >= 19)
+                CHECK_INT(show_sent, 0);
+            if (frame == 5 || frame == 11 || frame == 21)
+            {
+                /* nothing is sent, and each draw is one that was known */
+                CHECK_INT(show_sent, 0);
+                CHECK_INT(show_quick, show_draws);
+            }
+            else if (frame == 8 || frame == 9)
+            {
+                /* (the parts of this colour, and those lit behind them, no others) */
+                CHECK(show_sent != 0);
+                CHECK(show_sent * 2 < smesh[0].nv * VertexBytes());
+                CHECK(show_quick * 3 > show_draws);
+            }
+            Frame();
+        }
+        /* the same dwords as under the program's own lock and hints, but for the
+         * addresses, and the vertices of the block (a part's or the mesh's) */
+        for (other = 0; other < 2; other++)
+        {
+            show_mem = other;
+            T->GLBindBuffer(X, GL_ARRAY_BUFFER, 0);
+            T->GLBindBuffer(X, GL_ELEMENT_ARRAY_BUFFER, 0);
+            if (other)
+                Hints(GL_NICEST, GL_NICEST);
+            for (i = 0; i < 6; i++)
+            {
+                Render();
+                from = (ULONG) (cur->cs.ptr - cur->stream);
+                n = core.stat_stream_bytes;
+                ShowFrame(NULL);
+                sent = core.stat_stream_bytes - n;
+                n = (ULONG) (cur->cs.ptr - cur->stream) - from;
+                if (i == 5 && !other)
+                {
+                    CHECK_INT(sent, 0);
+                    CHECK(n <= STREAM_DW / 4);
+                    memcpy(was_dw, cur->stream + from, n * 4);
+                    was_n = n;
+                }
+                else if (i == 5)
+                {
+                    CHECK_INT(sent, 0);
+                    CHECK_INT(n, was_n);
+                    for (k = at = 0; at < n && n == was_n; at++)
+                        if (was_dw[at] != cur->stream[from + at])
+                        {
+                            ULONG a, b;
+
+                            k++;
+                            a = R2Cs_Swap32(was_dw[at]);
+                            b = R2Cs_Swap32(cur->stream[from + at]);
+                            CHECK((a >= TEX_GPU && b >= TEX_GPU && a < TEX_GPU + TEX_SIZE && b < TEX_GPU + TEX_SIZE)
+                                  || (a < 600 && b < 600));
+                        }
+                    CHECK(k <= show_draws * 3);
+                }
+                Frame();
+            }
+        }
+        Hints(GL_DONT_CARE, GL_DONT_CARE);
+        show_mem = 0;
+    }
+    CHECK(show_packed > 1000);
+    now_green = 0.7f;
+    lit_least = 200;
+}
+
 /* --- ------------------------------------------------------------------------------------------------------------------------- */
 
 static const char *only;
@@ -5880,10 +6364,19 @@ static void test_current(void)
             }
             for (i = 0; i < 4; i++)
             {
-                for (k = 0; k < 4; k++)
+                /* parts that differed: each on its own for four frames, not one block
+                 * for each value (but under a program: there Part knows no other way).
+                 * Then the block again; and a pause of twice as long only if it was
+                 * torn again soon */
+                for (k = 0; k < 24; k++)
+                {
                     Pass(0, 8, "current-same");
-                if (j != 1)             /* (a normal of no array: each part on its own) */
-                    CHECK_INT(p_quick, 7);
+                    if (i > 0 && k < 4 && j != 1 && !AllStatic())
+                        CHECK_INT(p_held, 0);
+                    if (k >= 11 && j != 1)  /* (a normal of no array: each part on its own) */
+                        CHECK_INT(p_quick, 7 + AllStatic());
+                    Frame();
+                }
                 Point(0);
                 for (k = 0; k < 8; k++)
                 {
@@ -5902,6 +6395,152 @@ static void test_current(void)
             }
         }
     CHECK(n > 40);
+    lit_least = 200;
+}
+
+/* Parts that take their vertices from all over a large mesh, more of them than a draw
+ * on its own may have (RglVbo.split_min), with a colour each: known, too, and right
+ * after the vertices, the list, the buffer have changed */
+static void test_far(void)
+{
+    static UWORD far_[6 * 600];
+    struct Draw d;
+    ULONG l, frame, k, i, t, tris, quick, sent;
+
+    lit_least = 20;
+    for (l = 0; l < NLAY; l++)
+    {
+        Fresh();
+        Grid(150, 64, l + 2);
+        Layout(l);
+        Load(GL_STATIC_DRAW);
+        tris = grid_i / 3;
+        for (k = 0; k < 6; k++)
+            for (i = 0; i < 200; i++)
+            {
+                t = (k * 7 + i * (tris / 200)) % tris;
+                if (i == 199)
+                    t = tris - 1 - k;
+                memcpy(&far_[k * 600 + i * 3], &list[t * 3], 3 * sizeof(UWORD));
+            }
+        ib = NewBuf(GL_ELEMENT_ARRAY_BUFFER, far_, sizeof(far_), GL_STATIC_DRAW);
+        d = whole;
+        d.count = 600;
+        for (frame = 0; frame < 16; frame++)
+        {
+            if (frame == 6)
+            {
+                for (i = 0; i < grid_v; i++)
+                    mesh[i].p[0] = 64.0f - mesh[i].p[0];
+                T->GLBindBuffer(X, GL_ARRAY_BUFFER, vb);
+                T->GLBufferSubData(X, GL_ARRAY_BUFFER, 0, (GLsizeiptr) (grid_v * sizeof(struct Vert)), mesh);
+            }
+            else if (frame == 9)
+            {
+                for (i = 0; i < 600; i++)
+                    far_[1200 + i] = far_[1800 + i];
+                T->GLBindBuffer(X, GL_ELEMENT_ARRAY_BUFFER, ib);
+                T->GLBufferSubData(X, GL_ELEMENT_ARRAY_BUFFER, 2400, 1200, &far_[1200]);
+            }
+            Point(0);
+            for (quick = sent = k = 0; k < 6; k++)
+            {
+                now_green = (frame == 12 && k == 4) ? 0.95f : 0.15f * (float) (k + 1);
+                d.right = &far_[k * 600];
+                core.lock_first = 0x123456L;
+                sent += Shot(&d, HOW_ELEMENTS, ib, k * 1200, "far");
+                quick += core.lock_first == 0x123456L;
+            }
+            Frame();
+            if (l < L_KEYED && (frame == 5 || frame == 8 || frame == 11 || frame == 15))
+            {
+                CHECK_INT(sent, 0);
+                CHECK(quick >= ((frame == 5 || frame == 15) ? 6UL : 5UL));
+            }
+        }
+    }
+    CHECK(cur->rgl.vbo->split_min < grid_v);
+    lit_least = 200;
+}
+
+/* One place in a list, drawn with several hundred counts and modes: more than there are
+ * places for in the table of what is known (VBO_DRAWS), so that each of them finds
+ * the others at its own. (With two colours in turn: no block for all) */
+static void test_same(void)
+{
+    static const ULONG modes[5] = { GL_TRIANGLES, GL_LINES, GL_POINTS, GL_TRIANGLE_STRIP, GL_LINE_STRIP };
+    struct Draw d;
+    ULONG l, frame, k, quick;
+
+    lit_least = 0;
+    for (l = 0; l < L_KEYED; l++)
+    {
+        if (HasColour(l) || l == L_MODEL)
+            continue;
+        Fresh();
+        Grid(16, 12, l + 5);
+        Layout(l);
+        Load(GL_STATIC_DRAW);
+        d = whole;
+        for (quick = frame = 0; frame < 4; frame++)
+        {
+            Point(0);
+            for (k = 0; k < 600; k++)
+            {
+                now_green = (k & 1) ? 0.7f : 0.3f;
+                d.mode = modes[k % 5];
+                d.count = 12 + k / 5 * 6;
+                core.lock_first = 0x123456L;
+                (void) Shot(&d, HOW_ELEMENTS, ib, 0, "same");
+                quick += core.lock_first == 0x123456L;
+            }
+            Frame();
+        }
+        CHECK(quick > 900);             /* (of 1800; a place for each: 1200) */
+    }
+    lit_least = 200;
+}
+
+/* A mesh in layouts that array.c has no key for: its block goes to the card in each
+ * frame. If that is less than its parts on their own, it may; with a few parts
+ * in a frame, as a landscape's in GLBench's Valley, it must not go on */
+static void test_few(void)
+{
+    ULONG l, k, i, own, lo, hi, sent, first, last;
+
+    lit_least = 0;
+    for (l = 0; l < NLAY; l++)
+    {
+        Stage(l, 20, 16, GL_TRIANGLES);
+        for (i = 0; i < 4; i++)
+        {
+            Pass(0, part_n, "few-all");
+            Frame();
+        }
+        for (own = k = 0; k < 2; k++)
+        {
+            lo = 0xffffffffUL;
+            for (hi = i = 0; i < part[k].count; i++)
+            {
+                lo = (Ix(&part[k], i) < lo) ? Ix(&part[k], i) : lo;
+                hi = (Ix(&part[k], i) > hi) ? Ix(&part[k], i) : hi;
+            }
+            own += (hi - lo + 1) * VertexBytes() + part[k].count * 2 + 64;
+        }
+        for (first = last = i = 0; i < 160; i++)
+        {
+            Pass(0, 2, "few");
+            sent = p_sent;
+            if (i < 80)
+                first += sent;
+            else
+                last += sent;
+            Frame();
+        }
+        /* (at first it is tried a few times) */
+        CHECK(first <= own * 80 + grid_v * VertexBytes() * 10);
+        CHECK(last <= own * 80 + grid_v * VertexBytes() * 3);
+    }
     lit_least = 200;
 }
 
@@ -5966,6 +6605,10 @@ int main(int argc, char **argv)
     Run("random", test_random);
     Run("alone", test_alone);
     Run("current", test_current);
+    Run("showroom", test_showroom);
+    Run("few", test_few);
+    Run("far", test_far);
+    Run("same", test_same);
     Fresh();
     return tk_done("test_vbo");
 }
