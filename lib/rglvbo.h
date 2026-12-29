@@ -11,12 +11,34 @@
 
 struct V31Ctx;                  /* rgl31.c */
 
-/* The index range of one draw of an element buffer, found once */
+/* A mesh drawn in parts: the vertices that its lists use, one block on the card */
+struct VboGroup
+{
+    const void *at;             /* c->va.ptr; NULL: free */
+    ULONG window;               /* the lists' first vertices: this one's times VBO_WINDOW on */
+    ULONG lo, hi;
+    ULONG id;                   /* the range as one number (GROUP_ID); 0: none yet */
+    ULONG debt;                 /* vertices sent and not yet drawn often enough */
+    ULONG used;                 /* RglVbo.serial then */
+    ULONG alone;                /* how often in a row a list came, and no part behind it */
+    ULONG learn;                /* a list came that the range did not have: look at all of them */
+    ULONG sent;                 /* its vertices were on the card once */
+};
+
+/* The index range of one draw of an element buffer, found once (64 bytes) */
 struct VboRange
 {
     ULONG off, count, type;
     ULONG lo, hi;
     ULONG stamp;                /* its buffer's writes then: another number, an empty entry */
+    /* drawn as a part of a mesh (rglvbo.c Part): */
+    ULONG hold;                 /* the range it was packed for (VboGroup.id); 0: none */
+    ULONG mode;
+    struct VboRange *next;      /* the part drawn behind it the last time */
+    struct VboGroup *group;
+    ULONG slot, h1, h2;         /* its block on the card: core.uslot, the entry's key */
+    ULONG whole, prim;          /* the indices that mode draws, its bits for the card */
+    const void *at;             /* c->va.ptr when it was read */
 };
 
 struct V31Buf
@@ -29,13 +51,15 @@ struct V31Buf
     ULONG draws;                /* since then: how many, and how many of its first list */
     UBYTE *data;                /* AllocVec'd, size bytes; NULL: no storage yet */
     ULONG size;
-    const struct VboRange *recent;  /* the last draw's list, 16 bits; else an empty one */
+    struct VboRange *recent;    /* the last draw's list, 16 bits, not a part; else an empty one */
     ULONG first;                /* the first list drawn since it was written, or a later one (Listed) */
     ULONG others;               /* draws of others while it is hot */
     ULONG hot;                  /* written again and again: how often in a row (Vbo_Written) */
     ULONG writes;               /* counts writes to it */
     struct VboRange *range;     /* range_size entries (a power of two), hashed; NULL: none yet */
     ULONG range_size, range_n;
+    struct VboRange **link;     /* where the part that comes next is noted: in the last one, or here: */
+    struct VboRange *part;
     /* rgl31.c's: */
     struct V31Buf *next;        /* of the same hash (RglVbo.hash) */
     ULONG name;
@@ -48,6 +72,12 @@ struct V31Buf
 #define VBO_ARRAYS  5           /* the arrays a key is made of: position, colour, normal, two units */
 #define VBO_KINDS   (3 + CORE_UNITS)    /* ... and the pointers remembered: every unit's */
 #define VBO_BLOCKS  64          /* a power of two */
+#define VBO_GROUPS  64          /* a power of two */
+
+/* core.lk_valid behind a part's draw: the vertices RglVbo.hold_lo .. hold_hi of the
+ * arrays, as they are set, lie at lk_gpu. The core sets 1 behind an upload and
+ * 0 for whatever ends a lock's (array.c), and asks for 0 alone */
+#define VBO_HELD    2UL
 
 /* What the lists of indices that are read at each draw have used so far of
  * the arrays at a pointer: their vertices go to the card as one block */
@@ -78,6 +108,20 @@ struct RglVbo
     ULONG serial;               /* the draw: another number each, never 0 */
     ULONG split_min;            /* Core_SplitMin */
     struct VboFrom from[VBO_KINDS];
+    /* the mesh drawn in parts, while core.lk_valid is VBO_HELD */
+    ULONG hold;                 /* VboGroup.id */
+    ULONG hold_n;               /* vertices */
+    ULONG hold_vd;              /* dwords of each */
+    ULONG hold_draws, hold_pays;    /* Part's, not yet in the buffers' and the group's counts */
+    ULONG hold_lo, hold_hi, hold_gen;
+    struct VboGroup *hold_group;
+    struct V31Buf *hold_buf[VBO_ARRAYS];    /* the arrays', each once; NULL behind the last */
+    struct VboGroup *group;     /* VBO_GROUPS, from the first such mesh on */
+    /* where a mesh in parts changes too much between them */
+    ULONG apart;                /* so many of the next parts go on their own */
+    ULONG poor;                 /* how often in a row it was no use: 0 .. 5 */
+    ULONG narrow;               /* how often the stream had no room for the block */
+    ULONG hold_most;            /* so many indices at most: with more in a lock the core draws vertex by vertex */
     struct RglVbo *next;        /* every context with buffers */
     struct Rgl *r;
     struct V31Ctx *v;
