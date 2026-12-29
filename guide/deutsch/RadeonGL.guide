@@ -702,10 +702,12 @@ durchscheinen lässt, setzt der Einsteller mit Use so eine Vorgabe
     0 schickt in jedem Bild alle Eckpunkte neu (nur zum Vergleichen).
     Eine Zahl von 1 bis 256 legt den Cache auf so viele MB Kartenspeicher
     fest. Eingeschaltet beginnt er mit 4 MB (2 oder 1, wenn
-    Kartenspeicher oder Fast-RAM für 4 fehlt), verdoppelt sich, solange
-    er wiederkehrende Daten verwerfen muss und Kartenspeicher frei ist,
-    und gibt Speicher zurück, wenn eine Textur keinen Platz findet:
-    jeweils die Hälfte bis hinunter zu 1 MB, dann alles (eine fehlende
+    Kartenspeicher oder Fast-RAM für 4 fehlt) und wächst, sobald eine
+    Szene mehr braucht, als er fasst, je Schritt höchstens auf das
+    Doppelte und nie in mehr als die Hälfte des freien Kartenspeichers:
+    Der Rest bleibt für Texturen. Er gibt Speicher zurück, wenn eine
+    Textur keinen Platz findet: jeweils die Hälfte bis hinunter zu 1 MB,
+    dann alles, und wächst danach 300 Bilder lang nicht (eine fehlende
     Textur ist schlimmer als ein langsameres Bild). Einmal aufgegeben,
     bleibt er für den Rest des Programms aus.
 
