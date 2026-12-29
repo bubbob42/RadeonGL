@@ -16,7 +16,14 @@
  *   writes    every way to change a buffer, of each of a draw's buffers
  *   pointers  offsets, strides, another buffer for one array
  *   streamed  a second buffer refilled for each draw
+ *   memory    pointers and draws from the program's memory once a buffer was
+ *             bound: nothing of the buffers' is touched
+ *   short     the short way of a pointer call against the long one
  *   hot       a static buffer refilled again and again, and left alone
+ *   heir      one that goes while it is hot, and those made after it
+ *   hotlist   an element buffer refilled, drawn in many parts
+ *   recent    the range of the list drawn last
+ *   rows      GLBench's rows one after the other, many draws in a frame
  *   lists     indices in the program's memory or in a buffer that is not
  *             static; ranges
  *   ranges    many draws of one element buffer, its table
@@ -240,14 +247,16 @@ static void T_GLMultiDrawArrays(GLcontext x, GLenum m, const GLint *f, const GLs
 }
 static void T_GLEnableClientState(GLcontext x, GLenum c) { Core_EnableClientState(CORE(x), c, 1); }
 static void T_GLDisableClientState(GLcontext x, GLenum c) { Core_EnableClientState(CORE(x), c, 0); }
-void Hook_GLVertexPointer(GLcontext x, GLint n, GLenum t, GLsizei s, const GLvoid *p) { Core_VertexPointer(CORE(x), n, t, (LONG) s, p); }
-void Hook_GLColorPointer(GLcontext x, GLint n, GLenum t, GLsizei s, const GLvoid *p) { Core_ColorPointer(CORE(x), n, t, (LONG) s, p); }
-void Hook_GLTexCoordPointer(GLcontext x, GLint n, GLenum t, GLsizei s, const GLvoid *p) { Core_TexCoordPointer(CORE(x), n, t, (LONG) s, p); }
-void Hook_GLNormalPointer(GLcontext x, GLenum t, GLsizei s, const GLvoid *p) { Core_NormalPointer(CORE(x), t, (LONG) s, p); }
+static ULONG pointer_calls;          /* those that go the whole way */
+void Hook_GLVertexPointer(GLcontext x, GLint n, GLenum t, GLsizei s, const GLvoid *p) { pointer_calls++; Core_VertexPointer(CORE(x), n, t, (LONG) s, p); }
+void Hook_GLColorPointer(GLcontext x, GLint n, GLenum t, GLsizei s, const GLvoid *p) { pointer_calls++; Core_ColorPointer(CORE(x), n, t, (LONG) s, p); }
+void Hook_GLTexCoordPointer(GLcontext x, GLint n, GLenum t, GLsizei s, const GLvoid *p) { pointer_calls++; Core_TexCoordPointer(CORE(x), n, t, (LONG) s, p); }
+void Hook_GLNormalPointer(GLcontext x, GLenum t, GLsizei s, const GLvoid *p) { pointer_calls++; Core_NormalPointer(CORE(x), t, (LONG) s, p); }
 void Hook_GLIndexPointer(GLcontext x, GLenum t, GLsizei s, const GLvoid *p) { Core_IndexPointer(CORE(x), t, (LONG) s, p); }
 void Hook_GLEdgeFlagPointer(GLcontext x, GLsizei s, const GLvoid *p) { Core_EdgeFlagPointer(CORE(x), (LONG) s, p); }
 void Hook_GLInterleavedArrays(GLcontext x, GLenum f, GLsizei s, const GLvoid *p) { Core_InterleavedArrays(CORE(x), f, (LONG) s, p); }
 static void T_GLUnlockArrays(GLcontext x) { Core_UnlockArrays(CORE(x)); }
+void RglHook_GLGetFloatv(GLcontext x, GLenum p, GLfloat *v) { (void) x; (void) p; (void) v; CHECK(0); }   /* (not one of ours) */
 void RglHook_GLMatrixMode(GLcontext x, GLenum m) { Core_MatrixMode(CORE(x), m); }
 void Ss_Units(GLcontext x, ULONG *rx, ULONG *ry) { (void) x; *rx = *ry = 1; }
 UBYTE *Ss_CopyRect(struct Rgl *r, LONG x, LONG y, LONG w, LONG h) { (void) r; (void) x; (void) y; (void) w; (void) h; return NULL; }
@@ -758,8 +767,15 @@ static ULONG Same(const struct Draw *d, const char *name)
 
 /* what a draw put on the bus */
 static ULONG bytes_was;
-static void Meter(void) { bytes_was = core.stat_stream_bytes; }
-static ULONG Sent(void) { return core.stat_stream_bytes - bytes_was; }
+static ULONG lock_was;
+static void Meter(void)
+{
+    bytes_was = core.stat_stream_bytes;
+    lock_was = core.stat_lock_draws;
+}
+/* (a draw outside the lock's way has its vertices in the command buffer: one
+ * byte more than nothing) */
+static ULONG Sent(void) { return core.stat_stream_bytes - bytes_was + (core.stat_lock_draws == lock_was); }
 
 /* one draw of the tested context: wiped, drawn, compared; the bytes it sent.
  * eb: the element buffer (0: from memory), off into it */
@@ -801,12 +817,29 @@ static void Issue(const struct Draw *d, ULONG how, GLuint eb, ULONG off)
 
 static ULONG Shot(const struct Draw *d, ULONG how, GLuint eb, ULONG off, const char *name)
 {
+    ULONG was[7];
     ULONG sent;
 
     Current();
     Wipe();
     Meter();
+    was[0] = core.static_arrays;
+    was[1] = core.static_indices;
+    was[2] = core.static_gen;
+    was[3] = core.static_tag;
+    was[4] = core.dynamic_arrays;
+    was[5] = (ULONG) core.lock_first;
+    was[6] = (ULONG) core.lock_count;
     Issue(d, how, eb, off);
+    /* (the program's own: a hint that is lost shows in no picture) */
+    CHECK_INT(core.static_arrays, was[0]);
+    CHECK_INT(core.static_indices, was[1]);
+    CHECK_INT(core.static_gen, was[2]);
+    CHECK_INT(core.static_tag, was[3]);
+    CHECK_INT(core.dynamic_arrays, was[4]);
+    CHECK_INT(core.lock_count, was[6]);
+    if (was[6] != 0)
+        CHECK_INT(core.lock_first, was[5]);
     sent = Sent();
     CHECK_INT(core.lock_count, 0);
     (void) Same(d, name);
@@ -848,6 +881,21 @@ static ULONG TableIs(const MGLDispatchTable *t)
         && t->GLMultiDrawArrays == MiniGLDispatchTable.GLMultiDrawArrays
         && t->GLDrawRangeElements == MiniGLDispatchTable.GLDrawRangeElements
         && t->GLVertexPointer == MiniGLDispatchTable.GLVertexPointer;
+}
+
+/* the program's own hints */
+static void Hints(ULONG arrays, ULONG indices)
+{
+    T->GLHint(X, GL_RGL_STATIC_ARRAYS_HINT, arrays);
+    T->GLHint(X, GL_RGL_STATIC_INDICES_HINT, indices);
+}
+
+static ULONG rseed;
+
+static ULONG Rnd(ULONG n)
+{
+    rseed = rseed * 1664525UL + 1013904223UL;
+    return ((rseed >> 8) & 0xffffffUL) % n;
 }
 
 /* --- layouts ------------------------------------------------------------------------------------ */
@@ -1154,6 +1202,58 @@ static void test_writes(void)
                 memset(ix, 0, sizeof(ix));
                 Frame();
             }
+    /* the calls that do not go the short way: of the arrays' generations it is
+     * the highest that keys them, whichever array has it */
+    lit_least = 150;
+    for (l = 0; l < L_KEYED; l++)
+        for (way = 0; way < 3; way++)
+            for (k = 0; k < NARR; k++)
+            {
+                Fresh();
+                Grid(30, 24, 1);
+                Layout(l);
+                if (!arr[k].on)
+                    continue;
+                snprintf(name, sizeof(name), "writes-oldest-%lu-%lu", (unsigned long) way, (unsigned long) k);
+                Separate(GL_STATIC_DRAW);
+                size = grid_v * sizeof(struct Vert);
+                memcpy(old, mesh, size);
+                Grid(30, 24, 5);
+                memcpy(other, mesh, size);
+                memcpy(mesh, old, size);
+                d = whole;
+                if (way == 0)
+                {
+                    d.type = 0;
+                    d.count = (grid_v - 1) / 3 * 3;
+                }
+                for (i = 0; i < 6; i++)
+                {
+                    if (i == 3)
+                    {
+                        Write_(WR_SUB, GL_ARRAY_BUFFER, &sep[k], other, size);
+                        arr[k].copy = (const UBYTE *) other + arr[k].off;
+                    }
+                    /* arrays; a list from memory; a list of 32 bits */
+                    if (way == 2)
+                    {
+                        static ULONG wide[8000];
+
+                        for (only = 0; only < grid_i; only++)
+                            wide[only] = list[only];
+                        d.right = wide;
+                        d.type = GL_UNSIGNED_INT;
+                        if (i == 0)
+                            ib = NewBuf(GL_ELEMENT_ARRAY_BUFFER, wide, grid_i * 4, GL_STATIC_DRAW);
+                    }
+                    only = core.stat_uc_smiss_v;
+                    (void) Shot(&d, way == 0 ? HOW_ARRAYS : HOW_ELEMENTS, way == 2 ? ib : 0, 0, name);
+                    /* once each content, not again */
+                    if (way != 2)
+                        CHECK_INT(core.stat_uc_smiss_v - only, i == 0 || i == 3);
+                }
+            }
+    lit_least = 200;
 }
 
 /* --- pointers -------------------------------------------------------------------------------------- */
@@ -1328,6 +1428,17 @@ static void test_pointers(void)
         }
         Frame();
     }
+    /* normals that are on, not read, and past their buffer: the arrays that are
+     * read keep their key */
+    Start(L_COLOUR, 12, 10, GL_STATIC_DRAW);
+    T->GLEnableClientState(X, GL_NORMAL_ARRAY);
+    T->GLBindBuffer(X, GL_ARRAY_BUFFER, vb);
+    T->GLNormalPointer(X, GL_FLOAT, sizeof(struct Vert), (const GLvoid *) (size_t) (grid_v * sizeof(struct Vert)));
+    for (i = 0; i < 4; i++)
+    {
+        sent = Shot(&whole, HOW_ELEMENTS, ib, 0, "pointers-unread");
+        CHECK_INT(sent == 0, i != 0);
+    }
     /* interleaved arrays (GL_C4UB_V3F: the colour in front) */
     {
         static struct { GLubyte c[4]; float p[3]; } il[400];
@@ -1352,6 +1463,288 @@ static void test_pointers(void)
         (void) Shot(&whole, HOW_ELEMENTS, ib, 0, "pointers-interleaved");
         CHECK_INT(Shot(&whole, HOW_ELEMENTS, ib, 0, "pointers-interleaved"), 0);
     }
+}
+
+/* --- pointers set before every draw ----------------------------------------------------------------- */
+
+/* A context that has bound a buffer, its draws from the program's memory in a
+ * lock (GLBench's hint.s and lock.s behind a row with buffers): the pointers go
+ * the short way, and nothing of the buffers' is so much as touched */
+static void test_memory(void)
+{
+    static struct RglVbo was;
+    ULONG l, i, k, hint, calls, gone;
+
+    for (gone = 0; gone < 3; gone++)
+        for (l = 0; l < NLAY; l++)
+        {
+            Start(l, 20, 20, GL_STATIC_DRAW);
+            (void) Shot(&whole, HOW_ELEMENTS, ib, 0, "memory");
+            (void) Shot(&whole, HOW_ELEMENTS, 0, 0, "memory");
+            if (gone == 1)
+            {
+                T->GLDeleteBuffers(X, 1, &vb);
+                T->GLDeleteBuffers(X, 1, &ib);
+            }
+            T->GLBindBuffer(X, GL_ARRAY_BUFFER, 0);
+            T->GLBindBuffer(X, GL_ELEMENT_ARRAY_BUFFER, 0);
+            for (k = 0; k < NARR; k++)
+                arr[k].buf = 0;
+            Point(0);                           /* (the first ones from memory: told) */
+            /* no lock of the program's yet: autolock.c takes one (none for normals) */
+            k = Shot(&whole, HOW_ELEMENTS, 0, 0, "memory-unlocked");
+            CHECK((k == 1) == (l == L_LIT || l == L_LITTEX || l == L_LITCOL));
+            for (hint = 0; hint < 2; hint++)
+            {
+                Hints(hint ? GL_NICEST : GL_DONT_CARE, hint ? GL_NICEST : GL_DONT_CARE);
+                for (i = 0; i < 6; i++)
+                {
+                    was = *cur->rgl.vbo;
+                    calls = pointer_calls;
+                    for (k = 0; k < NARR; k++)
+                        arr[k].copy += (i & 1) ? -2 * (LONG) sizeof(struct Vert) : 2 * (LONG) sizeof(struct Vert);
+                    whole.count = grid_i / 2;   /* (inside) */
+                    Point(0);
+                    CHECK_INT(pointer_calls, calls);
+                    CHECK(memcmp(&was, cur->rgl.vbo, sizeof(was)) == 0);
+                    for (k = 0; k < NARR; k++)
+                        if (arr[k].on)
+                            CHECK((k == VA_ ? &core.va : k == CA_ ? &core.ca : k == NA_ ? &core.na : &core.ta[k - T0_])->ptr
+                                  == arr[k].copy);
+                    T->GLLockArrays(X, 0, (GLsizei) grid_v - 2);
+                    Current();
+                    Wipe();
+                    T->GLDrawElements(X, whole.mode, (GLsizei) whole.count, whole.type, whole.right);
+                    CHECK(memcmp(&was, cur->rgl.vbo, sizeof(was)) == 0);
+                    (void) Same(&whole, "memory-locked");
+                    /* the pointers move in the lock */
+                    for (k = 0; k < NARR; k++)
+                        arr[k].copy += sizeof(struct Vert);
+                    Point(0);
+                    Current();
+                    Wipe();
+                    T->GLDrawElements(X, whole.mode, (GLsizei) whole.count, whole.type, whole.right);
+                    T->GLUnlockArrays(X);
+                    (void) Same(&whole, "memory-moved");
+                    for (k = 0; k < NARR; k++)
+                        arr[k].copy -= sizeof(struct Vert);
+                    Point(0);
+                    if (i & 1)
+                        Frame();
+                }
+            }
+            Hints(GL_FASTEST, GL_FASTEST);
+            whole.count = grid_i;
+        }
+    /* the same into a buffer: nobody is told but the array */
+    for (l = 0; l < NLAY; l++)
+    {
+        Start(l, 20, 20, GL_STATIC_DRAW);
+        whole.count = grid_i / 2;
+        for (i = 0; i < 6; i++)
+        {
+            for (k = 0; k < NARR; k++)
+            {
+                arr[k].off += (i & 1) ? -2 * (LONG) sizeof(struct Vert) : 2 * (LONG) sizeof(struct Vert);
+                arr[k].copy = (const UBYTE *) mesh + arr[k].off;
+            }
+            calls = pointer_calls;
+            Point(0);
+            CHECK_INT(pointer_calls, calls);
+            (void) Shot(&whole, HOW_ELEMENTS, ib, 0, "memory-buffer");
+            if (l < L_KEYED && i > 1)
+                CHECK_INT(Shot(&whole, HOW_ELEMENTS, ib, 0, "memory-buffer"), 0);
+        }
+        whole.count = grid_i;
+    }
+}
+
+/* The short way of a pointer call against the long one: two contexts of a
+ * task get the same calls, in any order -- pointers into buffers, past
+ * their end, into memory, that fail; glInterleavedArrays; buffers that
+ * change their size, go, come --, one of them is made to go the long way each
+ * time (VBO_ASK). What the core has and where rglvbo.c thinks it points must
+ * be the same, and so must be GL's answers */
+#define NPB     4
+static GLuint pb[2][NPB];
+
+/* the two arrays' addresses are the same: as they are, or from the same buffer's data */
+static ULONG SamePlace(const struct CoreArray *a0, const struct CoreArray *a1)
+{
+    const struct V31Buf *b[2];
+    ULONG n, w;
+
+    if (a0->ptr == a1->ptr)
+        return 1;
+    for (n = 0; n < NPB; n++)
+    {
+        for (w = 0; w < 2; w++)
+            for (b[w] = world[w ? SECOND : TESTED].rgl.vbo->hash[pb[w][n] & (VBO_HASH - 1)];
+                 b[w] != NULL && b[w]->name != pb[w][n]; b[w] = b[w]->next)
+                ;
+        if (b[0] != NULL && b[1] != NULL && b[0]->data != NULL && b[1]->data != NULL
+            && a0->ptr - b[0]->data == a1->ptr - b[1]->data)
+            return 1;
+    }
+    return 0;
+}
+
+/* a buffer the context still has, or none */
+static ULONG Alive(const struct RglVbo *x, const struct V31Buf *b)
+{
+    const struct V31Buf *o;
+    ULONG i;
+
+    for (i = 0; i < VBO_HASH && b != NULL && b != VBO_ASK; i++)
+        for (o = x->hash[i]; o != NULL; o = o->next)
+            if (o == b)
+                return 1;
+    return b == NULL || b == VBO_ASK;
+}
+
+static void test_short(void)
+{
+    static const GLenum q[4] = { GL_VERTEX_ARRAY_BUFFER_BINDING, GL_COLOR_ARRAY_BUFFER_BINDING,
+                                 GL_NORMAL_ARRAY_BUFFER_BINDING, GL_TEXTURE_COORD_ARRAY_BUFFER_BINDING };
+    static const ULONG types[3] = { GL_FLOAT, GL_SHORT, GL_UNSIGNED_BYTE };
+    static UBYTE mem[4096];
+    const struct CoreArray *a[2];
+    const struct VboFrom *f[2];
+    ULONG seed, step, op, w, i, k, n, size, type, stride, off, buf, unit, calls, quick, all, back;
+    GLfloat v[2];
+
+    quick = all = 0;
+    for (seed = 1; seed < 200; seed++)
+    {
+        Fresh();
+        rseed = seed * 6007UL;
+        Create(SECOND, &tab_ours, (struct Task *) (void *) &task_ours);
+        for (w = 0; w < 2; w++)
+        {
+            Enter(w ? SECOND : TESTED);
+            for (n = 0; n < NPB; n++)
+                pb[w][n] = NewBuf(GL_ARRAY_BUFFER, mem, 1000 + n * 200, GL_STATIC_DRAW);
+        }
+        type = GL_FLOAT;
+        size = 3;
+        stride = 24;
+        buf = 0;
+        for (step = 0; step < 300; step++)
+        {
+            op = Rnd(100);
+            if (Rnd(6) == 0)
+                type = types[Rnd(3)];
+            if (Rnd(6) == 0)
+                stride = Rnd(9) ? Rnd(4) * 12 : 65532 + Rnd(3) * 4;
+            if (Rnd(8) == 0)
+                size = 2 + Rnd(3);
+            if (Rnd(5) == 0)
+                buf = Rnd(NPB + 2);             /* two of them: none */
+            off = Rnd(8) ? Rnd(200) * 4 : Rnd(500) * 4;
+            n = Rnd(NPB);
+            unit = Rnd(3) ? 0 : Rnd(4);
+            k = Rnd(4);
+            back = Rnd(2);
+            for (w = 0; w < 2; w++)
+            {
+                Enter(w ? SECOND : TESTED);
+                if (w)
+                    for (i = 0; i < VBO_KINDS; i++)
+                        cur->rgl.vbo->from[i].same = VBO_ASK;
+                if (op >= 80 && op < 95)        /* (glInterleavedArrays is given again to the unit of that */
+                    T->GLClientActiveTextureARB(X, GL_TEXTURE0_ARB);    /* moment: rgl31.c's, not ours here) */
+                T->GLBindBuffer(X, GL_ARRAY_BUFFER, buf < NPB ? pb[w][buf] : 0);
+                calls = pointer_calls;
+                if (op < 80)
+                {
+                    const GLvoid *p = (buf < NPB) ? (const GLvoid *) (size_t) off : (const GLvoid *) (mem + off);
+                    ULONG bad = (op < 6 && seed % 3 == 0);
+
+                    if (k == 0)
+                        T->GLVertexPointer(X, bad ? 7 : (GLint) size, type, (GLsizei) stride, p);
+                    else if (k == 1)
+                        T->GLColorPointer(X, (size < 3) ? 3 : (GLint) size, type, bad ? -4 : (GLsizei) stride, p);
+                    else if (k == 2)
+                        T->GLNormalPointer(X, bad ? GL_UNSIGNED_SHORT : type == GL_UNSIGNED_BYTE ? GL_BYTE : type,
+                                           (GLsizei) stride, p);
+                    else
+                    {
+                        T->GLClientActiveTextureARB(X, GL_TEXTURE0_ARB + unit);
+                        T->GLTexCoordPointer(X, bad ? 0 : (GLint) size, type, (GLsizei) stride, p);
+                        if (back)
+                            T->GLClientActiveTextureARB(X, GL_TEXTURE0_ARB);
+                    }
+                    if (w == 0)
+                    {
+                        all++;
+                        quick += (pointer_calls == calls);
+                    }
+                }
+                else if (op < 83)
+                    T->GLInterleavedArrays(X, (seed & 1) ? GL_C4UB_V3F : (seed & 2) ? GL_T2F_V3F : 0x2a25UL /* GL_N3F_V3F */, 0,
+                                           (buf < NPB) ? (const GLvoid *) (size_t) off : (const GLvoid *) (mem + off));
+                else if (op < 85)
+                    T->GLIndexPointer(X, GL_FLOAT, 0, (const GLvoid *) (size_t) off);
+                else if (op < 92)
+                {
+                    T->GLBindBuffer(X, GL_ARRAY_BUFFER, pb[w][n]);
+                    T->GLBufferData(X, GL_ARRAY_BUFFER, (GLsizeiptr) ((off & 0x1c) ? off : 0), NULL, GL_STATIC_DRAW);
+                }
+                else if (op < 95)
+                {
+                    T->GLDeleteBuffers(X, 1, &pb[w][n]);
+                    T->GLGenBuffers(X, 1, &pb[w][n]);
+                    T->GLBindBuffer(X, GL_ARRAY_BUFFER, pb[w][n]);
+                    if (step & 1)
+                        T->GLBufferData(X, GL_ARRAY_BUFFER, 1200, NULL, GL_STATIC_DRAW);
+                }
+                else
+                    T->GLClientActiveTextureARB(X, GL_TEXTURE0_ARB + unit);
+            }
+            CHECK_INT(Core_GetError(CORE(&world[TESTED].rgl)), Core_GetError(CORE(&world[SECOND].rgl)));
+            for (k = 0; k < VBO_KINDS; k++)
+            {
+                for (w = 0; w < 2; w++)
+                {
+                    Enter(w ? SECOND : TESTED);
+                    a[w] = (k == 0) ? &core.va : (k == 1) ? &core.ca : (k == 2) ? &core.na : &core.ta[k - 3];
+                    f[w] = &cur->rgl.vbo->from[k];
+                    CHECK(Alive(cur->rgl.vbo, f[w]->b) && Alive(cur->rgl.vbo, f[w]->same));
+                    v[w] = 0.0f;
+                    if (k >= 3)
+                    {
+                        unit = core.client_unit;
+                        T->GLClientActiveTextureARB(X, GL_TEXTURE0_ARB + k - 3);
+                    }
+                    Hook_GLGetFloatv(X, q[k < 3 ? k : 3], &v[w]);
+                    if (k >= 3)
+                        T->GLClientActiveTextureARB(X, GL_TEXTURE0_ARB + unit);
+                }
+                CHECK(v[0] == v[1]);
+                CHECK_INT(a[0]->size, a[1]->size);
+                CHECK_INT(a[0]->type, a[1]->type);
+                CHECK_INT(a[0]->stride, a[1]->stride);
+                CHECK_INT(a[0]->enabled, a[1]->enabled);
+                CHECK_INT(f[0]->b != NULL ? f[0]->b->name : 0, f[1]->b != NULL ? f[1]->b->name : 0);
+                if (seed % 3 != 0)              /* (a call that failed leaves the old one, wherever it points) */
+                    CHECK(SamePlace(a[0], a[1]));
+                if (f[0]->same != VBO_ASK && f[1]->b != NULL && f[1]->b->data != NULL)
+                {
+                    CHECK_INT(f[0]->room, f[1]->room);
+                    n = a[0]->size * (a[0]->type == GL_FLOAT ? 4 : a[0]->type == GL_SHORT ? 2 : 1);
+                    off = (ULONG) (a[0]->ptr - f[0]->b->data);
+                    CHECK_INT(f[0]->room, (a[0]->stride > 0xffff || off + n > f[0]->b->size || off > f[0]->b->size) ? 0
+                              : f[0]->b->size - n - off + 1);
+                    CHECK(f[0]->room == 0 || f[0]->step == f[1]->step);
+                }
+            }
+        }
+    }
+    CHECK(quick * 8 > all);                     /* (or this proves nothing) */
+    if (verbose)
+        printf("  short: %lu of %lu calls\n", (unsigned long) quick, (unsigned long) all);
+    Delete(SECOND);
+    Enter(TESTED);
 }
 
 /* --- streamed, hot --------------------------------------------------------------------------------- */
@@ -1453,16 +1846,53 @@ static void test_streamed(void)
         Start(L_COLOUR, 20, 20, GL_STREAM_DRAW + usage / 3 * 4 + usage % 3);
         (void) Shot(&whole, HOW_ELEMENTS, ib, 0, "streamed-usage");
         CHECK_INT(cur->rgl.vbo->ab->st, usage == 3);
-        CHECK_INT(cur->rgl.vbo->ab->drawn, usage == 3);
-        CHECK_INT(cur->rgl.vbo->eb->drawn, usage == 3);
+        CHECK_INT(cur->rgl.vbo->ab->seen != 0, usage == 3);
+        CHECK_INT(cur->rgl.vbo->eb->first != 0, usage == 3);
     }
 }
 
-/* One static buffer refilled before each draw: from the third time on it is
- * treated as a dynamic one, so that the list stays; left alone it is kept */
+/* --- written again and again ------------------------------------------------------------------------ */
+
+static ULONG AbSt(void)
+{
+    T->GLBindBuffer(X, GL_ARRAY_BUFFER, vb);
+    return cur->rgl.vbo->ab->st;
+}
+
+static ULONG EbSt(void)
+{
+    T->GLBindBuffer(X, GL_ELEMENT_ARRAY_BUFFER, ib);
+    return cur->rgl.vbo->eb->st;
+}
+
+/* the mesh's buffer gets the vertices of seed, one way */
+static void Refill(ULONG way, ULONG seed)
+{
+    ULONG k;
+
+    Grid(20, 20, seed);
+    T->GLBindBuffer(X, GL_ARRAY_BUFFER, vb);
+    if (way == 0)
+        T->GLBufferData(X, GL_ARRAY_BUFFER, (GLsizeiptr) (grid_v * sizeof(struct Vert)), mesh, GL_STATIC_DRAW);
+    else if (way == 1)
+        T->GLBufferSubData(X, GL_ARRAY_BUFFER, 0, (GLsizeiptr) (grid_v * sizeof(struct Vert)), mesh);
+    else
+    {
+        T->GLDeleteBuffers(X, 1, &vb);
+        vb = NewBuf(GL_ARRAY_BUFFER, mesh, grid_v * sizeof(struct Vert), GL_STATIC_DRAW);
+        for (k = 0; k < NARR; k++)
+            arr[k].buf = vb;
+        Point(0);
+    }
+}
+
+/* A static buffer that is written before each draw is treated as a dynamic
+ * one from the fourth time on, so that its list stays; how often what it holds
+ * is drawn decides when that ends, frames say nothing */
 static void test_hot(void)
 {
-    ULONG i, sent, way, vbytes, frames;
+    static const ULONG often[] = { 1, 2, 7, 8, 9, 30 };
+    ULONG i, k, n, sent, way, vbytes, frames;
 
     for (way = 0; way < 3; way++)
         for (frames = 0; frames < 2; frames++)
@@ -1471,47 +1901,524 @@ static void test_hot(void)
             vbytes = grid_v * 16;
             for (i = 0; i < 12; i++)
             {
-                Grid(20, 20, 30 + i);
-                T->GLBindBuffer(X, GL_ARRAY_BUFFER, vb);
-                if (way == 0)
-                    T->GLBufferData(X, GL_ARRAY_BUFFER, (GLsizeiptr) (grid_v * sizeof(struct Vert)), mesh, GL_STATIC_DRAW);
-                else if (way == 1)
-                    T->GLBufferSubData(X, GL_ARRAY_BUFFER, 0, (GLsizeiptr) (grid_v * sizeof(struct Vert)), mesh);
-                else
-                {
-                    ULONG k;
-
-                    T->GLDeleteBuffers(X, 1, &vb);
-                    vb = NewBuf(GL_ARRAY_BUFFER, mesh, grid_v * sizeof(struct Vert), GL_STATIC_DRAW);
-                    for (k = 0; k < NARR; k++)
-                        arr[k].buf = vb;
-                    Point(0);
-                }
+                Refill(way, 30 + i);
                 sent = Shot(&whole, HOW_ELEMENTS, ib, 0, "hot");
-                if (i > 4)
+                CHECK_INT(AbSt(), i < 3);
+                CHECK_INT(EbSt(), 1);
+                if (i > 3)
                     CHECK(sent >= vbytes && sent < vbytes + 64);    /* (without the list) */
                 if (frames)
                     Frame();
             }
-            /* no more: after some frames it stays on the card */
-            for (i = 0; i < 14; i++)
+            /* no more: from its eighth draw on it is kept by its address (the
+             * core has no key of the bytes for this layout) */
+            for (i = 1; i < 14; i++)
             {
+                CHECK_INT(AbSt(), i >= 8);
                 sent = Shot(&whole, HOW_ELEMENTS, ib, 0, "hot-quiet");
-                Frame();
+                CHECK(i < 8 ? sent >= vbytes : sent == 0);
+                if (frames)
+                    Frame();
             }
-            CHECK_INT(sent, 0);
-            CHECK_INT(cur->rgl.vbo->ab->st, 1);
-            /* one write now and then: never dynamic */
+            /* so it stays, however often it is written, if each content is drawn
+             * so often */
             for (i = 0; i < 6; i++)
             {
-                Grid(20, 20, 60 + i);
-                T->GLBindBuffer(X, GL_ARRAY_BUFFER, vb);
-                T->GLBufferSubData(X, GL_ARRAY_BUFFER, 0, (GLsizeiptr) (grid_v * sizeof(struct Vert)), mesh);
-                (void) Shot(&whole, HOW_ELEMENTS, ib, 0, "hot-now-and-then");
-                CHECK_INT(Shot(&whole, HOW_ELEMENTS, ib, 0, "hot-now-and-then"), 0);
+                Refill(way, 60 + i);
+                for (k = 0; k < 8; k++)
+                {
+                    sent = Shot(&whole, HOW_ELEMENTS, ib, 0, "hot-worth");
+                    CHECK_INT(AbSt(), 1);
+                    CHECK(k == 0 || sent == 0);
+                }
+            }
+        }
+    /* the draws a content needs to be worth its key, and those that never are */
+    for (n = 0; n < sizeof(often) / sizeof(often[0]); n++)
+    {
+        Start(L_LIT, 20, 20, GL_STATIC_DRAW);
+        for (i = 0; i < 10; i++)
+        {
+            Refill(n & 1, 200 + i);
+            CHECK_INT(AbSt(), often[n] >= 8 || i < 3);
+            for (k = 0; k < often[n]; k++)
+                (void) Shot(&whole, HOW_ELEMENTS, ib, 0, "hot-often");
+        }
+        /* hot, then a content that is drawn more often: static within it, and
+         * the next one is from its start on */
+        for (i = 0; i < 3; i++)
+            for (k = 0; k < 10; k++)
+            {
+                if (k == 0)
+                    Refill(0, 300 + i);
+                (void) Shot(&whole, HOW_ELEMENTS, ib, 0, "hot-often");
+                CHECK_INT(AbSt(), i > 0 || k >= 7 || often[n] >= 8);
+            }
+    }
+}
+
+/* ... and what a buffer that goes while it is hot leaves to the next: once,
+ * to one, and no longer than eight draws */
+static void test_heir(void)
+{
+    GLuint b[4], b2;
+    struct Draw d;
+    ULONG i, k, n;
+
+    for (n = 0; n < 3; n++)             /* so many of the next one's draws */
+    {
+        Start(L_COLOUR, 20, 20, GL_STATIC_DRAW);
+        for (i = 0; i < 6; i++)
+        {
+            Refill(n == 0 ? 2 : 0, 400 + i);
+            (void) Shot(&whole, HOW_ELEMENTS, ib, 0, "heir");
+        }
+        CHECK_INT(AbSt(), 0);
+        T->GLDeleteBuffers(X, 1, &vb);
+        for (k = 0; k < 4; k++)
+        {
+            b[k] = NewBuf(GL_ARRAY_BUFFER, mesh, grid_v * sizeof(struct Vert), GL_STATIC_DRAW);
+            CHECK_INT(cur->rgl.vbo->ab->st, k > 0);
+        }
+        vb = b[0];
+        for (k = 0; k < NARR; k++)
+            arr[k].buf = vb;
+        Point(0);
+        for (i = 1; i <= 8; i++)
+        {
+            CHECK_INT(AbSt(), 0);
+            (void) Shot(&whole, HOW_ELEMENTS, ib, 0, "heir-draws");
+        }
+        CHECK_INT(AbSt(), 1);
+        /* it has none to leave any more */
+        T->GLDeleteBuffers(X, 1, &vb);
+        vb = NewBuf(GL_ARRAY_BUFFER, mesh, grid_v * sizeof(struct Vert), GL_STATIC_DRAW);
+        CHECK_INT(AbSt(), 1);
+    }
+    /* glDrawArrays' own list, made then, is not the next one */
+    Start(L_COLOUR, 20, 20, GL_STATIC_DRAW);
+    d = whole;
+    d.type = 0;
+    d.count = grid_v / 3 * 3;
+    b2 = NewBuf(GL_ARRAY_BUFFER, mesh, grid_v * sizeof(struct Vert), GL_STATIC_DRAW);
+    for (i = 0; i < 6; i++)
+    {
+        Refill(0, 400);
+        (void) Shot(&whole, HOW_ELEMENTS, ib, 0, "heir");
+    }
+    CHECK_INT(AbSt(), 0);
+    T->GLDeleteBuffers(X, 1, &vb);
+    for (k = 0; k < NARR; k++)
+        arr[k].buf = b2;
+    Point(0);
+    Grid(20, 20, 1);
+    (void) Shot(&d, HOW_ARRAYS, 0, 0, "heir-arrays");
+    vb = NewBuf(GL_ARRAY_BUFFER, mesh, grid_v * sizeof(struct Vert), GL_STATIC_DRAW);
+    CHECK_INT(AbSt(), 0);
+    /* glMultiDrawArrays of two counts two */
+    for (k = 0; k < NARR; k++)
+        arr[k].buf = vb;
+    Point(0);
+    for (i = 0; i < 4; i++)
+    {
+        CHECK_INT(AbSt(), 0);
+        (void) Shot(&d, HOW_MULTI, 0, 0, "heir-multi");
+    }
+    CHECK_INT(AbSt(), 1);
+    /* ... while it is static, too: six are not enough, eight are */
+    for (n = 3; n < 5; n++)
+    {
+        Start(L_COLOUR, 20, 20, GL_STATIC_DRAW);
+        for (i = 0; i < 5; i++)
+        {
+            Refill(0, 400);
+            CHECK_INT(AbSt(), i < 3 || n == 4);
+            for (k = 0; k < n; k++)
+                (void) Shot(&d, HOW_MULTI, 0, 0, "heir-multi-static");
+        }
+    }
+    /* two buffers, the second one rewritten before each draw: the first one's
+     * draws are not counted twice where the short way gives up at the second */
+    Start(L_COLOUR, 20, 20, GL_STATIC_DRAW);
+    b2 = NewBuf(GL_ARRAY_BUFFER, mesh, grid_v * sizeof(struct Vert), GL_STATIC_DRAW);
+    arr[CA_].buf = b2;
+    Point(0);
+    for (i = 0; i < 5; i++)
+    {
+        T->GLBindBuffer(X, GL_ARRAY_BUFFER, vb);
+        T->GLBufferSubData(X, GL_ARRAY_BUFFER, 0, (GLsizeiptr) (grid_v * sizeof(struct Vert)), mesh);
+        CHECK_INT(AbSt(), i < 3);
+        for (k = 0; k < 5; k++)
+        {
+            T->GLBindBuffer(X, GL_ARRAY_BUFFER, b2);
+            T->GLBufferSubData(X, GL_ARRAY_BUFFER, 0, (GLsizeiptr) (grid_v * sizeof(struct Vert)), mesh);
+            (void) Shot(&whole, HOW_ELEMENTS, ib, 0, "heir-two");
+        }
+    }
+    /* never drawn, or not static: nothing to judge */
+    Start(L_COLOUR, 20, 20, GL_STATIC_DRAW);
+    for (i = 0; i < 12; i++)
+        Refill(i & 1, 500 + i);
+    CHECK_INT(AbSt(), 1);
+    for (i = 0; i < 12; i++)
+    {
+        Refill(0, 520 + i);
+        T->GLBufferData(X, GL_ARRAY_BUFFER, (GLsizeiptr) (grid_v * sizeof(struct Vert)), mesh, GL_DYNAMIC_DRAW);
+        (void) Shot(&whole, HOW_ELEMENTS, ib, 0, "heir-dynamic");
+    }
+    Refill(0, 530);
+    CHECK_INT(AbSt(), 1);
+}
+
+/* An element buffer: new bytes in it would send the vertices again. It is not
+ * the number of draws that counts but how often the same one comes again */
+static void test_hotlist(void)
+{
+    static const ULONG many[] = { 1, 4, 30, 100, 300 };
+    static UWORD ix[400 * 12];
+    struct Draw d;
+    ULONG n, i, k, round, sent, draws;
+
+    for (n = 0; n < sizeof(many) / sizeof(many[0]); n++)
+    {
+        Start(L_COLOUR, 30, 30, GL_STATIC_DRAW);
+        lit_least = 0;
+        d = whole;
+        d.count = 12;
+        /* rewritten, then drawn in so many parts, each once */
+        for (i = 0; i < 8; i++)
+        {
+            for (k = 0; k < many[n] * 12; k++)
+                ix[k] = list[k / 12 * 12 + (k + i * 3) % 12];
+            T->GLBindBuffer(X, GL_ELEMENT_ARRAY_BUFFER, ib);
+            T->GLBufferData(X, GL_ELEMENT_ARRAY_BUFFER, (GLsizeiptr) (many[n] * 24), ix, GL_STATIC_DRAW);
+            CHECK_INT(EbSt(), i < 3);
+            CHECK_INT(AbSt(), 1);
+            for (k = 0; k < many[n]; k++)
+            {
+                d.right = ix + k * 12;
+                sent = Shot(&d, HOW_ELEMENTS, ib, k * 24, "hotlist-parts");
+                if (i > 4)
+                    CHECK(sent <= 24);          /* the vertices stay */
+            }
+            CHECK_INT(EbSt(), i < 3);
+        }
+        /* not rewritten any more: round after round, and static again before
+         * long, however many parts there are */
+        draws = 1;                              /* (of the first part, above) */
+        for (round = 0; round < 40 && !EbSt(); round++)
+            for (k = 0; k < many[n]; k++)
+            {
+                d.right = ix + k * 12;
+                (void) Shot(&d, HOW_ELEMENTS, ib, k * 24, "hotlist-rounds");
+                draws += (k == 0);
+            }
+        CHECK_INT(EbSt(), 1);
+        CHECK(round <= 17);
+        CHECK(draws >= 8);
+        for (round = 0; round < 2; round++)
+        {
+            sent = 0;
+            for (k = 0; k < many[n]; k++)
+            {
+                d.right = ix + k * 12;
+                sent += Shot(&d, HOW_ELEMENTS, ib, k * 24, "hotlist-kept");
+            }
+        }
+        CHECK(sent <= (many[n] < 100 ? 0 : 1200));  /* (keys that share a slot of the cache's) */
+        /* the whole of it, rewritten once a frame and drawn nine times: worth it */
+        for (i = 0; i < 6; i++)
+        {
+            for (k = 0; k < 12; k++)
+                ix[k] = list[(k + i * 6 + 60) % grid_i];
+            T->GLBindBuffer(X, GL_ELEMENT_ARRAY_BUFFER, ib);
+            T->GLBufferSubData(X, GL_ELEMENT_ARRAY_BUFFER, 0, 24, ix);
+            CHECK_INT(EbSt(), 1);
+            d.right = ix;
+            for (k = 0; k < 9; k++)
+                (void) Shot(&d, HOW_ELEMENTS, ib, 0, "hotlist-worth");
+            CHECK_INT(EbSt(), 1);
+            Frame();
+        }
+        lit_least = 200;
+    }
+    /* one list for the vertices at ten places, and forty parts drawn twice each: a
+     * content drawn once, twice */
+    for (n = 0; n < 2; n++)
+    {
+        Start(L_COLOUR, 30, 30, GL_STATIC_DRAW);
+        lit_least = 0;
+        d = whole;
+        d.count = 12;
+        for (i = 0; i < 8; i++)
+        {
+            for (k = 0; k < 40 * 12; k++)
+                ix[k] = list[k / 12 * 12 + (k + i * 3) % 12];
+            T->GLBindBuffer(X, GL_ELEMENT_ARRAY_BUFFER, ib);
+            T->GLBufferData(X, GL_ELEMENT_ARRAY_BUFFER, 40 * 24, ix, GL_STATIC_DRAW);
+            CHECK_INT(EbSt(), i < 3);
+            T->GLBindBuffer(X, GL_ARRAY_BUFFER, vb);
+            for (k = 0; k < (n == 0 ? 10 : 80); k++)
+            {
+                d.right = ix;
+                if (n == 0)
+                    for (draws = 0; draws < NARR; draws++)
+                    {
+                        arr[draws].off += (k == 9 ? -9 : 1) * (LONG) sizeof(struct Vert);
+                        arr[draws].copy = (const UBYTE *) mesh + arr[draws].off;
+                    }
+                else
+                    d.right = ix + k % 40 * 12;
+                Point(0);
+                (void) Shot(&d, HOW_ELEMENTS, ib, n == 0 ? 0 : k % 40 * 24, "hotlist-places");
+            }
+        }
+        CHECK_INT(EbSt(), 0);
+        lit_least = 200;
+    }
+    /* the first part goes out of sight: 64 draws later another one is asked,
+     * whatever was drawn before the last write */
+    Start(L_COLOUR, 30, 30, GL_STATIC_DRAW);
+    lit_least = 0;
+    d = whole;
+    d.count = 12;
+    for (i = 0; i < 8; i++)
+    {
+        T->GLBindBuffer(X, GL_ELEMENT_ARRAY_BUFFER, ib);
+        T->GLBufferData(X, GL_ELEMENT_ARRAY_BUFFER, (GLsizeiptr) (100 * 24), list, GL_STATIC_DRAW);
+        for (k = 0; k < (i == 7 ? 1 : 100); k++)
+        {
+            d.right = list + k * 12;
+            (void) Shot(&d, HOW_ELEMENTS, ib, k * 24, "hotlist-hidden");
+        }
+        Frame();
+    }
+    CHECK_INT(EbSt(), 0);
+    d.right = list + 12;
+    for (k = 1; k < 200 && !EbSt(); k++)
+        (void) Shot(&d, HOW_ELEMENTS, ib, 24, "hotlist-hidden");
+    CHECK(k > 64 && k < 80);
+    lit_least = 200;
+}
+
+/* The list a buffer drew last is remembered with its range (V31Buf.recent): not
+ * behind new bytes, not one of bytes or longs for one of words, not once
+ * the table it was in has gone. A wrong range is no wrong picture (the core
+ * looks at each index), but the vertices go again with each draw */
+static void test_recent(void)
+{
+    static UWORD ix[600];
+    static struct VboRange lie[512];
+    struct Draw d;
+    const void *old;
+    ULONG i, k, sent, big, there;
+
+    Start(L_WORLD, 30, 30, GL_STATIC_DRAW);
+    lit_least = 0;
+    d = whole;
+    d.count = 12;
+    d.right = ix;
+    CHECK(grid_v > 800);
+    for (i = 0; i < 4; i++)
+    {
+        for (k = 0; k < 600; k++)
+            ix[k] = (UWORD) (list[k] + (i & 1) * 300);
+        T->GLBindBuffer(X, GL_ELEMENT_ARRAY_BUFFER, ib);
+        T->GLBufferSubData(X, GL_ELEMENT_ARRAY_BUFFER, 0, sizeof(ix), ix);
+        for (k = 0; k < 9; k++)
+        {
+            sent = Shot(&d, HOW_ELEMENTS, ib, 0, "recent-written");
+            CHECK(k == 0 || sent == 0);
+        }
+    }
+    /* the same place and count, other types */
+    for (k = 0; k < 600; k++)
+        ix[k] = (UWORD) (300 + k % 250);
+    T->GLBufferSubData(X, GL_ELEMENT_ARRAY_BUFFER, 0, sizeof(ix), ix);
+    for (i = 0; i < 4; i++)
+    {
+        d.type = GL_UNSIGNED_BYTE;
+        (void) Shot(&d, HOW_ELEMENTS, ib, 0, "recent-bytes");
+        d.type = GL_UNSIGNED_SHORT;
+        for (k = 0; k < 3; k++)
+        {
+            sent = Shot(&d, HOW_ELEMENTS, ib, 0, "recent-types");
+            CHECK((i == 0 && k == 0) || sent == 0);
+        }
+    }
+    /* the table grows for a list of bytes; its old memory is another buffer's */
+    T->GLBufferSubData(X, GL_ELEMENT_ARRAY_BUFFER, 0, sizeof(ix), ix);
+    (void) Shot(&d, HOW_ELEMENTS, ib, 0, "recent-grown");
+    big = cur->rgl.vbo->eb->range_size;
+    old = cur->rgl.vbo->eb->range;
+    CHECK(big <= 512);
+    d.type = GL_UNSIGNED_BYTE;
+    for (k = 1; k < 1000 && cur->rgl.vbo->eb->range_size == big; k++)
+    {
+        d.right = (const UBYTE *) ix + k;
+        (void) Shot(&d, HOW_ELEMENTS, ib, k, "recent-grown");
+    }
+    CHECK(cur->rgl.vbo->eb->range_size > big);
+    for (i = 0; i < 512; i++)
+    {
+        lie[i].off = lie[i].lo = lie[i].hi = 0;
+        lie[i].count = 12;
+        lie[i].type = GL_UNSIGNED_SHORT;
+        lie[i].stamp = cur->rgl.vbo->eb->writes;
+    }
+    for (there = 0, i = 0; i < 6; i++)
+    {
+        (void) NewBuf(GL_ARRAY_BUFFER, lie, (GLsizeiptr) (big * sizeof(lie[0])), GL_STATIC_DRAW);
+        there |= ((const void *) cur->rgl.vbo->ab->data == old);
+    }
+    CHECK(there);
+    d.type = GL_UNSIGNED_SHORT;
+    d.right = ix;
+    for (k = 0; k < 3; k++)
+        CHECK_INT(Shot(&d, HOW_ELEMENTS, ib, 0, "recent-grown"), 0);
+    lit_least = 200;
+}
+
+/* GLBench's geom.lay rows, one after the other in one context (its
+ * ft_layout.c, 2026-12-29): each makes its buffers, draws half a second
+ * without a switch -- some six frames in all --, binds 0 and deletes them. Those
+ * that rewrite their buffer before each pass must not slow down the ones behind
+ * them, whose buffers nobody writes. In small draws, too: the mesh as four
+ * parts, the pointers set before each */
+static struct Vert parts[4 * 1200];
+
+static void RowSetup(void)
+{
+    ULONG k;
+
+    vb = NewBuf(GL_ARRAY_BUFFER, parts, sizeof(parts), GL_STATIC_DRAW);
+    ib = NewBuf(GL_ELEMENT_ARRAY_BUFFER, list, grid_i * 2, GL_STATIC_DRAW);
+    for (k = 0; k < NARR; k++)
+        arr[k].buf = vb;
+    T->GLBindBuffer(X, GL_ARRAY_BUFFER, 0);
+    T->GLBindBuffer(X, GL_ELEMENT_ARRAY_BUFFER, 0);
+}
+
+static void RowDone(void)
+{
+    ULONG k;
+
+    T->GLDeleteBuffers(X, 1, &vb);
+    T->GLDeleteBuffers(X, 1, &ib);
+    for (k = 0; k < NARR; k++)
+        arr[k].buf = 0;
+}
+
+enum { ROW_CDATA, ROW_CSUB, ROW_CMAP, ROW_CDEL, ROW_CIDX, NROW, ROW_VBO, ROW_CLIENT };
+static const char *const row_name[NROW] = { "cdata", "csub", "cmap", "cdel", "cidx" };
+
+static void RowChange(ULONG way, ULONG turn)
+{
+    ULONG k, n;
+
+    n = turn % 4 * grid_v;
+    if (way == ROW_CIDX)
+    {
+        T->GLBindBuffer(X, GL_ELEMENT_ARRAY_BUFFER, ib);
+        T->GLBufferData(X, GL_ELEMENT_ARRAY_BUFFER, (GLsizeiptr) (grid_i * 2), list, GL_STATIC_DRAW);
+        T->GLBindBuffer(X, GL_ELEMENT_ARRAY_BUFFER, 0);
+        return;
+    }
+    Grid(20, 20, 40 + turn);
+    memcpy(parts + n, mesh, grid_v * sizeof(struct Vert));
+    if (way == ROW_CDEL)
+    {
+        T->GLDeleteBuffers(X, 1, &vb);
+        T->GLGenBuffers(X, 1, &vb);
+        for (k = 0; k < NARR; k++)
+            arr[k].buf = vb;
+    }
+    T->GLBindBuffer(X, GL_ARRAY_BUFFER, vb);
+    if (way == ROW_CSUB)
+        T->GLBufferSubData(X, GL_ARRAY_BUFFER, 0, (GLsizeiptr) sizeof(parts), parts);
+    else if (way == ROW_CMAP)
+    {
+        memcpy(T->GLMapBuffer(X, GL_ARRAY_BUFFER, GL_WRITE_ONLY), parts, sizeof(parts));
+        CHECK_INT(T->GLUnmapBuffer(X, GL_ARRAY_BUFFER), GL_TRUE);
+    }
+    else
+        T->GLBufferData(X, GL_ARRAY_BUFFER, (GLsizeiptr) sizeof(parts), parts, GL_STATIC_DRAW);
+    T->GLBindBuffer(X, GL_ARRAY_BUFFER, 0);
+}
+
+/* the bytes it sent */
+static ULONG RowPass(ULONG way, ULONG small, const char *name)
+{
+    struct Array keep[NARR];
+    ULONG n, k, sent;
+
+    memcpy(keep, arr, sizeof(arr));
+    sent = 0;
+    for (n = 0; n < (small ? 4UL : 1UL); n++)
+    {
+        for (k = 0; k < NARR; k++)
+        {
+            arr[k].off = keep[k].off + n * grid_v * sizeof(struct Vert);
+            arr[k].copy = (const UBYTE *) parts + arr[k].off;
+        }
+        Point(0);
+        sent += Shot(&whole, HOW_ELEMENTS, way == ROW_CLIENT ? 0 : ib, 0, name);
+    }
+    memcpy(arr, keep, sizeof(arr));
+    T->GLBindBuffer(X, GL_ARRAY_BUFFER, 0);
+    T->GLBindBuffer(X, GL_ELEMENT_ARRAY_BUFFER, 0);
+    return sent;
+}
+
+static void test_rows(void)
+{
+    ULONG l, small, way, i, sent, vbytes;
+    char name[80];
+
+    for (l = 0; l < L_KEYED; l++)
+        for (small = 0; small < 2; small++)
+        {
+            Fresh();
+            Grid(20, 20, 1);
+            Layout(l);
+            whole.mode = GL_TRIANGLES;
+            whole.count = grid_i;
+            whole.type = GL_UNSIGNED_SHORT;
+            whole.right = list;
+            whole.first = 0;
+            for (i = 0; i < 4; i++)
+            {
+                Grid(20, 20, 7 + i);
+                memcpy(parts + i * grid_v, mesh, grid_v * sizeof(struct Vert));
+            }
+            for (way = 0; way < NROW; way++)
+            {
+                snprintf(name, sizeof(name), "rows-%s%s", row_name[way], small ? ".s" : "");
+                RowSetup();
+                for (i = 0; i < 12; i++)
+                {
+                    RowChange(way, i);
+                    (void) RowPass(way, small, name);
+                    if (i == 5)
+                        Frame();
+                }
                 Frame();
+                RowDone();
+                /* the next one's, never written again: kept after a few draws, in
+                 * the same frame */
+                RowSetup();
+                for (i = 0; i < 12; i++)
+                    (void) RowPass(ROW_VBO, small, name);
+                CHECK_INT(AbSt(), 1);
+                CHECK_INT(EbSt(), 1);
+                CHECK_INT(RowPass(ROW_VBO, small, name), 0);
+                /* and with the list in memory: read, but the vertices stay */
+                vbytes = grid_v * 12;
+                sent = RowPass(ROW_CLIENT, small, name);
+                CHECK(sent <= (small ? 4 : 1) * (vbytes * 4));
+                CHECK_INT(RowPass(ROW_CLIENT, small, name), 0);
                 Frame();
-                Frame();
+                RowDone();
             }
         }
 }
@@ -1711,7 +2618,7 @@ static void test_ranges(void)
             (void) Shot(&d, HOW_RANGE, b, 0, "ranges-given");
             CHECK_INT(Shot(&d, HOW_RANGE, b, 0, "ranges-given"), 0);
             if (from == 0)
-                CHECK_INT(cur->rgl.vbo->eb->range_n, i > 1);    /* given: not looked for */
+                CHECK_INT(cur->rgl.vbo->eb->range_n, 1);    /* given, but found once all the same */
             (void) Shot(&d, HOW_ELEMENTS, b, 0, "ranges-given");
         }
     }
@@ -1719,12 +2626,6 @@ static void test_ranges(void)
 }
 
 /* --- the program's own hints ------------------------------------------------------------------------- */
-
-static void Hints(ULONG arrays, ULONG indices)
-{
-    T->GLHint(X, GL_RGL_STATIC_ARRAYS_HINT, arrays);
-    T->GLHint(X, GL_RGL_STATIC_INDICES_HINT, indices);
-}
 
 static void test_hints(void)
 {
@@ -1761,7 +2662,38 @@ static void test_hints(void)
                 sent = Shot(&whole, HOW_ELEMENTS, ib, 0, "hints-tag");
                 if (l < L_KEYED && !usage)
                     CHECK_INT(sent, 0);
+                /* one of them alone, no tag */
+                T->GLHint(X, GL_RGL_ARRAYS_TAG_HINT, 0);
+                for (k = 0; k < 3; k++)
+                {
+                    Hints(k == 0 ? GL_NICEST : GL_DONT_CARE, k == 1 ? GL_NICEST : GL_DONT_CARE);
+                    T->GLHint(X, GL_RGL_DYNAMIC_ARRAYS_HINT, k == 2 ? GL_NICEST : GL_DONT_CARE);
+                    sent = Shot(&whole, HOW_ELEMENTS, ib, 0, "hints-alone");
+                    if (l < L_KEYED && !usage)
+                        CHECK_INT(sent, 0);
+                }
+                Hints(on ? GL_NICEST : GL_DONT_CARE, on ? GL_NICEST : GL_DONT_CARE);
+                T->GLHint(X, GL_RGL_DYNAMIC_ARRAYS_HINT, i >= 4 ? GL_NICEST : GL_DONT_CARE);
                 T->GLHint(X, GL_RGL_ARRAYS_TAG_HINT, 5 + i);
+                /* the program's lock and hints, its list in memory: that is keyed by
+                 * its address, unread, as without buffers */
+                if (on && !usage && l < L_KEYED)
+                {
+                    d = whole;
+                    d.right = ix;
+                    T->GLLockArrays(X, 0, (GLsizei) grid_v);
+                    for (k = 0; k < 2; k++)
+                    {
+                        Current();
+                        Wipe();
+                        Meter();
+                        Issue(&d, HOW_ELEMENTS, 0, 0);
+                        CHECK(k == 0 || Sent() == 0);
+                        ix[3] ^= 1;                 /* (and it does not say so) */
+                    }
+                    T->GLUnlockArrays(X);
+                    Render();
+                }
                 d = whole;
                 d.type = 0;
                 d.count = grid_v / 3 * 3;
@@ -2302,7 +3234,7 @@ static void test_address(void)
                 was = DataOf(target);
                 T->GLDeleteBuffers(X, 1, q);
                 for (n = 0; n < VBO_KINDS && !k; n++)
-                    CHECK(cur->rgl.vbo->src[n] == NULL);    /* (its memory is another's now) */
+                    CHECK(cur->rgl.vbo->from[n].b == NULL);    /* (its memory is another's now) */
                 if (k)
                     for (n = 0; n < grid_i; n++)
                         ix[n] = list[(n * 5 + i * 6 + drawn) % grid_i];
@@ -2390,8 +3322,7 @@ static void test_address(void)
     {
         static struct Vert big[2100];
 
-        for (i = 0; i < 10; i++)
-            Frame();                            /* (a buffer made anew for each draw counts as dynamic) */
+        (void) NewBuf(GL_ARRAY_BUFFER, mesh, 100, GL_STATIC_DRAW);  /* (the heat of those made anew) */
         for (i = 0; i < 2100; i++)
             big[i] = mesh[(i * 13) % 400];
         was = cur->rgl.vbo->up.data;
@@ -2649,6 +3580,23 @@ static void test_refused(void)
     Refused(GL_INVALID_ENUM);
     T->GLDrawArrays(X, 77, 0, 30);
     Refused(GL_INVALID_ENUM);
+    /* the two short ways say which call it was, as the long one */
+    cur->rgl.err_where = NULL;
+    T->GLDrawElements(X, 77, (GLsizei) whole.count, GL_UNSIGNED_SHORT, NULL);
+    CHECK(cur->rgl.err_where != NULL && strcmp(cur->rgl.err_where, "glDrawElements") == 0);
+    Refused(GL_INVALID_ENUM);
+    T->GLBindBuffer(X, GL_ELEMENT_ARRAY_BUFFER, 0);
+    T->GLBindBuffer(X, GL_ARRAY_BUFFER, 0);
+    T->GLVertexPointer(X, 3, GL_FLOAT, sizeof(struct Vert), mesh);
+    T->GLLockArrays(X, 0, (GLsizei) grid_v);
+    cur->rgl.err_where = NULL;
+    T->GLDrawElements(X, GL_TRIANGLES, 3, GL_FLOAT, list);
+    CHECK(cur->rgl.err_where != NULL && strcmp(cur->rgl.err_where, "glDrawElements") == 0);
+    T->GLUnlockArrays(X);
+    Refused(GL_INVALID_ENUM);
+    cur->rgl.err_where = NULL;
+    T->GLBindBuffer(X, GL_ELEMENT_ARRAY_BUFFER, ib);
+    Point(0);
     T->GLDrawArrays(X, GL_TRIANGLES, 0, -5);
     Refused(GL_INVALID_VALUE);
     T->GLDrawElements(X, GL_TRIANGLES, 0, GL_UNSIGNED_SHORT, NULL);
@@ -2782,14 +3730,6 @@ struct RBuf
 static struct RBuf rb[RA + RE];
 static ULONG rmem[2][RMAX / 4];     /* the program's own: arrays, indices (16 bit) */
 static ULONG bad[NARR];             /* its buffer has gone */
-static ULONG rseed;
-
-static ULONG Rnd(ULONG n)
-{
-    rseed = rseed * 1664525UL + 1013904223UL;
-    return ((rseed >> 8) & 0xffffffUL) % n;
-}
-
 static void RFill(ULONG *p, ULONG size, ULONG type)
 {
     ULONG i;
@@ -2812,9 +3752,27 @@ static void RFill(ULONG *p, ULONG size, ULONG type)
             p[i] = Rnd(RV) | (Rnd(RV) << 8) | (Rnd(RV) << 16) | (Rnd(RV) << 24);
 }
 
+/* The brake (V31Buf.hot) changes what a draw costs, never what it shows: in every
+ * other seed it is let go behind each write, so that these buffers, written every
+ * few draws, are drawn the static way (and most arrays are in the first one) */
+static ULONG rand_cool;
+
+static void RCool(ULONG target)
+{
+    struct V31Buf *b;
+
+    b = (target == GL_ARRAY_BUFFER) ? cur->rgl.vbo->ab : cur->rgl.vbo->eb;
+    if (rand_cool && b != NULL)
+    {
+        b->hot = 0;
+        Vbo_State(cur->rgl.vbo, b);
+    }
+}
+
 static ULONG RHinted(void) { return core.static_arrays | core.static_indices; }
 
-/* the program's memory changes: under its hints it says so */
+/* the program's memory changes: it says so, while its hints are off, too (they
+ * have left keys, and may come on again) */
 static void RMemory(ULONG which)
 {
     ULONG a, i;
@@ -2822,11 +3780,8 @@ static void RMemory(ULONG which)
     a = core.static_arrays;
     i = core.static_indices;
     RFill(rmem[which], RMAX, which ? GL_UNSIGNED_SHORT : 0);
-    if (RHinted())
-    {
-        Hints(GL_FASTEST, GL_FASTEST);
-        Hints(a ? GL_NICEST : GL_DONT_CARE, i ? GL_NICEST : GL_DONT_CARE);
-    }
+    Hints(GL_FASTEST, GL_FASTEST);
+    Hints(a ? GL_NICEST : GL_DONT_CARE, i ? GL_NICEST : GL_DONT_CARE);
 }
 
 static void RWrite(ULONG k)
@@ -2849,7 +3804,7 @@ static void RWrite(ULONG k)
         /* new contents, a size, a usage */
         if (way == 0)
             b->size = 4096 + Rnd(5) * 1024;
-        b->usage = Rnd(3) ? GL_STATIC_DRAW : uses[Rnd(3)];
+        b->usage = Rnd(rand_cool ? 9 : 3) ? GL_STATIC_DRAW : uses[Rnd(3)];
         b->type = (k < RA) ? 0 : Rnd(2) ? GL_UNSIGNED_SHORT : types[Rnd(3)];
         RFill(b->copy, b->size, b->type);
         b->mapped = NULL;
@@ -2905,6 +3860,7 @@ static void RWrite(ULONG k)
                 bad[i] = 1;
         RWrite(k);
     }
+    RCool(target);
     CHECK_INT(Core_GetError(&core), GL_NO_ERROR);
 }
 
@@ -2912,7 +3868,7 @@ static void RPoint(ULONG k)
 {
     ULONG b;
 
-    b = Rnd(RA + 1);
+    b = (rand_cool && Rnd(3)) ? 0 : Rnd(RA + 1);
     arr[k].off = Rnd(16) * 4;
     arr[k].stride = Rnd(6) ? (LONG) ((3 + Rnd(8)) * 4) : 0;
     if (k >= T0_ && arr[k].stride == 0)
@@ -2933,18 +3889,25 @@ static void RPoint(ULONG k)
 
 static ULONG rand_draws, rand_quiet;
 static ULONG rand_on;                       /* what is switched on, as bits */
+/* the last draws: every second one is one of them again (a key that matches when it
+ * should not needs a draw that comes back) */
+#define RLASTS  5
+static struct RLast { struct Draw d; ULONG how, first, eb; } rlast[RLASTS];   /* eb: rb's number + 1 */
+static ULONG rlast_n;
 
 static void RDraw(const char *name)
 {
     static const ULONG modes[9] = { GL_TRIANGLES, GL_TRIANGLES, GL_TRIANGLE_STRIP, GL_TRIANGLE_FAN, GL_QUADS,
                                     GL_LINES, GL_LINE_LOOP, GL_POINTS, GL_LINE_STRIP };
     struct Draw d;
-    ULONG k, how, max, first, i, locked;
+    struct RLast *l;
+    ULONG k, how, max, first, i, locked, from;
     GLuint eb;
 
     for (k = 0; k < NARR; k++)
         if (arr[k].on && bad[k])
             RPoint(k);
+    from = 0;
     /* (a pointer into a buffer whose name was used again: its copy is the
      * same, the address follows) */
     d.mode = modes[Rnd(9)];
@@ -2952,7 +3915,19 @@ static void RDraw(const char *name)
     first = 0;
     k = Rnd(10);
     locked = Rnd(5) == 0;
-    if (k < 3)
+    l = &rlast[Rnd(RLASTS)];
+    if (Rnd(2) && l->d.count != 0
+        && (l->eb == 0 || (rb[l->eb - 1].name != 0 && rb[l->eb - 1].type == l->d.type
+                           && l->first + l->d.count * (l->d.type == GL_UNSIGNED_SHORT ? 2 : l->d.type == GL_UNSIGNED_INT ? 4 : 1)
+                              <= rb[l->eb - 1].size)))
+    {
+        d = l->d;
+        how = l->how;
+        first = l->first;
+        from = l->eb;
+        eb = from ? rb[from - 1].name : 0;
+    }
+    else if (k < 3)
     {
         d.type = 0;
         d.first = Rnd(RV - 40);
@@ -2976,7 +3951,8 @@ static void RDraw(const char *name)
     {
         struct RBuf *b;
 
-        b = &rb[RA + Rnd(RE)];
+        from = RA + Rnd(RE) + 1;
+        b = &rb[from - 1];
         d.type = b->type;
         max = b->size / (d.type == GL_UNSIGNED_SHORT ? 2 : d.type == GL_UNSIGNED_INT ? 4 : 1);
         first = Rnd(4) * 60;
@@ -2987,6 +3963,11 @@ static void RDraw(const char *name)
         how = Rnd(4) ? HOW_ELEMENTS : HOW_RANGE;
         eb = b->name;
     }
+    l = &rlast[rlast_n++ % RLASTS];
+    l->d = d;
+    l->how = how;
+    l->first = first;
+    l->eb = from;
     range_lo = 0;
     range_hi = RV - 1;
     if (Rnd(2) && d.type != 0)
@@ -3039,6 +4020,9 @@ static void test_random(void)
         heap_size = (seed % 5 == 0) ? 0x00200000UL : 0;
         Fresh();
         memset(rb, 0, sizeof(rb));
+        memset(rlast, 0, sizeof(rlast));
+        rlast_n = 0;
+        rand_cool = seed & 1;
         memset(on, 0, sizeof(on));
         rand_on = 0;
         RFill(rmem[0], RMAX, 0);
@@ -3112,7 +4096,7 @@ static void test_random(void)
                 Core_Rebase(&core, TEX_GPU, COLOR_GPU, DEPTH_GPU);
             }
             else
-                for (i = Rnd(3); i != 0xffffffffUL; i--)
+                for (i = Rnd(rand_cool ? 8 : 3); i != 0xffffffffUL; i--)
                     RDraw(name);
         }
         for (i = 0; i < 6; i++)
@@ -3128,7 +4112,7 @@ static void test_random(void)
     heap_size = 0;
     lit_least = 200;
     printf("  random: %lu draws, %lu of them sent nothing\n", (unsigned long) rand_draws, (unsigned long) rand_quiet);
-    CHECK(rand_quiet * 8 > rand_draws || rand_draws < 1000);
+    CHECK(rand_quiet * 16 > rand_draws || rand_draws < 1000);
 }
 
 /* --- ------------------------------------------------------------------------------------------------------------------------- */
@@ -3167,8 +4151,14 @@ int main(int argc, char **argv)
     Run("layouts", test_layouts);
     Run("writes", test_writes);
     Run("pointers", test_pointers);
+    Run("memory", test_memory);
+    Run("short", test_short);
     Run("streamed", test_streamed);
     Run("hot", test_hot);
+    Run("heir", test_heir);
+    Run("hotlist", test_hotlist);
+    Run("recent", test_recent);
+    Run("rows", test_rows);
     Run("lists", test_lists);
     Run("ranges", test_ranges);
     Run("hints", test_hints);
