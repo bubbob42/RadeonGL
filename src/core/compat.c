@@ -749,10 +749,12 @@ void Core_CombExtra(struct Core *c, ULONG s, ULONG *cb, ULONG *ab)
     {
         c->hw_tfs[s] = c->tf_color[s];
         (void) R2E_Reg(c->cs, R_PP_TFACTOR_0 + 4 * s, c->tf_color[s]);
+        if (c->tex_enabled[1])
+            c->hw_comb[s][0] = 0xffffffffUL;    /* the stage behind it: the R200's hang (texfinal.c) */
     }
 }
 
-CORE_FILL(Compat_Fill1, 66)
+CORE_FILL(Compat_Fill1, 56)
 
 /* --- Vertices: glArrayElement, glMultiDrawArrays, glTexCoord4f ------------------------- */
 

@@ -28,6 +28,23 @@
  * is for the draws where nothing of that changed. It is no part of D_ALL:
  * after D_INIT the combiner sends the colours.
  *
+ * With a unit above 0 on its combiner stage goes behind the colour, all four
+ * registers and unchanged, as up to 0.77 (2026-12-29, the R200's hang).
+ * MEASURED: Doom 64 on the A4000D (68060, Radeon 9200) with the register
+ * alone: the engine stopped 10 times in 11 runs of 770 frames, with 0.77 and
+ * older not once in 29. Its walls set unit 0's colour for each draw (the light
+ * level) with units 0 to 2 in GL_COMBINE, the alpha test on and no blending,
+ * so no wait goes in front of these state blocks (hangwait.c). The same calls
+ * through both versions on the host: these four registers were all that the
+ * packets lacked. GLQuake's light pass did not hang with the register alone
+ * (8 runs of demo3): units 0 and 1, but blended, a wait in front of each.
+ * INFERRED, not measured: writing a stage makes the chip wait until the pixels
+ * in flight are through, as the rewrites of Mesa and ATI would
+ * (docs/audit-2026-11-24-r200-hang.md), and writing PP_TFACTOR_n does not.
+ * So wherever a colour goes out (Colors, tex13.c's combiner, Core_CombExtra)
+ * its stage follows. Unit 0 alone sends the one register: every hang found so
+ * far had a unit above 0 on, or one being switched on.
+ *
  * While a fragment shader runs, PP_TFACTOR_n are its constants: a colour marks
  * nothing then (the rare part of a state block ends in VProg_Rare, which sends
  * a running shader whole). It stays unequal, and the combiner sends it when
@@ -179,27 +196,60 @@ void Texgen_Forget(struct Core *c)
         c->hw_tfs[u] = ~c->tf_color[u];
 }
 
-/* Texgen_Update: texproj.c (2026-12-28). Hw_Rare and what is linked behind
- * stay where they were */
-CORE_FILL(TexFinal_Fill1, 1406)
-
 /* --- An environment colour alone -------------------------------------------------------- */
 
+/* Not in Hw_Rare: there its registers would be saved for each lit draw too */
+#if defined(__GNUC__) && defined(__mc68000__)
+#define COLORS_APART __attribute__((noinline))
+#else
+#define COLORS_APART
+#endif
+
 /* D_TFACTOR: the new colours of the units that are on. One that is off gets
- * its colour with its stage, when it is switched on (D_COMBINE) */
-static void Colors(struct Core *c)
+ * its colour with its stage, when it is switched on (D_COMBINE).
+ *
+ * With a unit above 0 on the colour's stage goes behind it, as the card has it
+ * (hw_comb): see above. The stage is the unit's own in the GL 1.1 combiner
+ * (hwvalid.h, unit 1 alone has stage 1); tex13.c's packs the units that are
+ * on, for GL_COMBINE and units 2.. */
+static COLORS_APART void Colors(struct Core *c)
 {
+    const ULONG *sh;
+    ULONG units;
+    ULONG left;
+    ULONG packed;
     ULONG u;
+    ULONG s;
+    ULONG k;
 
     if (c->vp != NULL && c->vp->fs_active)
         return;
-    for (u = 0; u < CORE_UNITS; u++)
-        if (c->hw_tfs[u] != c->tf_color[u] && c->tex_enabled[u])
+    units = Core_UnitsOn(c);
+    packed = (units & ~3UL) | (c->comb_x & units);      /* HWV(EmitCombiner)'s test */
+    s = 0;
+    left = units;
+    for (u = 0; left != 0; u++)
+    {
+        if ((left & 1) != 0)
         {
-            c->hw_tfs[u] = c->tf_color[u];
-            (void) R2E_Reg(c->cs, R_PP_TFACTOR_0 + R_PP_TFACTOR_STRIDE * u, c->tf_color[u]);
+            if (c->hw_tfs[u] != c->tf_color[u])
+            {
+                c->hw_tfs[u] = c->tf_color[u];
+                (void) R2E_Reg(c->cs, R_PP_TFACTOR_0 + R_PP_TFACTOR_STRIDE * u, c->tf_color[u]);
+                k = packed ? s : u;
+                sh = c->hw_comb[k];
+                if ((units & ~1UL) != 0 && sh[0] != 0xffffffffUL)   /* (forgotten: D_COMBINE sends it) */
+                    (void) R2E_Regs(c->cs, R_PP_TXCBLEND_0 + R_PP_TXBLEND_STRIDE * k, 4, sh);
+            }
+            s++;
         }
+        left >>= 1;
+    }
 }
+
+/* Texgen_Update: texproj.c (2026-12-28). Hw_Rare and what is linked behind
+ * stay where they were */
+CORE_FILL(TexFinal_Fill1, 1224)
 
 /* --- The rare part of the state block --------------------------------------------------- */
 
@@ -228,3 +278,6 @@ ULONG Hw_Rare(struct Core *c, ULONG d)
         d = VProg_Rare(c, d);       /* r200shaders: a running program back after a rebase (vprog.c) */
     return d;
 }
+
+/* (Colors is in front of Fill1 since 2026-12-29) */
+CORE_FILL(TexFinal_Fill2, 82)

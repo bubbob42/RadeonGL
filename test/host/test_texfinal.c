@@ -10,6 +10,10 @@
  *              the second one sent must be what the second's card has, and
  *              the constants its combiners read the colours GL was given
  *   lightpass  what GLQuake's light pass sends for a draw, dword for dword
+ *   stages     Doom 64's walls, and every way a combiner stage gets its number:
+ *              with a unit above 0 on a colour's stage follows it before the
+ *              draw (the R200's hang, texfinal.c), with unit 0 alone it does
+ *              not. At every draw of both worlds as well
  *   colours    the bytes of a colour against Core_Unit255's arithmetic
  *
  *   kinds      in both: which units divide by q, from the card's matrices
@@ -63,6 +67,7 @@
 
 /* what the light pass's parts add to a draw, in dwords */
 #define WANT_COLOUR 2                   /* PP_TFACTOR_0 */
+#define WANT_STAGE  5                   /* and its combiner stage, with a unit above 0 on */
 #define WANT_MATRIX 13                  /* the rows for s and t */
 #define WANT_PLANE  20                  /* the same, and the vertex format again */
 #define WANT_QROW   9                   /* a matrix whose q row alone is new */
@@ -93,6 +98,8 @@ struct World
     struct State st;
     ULONG vec_at, scal_at;
     ULONG seen;                         /* the stream up to here ran */
+    ULONG late;                         /* bit u: PP_TFACTOR_u came, its stage not yet */
+    ULONG came;                         /* bit u: it came since the last draw */
     struct GlTexGen gen[CORE_UNITS];    /* GL's state, kept by Texgen */
     ULONG stream[STREAM_DW];
     ULONG *vram;
@@ -105,9 +112,12 @@ static ULONG snap_call[SNAPS], snaps;   /* and which of the step's calls each wa
 static ULONG call, snap_at;
 static ULONG whole;                     /* 1: w is the context that forgets */
 static ULONG lossy;                     /* the first loses the card's state now and then */
+static ULONG single;                    /* 1: there is no second context to compare with */
 static ULONG draws, flushes, lost, oracle_tf, oracle_tm, errors_shown;
 static ULONG made[4];                   /* a generated R or Q, by S 1 and T 2 beside it */
 static ULONG narrow;                    /* draws that the narrow validate has */
+static ULONG staged[2];                 /* draws behind a new colour with a unit above 0 on: GL 1.1's */
+                                        /* combiner, tex13.c's */
 static ULONG divided[2], sprites;       /* units with a q row in one, two coordinates; replaced */
 static ULONG step_no, run_no;
 #define PLAIN       ((run_no & 3) == 1) /* a run in the narrow context: units 0 and 1, no GL_COMBINE */
@@ -432,10 +442,36 @@ static void Kinds(void)
     }
 }
 
+/* The R200's hang (texfinal.c): with a unit above 0 on, a colour that was
+ * sent has its stage's four registers behind it before the draw */
+static void Stages(void)
+{
+    const struct State *s;
+    struct Core *c;
+    ULONG on;
+
+    s = &w->st;
+    c = &w->core;
+    if (!(s->val[R_SE_VAP_CNTL >> 2] & R_VAP_TCL_ENABLE))
+        return;                                     /* a clear, a present */
+    on = (s->val[R_PP_CNTL >> 2] / R_TEX_0_ENABLE) & 0x3f;
+    if ((on & ~1UL) && !(c->vp != NULL && c->vp->fs_active))
+    {
+        if (w->late & on)
+            Fail("a colour without its stage behind it, units", R_PP_TFACTOR_0 >> 2, w->late & on, 0);
+        if (w->came & on)
+            staged[(on & ~3UL) || (c->comb_x & on)]++;
+    }
+    w->late = w->came = 0;
+}
+
 static void AtDraw(void)
 {
     ULONG i, k;
 
+    Stages();
+    if (single)
+        return;
     if (whole)
     {
         if (snaps < SNAPS)
@@ -534,6 +570,15 @@ static void Run(void)
                 }
                 s->val[reg >> 2] = v;
                 s->known[reg >> 2] = 1;
+                if (reg >= R_PP_TFACTOR_0 && reg < R_PP_TFACTOR_0 + 4 * CORE_UNITS)
+                {
+                    w->late |= 1UL << ((reg - R_PP_TFACTOR_0) / 4);
+                    w->came |= 1UL << ((reg - R_PP_TFACTOR_0) / 4);
+                }
+                /* the last of a stage's four, sent as one packet: the unit
+                 * whose colour it reads */
+                if (cnt == 4 && k == 3 && reg >= R_PP_TXCBLEND_0 && reg < R_PP_TXCBLEND_0 + R_PP_TXBLEND_STRIDE * CORE_UNITS)
+                    w->late &= ~(1UL << (v & 7));
             }
         else if (R2_PKT_TYPE(h) == 3)
         {
@@ -556,6 +601,7 @@ static void Lose(void)
         w->st.val[i] = 0xdead0000UL | i;
         w->st.known[i] = 0;
     }
+    w->late = w->came = 0;
     Core_Forget(&w->core);
 }
 
@@ -1124,6 +1170,7 @@ static void test_worlds(ULONG runs, ULONG steps)
     CHECK(oracle_tf > draws / 40 && oracle_tm > draws / 40);
     CHECK(narrow > draws / 10 && made[0] > draws / 100 && made[1] + made[2] > draws / 100 && made[3] > draws / 100);
     CHECK(divided[0] > draws / 40 && divided[1] > draws / 200 && sprites > draws / 2000);
+    CHECK(staged[0] > draws / 100 && staged[1] > draws / 100);
     printf("  %lu draws the same, %lu flushes, %lu times the state lost, %lu constants, %lu matrices\n",
            (unsigned long) draws, (unsigned long) flushes, (unsigned long) lost, (unsigned long) oracle_tf,
            (unsigned long) oracle_tm);
@@ -1131,6 +1178,8 @@ static void test_worlds(ULONG runs, ULONG steps)
            (unsigned long) made[0], (unsigned long) (made[1] + made[2]), (unsigned long) made[3]);
     printf("  %lu units with a q row, %lu under a shader, %lu as point sprites; %lu draws in the narrow context\n",
            (unsigned long) divided[0], (unsigned long) divided[1], (unsigned long) sprites, (unsigned long) narrow);
+    printf("  new colours with a unit above 0 on: %lu draws with GL 1.1's combiner, %lu with GL_COMBINE or units 2..\n",
+           (unsigned long) staged[0], (unsigned long) staged[1]);
 }
 
 /* --- GLQuake's light pass (gl_dlightpass 1) ------------------------------------------------------- */
@@ -1323,10 +1372,10 @@ static void test_lightpass(void)
     matrix = passing(0, 1, 0, 0, "a new matrix");
     plane = passing(0, 0, 1, 0, "new planes");
     both = passing(1, 1, 0, 0, "colour and matrix");
-    CHECK_INT(colour - none, WANT_COLOUR);
+    CHECK_INT(colour - none, WANT_COLOUR + WANT_STAGE);     /* (units 0 and 1 are on) */
     CHECK_INT(matrix - none, WANT_MATRIX);
     CHECK_INT(plane - none, WANT_PLANE);
-    CHECK_INT(both - none, WANT_COLOUR + WANT_MATRIX);
+    CHECK_INT(both - none, WANT_COLOUR + WANT_STAGE + WANT_MATRIX);
     /* a fragment shader runs: the registers are its constants */
     none = passing(0, 0, 0, 1, "shader, nothing new");
     CHECK_INT(passing(1, 0, 0, 1, "shader, a new colour"), none);
@@ -1494,6 +1543,145 @@ static void test_blend(void)
     CHECK_INT(Core_GetError(&w->core), GL_NO_ERROR);
 }
 
+/* --- A colour's stage ------------------------------------------------------------------------------- */
+
+/* GL_COMBINE as Doom 64 has it: unit 0 the texture and the light level, unit 1
+ * the vertex colour, unit 2 a flash, its alpha the texture's */
+static void DoomEnv(ULONG u)
+{
+    Env(GL_TEXTURE_ENV_MODE, GL_COMBINE);
+    Env(GL_COMBINE_RGB, (u == 1) ? GL_MODULATE : GL_ADD);
+    Env(GL_SOURCE0_RGB, (u == 0) ? GL_TEXTURE0_ARB : GL_PREVIOUS);
+    Env(GL_OPERAND0_RGB, GL_SRC_COLOR);
+    Env(GL_SOURCE1_RGB, (u == 1) ? GL_PRIMARY_COLOR : GL_CONSTANT);
+    Env(GL_OPERAND1_RGB, GL_SRC_COLOR);
+    if (u == 2)
+    {
+        Env(GL_COMBINE_ALPHA, GL_MODULATE);
+        Env(GL_SOURCE0_ALPHA, GL_TEXTURE0_ARB);
+        Env(GL_SOURCE1_ALPHA, GL_PRIMARY_COLOR);
+    }
+}
+
+/* Draws under the alpha test, unblended: nothing waits for the card between
+ * them. mode: the environment of the units on (bits of units). Before each one
+ * unit u gets a new colour, before every third a new texture as well. stage:
+ * its combiner stage, whose registers have to be the first behind the colour
+ * and the ones the card has already; 8: none may come. Answers what the last
+ * draw with a new colour alone sent more than one with nothing new, in dwords */
+static ULONG colouring(ULONG units, ULONG mode, ULONG u, ULONG stage, const char *what)
+{
+    struct State was;
+    ULONG i, k, at, n, h, cnt, reg, late, tf, st_at, none, alone;
+
+    Fresh(0, STREAM_DW);
+    R2Chk_Reset(&chk_st);
+    lossy = 0;
+    single = 1;
+    for (i = 0; i < CORE_UNITS; i++)
+        if ((units >> i) & 1)
+        {
+            Core_ActiveTexture(&w->core, GL_TEXTURE0_ARB + i);
+            Core_Enable(&w->core, GL_TEXTURE_2D, 1);
+            Core_BindTexture(&w->core, GL_TEXTURE_2D, (i == u) ? 1 : 1 + i);
+            if (mode == GL_COMBINE)
+                DoomEnv((i == u) ? 0 : i);
+            else
+                Env(GL_TEXTURE_ENV_MODE, mode);
+        }
+        else if (i < 2)
+        {
+            Core_ActiveTexture(&w->core, GL_TEXTURE0_ARB + i);
+            Core_Enable(&w->core, GL_TEXTURE_2D, 0);
+        }
+    Core_AlphaFunc(&w->core, GL_GEQUAL, 0.01f);
+    Core_Enable(&w->core, GL_ALPHA_TEST, 1);
+    Core_ActiveTexture(&w->core, GL_TEXTURE0_ARB + u);
+    PassColour(1);
+    Core_VertexPointer(&w->core, 3, GL_FLOAT, 0, pos);
+    Core_EnableClientState(&w->core, GL_VERTEX_ARRAY, 1);
+    Core_TexCoordPointer(&w->core, 2, GL_FLOAT, 0, st);
+    Core_EnableClientState(&w->core, GL_TEXTURE_COORD_ARRAY, 1);
+    Core_LockArrays(&w->core, 0, 4);
+    for (i = 0; i < 3; i++)
+        PassDraw();
+    at = (ULONG) (w->cs.ptr - w->stream);
+    PassDraw();
+    none = Dump("", at, 0);
+    Run();
+    alone = 0;
+    for (i = 0; i < 24; i++)
+    {
+        if (i % 3 == 0)
+            Core_BindTexture(&w->core, GL_TEXTURE_2D, (i & 1) ? 1 : 7);     /* (both GL_RGBA) */
+        PassColour(i + 2);
+        was = w->st;
+        at = (ULONG) (w->cs.ptr - w->stream);
+        PassDraw();
+        n = Dump(what, at, i == 1);
+        if (i % 3 != 0)
+            alone = n - none;
+        tf = st_at = late = 0;
+        for (; at < (ULONG) (w->cs.ptr - w->stream); at += 1 + cnt)
+        {
+            h = R2Cs_Swap32(w->stream[at]);
+            cnt = (R2_PKT_TYPE(h) == 2) ? 0 : R2_PKT_COUNT(h) + 1;
+            if (R2_PKT_TYPE(h) == 3 && R2_PKT3_OPCODE(h) == R2_OP_3D_DRAW_INDX_2)
+                break;
+            if (R2_PKT_TYPE(h) != 0)
+                continue;
+            late++;
+            reg = R2_PKT0_REG(h);
+            CHECK(reg != R_WAIT_UNTIL);
+            if (reg >= R_PP_TFACTOR_0 && reg < R_PP_TFACTOR_0 + 8 * 4)
+            {
+                CHECK_HEX(reg, R_PP_TFACTOR_0 + 4 * u);
+                CHECK_INT(cnt, 1);
+                CHECK_INT(tf, 0);
+                tf = late;
+            }
+            if (reg >= R_PP_TXCBLEND_0 && reg < R_PP_TXCBLEND_0 + 8 * R_PP_TXBLEND_STRIDE)
+            {
+                CHECK_HEX(reg, R_PP_TXCBLEND_0 + R_PP_TXBLEND_STRIDE * stage);
+                CHECK_INT(cnt, 4);
+                for (k = 0; k < cnt; k++)
+                    CHECK_HEX(R2Cs_Swap32(w->stream[at + 1 + k]), was.val[(reg >> 2) + k]);
+                st_at = late;
+            }
+        }
+        CHECK(tf != 0);
+        CHECK_INT(st_at, (stage == 8) ? 0 : tf + 1);
+        Run();
+    }
+    single = 0;
+    CHECK_INT(w->core.stat_unit_waits, 0);
+    Core_UnlockArrays(&w->core);
+    CHECK_INT(Core_GetError(&w->core), GL_NO_ERROR);
+    return alone;
+}
+
+static void test_stages(void)
+{
+    ULONG all;
+
+    all = WANT_COLOUR + WANT_STAGE;
+    CHECK_INT(colouring(0x07, GL_COMBINE, 0, 0, "Doom 64's walls"), all);
+    CHECK_INT(colouring(0x07, GL_COMBINE, 2, 2, "its unit 2"), all);
+    CHECK_INT(colouring(0x03, GL_COMBINE, 1, 1, "two units"), all);
+    /* the units that are on in stages 0.. */
+    CHECK_INT(colouring(0x02, GL_COMBINE, 1, 0, "unit 1 alone"), all);
+    CHECK_INT(colouring(0x0a, GL_COMBINE, 3, 1, "units 1 and 3"), all);
+    CHECK_INT(colouring(0x0a, GL_BLEND, 3, 1, "the same, GL_BLEND"), all);
+    /* GL 1.1's combiner, the narrow validate: each its own */
+    CHECK_INT(colouring(0x03, GL_BLEND, 0, 0, "GL_BLEND, unit 0"), all);
+    CHECK_INT(colouring(0x03, GL_BLEND, 1, 1, "GL_BLEND, unit 1"), all);
+    CHECK_INT(colouring(0x02, GL_BLEND, 1, 1, "GL_BLEND, 1 alone"), all);
+    CHECK_INT(colouring(0x02, GL_MODULATE, 1, 1, "GL_MODULATE, 1 alone"), all);
+    /* no other unit on: the colour alone */
+    CHECK_INT(colouring(0x01, GL_COMBINE, 0, 8, "unit 0 alone"), WANT_COLOUR);
+    CHECK_INT(colouring(0x01, GL_BLEND, 0, 8, "GL_BLEND, 0 alone"), WANT_COLOUR);
+}
+
 /* --- The bytes of a colour ---------------------------------------------------------------------------- */
 
 /* Core_TexEnvfv's helper up to 0.77, Core_Floor's rounding */
@@ -1581,6 +1769,7 @@ int main(int argc, char **argv)
         test_project();
         test_planes();
         test_blend();
+        test_stages();
     }
     test_worlds(runs, 4000);
     return tk_done("test_texfinal");

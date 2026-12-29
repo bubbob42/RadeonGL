@@ -1758,6 +1758,8 @@ LONG Tex13_Combiner(struct Core *c, ULONG units)
             {
                 c->hw_tfs[u] = c->tf_color[u];
                 (void) R2E_Reg(c->cs, R_PP_TFACTOR_0 + R_PP_TFACTOR_STRIDE * u, c->tf_color[u]);
+                if (u != 0 || n > 1)
+                    sh[0] = 0xffffffffUL;   /* the stage behind it: the R200's hang (texfinal.c) */
             }
             if (sh[0] != cb || sh[1] != cb2 || sh[2] != ab || sh[3] != ab2)
             {
@@ -1787,7 +1789,7 @@ ULONG Tex13_PpCntl(struct Core *c, ULONG v, ULONG units)
 }
 
 /* The wide vertices and the draws of them: coord4.c (2026-12-29) */
-CORE_FILL(Tex13_Fill0, 2066)
+CORE_FILL(Tex13_Fill0, 2060)
 
 /* --- Queries, the light model ------------------------------------------------------------- */
 
