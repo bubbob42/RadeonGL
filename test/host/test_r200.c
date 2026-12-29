@@ -628,6 +628,123 @@ static void test_rejects(void)
     (void) aos;
 }
 
+/* --- Compressed textures ---------------------------------------------------------- */
+
+/* The bytes of a chain of blocks counted block by block, not by the
+ * checker's formula: a row of blocks is stored in whole 32-byte pieces. */
+static ULONG BlockChain(ULONG lw, ULONG lh, ULONG levels, ULONG block)
+{
+    ULONG l;
+    ULONG x;
+    ULONG y;
+    ULONG row;
+    ULONG n;
+
+    n = 0;
+    for (l = 0; l < levels; l++)
+        for (y = 0; y == 0 || y < ((1UL << lh) >> l); y += 4)
+        {
+            row = 0;
+            for (x = 0; x == 0 || x < ((1UL << lw) >> l); x += 4)
+                row += block;
+            while (row % 32 != 0)
+                row++;
+            n += row;
+        }
+    return n;
+}
+
+/* One draw with a texture of this format, its last byte at the end of the
+ * texture memory or past it, as gpu says. */
+static LONG TexVerdict(ULONG format, ULONG lw, ULONG lh, ULONG levels, ULONG gpu, struct R2ChkError *err)
+{
+    LONG e;
+
+    e = 0;
+    {
+        ULONG w[] = { R2_PKT0(R_PP_TXFILTER_0, 0), (levels - 1) << R_MAX_MIP_LEVEL_SHIFT,
+                      R2_PKT0(R_PP_TXFORMAT_0, 0), format | (lw << R_TXFORMAT_WIDTH_SHIFT)
+                                                          | (lh << R_TXFORMAT_HEIGHT_SHIFT),
+                      R2_PKT0(R_PP_TXOFFSET_0, 0), gpu,
+                      R2_PKT0(R_PP_CNTL, 0), R_TEX_0_ENABLE | R_TEX_BLEND_0_ENABLE,
+                      R2_PKT3(R2_OP_3D_DRAW_IMMD_2, 12), TRI_CNTL | R_VF_PRIM_WALK_RING | (3UL << 16),
+                      0,0,0,0, 0,0,0,0, 0,0,0,0 };
+        e = Verdict(w, sizeof(w) / sizeof(w[0]), err);
+    }
+    return e;
+}
+
+static void test_blocks(void)
+{
+    static const ULONG fmt[3] = { 12, 14, 15 };         /* DXT1, DXT2/3, DXT4/5 */
+    static const ULONG block[3] = { 8, 16, 16 };
+    struct R2ChkError err;
+    ULONG f;
+    ULONG lw;
+    ULONG lh;
+    ULONG levels;
+    ULONG bytes;
+    ULONG end;
+    ULONG n;
+    ULONG fits;
+    ULONG over;
+    LONG e;
+
+    end = TEX_GPU + TEX_SIZE;
+    n = fits = over = 0;
+    for (f = 0; f < 3; f++)
+        for (lw = 0; lw <= 10; lw++)
+            for (lh = 0; lh <= 10; lh++)
+                for (levels = 1; levels <= (lw > lh ? lw : lh) + 1; levels++)
+                {
+                    bytes = BlockChain(lw, lh, levels, block[f]);
+                    n++;
+                    /* exactly to the end of the texture memory, then 32 past it */
+                    fits += TexVerdict(fmt[f] | R_TXFORMAT_ALPHA_IN_MAP, lw, lh, levels,
+                                       end - bytes, &err) == R2CE_OK;
+                    e = TexVerdict(fmt[f], lw, lh, levels, end - bytes + 32, &err);
+                    /* (a chain of 32: that is no address of the memory's at all) */
+                    over += bytes == 32 ? e == R2CE_ADDR : (e == R2CE_TEXTURE && err.value == bytes);
+                }
+    CHECK_INT(fits, n);
+    CHECK_INT(over, n);
+    /* 256 x 256 of 8-byte blocks: 32 KB, an eighth of its ARGB8888 */
+    CHECK_INT(BlockChain(8, 8, 1, 8), 32768);
+    CHECK_INT(TexVerdict(12, 8, 8, 1, end - 32768, &err), R2CE_OK);
+    CHECK_INT(TexVerdict(R_TXFORMAT_ARGB8888, 8, 8, 1, end - 32768, &err), R2CE_TEXTURE);
+    /* no blocks in a rectangle; formats nobody sends (YUV 10, 11, 13, a bump map) */
+    CHECK_INT(TexVerdict(12 | R_TXFORMAT_NON_POWER2, 6, 6, 1, TEX_GPU, &err), R2CE_FORMAT);
+    CHECK_INT(TexVerdict(15 | R_TXFORMAT_NON_POWER2, 6, 6, 1, TEX_GPU, &err), R2CE_FORMAT);
+    CHECK_INT(TexVerdict(10, 6, 6, 1, TEX_GPU, &err), R2CE_FORMAT);
+    CHECK_INT(TexVerdict(11, 6, 6, 1, TEX_GPU, &err), R2CE_FORMAT);
+    CHECK_INT(TexVerdict(13, 6, 6, 1, TEX_GPU, &err), R2CE_FORMAT);
+    CHECK_INT(TexVerdict(16, 6, 6, 1, TEX_GPU, &err), R2CE_FORMAT);
+}
+
+/* glPolygonStipple as core31.c sends it: the address, then 32 rows; and
+ * nothing of what lies around the two registers */
+static void test_stipple(void)
+{
+    struct R2ChkError err;
+    ULONG w[66];
+    ULONG i;
+    LONG e;
+
+    w[0] = R2_PKT0(0x1cc8UL, 0);
+    w[1] = 0;
+    for (i = 0; i < 32; i++)
+    {
+        w[2 + 2 * i] = R2_PKT0(0x1cccUL, 0);
+        w[3 + 2 * i] = 0xaaaaaaaaUL;
+    }
+    CHECK_INT(Verdict(w, 66, &err), R2CE_OK);
+    W(R2_PKT0(0x1cc4UL, 0), 0);                             CHECK_INT(e, R2CE_REG);
+    W(R2_PKT0(0x1cd0UL, 0), 0);                             CHECK_INT(e, R2CE_REG);
+    W(R2_PKT0(0x1cc8UL, 2), 0, 0, 0);                       CHECK_INT(e, R2CE_REG);
+    CHECK_HEX(err.what, 0x1cd0UL);
+    W(R2_PKT0_ONE(0x1cccUL, 1), 0, 0);                      CHECK_INT(e, R2CE_ONEREG);
+}
+
 /* --- The ring against a simulated CP -------------------------------------------- */
 
 #define RING_DW 4096
@@ -2456,6 +2573,8 @@ int main(void)
     test_immd();
     test_arrays();
     test_rejects();
+    test_blocks();
+    test_stipple();
     test_checker_hardening();
     test_checker_pvs();
     test_checker_afs();

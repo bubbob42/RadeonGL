@@ -6883,6 +6883,13 @@ static void test_v31_m3(void)
     row = (core.target.height - 1 - k) & 31UL;
     CHECK_HEX(LastReg(0x1ccc), ((ULONG) pat[4 * row] << 24) | ((ULONG) pat[4 * row + 1] << 16)
                                | ((ULONG) pat[4 * row + 2] << 8) | pat[4 * row + 3]);
+    Draw1();
+    {
+        struct R2ChkState st;
+
+        CHECK_INT(Checked(&st), R2CE_OK);                    /* the checker knows the rows (not up to 0.77) */
+        CHECK(st.draws >= 1);
+    }
     Core_Enable(&core, GL_POLYGON_STIPPLE, 0);
     CHECK_INT(Core31_Prep(&core), R2_OK);
     CHECK(!(LastReg(R_RE_CNTL) & 1UL));
@@ -6987,6 +6994,40 @@ static void test_v31_m5(void)
     Core31_CompressedTexImage2D(&core, GL_TEXTURE_2D, 0, GL_COMPRESSED_RGBA_S3TC_DXT5_EXT, 4, 4, 0, 16, d);
     CHECK_INT(Core_GetError(&core), 0);
     CHECK_HEX(core.tex[12]->hwfmt, 15UL | R_TXFORMAT_ALPHA_IN_MAP);
+
+    /* a draw with each kind passes the checker, whole chains too (it
+     * refused every compressed texture up to 0.77) */
+    {
+        static const ULONG kind[4] = { GL_COMPRESSED_RGB_S3TC_DXT1_EXT, GL_COMPRESSED_RGBA_S3TC_DXT1_EXT,
+                                       GL_COMPRESSED_RGBA_S3TC_DXT3_EXT, GL_COMPRESSED_RGBA_S3TC_DXT5_EXT };
+        struct R2ChkState st;
+        static UBYTE zero[32 * 32];
+        ULONG n, size, chain;
+
+        for (chain = 0; chain < 2; chain++)
+        {
+            Fresh(1);
+            Core_Enable(&core, GL_TEXTURE_2D, 1);
+            for (i = 0; i < 4; i++)
+            {
+                Core_BindTexture(&core, GL_TEXTURE_2D, 20 + i);
+                Core_TexParameteri(&core, GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER,
+                                   chain ? GL_LINEAR_MIPMAP_NEAREST : GL_LINEAR);
+                for (n = 0; n < (chain ? 6UL : 1UL); n++)
+                {
+                    size = ((32UL >> n) + 3) / 4;
+                    size *= size * (i < 2 ? 8 : 16);
+                    Core31_CompressedTexImage2D(&core, GL_TEXTURE_2D, (LONG) n, kind[i], 32 >> n, 32 >> n, 0,
+                                                (LONG) size, zero);
+                }
+                CHECK_INT(Core_GetError(&core), 0);
+                Draw1();
+            }
+            CHECK_INT(Checked(&st), R2CE_OK);
+            CHECK(st.draws >= 4);
+            CHECK_HEX(LastReg(R_PP_TXFORMAT_0) & 0x1f, 15UL);
+        }
+    }
 }
 
 /* minigl 31 M4: stencil -- the state, the Z24S8 buffer from the heap when
