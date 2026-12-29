@@ -85,7 +85,7 @@ extern const MGLDispatchTable MiniGLDispatchTable;
 
 /* --- LIT ---------------------------------------------------------------------- */
 
-static void Lit_GLVertex4f(GLcontext context, GLfloat x, GLfloat y, GLfloat z, GLfloat w)
+void Rgltab_LitVertex4f(GLcontext context, GLfloat x, GLfloat y, GLfloat z, GLfloat w)
 {
     struct Core *c;
     ULONG bx, by, bz;
@@ -102,7 +102,7 @@ static void Lit_GLVertex4f(GLcontext context, GLfloat x, GLfloat y, GLfloat z, G
         LIB.GLVertex4f(context, x, y, z, w);
 }
 
-static void Lit_GLVertex3fv(GLcontext context, GLfloat *v)
+void Rgltab_LitVertex3fv(GLcontext context, GLfloat *v)
 {
     struct Core *c;
     ULONG bx, by, bz;
@@ -116,7 +116,7 @@ static void Lit_GLVertex3fv(GLcontext context, GLfloat *v)
 }
 
 /* glNormal: the bits, without the FPU (as rgl.c's hooks move vertices) */
-static void Lit_GLNormal3f(GLcontext context, GLfloat x, GLfloat y, GLfloat z)
+void Rgltab_LitNormal3f(GLcontext context, GLfloat x, GLfloat y, GLfloat z)
 {
     struct Core *c;
 
@@ -125,7 +125,7 @@ static void Lit_GLNormal3f(GLcontext context, GLfloat x, GLfloat y, GLfloat z)
     CORE_NORMAL_BITS(c, FB(x), FB(y), FB(z));
 }
 
-static void Lit_GLNormal3fv(GLcontext context, GLfloat *n)
+void Rgltab_LitNormal3fv(GLcontext context, GLfloat *n)
 {
     struct Core *c;
 
@@ -180,7 +180,6 @@ static void Pm_GLDrawArrays(GLcontext context, GLenum mode, GLint first, GLsizei
 
 /* --- SPLIT ---------------------------------------------------------------------- */
 
-static void Sync(struct Core *c);
 
 /* the lock went without our unlock (a context's second task, a list's
  * recorder): the slots back */
@@ -189,7 +188,7 @@ static ULONG SplitGone(struct Rgl *r)
     if (r->core.lock_count > 0)
         return 0;
     r->split_lock = 0;
-    Sync(&r->core);
+    Rgltab_Sync(&r->core);
     return 1;
 }
 
@@ -239,7 +238,7 @@ static void Split_GLUnlockArrays(GLcontext context)
     if (r->split_lock && r->core.lock_count == 0)
     {
         r->split_lock = 0;
-        Sync(&r->core);
+        Rgltab_Sync(&r->core);
     }
 }
 
@@ -259,7 +258,7 @@ void Rgltab_SplitLock(struct Rgl *r, ULONG count)
         return;                     /* refused, or held already */
     r->split_lock = 1;
     if (r->tab_armed)
-        Sync(c);
+        Rgltab_Sync(c);
     else
         Rgltab_Arm(c);              /* arms, then Sync */
 }
@@ -482,10 +481,10 @@ static void Aim(MGLDispatchTable *t, ULONG want)
     BOOL lit;
 
     lit = (BOOL) ((want & TAB_LIT) != 0);
-    t->GLVertex4f = lit ? Lit_GLVertex4f : LIB.GLVertex4f;
-    t->GLVertex3fv = lit ? Lit_GLVertex3fv : LIB.GLVertex3fv;
-    t->GLNormal3f = lit ? Lit_GLNormal3f : LIB.GLNormal3f;
-    t->GLNormal3fv = lit ? Lit_GLNormal3fv : LIB.GLNormal3fv;
+    t->GLVertex4f = lit ? Rgltab_LitVertex4f : LIB.GLVertex4f;
+    t->GLVertex3fv = lit ? Rgltab_LitVertex3fv : LIB.GLVertex3fv;
+    t->GLNormal3f = lit ? Rgltab_LitNormal3f : LIB.GLNormal3f;
+    t->GLNormal3fv = lit ? Rgltab_LitNormal3fv : LIB.GLNormal3fv;
     t->GLBegin = (want & TAB_X31) ? X31_GLBegin
                : (want & TAB_VP) ? Vp_GLBegin : (want & TAB_PM) ? Rgltab_GLBegin : LIB.GLBegin;
     t->GLEnd = (want & TAB_X31) ? X31_GLEnd : (want & TAB_PM) ? Rgltab_GLEnd : LIB.GLEnd;
@@ -568,7 +567,7 @@ static void TableHolds(MGLDispatchTable *t, ULONG want)
 
 /* Core_SetStateHook's function, and the first look when armed: the calling
  * task's table follows the state of the contexts drawing through it */
-static void Sync(struct Core *c)
+void Rgltab_Sync(struct Core *c)
 {
     struct Rgl *r;
     MGLDispatchTable *t;
@@ -604,8 +603,8 @@ void Rgltab_Arm(struct Core *c)
     if (r->tab_armed)
         return;
     r->tab_armed = 1;
-    Core_SetStateHook(Sync);
-    Sync(c);
+    Core_SetStateHook(Rgltab_Sync);
+    Rgltab_Sync(c);
 }
 
 void Rgltab_PolygonMode(struct Core *c, ULONG face, ULONG mode)
@@ -618,7 +617,7 @@ void Rgltab_TableReset(struct Rgl *r)
 {
     r->tab_hooks = TAB_UNKNOWN;
     if (r->tab_armed)
-        Sync(&r->core);
+        Rgltab_Sync(&r->core);
 }
 
 void Rgltab_Free(struct Rgl *r)
