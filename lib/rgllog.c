@@ -153,6 +153,7 @@ static void PutCache(struct LogOut *f, const struct Core *c)
     Put(f, "; capacity misses "); PutU(f, c->stat_uc_cap);
     Put(f, ", grown "); PutU(f, c->stat_uc_grows);
     Put(f, ", shrunk for textures "); PutU(f, c->stat_uc_shrinks);
+    Put(f, ", KB sent again "); PutU(f, c->stat_uc_again >> 10);     /* what a grow goes by (2026-12-29) */
     if (c->stat_uc_refused != 0)
     {
         Put(f, ", grows refused "); PutU(f, c->stat_uc_refused);

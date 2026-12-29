@@ -124,11 +124,14 @@ ULONG Core_StaticKey(struct Core *c, ULONG first, ULONG lcount, ULONG units, ULO
  * the ring's order from it, and UClear, which looks at the head only, then
  * gave a later allocation room on top of an entry this epoch still draws
  * from. The position goes to where the search stopped, after the entries
- * it moved: the order holds again (test_static_lit_overflow). */
+ * it moved: the order holds again (test_static_lit_overflow). 2026-12-29:
+ * the cache may grow here (ucgrow.c), in the middle of the frame; this
+ * block still goes to the stream, the next one finds the room. */
 ULONG Core_UFull(struct Core *c, ULONG next)
 {
     if (next != 0)
         c->ucache_pos = (next >= c->ucache_size) ? 0 : next;
-    c->ufull_epoch = c->epoch;
+    if (!Core_UGrow(c, 1))
+        c->ufull_epoch = c->epoch;
     return 0xffffffffUL;
 }

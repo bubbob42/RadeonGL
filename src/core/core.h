@@ -125,8 +125,14 @@ struct CoreTarget
     ULONG depth_pitch;      /* pixels, a multiple of 8 */
 };
 
-/* A block of VRAM the core suballocates (textures, arrays). */
-struct CoreHeapBlock;
+/* A block of VRAM the core suballocates (textures, arrays): vram.c, and
+ * ucgrow.c, which moves the upload cache's own block's start. */
+struct CoreHeapBlock
+{
+    struct CoreHeapBlock *next;     /* by address */
+    ULONG offset;
+    ULONG size;
+};
 
 struct CoreHeap
 {
@@ -682,9 +688,10 @@ struct Core
     ULONG ucache_start;             /* the size it started with (the log; the floor until 2026-11-21) */
     ULONG ucache_max;               /* the largest it reached */
     ULONG ucache_fixed;             /* RadeonGLUploadCache=n: this size, no growing */
-    ULONG ug_run;                   /* frames in a row with too many capacity misses */
+    ULONG ug_again;                 /* bytes sent again lately (capacity misses; leaks away) */
     ULONG ug_calm;                  /* frames left before a grow may be tried */
-    ULONG ug_last_look, ug_last_cap;    /* the counters at the end of the last frame */
+    ULONG ug_wrote;                 /* stat_uc_written at the last miss */
+    ULONG ug_ghost;                 /* the last miss was a capacity miss: UG_KEPT, UG_REFUSED */
     ULONG ug_why;                   /* the last grow refused: UG_HEAP, UG_FASTRAM */
     ULONG stat_uc_cap;              /* capacity misses: keys the cache had dropped or refused */
     ULONG stat_uc_grows, stat_uc_shrinks, stat_uc_refused;
@@ -752,6 +759,15 @@ struct Core
         ULONG func, ref;                    /* alpha_func, alpha_ref: misc */
         ULONG misc;                         /* PP_MISC */
     } fog_last;
+    /* 2026-12-29, the upload cache grows when it is needed (ucgrow.c). All 0
+     * as a context begins; 32 bytes, for struct Rgl's lines as above. */
+    ULONG ug_sent;                          /* stat_stream_bytes at the last miss */
+    ULONG ug_gen;                           /* static_gen at the last frame's end */
+    ULONG ug_pin;                           /* the epoch in which every entry was marked as drawn */
+    ULONG ug_busy;                          /* the epoch in which heap memory was freed that the GPU
+                                             * may still write (a depth buffer: core31.c, rgl31.c) */
+    ULONG stat_uc_again;                    /* bytes the capacity misses sent */
+    ULONG ug_rest[3];
 };
 
 struct PmWork;
@@ -851,13 +867,15 @@ void  Core_UCacheCopied(struct Core *c);
 
 /* The upload cache's size (ucgrow.c, 2026-11-14). Core_UCacheFrame: the end
  * of a frame, the GPU idle (Core_GpuIdle just called): the cache may grow.
- * Core_UCacheFix: RadeonGLUploadCache=n, n MB and no growing; before the
- * first draw, after Core_SetVram. Core_UCacheShrink: a texture found no
- * room; the cache gives half of itself back, down to CORE_UCACHE_MIN, then
- * all of it (waits for the GPU): TRUE if it did, so the texture may try
- * again. */
+ * Core_UCacheTop: its block to the heap's end, where it can grow in place;
+ * before the first draw and the first texture, after Core_SetVram.
+ * Core_UCacheFix: RadeonGLUploadCache=n, n MB and no growing; then too.
+ * Core_UCacheShrink: a texture found no room; the cache gives half of itself
+ * back, down to CORE_UCACHE_MIN, then all of it (waits for the GPU): TRUE if
+ * it did, so the texture may try again. */
 void  Core_UCacheFrame(struct Core *c);
 void  Core_UCacheFix(struct Core *c, ULONG bytes);
+void  Core_UCacheTop(struct Core *c);
 ULONG Core_UCacheShrink(struct Core *c);
 
 /* The heap or the render target moved (P96 moved an unlocked bitmap): every

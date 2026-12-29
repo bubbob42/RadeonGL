@@ -852,6 +852,7 @@ static void *Born(void *ctx)
     r = (struct Rgl *) ctx;
     if (r == NULL)
         return ctx;
+    Core_UCacheTop(&r->core);       /* the upload cache where it can grow (ucgrow.c, 2026-12-29) */
     TaskName(r->owner, r->prio_name, sizeof(r->prio_name));    /* the port's list (2026-12-02) */
     r->vram_seen = r->core.heap.fails;      /* what its creation took is not a texture */
     r->vram_shr = r->core.stat_uc_shrinks;

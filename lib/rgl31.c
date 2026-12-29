@@ -3296,7 +3296,10 @@ void Hook_GLBindRenderbuffer(GLcontext context, GLenum target, GLuint name)
 static void RbStorageFree(struct V31Ctx *v, struct V31Rb *rb)
 {
     if (rb->off != 0xffffffffUL)
+    {
         Heap_Free(&v->r->core, rb->off);
+        v->r->core.ug_busy = v->r->core.epoch;      /* the GPU may still write it (ucgrow.c) */
+    }
     rb->off = 0xffffffffUL;
 }
 
