@@ -5962,6 +5962,45 @@ static void test_ucache_textures(void)
     }
 }
 
+/* S3TC blocks and a cube map in a full heap: the cache makes room for them
+ * as it does for any texture (until 2026-12-29 GL_OUT_OF_MEMORY) */
+static void test_ucache_other_textures(void)
+{
+    ULONG kind, b, f;
+
+    for (kind = 0; kind < 2; kind++)
+    {
+        UpStart(16UL << 20, 0);
+        for (b = 0; b < 50; b++)
+            UpStatic(b);
+        UpFrame();
+        CHECK_INT(UpTextures(10, 8), GL_NO_ERROR);              /* 0.8 MB left */
+        CHECK_INT(core.stat_uc_shrinks, 0);
+        if (kind == 0)
+        {
+            Core_BindTexture(&core, GL_TEXTURE_2D, 40);         /* 1.33 MB with its levels */
+            Core31_CompressedTexImage2D(&core, GL_TEXTURE_2D, 0, GL_COMPRESSED_RGBA_S3TC_DXT5_EXT, 1024, 1024,
+                                        0, 1L << 20, ug_tex);
+            Core_BindTexture(&core, GL_TEXTURE_2D, 1);
+        }
+        else
+        {
+            Core_BindTexture(&core, GL_TEXTURE_CUBE_MAP, 40);   /* 2 MB */
+            for (f = 0; f < 6; f++)
+                Core_TexImage2DX(&core, GL_TEXTURE_CUBE_MAP_POSITIVE_X + f, 0, GL_RGBA8, 256, 256, 0,
+                                 GL_RGBA, GL_UNSIGNED_BYTE, ug_tex);
+        }
+        CHECK_INT(Core_GetError(&core), GL_NO_ERROR);
+        CHECK(core.tex[40] != NULL && core.tex[40]->gpu != 0);
+        CHECK_INT(core.stat_uc_shrinks, 1);
+        CHECK_INT(core.ucache_size, 2UL << 20);
+        for (b = 0; b < 50; b++)
+            UpStatic(b);
+        UpFrame();
+        UpEnd();
+    }
+}
+
 /* A resize in the middle of things: the ring half round, and the staged
  * copy with ranges still to do -- as many as it can note, the last two out of
  * order, or all of the cache */
@@ -8639,6 +8678,7 @@ int main(void)
     test_ucache_quake();
     test_ucache_full_heap();
     test_ucache_textures();
+    test_ucache_other_textures();
     test_ucache_midway();
     test_ucache_less_poor();
     test_ucache_two_contexts();

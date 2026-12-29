@@ -2319,7 +2319,7 @@ void Core31_CompressedTexImage2D(struct Core *c, ULONG target, LONG level, ULONG
                 if (lw == 1 && lh == 1)
                     break;
             }
-            off = Heap_Alloc(c, total, 32);
+            off = Core_TexAlloc(c, total, 32);      /* the upload cache gives way */
             if (off == 0xffffffffUL)
             {
                 t->levels = 0;

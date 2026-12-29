@@ -872,11 +872,13 @@ void  Core_UCacheCopied(struct Core *c);
  * Core_UCacheFix: RadeonGLUploadCache=n, n MB and no growing; then too.
  * Core_UCacheShrink: a texture found no room; the cache gives half of itself
  * back, down to CORE_UCACHE_MIN, then all of it (waits for the GPU): TRUE if
- * it did, so the texture may try again. */
+ * it did, so the texture may try again. Core_TexAlloc: Heap_Alloc, trying
+ * again like that. */
 void  Core_UCacheFrame(struct Core *c);
 void  Core_UCacheFix(struct Core *c, ULONG bytes);
 void  Core_UCacheTop(struct Core *c);
 ULONG Core_UCacheShrink(struct Core *c);
+ULONG Core_TexAlloc(struct Core *c, ULONG bytes, ULONG align);
 
 /* The heap or the render target moved (P96 moved an unlocked bitmap): every
  * texture's GPU address follows the heap, the target takes its new

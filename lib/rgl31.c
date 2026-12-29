@@ -3406,7 +3406,7 @@ void Hook_GLRenderbufferStorage(GLcontext context, GLenum target, GLenum fmt, GL
     {
         pitch = ((ULONG) w + 63) & ~63UL;
         bytes = pitch * (((ULONG) h + 15) & ~15UL) * 2;
-        off = Heap_Alloc(&v->r->core, bytes, 4096);
+        off = Core_TexAlloc(&v->r->core, bytes, 4096);      /* the upload cache gives way */
         if (off == 0xffffffffUL)
         {
             Err(v->r, GL_OUT_OF_MEMORY, "glRenderbufferStorageEXT (texture heap full)");

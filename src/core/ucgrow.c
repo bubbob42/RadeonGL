@@ -25,7 +25,7 @@
  *           evidence is there, or at the frame's end;
  *   shrink  a texture found no room: half, down to CORE_UCACHE_MIN, then
  *           off; RadeonGLUploadCache=0 (never used) off at once. The
- *           texture tries again after each step (texture.c).
+ *           texture tries again after each step (texture.c, Core_TexAlloc).
  *           Until 2026-11-21 the floor was the start size (D2 (a)), and
  *           4 MB of a 16 MB heap never went to textures: Zod Engine's next
  *           map found no room and its floor stayed black (ZodEngine, 0 hits,
@@ -588,6 +588,18 @@ ULONG Core_UCacheShrink(struct Core *c)
         Less(c, c->ucache_size - want);
     c->stat_uc_shrinks++;
     return 1;
+}
+
+/* Heap_Alloc for a texture (or a program's depth buffer): the cache gives
+ * way until there is room */
+ULONG Core_TexAlloc(struct Core *c, ULONG bytes, ULONG align)
+{
+    ULONG off;
+
+    do
+        off = Heap_Alloc(c, bytes, align);
+    while (off == 0xffffffffUL && Core_UCacheShrink(c));
+    return off;
 }
 
 /* As a context begins, before anything is drawn or loaded: the cache's
