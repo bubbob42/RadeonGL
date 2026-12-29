@@ -324,7 +324,8 @@ before.
 
     * vertex buffer objects (glGenBuffers ... glMapBuffer): arrays and
       element lists kept in fast RAM; an element-buffer draw locks the
-      vertices it uses by itself, so it goes the fast way
+      vertices it uses by itself, so it goes the fast way. Since 0.78
+      GL_STATIC_DRAW buffers are drawn from the card's memory (below)
     * framebuffer objects (EXT_framebuffer_object): drawing into a texture
       (RGBA8, RGB565, RGB5_A1, RGBA4) with a 16-bit depth renderbuffer,
       and glGenerateMipmapEXT, each level drawn by the card from the one
@@ -365,6 +366,41 @@ calls switch in at their first use.
       upside down. A glClear before it avoids that, and a program that
       is to run on those versions should keep doing so. 0.77 draws it
       upright.
+
+@{b}Static vertex buffers@{ub} (since 0.78)
+
+A mesh that never changes belongs into vertex buffer objects filled with
+GL_STATIC_DRAW: its vertices and its index list go to the card once, and
+each draw after that only names them. It is the same speed as with
+RadeonGL's own hints (GL_RGL_static_arrays), and needs nothing that other
+minigl.libraries do not have. On the test machine, million triangles a
+second, from static buffers:
+
+                                9750 triangles     128 triangles
+                                a draw             a draw
+                                0.77     0.78      0.77     0.78
+        colours                 0.61     23.5      0.14     2.68
+        two textures            0.96     15.1      0.24     1.87
+        lit                     0.24      8.9      0.06     1.96
+        lit, one texture        0.19      8.7      0.05     1.70
+        one texture             0.50     0.58      0.11     0.13
+
+For programmers:
+
+    * Put the index list into a buffer of its own
+      (GL_ELEMENT_ARRAY_BUFFER), GL_STATIC_DRAW too, with 16-bit indices.
+      With 8- or 32-bit indices the vertices are sent at each draw.
+    * One layout has no such way yet, the table's last line: one texture
+      unit without lighting, with no colour array or with colours in
+      bytes. A second texture unit or normals bring it onto the fast way.
+    * Texture units above 1 and buffers that are mapped go as before.
+    * A mesh may be drawn in many parts, with other matrices, colours or
+      program parameters between them.
+    * A buffer that is refilled in every frame is GL_STREAM_DRAW or
+      GL_DYNAMIC_DRAW. RadeonGL notices a static one that is written
+      again and again, and treats it so until its bytes stay.
+    * The meshes have to fit in the upload cache, which grows with the
+      scene (see RadeonGLUploadCache, @{" Settings " link Settings}).
 
 @{b}Vertex arrays without a lock@{ub} (since 0.77)
 
@@ -494,9 +530,9 @@ Installer puts it into LIBS:.
       of 8 bits a component.
     * @{b}Speed@{ub}: draw models from locked arrays (glLockArraysEXT),
       and when their arrays never change, say so with
-      GL_RGL_STATIC_ARRAYS_HINT. A model with normals stays in the card's
-      memory only then; without the hint its vertices cross the bus again
-      every frame. The locks that RadeonGL takes by itself (since 0.77)
+      GL_RGL_STATIC_ARRAYS_HINT, or keep them in GL_STATIC_DRAW buffers
+      (since 0.78). A model with normals stays in the card's memory only
+      then; else its vertices cross the bus again every frame. The locks that RadeonGL takes by itself (since 0.77)
       keep no vertices on the card, and they leave out draws with normals
       (see @{" Which programs work " link Programs}): a model with normals
       still wants the program's own lock. A cel-shaded island scene
@@ -1091,7 +1127,8 @@ since 0.20 (see the History).
 
 glTexCoord4f and glTexCoordPointer with four coordinates give the Radeon
 the q, and it divides at each pixel. Only a 3D texture's coordinates are
-divided at each corner.
+divided at each corner. Arrays with four coordinates are sent at each draw:
+they do not stay in the card's memory.
 
 Paletted textures: since 0.70 a texture can have a palette of its own
 (glColorTable(GL_TEXTURE_2D) while it is bound), and the shared palette
@@ -1232,6 +1269,55 @@ was tested on real hardware.
 @prev Licences
 
 @{b}History@{ub}
+
+0.78 (30.12.2026)
+    * vertex buffer objects filled with GL_STATIC_DRAW are drawn from the
+      card's memory: the vertices and the index list go there once.
+      Million triangles a second in draws of 9750 (0.77 -> 0.78): coloured
+      0.61 -> 23.5, with two textures 0.96 -> 15.1, lit 0.24 -> 8.9. In
+      GLBench's scenes from buffers, frames a second: The Valley 0.4 ->
+      16.8. One layout still goes the old way: one texture without
+      lighting and without a float colour. See
+      @{" Which programs work " link Programs}
+    * the upload cache grows inside the first frame that needs more room,
+      and keeps what it holds; before, a scene with more vertices than the
+      cache could stay slow for good (The Valley with RadeonGL's hints:
+      1.4 -> 5.8 fps). It gives its memory back to cube maps, S3TC
+      textures and renderbuffers too, as it did to other textures. See
+      RadeonGLUploadCache, @{" Settings " link Settings}
+    * supersampling with three buffers: the finished picture is shown by
+      panning, without tearing and without waiting for the beam. GLQuake's
+      demo1 against the copy with vertical sync: 640 x 480 with 2x2 30.5
+      -> 33.5 fps, 1280 x 720 with 1x2 25.9 -> 31.5. The extension
+      GL_RGL_supersample_flip tells a program that the library can do it.
+      mglResizeContext with the same size also takes a new
+      RadeonGLSupersample now. See @{" Settings " link Settings}
+    * 16-bit textures load up to 29 times as fast from 16-bit pixels:
+      GL_RGB with GL_UNSIGNED_SHORT_5_6_5, GL_BGRA with ..._4_4_4_4_REV,
+      GL_RGBA with ..._4_4_4_4 and ..._5_5_5_1, 6.2 to 7.3 -> 0.25
+      microseconds a texel (a 256 x 256 texture: 0.4 s -> 0.02 s). From
+      32-bit pixels (GL_BGRA with ..._8_8_8_8_REV, GL_RGBA bytes) 0.5 to
+      4.6 -> 0.34 to 0.40
+    * projected textures: a texture matrix with a q row, glTexGen for R
+      and Q, glTexCoord4f and glTexCoordPointer with four coordinates are
+      divided by q at each pixel, as OpenGL has it (a spotlight, a shadow
+      or a mirror thrown onto a scene). Up to 0.77 the matrix's q and the
+      array's fourth number were ignored, and glTexCoord4f divided at each
+      corner. Arrays with four coordinates draw at about half the speed
+      they had without the division, glTexCoord4f 10 % slower; one, two
+      or three coordinates as before
+    * a new GL_TEXTURE_ENV_COLOR or texture matrix between two draws costs
+      less: thousand draws a second 8.3 -> 18.1 with a new colour, 9.7 ->
+      13.4 with a new matrix, 4.7 -> 11.4 with both (GLQuake's
+      gl_dlightpass 1, demo3: 5.8 % less time)
+    * fixed: a texture unit set back from GL_COMBINE to GL_MODULATE,
+      GL_REPLACE, GL_DECAL, GL_BLEND or GL_ADD could draw without its
+      texture when it was the only one on and not unit 0
+    * fixed: after GL_COMBINE and GL_BLEND in turn on the same unit the
+      environment colour of the draw before could be used
+    * fixed: with the command check on (RadeonGLCheck=1) S3TC textures and
+      the polygon stipple were refused, and the program lost its picture
+    * programs that use none of this run as fast as with 0.77
 
 0.77 (27.12.2026)
     * point sprites: GL_ARB_point_sprite, named in GL_EXTENSIONS.

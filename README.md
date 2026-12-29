@@ -117,7 +117,11 @@ needs.
 - **MiniGL 31.0's calls (since 0.70):**
   - vertex buffer objects (`glGenBuffers` ... `glMapBuffer`): arrays and
     element lists kept in fast RAM; an element-buffer draw locks the
-    vertices it uses by itself, so it goes the fast way;
+    vertices it uses by itself, so it goes the fast way. Since 0.78 buffers
+    filled with `GL_STATIC_DRAW` are drawn from the card's memory, as under
+    the static hints: 9750 coloured triangles a draw 0.61 -> 23.5 million a
+    second, lit 0.24 -> 8.9 (not yet: one texture unit without lighting and
+    without a float colour array, 8- and 32-bit indices, units above 1);
   - framebuffer objects (`GL_EXT_framebuffer_object`): drawing into a
     texture (RGBA8, RGB565, RGB5_A1, RGBA4) with a 16-bit depth
     renderbuffer, and `glGenerateMipmapEXT`, each level drawn by the card
@@ -411,7 +415,8 @@ accepted without effect). Not there yet:
   `GL_POINT_SMOOTH` and `GL_POLYGON_SMOOTH`,
   `glDrawBuffer` and `glReadBuffer`, texture priorities.
 - A 3D texture's coordinates are divided by q at each corner, all others at
-  each pixel (`glTexCoord4f`, `glTexCoordPointer` with four).
+  each pixel (`glTexCoord4f`, `glTexCoordPointer` with four, a texture
+  matrix's q row, `glTexGen` for Q; since 0.78).
 - Paletted textures: since 0.70 a texture can have its own palette
   (`glColorTable(GL_TEXTURE_2D)` while it is bound), and the shared one
   serves while `GL_SHARED_TEXTURE_PALETTE_EXT` is on; when either changes,

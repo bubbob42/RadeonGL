@@ -346,7 +346,8 @@ mit dem 31.0-SDK übersetzt sind, öffnen sie, und Programme mit dem
     * Vertex-Pufferobjekte (glGenBuffers ... glMapBuffer): Arrays und
       Elementlisten im Fast-RAM; ein Zeichenbefehl aus einem
       Elementpuffer sperrt die Ecken, die er braucht, selbst und nimmt so
-      den schnellen Weg
+      den schnellen Weg. Seit 0.78 werden Puffer mit GL_STATIC_DRAW aus
+      dem Speicher der Karte gezeichnet (siehe unten)
     * Framebuffer-Objekte (EXT_framebuffer_object): Zeichnen in eine
       Textur (RGBA8, RGB565, RGB5_A1, RGBA4) mit einem
       16-Bit-Tiefenpuffer, und glGenerateMipmapEXT, jede Stufe von der
@@ -390,6 +391,45 @@ neuen Aufrufe schalten sich erst bei ihrer ersten Verwendung zu.
       eines Bildes), auf dem Kopf heraus. Ein glClear davor vermeidet
       das, und ein Programm, das auf diesen Versionen laufen soll, sollte
       es weiter tun. 0.77 zeichnet ihn richtig herum.
+
+@{b}Statische Vertex-Puffer@{ub} (seit 0.78)
+
+Ein Modell, das sich nie ändert, gehört in Vertex-Pufferobjekte, die mit
+GL_STATIC_DRAW gefüllt sind: Seine Eckpunkte und seine Indexliste gehen
+einmal zur Karte, und jeder Zeichenaufruf danach nennt sie nur noch. Das
+ist so schnell wie mit RadeonGLs eigenen Hinweisen (GL_RGL_static_arrays)
+und braucht nichts, was andere minigl.libraries nicht haben. Auf dem
+Testrechner, Millionen Dreiecke je Sekunde, aus statischen Puffern:
+
+                                9750 Dreiecke      128 Dreiecke
+                                je Aufruf          je Aufruf
+                                0.77     0.78      0.77     0.78
+        Farben                  0,61     23,5      0,14     2,68
+        zwei Texturen           0,96     15,1      0,24     1,87
+        beleuchtet              0,24      8,9      0,06     1,96
+        beleuchtet, 1 Textur    0,19      8,7      0,05     1,70
+        eine Textur             0,50     0,58      0,11     0,13
+
+Für Programmierer:
+
+    * Die Indexliste gehört in einen eigenen Puffer
+      (GL_ELEMENT_ARRAY_BUFFER), auch mit GL_STATIC_DRAW, mit
+      16-Bit-Indizes. Bei 8- oder 32-Bit-Indizes gehen die Eckpunkte mit
+      jedem Aufruf zur Karte.
+    * Für eine Anordnung gibt es diesen Weg noch nicht, die letzte Zeile
+      der Tabelle: eine Textureinheit ohne Beleuchtung, ohne Farb-Array
+      oder mit Farben in Bytes. Eine zweite Textureinheit oder Normalen
+      bringen sie auf den schnellen Weg.
+    * Textureinheiten über 1 und Puffer, die gerade eingeblendet sind
+      (glMapBuffer), gehen den alten Weg.
+    * Ein Modell darf in vielen Teilen gezeichnet werden, mit anderen
+      Matrizen, Farben oder Programmparametern dazwischen.
+    * Ein Puffer, der in jedem Bild neu gefüllt wird, ist GL_STREAM_DRAW
+      oder GL_DYNAMIC_DRAW. RadeonGL merkt, wenn ein statischer immer
+      wieder beschrieben wird, und behandelt ihn so, bis sein Inhalt
+      bleibt.
+    * Die Modelle müssen in den Upload-Cache passen, der mit der Szene
+      wächst (siehe RadeonGLUploadCache, @{" Einstellungen " link Settings}).
 
 @{b}Vertex-Arrays ohne Sperre@{ub} (seit 0.77)
 
@@ -1342,6 +1382,61 @@ Hardware getestet.
 @prev Licences
 
 @{b}Versionen@{ub}
+
+0.78 (30.12.2026)
+    * Vertex-Pufferobjekte, die mit GL_STATIC_DRAW gefüllt sind, werden
+      aus dem Speicher der Karte gezeichnet: Eckpunkte und Indexliste
+      gehen einmal dorthin. Millionen Dreiecke je Sekunde in Aufrufen zu
+      9750 (0.77 -> 0.78): farbig 0,61 -> 23,5, mit zwei Texturen 0,96 ->
+      15,1, beleuchtet 0,24 -> 8,9. In GLBenchs Szenen aus Puffern, Bilder
+      je Sekunde: The Valley 0,4 -> 16,8. Eine Anordnung geht noch den
+      alten Weg: eine Textur ohne Beleuchtung und ohne Gleitkomma-Farbe.
+      Siehe @{" Welche Programme laufen " link Programs}
+    * Der Upload-Cache wächst schon in dem ersten Bild, das mehr Platz
+      braucht, und behält seinen Inhalt; vorher konnte eine Szene mit mehr
+      Eckpunkten, als der Cache fasst, auf Dauer langsam bleiben (The
+      Valley mit RadeonGLs Hinweisen: 1,4 -> 5,8 Bilder/s). Er gibt seinen
+      Speicher jetzt auch an Cube-Maps, S3TC-Texturen und Renderbuffer
+      zurück, wie bisher an andere Texturen. Siehe RadeonGLUploadCache,
+      @{" Einstellungen " link Settings}
+    * Supersampling mit drei Puffern: Das fertige Bild wird durch
+      Verschieben des Bildschirms gezeigt, ohne Risse und ohne auf den
+      Strahl zu warten. GLQuakes demo1 gegen die Kopie mit vertikaler
+      Synchronisation: 640 x 480 mit 2x2 30,5 -> 33,5 Bilder/s, 1280 x 720
+      mit 1x2 25,9 -> 31,5. Die Erweiterung GL_RGL_supersample_flip sagt
+      einem Programm, dass die Bibliothek das kann. mglResizeContext mit
+      derselben Größe übernimmt jetzt auch ein neues RadeonGLSupersample.
+      Siehe @{" Einstellungen " link Settings}
+    * 16-Bit-Texturen laden aus 16-Bit-Pixeln bis zu 29-mal so schnell:
+      GL_RGB mit GL_UNSIGNED_SHORT_5_6_5, GL_BGRA mit ..._4_4_4_4_REV,
+      GL_RGBA mit ..._4_4_4_4 und ..._5_5_5_1, 6,2 bis 7,3 -> 0,25
+      Mikrosekunden je Texel (eine Textur mit 256 x 256: 0,4 s -> 0,02 s).
+      Aus 32-Bit-Pixeln (GL_BGRA mit ..._8_8_8_8_REV, GL_RGBA in Bytes)
+      0,5 bis 4,6 -> 0,34 bis 0,40
+    * Projizierte Texturen: Eine Texturmatrix mit einer q-Zeile, glTexGen
+      für R und Q, glTexCoord4f und glTexCoordPointer mit vier Koordinaten
+      werden an jedem Pixel durch q geteilt, wie OpenGL es vorsieht (ein
+      Scheinwerfer, ein Schatten oder ein Spiegelbild auf einer Szene).
+      Bis 0.77 blieben das q der Matrix und die vierte Zahl der Arrays
+      unbeachtet, und glTexCoord4f teilte an jeder Ecke. Arrays mit vier
+      Koordinaten zeichnen etwa halb so schnell wie vorher ohne die
+      Teilung, glTexCoord4f 10 % langsamer; ein bis drei Koordinaten wie
+      bisher
+    * Eine neue GL_TEXTURE_ENV_COLOR oder Texturmatrix zwischen zwei
+      Aufrufen kostet weniger: tausend Aufrufe je Sekunde 8,3 -> 18,1 mit
+      neuer Farbe, 9,7 -> 13,4 mit neuer Matrix, 4,7 -> 11,4 mit beiden
+      (GLQuakes gl_dlightpass 1, demo3: 5,8 % weniger Zeit)
+    * Behoben: Eine Textureinheit, die von GL_COMBINE auf GL_MODULATE,
+      GL_REPLACE, GL_DECAL, GL_BLEND oder GL_ADD zurückgestellt wurde,
+      konnte ohne ihre Textur zeichnen, wenn sie als einzige an war und
+      nicht Einheit 0 ist
+    * Behoben: Nach GL_COMBINE und GL_BLEND im Wechsel auf derselben
+      Einheit konnte die Umgebungsfarbe des Aufrufs davor gelten
+    * Behoben: Mit der Befehlsprüfung (RadeonGLCheck=1) wurden
+      S3TC-Texturen und das Flächenmuster abgelehnt, und das Programm
+      verlor sein Bild
+    * Programme, die nichts davon verwenden, laufen so schnell wie mit
+      0.77
 
 0.77 (27.12.2026)
     * Punkt-Sprites: GL_ARB_point_sprite, in GL_EXTENSIONS genannt.
