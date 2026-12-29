@@ -412,7 +412,8 @@ void Proj_Planes(struct Core *c)
 
 static void Changed(struct Core *c)
 {
-    Proj_Own(c);
+    if ((c->q_in | c->q_gen) != 0)
+        Proj_Own(c);                /* (GLQuake's light pass sets two planes a surface) */
     Needs(c);
     Core_UpdateVnorm(c);            /* and Core_Extras: x_eye follows tg_eyepos */
     Core_TexmChanged(c);            /* the active unit is looked at again (texfinal.c) */
