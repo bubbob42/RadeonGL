@@ -1297,6 +1297,16 @@ build/host/test_fbolist: build/host/test_fbolist.o build/host/lib_rgldlist.o bui
                          build/host/lib_rgl31.o build/host/lib_rglcoord4.o build/host/lib_rglsplit.o build/host/lib_rglglut.o build/host/r200sim.o \
                          $(HOST_CORE_OBJS) $(HOST_R200_OBJS)
 	$(HOSTCC) $^ $(LIBSHIM_LINK) -o $@ -lm
+# Texture coordinates of four (2026-12-29): every way to draw with a q against
+# pictures worked out from GL's definition, through the library's own table,
+# hooks and lists
+build/host/test_coord4.o: test/host/test_coord4.c test/host/testkit.h test/host/vaprule.h $(LIBSHIM_DEPS) \
+                          build/host/vp_transform.h build/host/vpt_coord4.h
+	$(HOSTCC) $(LIBSHIM_CFLAGS) $(LIBSHIM_INC) -c $< -o $@
+build/host/test_coord4: build/host/test_coord4.o build/host/lib_rgldlist.o build/host/lib_rgltable.o \
+                        build/host/lib_rgl31.o build/host/lib_rglcoord4.o build/host/lib_rglsplit.o build/host/r200sim.o \
+                        $(HOST_CORE_OBJS) $(HOST_R200_OBJS)
+	$(HOSTCC) $^ $(LIBSHIM_LINK) -o $@ -lm
 # Supersampling as a program sees it (2026-12-27): off, 1x2 and 2x2 through
 # the library's own rglss.c, rglread.c, rgl31.c and rglglut.c
 build/host/test_ss.o: test/host/test_ss.c test/host/testkit.h $(LIBSHIM_DEPS) build/host/vp_sprite.h
@@ -1358,7 +1368,7 @@ build/host/test_texfinal: build/host/test_texfinal.o $(HOST_CORE_OBJS) $(HOST_R2
 	$(HOSTCC) $^ -o $@ -lm
 
 .PHONY: test
-test: build/host/test_r200 build/host/test_core build/host/test_sim build/host/test_pvs build/host/test_tex13 build/host/test_texrow build/host/test_fshader build/host/test_afs build/host/test_vprog build/host/test_sprite build/host/test_fog build/host/test_fogsame build/host/test_texmatrix build/host/test_texfinal build/host/test_vplarge build/host/test_vplib build/host/test_fboprog build/host/test_fbolist build/host/test_ss build/host/test_ssflip build/host/test_split build/host/test_autolock build/host/r200view build/host/test_flip build/host/test_cardmem build/host/test_prefs
+test: build/host/test_r200 build/host/test_core build/host/test_sim build/host/test_pvs build/host/test_tex13 build/host/test_texrow build/host/test_fshader build/host/test_afs build/host/test_vprog build/host/test_sprite build/host/test_fog build/host/test_fogsame build/host/test_texmatrix build/host/test_texfinal build/host/test_coord4 build/host/test_vplarge build/host/test_vplib build/host/test_fboprog build/host/test_fbolist build/host/test_ss build/host/test_ssflip build/host/test_split build/host/test_autolock build/host/r200view build/host/test_flip build/host/test_cardmem build/host/test_prefs
 	./build/host/test_r200
 	./build/host/test_core
 	./build/host/test_sim
@@ -1374,6 +1384,7 @@ test: build/host/test_r200 build/host/test_core build/host/test_sim build/host/t
 	./build/host/test_fogsame
 	./build/host/test_texmatrix
 	./build/host/test_texfinal
+	./build/host/test_coord4
 	./build/host/test_vplarge
 	./build/host/test_vplib
 	./build/host/test_fboprog
