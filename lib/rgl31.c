@@ -552,6 +552,12 @@ static struct V31Buf *MakeBuf(struct V31Ctx *v, ULONG name)
 
 /* --- the pointer slots ------------------------------------------------------- */
 
+static const struct CoreArray *CoreArr(const struct Core *c, ULONG kind)
+{
+    return (kind == V31_VA) ? &c->va : (kind == V31_CA) ? &c->ca : (kind == V31_NA) ? &c->na
+         : &c->ta[kind - V31_TA];
+}
+
 static void ArrPoint(struct Rgl *r, ULONG kind, const struct V31Arr *a, const GLvoid *p)
 {
     GLcontext ctx;
@@ -588,44 +594,71 @@ static __attribute__((noinline, noclone)) const GLvoid *ArrAddr(struct V31Ctx *v
     return (const GLvoid *) (b->data + a->off);
 }
 
-/* rglvbo.c's note of the buffer an array points into (it looks itself
- * whether the pointer does) */
-static void ArrFrom(struct RglVbo *x, ULONG kind, struct V31Buf *b)
+/* rglvbo.c's number for an array (glInterleavedArrays: the position's) */
+#define FROM_KIND(kind) ((kind) >= V31_TA ? (kind) - V31_TA + 3 : (kind))
+
+/* The core has its pointer from b (NULL: none): rglvbo.c's note. (p: what the
+ * call gave; one that failed has left the old one) */
+static void ArrFrom(struct RglVbo *x, ULONG kind, struct V31Buf *b, const struct V31Arr *a, const GLvoid *p)
 {
-    x->ok = 0;
-    if (kind >= V31_TA)
-        x->src[3 + kind - V31_TA] = b;
-    else if (kind <= V31_NA)
-        x->src[kind] = b;
-    else if (kind == V31_IL)
-        x->src[0] = x->src[1] = x->src[2] = x->src[3 + x->r->core.client_unit] = b;
+    struct Core *c;
+    const struct CoreArray *o;
+
+    c = &x->r->core;
+    if (kind == V31_IL)
+    {
+        Vbo_From(x, 0, b, 0);
+        Vbo_From(x, 1, b, 0);
+        Vbo_From(x, 2, b, 0);
+        Vbo_From(x, 3 + c->client_unit, b, 0);
+    }
+    else if (kind != V31_IA && kind != V31_EA)
+    {
+        o = CoreArr(c, kind);
+        Vbo_From(x, FROM_KIND(kind), b, (b == NULL || (o->ptr == (const UBYTE *) p && o->type == a->type
+                                         && o->size == (ULONG) a->size && o->stride == (ULONG) a->stride)) ? 1UL : 0UL);
+    }
 }
 
-/* A pointer call while the task's slots point here */
-static void ArrSet(GLcontext ctx, ULONG kind, LONG size, ULONG type, LONG stride, const GLvoid *p)
+/* The records' offsets, where rglvbo.c has moved the pointers since: before
+ * anything reads them, or before its notes go */
+static void ArrSettle(struct V31Ctx *v)
 {
-    struct Rgl *r;
+    const struct VboFrom *f;
+    ULONG k;
+
+    for (k = 0; k < V31_ARRAYS; k++)
+        if (k <= V31_NA || k >= V31_TA)
+        {
+            f = &v->x->from[FROM_KIND(k)];
+            if (f->same != NULL && f->same != VBO_ASK)
+                v->arr[k].off = (ULONG) CoreArr(&v->r->core, k)->ptr - (ULONG) f->base;
+        }
+}
+
+/* A pointer call while the task's slots point here, or rglvbo.c's do */
+static void ArrSet(struct Rgl *r, ULONG kind, LONG size, ULONG type, LONG stride, const GLvoid *p)
+{
     struct RglVbo *x;
     struct V31Ctx *v;
     struct V31Arr *a;
     struct V31Arr tmp;
     struct V31Buf *b;
 
-    if ((r = (struct Rgl *) ctx) == NULL)
+    if (r == NULL)
         return;
-    if (kind == V31_TA)
-        kind = V31_TA + r->core.client_unit;
     x = r->vbo;
     b = NULL;
     a = &tmp;                       /* (another context's of the task: it has no buffers) */
     if (x != NULL)
     {
         v = x->v;
+        if (kind == V31_IL)
+            ArrSettle(v);           /* (it takes the notes of arrays it leaves alone, too) */
         a = &v->arr[kind];
         a->buf = v->bind_array;
         a->seq = ++v->seq;
         b = x->ab;
-        ArrFrom(x, kind, b);
     }
     a->size = size;
     a->type = type;
@@ -634,41 +667,29 @@ static void ArrSet(GLcontext ctx, ULONG kind, LONG size, ULONG type, LONG stride
     if (b != NULL && b->data != NULL)
         p = (const GLvoid *) (b->data + (ULONG) p);
     ArrPoint(r, kind, a, p);
+    if (x != NULL)
+        ArrFrom(x, kind, b, a, p);
 }
 
-static void V31_GLVertexPointer(GLcontext c, GLint size, GLenum type, GLsizei stride, const GLvoid *p)
+/* array k's (rglvbo.c's number) */
+void V31_Pointer(struct Rgl *r, ULONG k, GLint size, GLenum type, GLsizei stride, const GLvoid *p)
 {
-    ArrSet(c, V31_VA, size, type, stride, p);
-}
-
-static void V31_GLColorPointer(GLcontext c, GLint size, GLenum type, GLsizei stride, const GLvoid *p)
-{
-    ArrSet(c, V31_CA, size, type, stride, p);
-}
-
-static void V31_GLTexCoordPointer(GLcontext c, GLint size, GLenum type, GLsizei stride, const GLvoid *p)
-{
-    ArrSet(c, V31_TA, size, type, stride, p);
-}
-
-static void V31_GLNormalPointer(GLcontext c, GLenum type, GLsizei stride, const GLvoid *p)
-{
-    ArrSet(c, V31_NA, 3, type, stride, p);
+    ArrSet(r, (k >= 3) ? k - 3 + V31_TA : k, size, type, stride, p);
 }
 
 static void V31_GLIndexPointer(GLcontext c, GLenum type, GLsizei stride, const GLvoid *p)
 {
-    ArrSet(c, V31_IA, 1, type, stride, p);
+    ArrSet((struct Rgl *) c, V31_IA, 1, type, stride, p);
 }
 
 static void V31_GLEdgeFlagPointer(GLcontext c, GLsizei stride, const GLvoid *p)
 {
-    ArrSet(c, V31_EA, 1, 0, stride, p);
+    ArrSet((struct Rgl *) c, V31_EA, 1, 0, stride, p);
 }
 
 static void V31_GLInterleavedArrays(GLcontext c, GLenum format, GLsizei stride, const GLvoid *p)
 {
-    ArrSet(c, V31_IL, 0, format, stride, p);
+    ArrSet((struct Rgl *) c, V31_IL, 0, format, stride, p);
 }
 
 /* The task's pointer slots here, from the first array buffer bound on (FALSE:
@@ -682,15 +703,11 @@ static BOOL Install(struct V31Ctx *v)
     t = Shell_TaskTable();
     if (t == NULL)
         return FALSE;
-    t->GLVertexPointer = V31_GLVertexPointer;
-    t->GLColorPointer = V31_GLColorPointer;
-    t->GLTexCoordPointer = V31_GLTexCoordPointer;
-    t->GLNormalPointer = V31_GLNormalPointer;
     t->GLIndexPointer = V31_GLIndexPointer;
     t->GLEdgeFlagPointer = V31_GLEdgeFlagPointer;
     t->GLInterleavedArrays = V31_GLInterleavedArrays;
     v->table = t;
-    Vbo_Slots(v->x, t);                 /* the draws' */
+    Vbo_Slots(v->x, t);                 /* the other pointers' and the draws' */
     return TRUE;
 }
 
@@ -699,9 +716,12 @@ static BOOL Install(struct V31Ctx *v)
  * binding reset to 0 leaves them), in the order they were set */
 static void ArrRepoint(struct V31Ctx *v, ULONG name, ULONG gone)
 {
+    struct V31Arr *a;
+    const GLvoid *p;
     ULONG done, k, best;
     ULONG seq;
 
+    ArrSettle(v);
     done = 0;
     for (;;)
     {
@@ -716,9 +736,12 @@ static void ArrRepoint(struct V31Ctx *v, ULONG name, ULONG gone)
         if (best == V31_ARRAYS)
             return;
         done = seq;
+        a = &v->arr[best];
         if (gone)
-            v->arr[best].buf = 0;
-        ArrPoint(v->r, best, &v->arr[best], ArrAddr(v, &v->arr[best]));
+            a->buf = 0;
+        p = ArrAddr(v, a);
+        ArrPoint(v->r, best, a, p);
+        ArrFrom(v->x, best, (a->buf != 0) ? FindBuf(v, a->buf) : NULL, a, p);
     }
 }
 
@@ -850,8 +873,8 @@ void Hook_GLDeleteBuffers(GLcontext context, GLsizei n, const GLuint *buffers)
             b->data = old;
         }
         for (k = 0; k < VBO_KINDS; k++)
-            if (x->src[k] == b)
-                x->src[k] = NULL;
+            if (x->from[k].b == b)
+                Vbo_From(x, k, NULL, 0);
         *pp = b->next;
         Vbo_FreeBuf(x, b);
     }
@@ -1118,7 +1141,7 @@ static __attribute__((noinline)) void AimDraws(MGLDispatchTable *t, ULONG want)
 
 /* the place of the draw that went to rglvbo.c (and in two more below, where
  * finding a buffer got shorter): what follows stays in its cache sets */
-CORE_FILL(V31_Fill0, 456)
+CORE_FILL(V31_Fill0, 2)
 
 static void PalFree(struct V31Ctx *v);  /* M1b, below */
 
@@ -4358,7 +4381,7 @@ static void Vb_GLMultiDrawArrays(GLcontext context, GLenum mode, const GLint *fi
         Vb_GLDrawArrays(context, mode, first[k], count[k]);
 }
 
-CORE_FILL(V31_Fill2, 10)
+CORE_FILL(V31_Fill2, 6)
 
 static void Vb_GLDrawElements(GLcontext context, GLenum mode, GLsizei count, GLenum type,
                               const GLvoid *indices)

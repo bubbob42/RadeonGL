@@ -15,7 +15,7 @@
  * THE GENERATION. An address alone is no key: glBufferData writes new bytes to
  * it, or the storage goes and another buffer gets the memory. Each buffer
  * has a generation, from one counter that never gives a number twice, and
- * takes the next when its bytes change or go after a draw keyed them (drawn).
+ * takes the next when its bytes change or go after a draw has read them.
  * New storage starts at the highest that has gone. A draw's keys carry the
  * HIGHEST generation of the buffers it reads: if the bytes at one address
  * differ between two draws, the buffer there took its number after the first
@@ -25,10 +25,16 @@
  * meshes that never change share the generation 0: several index lists use
  * one block of vertices.
  *
- * WRITTEN AGAIN AND AGAIN. A buffer declared static and refilled for each draw
- * would send its index list, too, with every new generation. After VBO_HOT
- * such writes in frames next to each other it is treated as GL_DYNAMIC_DRAW,
- * as up to 0.77, until VBO_QUIET frames have passed without one.
+ * WRITTEN AGAIN AND AGAIN. New bytes are a new generation, and with it goes to
+ * the card what did not change: the lists of a vertex buffer, the vertices of
+ * an element buffer. That is worth it when the same bytes are drawn often
+ * enough (VBO_WORTH) before the next ones come. After VBO_HOT contents in a row
+ * that were not, the buffer is treated as GL_DYNAMIC_DRAW, as up to 0.77 -- and
+ * as soon as one is, static again, at once. Only draws count, no frames: a
+ * program may refill a buffer once a frame and draw it a hundred times, or draw
+ * for seconds without a frame's end (GLBench; into a framebuffer object).
+ * A buffer that goes while it is hot leaves that to the next new one: deleted
+ * and made anew for each draw is the same.
  *
  * LISTS THAT ARE READ. The arrays static, the list in the program's memory or
  * in a buffer that is not: the vertices still stay on the card, the list goes
@@ -74,7 +80,16 @@ extern const MGLDispatchTable MiniGLDispatchTable;     /* rgl_dispatch.c */
 #define GROUPS      (2UL | 4UL | 8UL | 32UL | 64UL | 0x80000000UL)
 
 #define VBO_HOT     3UL
-#define VBO_QUIET   8UL
+/* Draws of the same bytes that are worth a key. A buffer that turns static in
+ * between costs, at worst, one more sending of what it draws. MEASURED on the
+ * A4000D (GLBench, a draw of 29250 indices and 5929 vertices): the list read 8 ms,
+ * the vertices read for their key 2, sent 8 (coloured) to 32 (lit). A hot vertex
+ * buffer pays list and vertices with each draw, so one draw is worth the
+ * sending; a hot list pays 8 with each and would send all its vertices, worth
+ * one to four draws, eight where a vertex has 2.5 indices and not 5. Behind eight
+ * it is no more than they have cost, whatever comes after them */
+#define VBO_WORTH   8UL
+#define VBO_OTHERS  64UL        /* a power of two (Listed) */
 #define VBO_END     0x7ffffff0UL    /* the counter's last number: nothing is static any more */
 #define VBO_LEAST   12              /* vertices or indices worth a lock (autolock.c AUTOLOCK_MIN) */
 #define VBO_SCAN    8UL             /* a list this short: read, not looked up */
@@ -82,40 +97,45 @@ extern const MGLDispatchTable MiniGLDispatchTable;     /* rgl_dispatch.c */
 #define VBO_GROWN   8192UL          /* a block of Block's grows no further */
 #define VBO_VD      11UL            /* dwords a vertex at most: position, normal, colour, two units */
 
+/* (in the hook they save their registers before the first compare) */
+#ifdef __GNUC__
+#define VBO_COLD __attribute__((noinline))
+#else
+#define VBO_COLD
+#endif
+
 static struct RglVbo *vbo_list = NULL;
 
 /* --- the buffers' generations -------------------------------------------------------- */
 
+/* No list: V31Buf.recent */
+static const struct VboRange no_range = { 0, 0, 0, 0, 0, 0 };
+
 void Vbo_State(struct RglVbo *x, struct V31Buf *b)
 {
-    ULONG st;
-
-    st = (b->usage == GL_STATIC_DRAW && b->data != NULL && !b->mapped && b->hot < VBO_HOT
-          && x->last < VBO_END) ? 1UL : 0UL;
-    if (st != b->st)
-    {
-        b->st = st;
-        x->ok = 0;
-    }
+    b->st = (b->usage == GL_STATIC_DRAW && b->data != NULL && !b->mapped && b->hot < VBO_HOT
+             && x->last < VBO_END) ? 1UL : 0UL;
+    if (b->recent == NULL)
+        b->recent = &no_range;
 }
 
 void Vbo_Written(struct RglVbo *x, struct V31Buf *b)
 {
-    ULONG now;
-
     b->writes++;                    /* its ranges */
     b->range_n = 0;
-    now = x->r->frame;
-    if (b->drawn)
+    b->recent = &no_range;
+    if ((b->seen | b->first) != 0)
     {
-        b->drawn = 0;
-        b->gen = ++x->last;
-        b->hot = (b->hot != 0 && now - b->when <= 1) ? b->hot + 1 : 1;
-        b->when = now;
-        x->ok = 0;
+        /* what it held was drawn: often enough? */
+        if (x->last < VBO_END)
+            x->last++;
+        b->gen = x->last;
+        b->hot = (b->draws >= VBO_WORTH) ? 0 : b->hot + 1;
+        b->seen = 0;
+        b->first = 0;
+        b->draws = 0;
+        b->others = 0;
     }
-    else if (b->hot >= VBO_HOT)
-        b->when = now;
     Vbo_State(x, b);
 }
 
@@ -123,52 +143,60 @@ void Vbo_Written(struct RglVbo *x, struct V31Buf *b)
  * freed and before the new one is drawn */
 void Vbo_Storage(struct RglVbo *x, struct V31Buf *b)
 {
-    ULONG now;
-
     Vbo_Written(x, b);
-    now = x->r->frame;
     if (b->gen > x->freed)
         x->freed = b->gen;
     b->gen = x->freed;
-    /* deleted and made anew for each draw: the new one is as hot */
-    if (now - x->freed_when > 1)
-        x->freed_hot = 0;
-    if (b->hot >= x->freed_hot)
+    if (b->data == NULL && b != &x->up && x->freed_n != 0)
     {
-        x->freed_hot = b->hot;
-        x->freed_when = b->when;
+        /* a new one in the place of a hot one that has gone (Vbo_FreeBuf) */
+        x->freed_n--;
+        if (b->hot < x->freed_hot)
+            b->hot = x->freed_hot;
     }
-    else
-    {
-        b->hot = x->freed_hot;
-        b->when = x->freed_when;
-    }
-    x->ok = 0;
 }
 
-/* hot, but not written for a while: static again? */
-static void Quiet(struct RglVbo *x, struct V31Buf *b)
+/* b is hot, and what it holds has been drawn once more: static again? */
+static void Cool(struct RglVbo *x, struct V31Buf *b)
 {
-    if (b->hot >= VBO_HOT && x->r->frame - b->when > VBO_QUIET)
+    if (b->hot >= VBO_HOT && b->draws >= VBO_WORTH)
     {
         b->hot = 0;
         Vbo_State(x, b);
     }
 }
 
+/* A draw from element buffer b. New bytes in it would send all the vertices it
+ * draws again, so many draws say little: a level may have a hundred parts in
+ * one buffer and draw each once. How often does the first one come again? One
+ * that does not (out of sight, or the program draws more parts than this many)
+ * gives way to a later one, after 64 others, 128, 256 .. */
+static void Listed(struct RglVbo *x, struct V31Buf *b, ULONG key)
+{
+    if (b->usage != GL_STATIC_DRAW)
+        return;
+    if (b->first == 0)
+        b->first = key;
+    if (b->first == key)
+        b->draws++;
+    else if (!b->st)
+    {
+        b->others++;
+        if (b->others >= VBO_OTHERS && (b->others & (b->others - 1)) == 0)
+            b->first = key;
+    }
+    if (!b->st)
+        Cool(x, b);
+}
+
+/* ... its key: where its list and its vertices are (even, never 0) */
+#define LISTED(c, off)  ((off) + (ULONG) (c)->va.ptr)
+
 /* c->static_gen for a generation. Its top bit is never set in the program's
  * own (a count of glHint, of lists and buffer writes). The factor (odd: no two
  * give the same) keeps generations next to each other far apart, as array.c
  * puts the first vertex into the same word with an exclusive or */
-static ULONG Key(struct RglVbo *x, ULONG gen)
-{
-    if (gen != x->key_gen)
-    {
-        x->key_gen = gen;
-        x->key = ((gen * 0x1e3779b1UL) & 0x7fffffffUL) | 0x80000000UL;
-    }
-    return x->key;
-}
+#define KEY(gen)    ((((gen) * 0x1e3779b1UL) & 0x7fffffffUL) | 0x80000000UL)
 
 /* --- the arrays ------------------------------------------------------------------------ */
 
@@ -177,102 +205,105 @@ static const struct CoreArray *Arr(const struct Core *c, ULONG k)
     return (k == 0) ? &c->va : (k == 1) ? &c->ca : (k == 2) ? &c->na : &c->ta[k - 3];
 }
 
-static ULONG On(const struct Core *c)
+/* Array k's pointer has come from b (NULL: into the program's memory), the
+ * core's record is made; set: by a pointer call of its own that took effect,
+ * not by glInterleavedArrays */
+void Vbo_From(struct RglVbo *x, ULONG k, struct V31Buf *b, ULONG set)
 {
-    return c->va.enabled | (c->ca.enabled << 1) | (c->na.enabled << 2)
-         | (c->ta[0].enabled << 3) | (c->ta[1].enabled << 4);
+    const struct CoreArray *a;
+    struct VboFrom *f;
+    ULONG size, at;
+
+    f = &x->from[k];
+    f->b = b;
+    f->same = set ? b : VBO_ASK;
+    f->step = 1;
+    f->room = 0;
+    f->end = 0;
+    f->base = NULL;
+    if (b == NULL || b->data == NULL)
+        return;
+    a = Arr(&x->r->core, k);
+    f->base = b->data;
+    size = a->size * TypeSize(a->type);
+    f->step = (a->stride != 0) ? a->stride : size;
+    if (f->step <= 0xffffUL && size <= b->size)
+    {
+        f->end = b->size - size + 1;
+        /* (the pointer is asked, not the call: one that failed has left the
+         * old one) */
+        at = (ULONG) a->ptr - (ULONG) b->data;
+        if (at < f->end)
+            f->room = f->end - at;
+    }
 }
 
-/* Every array the draw reads in a static buffer? */
-static ULONG Look(struct RglVbo *x)
-{
-    struct Core *c;
-    struct V31Buf *b;
-    struct V31Buf *of[VBO_ARRAYS];
-    const struct CoreArray *a;
-    ULONG on, n, k, gen, size, step, at, others, units;
+/* array k, if it is on: counted, and in a static buffer or not */
+#define LOOK(a, k) \
+    if ((a).enabled) \
+    { \
+        f = &x->from[k]; \
+        b = f->b; \
+        if (b == NULL || b->usage != GL_STATIC_DRAW) \
+            others |= 1UL << (k); \
+        else \
+        { \
+            if (b->seen != serial) \
+            { \
+                b->seen = serial; \
+                b->draws++; \
+            } \
+            if (!b->st) \
+                Cool(x, b); \
+            if (!b->st || f->room == 0) \
+                others |= 1UL << (k); \
+            else \
+            { \
+                on |= 1UL << (k); \
+                if (b->gen > gen) \
+                    gen = b->gen; \
+            } \
+        } \
+    }
 
-    c = &x->r->core;
-    on = On(c);
-    x->on = on;
-    x->ok = VBO_NO;
-    if ((on & 1) == 0)
+/* Every array the draw reads in a static buffer? (For each draw: it counts
+ * them, too) */
+static ULONG Static(struct RglVbo *x, struct Core *c)
+{
+    const struct VboFrom *f;
+    struct V31Buf *b;
+    ULONG gen, on, others, serial;
+
+    if (!c->va.enabled || x->from[0].b == NULL)
         return 0;
-    n = 0;
+    serial = x->serial += 2;
     gen = 0;
+    on = 0;
     others = 0;
-    for (k = 0; k < VBO_ARRAYS; k++)
-    {
-        if (((on >> k) & 1) == 0)
-            continue;
-        a = Arr(c, k);
-        b = x->src[k];
-        if (b != NULL && !b->st)
-            Quiet(x, b);
-        if (b != NULL && b->st)
-        {
-            size = a->size * TypeSize(a->type);
-            step = (a->stride != 0) ? a->stride : size;
-            at = (ULONG) a->ptr - (ULONG) b->data;
-            /* (the pointer is asked, not the call: one that failed has
-             * left the old one) */
-            if (step <= 0xffffUL && size <= b->size && at <= b->size - size)
-            {
-                x->step[n] = step;
-                x->room[n] = b->size - size - at;
-                of[n++] = b;
-                if (b->gen > gen)
-                    gen = b->gen;
-                continue;
-            }
-        }
-        others |= 1UL << k;
-    }
-    if (others != 0)
-    {
-        /* a normal or a coordinate that is on and not read does not matter;
-         * what makes the draw read it changes without a word to this file:
-         * looked at again for the next one. So is a hot buffer */
-        if ((others & 3) != 0)
-        {
-            for (k = 0; k < 2; k++)
-                if (((others >> k) & 1) != 0 && x->src[k] != NULL && x->src[k]->hot >= VBO_HOT)
-                    x->ok = 0;
-            return 0;
-        }
-        x->ok = 0;
-        units = Core_UnitsOn(c);
-        if (((others & 4) != 0 && c->vnorm) || ((others >> 3) & units & 3) != 0)
-            return 0;
-    }
-    else
-        x->ok = VBO_YES;
-    for (k = 0; k < n; k++)
-        of[k]->drawn = 1;
-    x->n = n;
+    LOOK(c->va, 0)
+    LOOK(c->ca, 1)
+    LOOK(c->na, 2)
+    LOOK(c->ta[0], 3)
+    LOOK(c->ta[1], 4)
+    /* a normal or a coordinate that is on and not read does not matter */
+    if (others != 0
+        && ((others & 3) != 0 || ((others & 4) != 0 && c->vnorm) || ((others >> 3) & Core_UnitsOn(c) & 3) != 0))
+        return 0;
+    x->on = on;
     x->gen = gen;
-    x->fits = 0;
     return 1;
 }
 
-static ULONG Static(struct RglVbo *x, const struct Core *c)
-{
-    if (x->ok != 0 && x->on == On(c))
-        return (x->ok == VBO_YES) ? 1UL : 0UL;
-    return Look(x);
-}
-
 /* vertices 0 .. last lie in the buffers (after Static) */
-static ULONG Fits(struct RglVbo *x, ULONG last)
+static ULONG Fits(const struct RglVbo *x, ULONG last)
 {
-    ULONG k;
+    const struct VboFrom *f;
+    ULONG on;
 
-    if (last < x->fits)
-        return 1;
-    for (k = 0; k < x->n; k++)
-        if ((last <= 0xffffUL) ? last * x->step[k] > x->room[k] : x->room[k] / x->step[k] < last)
+    for (on = x->on, f = x->from; on != 0; on >>= 1, f++)
+        if ((on & 1) != 0
+            && ((last <= 0xffffUL) ? last * f->step >= f->room : (f->room - 1) / f->step < last))
             return 0;
-    x->fits = last + 1;
     return 1;
 }
 
@@ -358,6 +389,7 @@ static ULONG Grow(struct V31Buf *b)
 
     if (b->range_n * 2 < b->range_size)
         return 1;
+    b->recent = &no_range;
     was = b->range_size;
     size = (was != 0) ? was * 4 : 8;
     t = (size <= VBO_RANGES) ? (struct VboRange *) AllocVec(size * sizeof(*t), MEMF_ANY | MEMF_CLEAR) : NULL;
@@ -392,6 +424,8 @@ static void Range(struct V31Buf *b, ULONG off, ULONG count, ULONG type, ULONG *l
         {
             *lo = e->lo;
             *hi = e->hi;
+            if (type == GL_UNSIGNED_SHORT)
+                b->recent = e;
             return;
         }
     }
@@ -406,6 +440,8 @@ static void Range(struct V31Buf *b, ULONG off, ULONG count, ULONG type, ULONG *l
         e->hi = *hi;
         e->stamp = b->writes;
         b->range_n++;
+        if (type == GL_UNSIGNED_SHORT)
+            b->recent = e;
     }
 }
 
@@ -421,6 +457,16 @@ static void Err(struct Rgl *r, ULONG e, const char *where)
     }
 }
 
+/* the core has said an error in a draw of elements: the first one's words */
+static void Noted(struct Rgl *r, GLenum type)
+{
+    if (r->err_where == NULL)
+    {
+        r->err_where = "glDrawElements";
+        r->err_arg = type;
+    }
+}
+
 /* a draw of elements as the table would have it without a buffer */
 static void Go(struct Rgl *r, GLenum mode, GLsizei count, GLenum type, const GLvoid *list)
 {
@@ -433,11 +479,13 @@ static void Go(struct Rgl *r, GLenum mode, GLsizei count, GLenum type, const GLv
 /* ... and from the program's memory: with autolock.c's lock while the context
  * has locked nothing itself (rgl31.c AutoDraw, which counts an element
  * buffer among the reasons to ask the table) */
-static void Plain(struct Rgl *r, GLenum mode, GLsizei count, GLenum type, const GLvoid *list)
+static VBO_COLD void Plain(GLcontext context, GLenum mode, GLsizei count, GLenum type, const GLvoid *list)
 {
+    struct Rgl *r;
     struct CoreAuto a;
     ULONG own;
 
+    r = (struct Rgl *) context;
     own = 0;
     if (r->split_min == 0 && (ULONG) count >= core_autoix_least)
         own = Core_AutoElements(&r->core, &a, mode, (LONG) count, type, list);
@@ -531,7 +579,7 @@ static ULONG OwnLock(struct Rgl *r, struct RglVbo *x, GLenum mode, GLsizei count
     c = &r->core;
     if (!Fits(x, (ULONG) c->lock_first + (ULONG) c->lock_count - 1))
         return 0;
-    Take(c, &h, Key(x, gen), indices);
+    Take(c, &h, KEY(gen), indices);
     Go(r, mode, count, type, list);
     Back(c, &h);
     return 1;
@@ -606,7 +654,7 @@ static ULONG Read(struct Rgl *r, struct RglVbo *x, GLenum mode, GLsizei count, c
     if (e == NULL)
         return 0;
     bytes = c->stat_stream_bytes;
-    Take(c, &h, Key(x, x->gen), 0);
+    Take(c, &h, KEY(x->gen), 0);
     Locked(r, x, mode, count, GL_UNSIGNED_SHORT, list, lo, hi - lo + 1);
     Back(c, &h);
     pays = (ULONG) count * 4;
@@ -631,13 +679,14 @@ static void FromMemory(struct Rgl *r, struct RglVbo *x, GLenum mode, GLsizei cou
     ULONG lo, hi, draws;
 
     c = &r->core;
+    /* (in a lock the program's own hints key the list, too) */
     if (count >= VBO_LEAST && count <= 0xffffL && type == GL_UNSIGNED_SHORT && list != NULL
-        && mode <= GL_POLYGON && mode != GL_LINE_LOOP && c->pm_mask == 0 && Keyed(c) && Static(x, c))
+        && mode <= GL_POLYGON && mode != GL_LINE_LOOP && c->pm_mask == 0
+        && (c->lock_count == 0 || !c->static_arrays) && Keyed(c) && Static(x, c))
     {
         if (c->lock_count != 0)
         {
-            /* (under the program's own hints they key the list, too) */
-            if (!c->static_arrays && OwnLock(r, x, mode, count, type, list, x->gen, 0))
+            if (OwnLock(r, x, mode, count, type, list, x->gen, 0))
                 return;
         }
         else
@@ -653,12 +702,12 @@ static void FromMemory(struct Rgl *r, struct RglVbo *x, GLenum mode, GLsizei cou
             }
         }
     }
-    Plain(r, mode, count, type, list);
+    Plain((GLcontext) r, mode, count, type, list);
 }
 
-/* glDrawElements' slot while the task has buffers (rgltable.c AimArrays): an
- * element buffer bound or not */
-void V31_Ebo_GLDrawElements(GLcontext context, GLenum mode, GLsizei count, GLenum type, const GLvoid *indices)
+/* A draw with an element buffer bound, or an array in a buffer: what
+ * V31_Ebo_GLDrawElements leaves */
+static VBO_COLD void Elements(GLcontext context, GLenum mode, GLsizei count, GLenum type, const GLvoid *indices)
 {
     struct Rgl *r;
     struct RglVbo *x;
@@ -668,13 +717,8 @@ void V31_Ebo_GLDrawElements(GLcontext context, GLenum mode, GLsizei count, GLenu
     const GLvoid *list;
     ULONG off, shift, lo, hi, gen, still;
 
-    if ((r = (struct Rgl *) context) == NULL)
-        return;
-    if ((x = r->vbo) == NULL)
-    {
-        Plain(r, mode, count, type, indices);       /* another context of the task has them */
-        return;
-    }
+    r = (struct Rgl *) context;
+    x = r->vbo;
     if ((b = x->eb) == NULL)
     {
         FromMemory(r, x, mode, count, type, indices);
@@ -709,14 +753,13 @@ void V31_Ebo_GLDrawElements(GLcontext context, GLenum mode, GLsizei count, GLenu
         Go(r, mode, count, type, list);
         return;
     }
-    if (!b->st)
-        Quiet(x, b);
     c = &r->core;
-    still = (Keyed(c) && Static(x, c)) ? 1UL : 0UL;
+    still = 0;
     gen = 0;
-    if (still && b->st)
+    if (Keyed(c))
     {
-        b->drawn = 1;
+        Listed(x, b, LISTED(c, off));
+        still = Static(x, c);
         gen = (b->gen > x->gen) ? b->gen : x->gen;
     }
     if (c->lock_count != 0)
@@ -727,13 +770,14 @@ void V31_Ebo_GLDrawElements(GLcontext context, GLenum mode, GLsizei count, GLenu
             Go(r, mode, count, type, list);
         return;
     }
-    if (!still || !Given(x, count, &lo, &hi))
+    /* (a static list's range is found once, for the next draw's way) */
+    if (b->st || !still || !Given(x, count, &lo, &hi))
         Range(b, off, (ULONG) count, type, &lo, &hi);
     if (still && hi <= 0xffffUL && Fits(x, hi))
     {
         if (b->st)
         {
-            Take(c, &h, Key(x, gen), 1);
+            Take(c, &h, KEY(gen), 1);
             Locked(r, x, mode, count, type, list, lo, hi - lo + 1);
             Back(c, &h);
             return;
@@ -787,7 +831,7 @@ static const UWORD *CountUp(struct RglVbo *x, ULONG n)
         if (old != NULL)
             FreeVec(old);
     }
-    x->up.drawn = 1;
+    x->up.first = 1;                    /* drawn */
     return (const UWORD *) (const void *) x->up.data;
 }
 
@@ -855,7 +899,7 @@ static void Vbo_GLDrawArrays(GLcontext context, GLenum mode, GLint first, GLsize
     if (c->lock_count != 0)
     {
         /* the program's lock: arrayrun.c makes the list */
-        Take(c, &h, Key(x, x->gen), 0);
+        Take(c, &h, KEY(x->gen), 0);
         x->next_arrays(context, mode, first, count);
         Back(c, &h);
         return;
@@ -869,7 +913,7 @@ static void Vbo_GLDrawArrays(GLcontext context, GLenum mode, GLint first, GLsize
             return;
         }
         Shift(c, was, (ULONG) first, 0);
-        Take(c, &h, Key(x, (x->up.gen > x->gen) ? x->up.gen : x->gen), 1);
+        Take(c, &h, KEY((x->up.gen > x->gen) ? x->up.gen : x->gen), 1);
         Locked(r, x, mode, count, GL_UNSIGNED_SHORT, list, 0, (ULONG) count);
         Back(c, &h);
         Shift(c, was, 0, 1);
@@ -878,7 +922,7 @@ static void Vbo_GLDrawArrays(GLcontext context, GLenum mode, GLint first, GLsize
     {
         /* in pieces (arraysplit.c), each a block of its own on the card */
         Shift(c, was, (ULONG) first, 0);
-        Take(c, &h, Key(x, x->gen), 0);
+        Take(c, &h, KEY(x->gen), 0);
         t = Table();
         t->GLLockArrays(context, 0, count);
         x->next_arrays(context, mode, 0, count);    /* (the lock has aimed the table) */
@@ -896,18 +940,24 @@ static void Vbo_GLMultiDrawArrays(GLcontext context, GLenum mode, const GLint *f
     struct RglVbo *x;
     struct Core *c;
     const struct RglVbo *o;
+    ULONG still;
     GLsizei i;
 
     if ((c = (struct Core *) context) == NULL)
         return;
     x = ((struct Rgl *) context)->vbo;
-    if (x == NULL || primcount <= 0 || first == NULL || count == NULL || c->pm_mask != 0
-        || !Keyed(c) || !Static(x, c))
+    still = 0;
+    /* (a hot buffer counts each of them, too: as many as are worth it) */
+    if (x != NULL && first != NULL && count != NULL && c->pm_mask == 0 && Keyed(c))
+        for (i = 0; i < primcount && i < (GLsizei) VBO_WORTH && !still; i++)
+            still = Static(x, c);
+    if (!still)
     {
         if ((o = Next(x)) != NULL)
             o->next_multi(context, mode, first, count, primcount);
         return;
     }
+    x->serial -= 2;                     /* (counted with the first of them) */
     for (i = 0; i < primcount; i++)
         Vbo_GLDrawArrays(context, mode, first[i], count[i]);
 }
@@ -944,6 +994,10 @@ void Vbo_Slots(struct RglVbo *x, MGLDispatchTable *t)
 {
     x->table = t;
     t->GLDrawRangeElements = Vbo_GLDrawRangeElements;
+    t->GLVertexPointer = Vbo_GLVertexPointer;
+    t->GLColorPointer = Vbo_GLColorPointer;
+    t->GLNormalPointer = Vbo_GLNormalPointer;
+    t->GLTexCoordPointer = Vbo_GLTexCoordPointer;
     core31_tab_used = 1;                /* rgltable.c asks V31_Want, and V31_Aim comes here */
     Rgltab_Arm(&x->r->core);
     Rgltab_TableReset(x->r);
@@ -963,6 +1017,180 @@ void Vbo_Again(void)
         Rgltab_TableReset(o->r);
 }
 
+/* --- the short way ------------------------------------------------------------------------ */
+
+/* (these five behind all that is not on it: 1.7 KB further back the 68060's
+ * code cache holds them beside the core's draw. By a trace of GLBench's small
+ * draws: 60 misses in six rows, 100 in front of it) */
+
+/* array k, if it is on: in a static buffer, vertex hi too? (room is 0 while
+ * there is none) */
+#define FROM(a, k) \
+    if ((a).enabled) \
+    { \
+        f = &x->from[k]; \
+        if (hi * f->step >= f->room) \
+            goto other; \
+        s = f->b; \
+        if (!s->st) \
+            goto other; \
+        if (s->gen > gen) \
+            gen = s->gen; \
+        if (s->seen != serial) \
+        { \
+            s->seen = serial; \
+            s->draws++; \
+        } \
+    }
+
+/* glDrawElements' slot while the task has buffers (rgltable.c AimArrays), in as
+ * few steps as they can be for two draws: with nothing in a buffer, in the
+ * program's own lock; and the one this file is for, arrays and list in static
+ * buffers, a list drawn before, no lock, no hints of the program's, no
+ * group of the table's. The others: Plain, Elements */
+void V31_Ebo_GLDrawElements(GLcontext context, GLenum mode, GLsizei count, GLenum type, const GLvoid *indices)
+{
+    struct Core *c;
+    struct RglVbo *x;
+    struct V31Buf *b;
+    struct V31Buf *s;
+    const struct VboRange *e;
+    const struct VboFrom *f;
+    ULONG gen, hi, n, serial, was;
+
+    if (context == NULL)
+        return;
+    c = (struct Core *) context;
+    x = ((struct Rgl *) context)->vbo;
+    if (x == NULL || ((b = x->eb) == NULL && x->from[0].b == NULL))
+    {
+        if (c->lock_count == 0 || (((struct Rgl *) context)->tab_hooks & GROUPS) != 0)
+        {
+            Plain(context, mode, count, type, indices);
+            return;
+        }
+        Core_DrawElements(c, mode, count, type, indices);
+        goto drawn;
+    }
+    if (b == NULL || !b->st || type != GL_UNSIGNED_SHORT)
+        goto slow;
+    e = b->recent;
+    if (e->off != (ULONG) indices || e->count != (ULONG) count)
+    {
+        if (b->range == NULL)
+            goto slow;
+        e = Entry(b, (ULONG) indices, (ULONG) count, type);
+        if (e->stamp != b->writes)
+            goto slow;
+        b->recent = e;
+    }
+    hi = e->hi;
+    n = hi - e->lo + 1;
+    if (n > x->split_min || (((struct Rgl *) context)->tab_hooks & GROUPS) != 0
+        || ((ULONG) c->lock_count | c->wide_on | c->static_arrays | c->static_indices | c->static_tag
+            | c->dynamic_arrays) != 0)
+        goto slow;
+    gen = b->gen;
+    serial = x->serial += 2;
+    FROM(c->va, 0)
+    FROM(c->ca, 1)
+    FROM(c->na, 2)
+    FROM(c->ta[0], 3)
+    FROM(c->ta[1], 4)
+    was = LISTED(c, (ULONG) indices);
+    if (b->first == 0)
+        b->first = was;
+    b->draws += (b->first == was) ? 1UL : 0UL;
+    was = c->static_gen;
+    c->static_gen = KEY(gen);
+    c->static_arrays = 1;
+    c->static_indices = 1;
+    c->lk_valid = 0;
+    c->lock_first = (LONG) e->lo;
+    c->lock_count = (LONG) n;
+    Core_DrawElements(c, mode, count, type, b->data + (ULONG) indices);
+    c->lock_count = 0;
+    c->static_indices = 0;
+    c->static_arrays = 0;
+    c->static_gen = was;
+drawn:
+    if (c->error != 0)
+        Noted((struct Rgl *) context, type);
+    return;
+other:
+    x->serial -= 2;                     /* Static counts this draw */
+slow:
+    Elements(context, mode, count, type, indices);
+}
+
+/* --- the pointers ------------------------------------------------------------------------- */
+
+/* glVertexPointer and the others, from the first buffer bound on: what a program
+ * calls in front of every draw. What came from where is rgl31.c's record
+ * (V31_Pointer). It need not hear of a pointer into the same buffer again, or
+ * into the program's memory again (same: NULL, base and end 0), in the format
+ * the core has: that one is right, or the core would not have it */
+#define POINTER(k, a, format) \
+    if (context != NULL && (x = ((struct Rgl *) context)->vbo) != NULL) \
+    { \
+        f = &x->from[k]; \
+        if (x->ab == f->same && (format) && (a).type == type && (a).stride == (ULONG) stride) \
+        { \
+            f->room = ((ULONG) p < f->end) ? f->end - (ULONG) p : 0; \
+            (a).ptr = f->base + (ULONG) p; \
+            c->lk_valid = 0; \
+            return; \
+        } \
+    }
+
+void Vbo_GLVertexPointer(GLcontext context, GLint size, GLenum type, GLsizei stride, const GLvoid *p)
+{
+    struct Core *c;
+    struct RglVbo *x;
+    struct VboFrom *f;
+
+    c = (struct Core *) context;
+    POINTER(0, c->va, c->va.size == (ULONG) size)
+    V31_Pointer((struct Rgl *) context, 0, size, type, stride, p);
+}
+
+void Vbo_GLColorPointer(GLcontext context, GLint size, GLenum type, GLsizei stride, const GLvoid *p)
+{
+    struct Core *c;
+    struct RglVbo *x;
+    struct VboFrom *f;
+
+    c = (struct Core *) context;
+    POINTER(1, c->ca, c->ca.size == (ULONG) size)
+    V31_Pointer((struct Rgl *) context, 1, size, type, stride, p);
+}
+
+void Vbo_GLNormalPointer(GLcontext context, GLenum type, GLsizei stride, const GLvoid *p)
+{
+    struct Core *c;
+    struct RglVbo *x;
+    struct VboFrom *f;
+
+    c = (struct Core *) context;
+    POINTER(2, c->na, c->na.size == 3)
+    V31_Pointer((struct Rgl *) context, 2, 3, type, stride, p);
+}
+
+void Vbo_GLTexCoordPointer(GLcontext context, GLint size, GLenum type, GLsizei stride, const GLvoid *p)
+{
+    struct Core *c;
+    struct RglVbo *x;
+    struct VboFrom *f;
+    struct CoreArray *a;
+
+    if (context == NULL)
+        return;
+    c = (struct Core *) context;
+    a = &c->ta[c->client_unit];
+    POINTER(3 + c->client_unit, *a, a->size == (ULONG) size)
+    V31_Pointer((struct Rgl *) context, 3 + c->client_unit, size, type, stride, p);
+}
+
 /* --- a context's --------------------------------------------------------------------------- */
 
 struct RglVbo *Vbo_Make(struct Rgl *r, struct V31Ctx *v)
@@ -974,7 +1202,7 @@ struct RglVbo *Vbo_Make(struct Rgl *r, struct V31Ctx *v)
         return NULL;
     x->r = r;
     x->v = v;
-    x->key = 0x80000000UL;              /* Key(0) */
+    x->serial = 1;
     x->up.usage = GL_STATIC_DRAW;
     x->split_min = Core_SplitMin(&r->core);
     Forbid();
@@ -987,7 +1215,13 @@ struct RglVbo *Vbo_Make(struct Rgl *r, struct V31Ctx *v)
 
 void Vbo_FreeBuf(struct RglVbo *x, struct V31Buf *b)
 {
-    (void) x;
+    if (b->hot != 0)
+    {
+        /* for the next new one (Vbo_Storage) */
+        if (x->freed_n == 0 || b->hot > x->freed_hot)
+            x->freed_hot = b->hot;
+        x->freed_n++;
+    }
     if (b->data != NULL)
         FreeVec(b->data);
     if (b->range != NULL)
