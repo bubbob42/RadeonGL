@@ -1120,7 +1120,7 @@ static ULONG Allocate13(struct Core *c, struct CoreTex *t, ULONG w, ULONG h, ULO
             break;
     }
     t->face_bytes = total;          /* a multiple of 32: every row is */
-    off = Heap_Alloc(c, t->cube ? 6 * total : total, 32);
+    off = Core_TexAlloc(c, t->cube ? 6 * total : total, 32);     /* the upload cache gives way */
     if (off == 0xffffffffUL)
         return GL_OUT_OF_MEMORY;
     t->gpu = c->heap.gpu + off;

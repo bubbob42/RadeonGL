@@ -34,6 +34,7 @@ ULONG Core_UFull(struct Core *c, ULONG next);    /* arraylit.c: UAlloc found no 
 ULONG Core_UTables(struct Core *c, ULONG bytes);    /* entries, slots, ghosts for bytes: FALSE if refused */
 void  Core_UTablesFree(struct Core *c);
 void  Core_UMissed(struct Core *c, const ULONG *vh, const ULONG *ih, ULONG refused);
+ULONG Core_UGrow(struct Core *c, ULONG full);       /* a grow, if one is due and there is room: TRUE if it grew */
 /* R4, texview.c: glTexImage2D(GL_RGL_BITMAP_VIEW) into t (released
  * already), and a view's texture given back (from Release) */
 void  Core_TexView(struct Core *c, struct CoreTex *t, LONG internal, LONG w, LONG h, const void *view);

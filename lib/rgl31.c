@@ -3296,7 +3296,10 @@ void Hook_GLBindRenderbuffer(GLcontext context, GLenum target, GLuint name)
 static void RbStorageFree(struct V31Ctx *v, struct V31Rb *rb)
 {
     if (rb->off != 0xffffffffUL)
+    {
         Heap_Free(&v->r->core, rb->off);
+        v->r->core.ug_busy = v->r->core.epoch;      /* the GPU may still write it (ucgrow.c) */
+    }
     rb->off = 0xffffffffUL;
 }
 
@@ -3403,7 +3406,7 @@ void Hook_GLRenderbufferStorage(GLcontext context, GLenum target, GLenum fmt, GL
     {
         pitch = ((ULONG) w + 63) & ~63UL;
         bytes = pitch * (((ULONG) h + 15) & ~15UL) * 2;
-        off = Heap_Alloc(&v->r->core, bytes, 4096);
+        off = Core_TexAlloc(&v->r->core, bytes, 4096);      /* the upload cache gives way */
         if (off == 0xffffffffUL)
         {
             Err(v->r, GL_OUT_OF_MEMORY, "glRenderbufferStorageEXT (texture heap full)");

@@ -649,9 +649,11 @@ editor's Use sets a default over a saved value.
     0 sends every vertex again in every frame (for comparing only). A
     number from 1 to 256 fixes the cache at that many MB of card memory.
     On, it starts at 4 MB (2 or 1 when card memory or fast RAM has no
-    room for 4), doubles while it keeps dropping what a program sends
-    again and card memory is free, and gives memory back when a texture
-    finds no room: half at a time down to 1 MB, then all of it (a
+    room for 4) and grows as soon as a scene needs more than it holds, to
+    at most twice its size at a time and never into more than half of the
+    card memory that is free: the rest is for textures. It gives memory
+    back when a texture finds no room: half at a time down to 1 MB, then
+    all of it, and does not grow again for 300 frames after that (a
     missing texture is worse than a slower frame). Given up, it stays
     off for the rest of the program.
 

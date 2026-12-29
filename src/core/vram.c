@@ -8,13 +8,6 @@
 
 #include "core.h"
 
-struct CoreHeapBlock
-{
-    struct CoreHeapBlock *next;
-    ULONG offset;
-    ULONG size;
-};
-
 LONG Heap_Init(struct CoreHeap *h, ULONG gpu, ULONG *cpu, ULONG size)
 {
     h->gpu = gpu;

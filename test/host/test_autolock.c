@@ -602,7 +602,8 @@ static ULONG May(ULONG at)
         || F(da_ix) || F(da_ix_n) || F(blend_since)
         || F(stat_prims) || F(stat_verts) || F(stat_splits) || F(stat_state_emits) || F(stat_idle_waits)
         || F(stat_lock_uploads) || F(stat_lock_draws) || F(stat_stream_wraps) || F(stat_unit_waits)
-        || F(stat_stream_bytes) || F(stat_dyn_v) || F(epoch) || F(stat_vram_lost);
+        || F(stat_stream_bytes) || F(stat_dyn_v) || F(epoch) || F(stat_vram_lost)
+        || F(ug_sent);          /* stat_stream_bytes at the last miss */
 #undef F
 }
 

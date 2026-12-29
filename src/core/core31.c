@@ -1516,7 +1516,10 @@ void Core31_FboOff(struct Core *c)
         t->use_epoch = c->epoch;        /* an upload into it waits for the GPU (Core_TexHazard) */
     }
     if (x->fbo_zown)
+    {
         Heap_Free(c, x->fbo_zoff);
+        c->ug_busy = c->epoch;      /* the GPU may still write it (ucgrow.c) */
+    }
     x->fbo_zown = 0;
     x->fbo_zoff = 0xffffffffUL;
     x->fbo_on = 0;
@@ -1705,6 +1708,7 @@ static ULONG Repoint(struct Core *c, struct Core31X *x)
     {
         bytes = c->target.depth_pitch * ((c->target.height + 15) & ~15UL) * 4;
         Heap_Free(c, x->z24_off);
+        c->ug_busy = c->epoch;          /* (as Core31_FboOff) */
         off = Heap_Alloc(c, bytes, 4096);
         if (off == 0xffffffffUL)
         {
@@ -2315,7 +2319,7 @@ void Core31_CompressedTexImage2D(struct Core *c, ULONG target, LONG level, ULONG
                 if (lw == 1 && lh == 1)
                     break;
             }
-            off = Heap_Alloc(c, total, 32);
+            off = Core_TexAlloc(c, total, 32);      /* the upload cache gives way */
             if (off == 0xffffffffUL)
             {
                 t->levels = 0;

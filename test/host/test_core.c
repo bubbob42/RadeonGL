@@ -35,11 +35,13 @@ static ULONG vram[BIG_SIZE / 4];
 static ULONG heap_gpu = TEX_GPU;    /* the heap Fresh gives the core (BIG_* for the */
 static ULONG heap_size = TEX_SIZE;  /* growing cache's tests, TEX_* for every other) */
 static ULONG raw_fail_from;         /* HostAllocRaw refuses this many bytes and more (0: never) */
+static ULONG raw_fail_once;         /* ... or its next call alone */
 static struct Core core;
 static struct R2Cs cs;
 static ULONG idle_waits;
 static ULONG vram_held;         /* a VRAM hook's lock is held now */
 static ULONG idle_in_lock;      /* idle waits (flushes) while one was */
+static void (*idle_hook)(void); /* called at an idle wait: what was emitted has been drawn */
 
 static APTR HostAlloc(APTR env, ULONG size)
 {
@@ -57,6 +59,11 @@ static APTR HostAllocRaw(APTR env, ULONG size)
     (void) env;
     if (raw_fail_from != 0 && size >= raw_fail_from)
         return NULL;
+    if (raw_fail_once)
+    {
+        raw_fail_once = 0;
+        return NULL;
+    }
     p = malloc(size);
     if (p != NULL)
         memset(p, 0xa5, size);
@@ -76,6 +83,8 @@ static LONG HostIdle(APTR env)
     idle_waits++;
     if (vram_held)
         idle_in_lock++;
+    if (idle_hook != NULL)
+        idle_hook();
     return 0;
 }
 
@@ -5071,6 +5080,7 @@ static void UgBig(void)
     heap_gpu = BIG_GPU;
     heap_size = BIG_SIZE;
     Fresh(1);
+    Core_UCacheTop(&core);              /* as the library's creators (rglread.c Born) */
     for (i = 0; i < UG_BV; i++)
         ug_idx[i] = (UWORD) i;
     for (b = 0; b < UG_NB; b++)
@@ -5145,7 +5155,7 @@ static ULONG UgBlocks(void)
 
 static void test_ucache_grow(void)
 {
-    ULONG nb, f, grew, m;
+    ULONG nb, f, m;
     LONG err;
     ULONG i, shr;
 
@@ -5154,26 +5164,22 @@ static void test_ucache_grow(void)
     CHECK_INT(core.ucache_start, CORE_UCACHE_BYTES);
     CHECK_INT(core.uq_mask + 1, CORE_UQ);
     CHECK_INT(core.uslot_mask + 1, CORE_USLOTS);
+    CHECK_INT(core.ucache_off, BIG_SIZE - CORE_UCACHE_BYTES);
     nb = UgBlocks();
-    /* the cycle thrashes 4 MB: capacity misses, a grow after 8 frames */
-    grew = 0;
-    for (f = 0; f < 30 && grew == 0; f++)
-    {
-        (void) UgFrame(nb, 0);
-        if (core.stat_uc_grows != 0)
-            grew = f + 1;
-    }
-    CHECK(grew >= 8 && grew <= 12);
-    CHECK(core.stat_uc_cap > 0);
+    /* the first frame that draws more than 4 MB finds the ring full of its
+     * own blocks, and the program has promised they stay: it grows there */
+    (void) UgFrame(nb, 0);
+    CHECK_INT(core.stat_uc_cap, 0);
     CHECK_INT(core.stat_uc_grows, 1);
     CHECK_INT(core.ucache_size, 2 * CORE_UCACHE_BYTES);
     CHECK_INT(core.ucache_max, 2 * CORE_UCACHE_BYTES);
     CHECK_INT(core.uq_mask + 1, 2 * CORE_UQ);
     CHECK_INT(core.uslot_mask + 1, 2 * CORE_USLOTS);
-    /* empty after the grow: one frame fills it, then everything hits */
-    (void) UgFrame(nb, 0);
+    CHECK_INT(core.ucache_off, BIG_SIZE - 2 * CORE_UCACHE_BYTES);
+    /* nothing lost in the grow: only the block that found it full misses */
     m = UgFrame(nb, 0);
-    CHECK_INT(m, 0);
+    CHECK_INT(m, 1);
+    CHECK_INT(UgFrame(nb, 0), 0);
     CHECK_INT(UgFrame(nb, 0), 0);
     CHECK_INT(core.stat_uc_grows, 1);                       /* and no more */
 
@@ -5194,15 +5200,18 @@ static void test_ucache_grow(void)
     Core_BindTexture(&core, GL_TEXTURE_2D, 0);
     (void) UgFrame(nb, 0);                  /* draws still clean, from the smaller cache */
 
-    /* calm over (forced), the cycle thrashes again: a grow is tried and
-     * refused, the heap has no block twice the cache's size */
+    /* calm over (forced), the cycle thrashes again: it takes half of what
+     * the textures left free below it; the next grow, for the rest of the
+     * set, is refused */
     core.ug_calm = 0;
+    m = core.heap.size - core.heap.used;
     for (f = 0; f < 12; f++)
         (void) UgFrame(nb, 0);
-    CHECK_INT(core.stat_uc_grows, 1);
-    CHECK(core.stat_uc_refused >= 1);
+    CHECK_INT(core.stat_uc_grows, 2);
+    CHECK_INT(core.stat_uc_refused, 1);
     CHECK_INT(core.ug_why, UG_HEAP);
-    CHECK_INT(core.ucache_size, CORE_UCACHE_BYTES);
+    CHECK(core.ucache_size > CORE_UCACHE_BYTES && core.ucache_size < 2 * CORE_UCACHE_BYTES);
+    CHECK(core.heap.size - core.heap.used >= m / 2);
 
     /* more textures: below the start now (2026-11-21, Zod Engine's black
      * floor): half, half again down to CORE_UCACHE_MIN, then off; every
@@ -5220,7 +5229,7 @@ static void test_ucache_grow(void)
         }
     }
     CHECK_INT(err, GL_OUT_OF_MEMORY);       /* full only with the cache gone */
-    CHECK_INT(core.stat_uc_shrinks, 4);     /* 8 -> 4 -> 2 -> 1 MB -> off */
+    CHECK_INT(core.stat_uc_shrinks, 5);     /* 8 -> 4 MB; 5.7 -> 2.8 -> 1.4 -> 1 MB -> off */
     CHECK_INT(core.ucache_on, 0);
     CHECK_INT(core.ucache_size, 0);
     CHECK(core.uq == NULL && core.uslot == NULL && core.ughost == NULL);
@@ -5231,7 +5240,7 @@ static void test_ucache_grow(void)
     for (f = 0; f < 12; f++)
         (void) UgFrame(nb, 0);
     CHECK_INT(core.ucache_on, 0);           /* off stays off */
-    CHECK_INT(core.stat_uc_grows, 1);
+    CHECK_INT(core.stat_uc_grows, 2);
     UgDefault();
 }
 
@@ -5267,6 +5276,7 @@ static void test_ucache_yields(void)
     heap_gpu = BIG_GPU;
     heap_size = 16UL << 20;
     Fresh(1);
+    Core_UCacheTop(&core);
     CHECK_INT(core.ucache_size, CORE_UCACHE_BYTES);
     n = UgFill(&shr);
     CHECK_INT(core.stat_uc_hits + core.stat_uc_misses, 0);
@@ -5279,6 +5289,7 @@ static void test_ucache_yields(void)
     heap_gpu = BIG_GPU;
     heap_size = 16UL << 20;
     Fresh(1);
+    Core_UCacheTop(&core);
     core.no_ucache = 1;
     n = UgFill(&shr);
     CHECK_INT(shr, 1);
@@ -5289,6 +5300,7 @@ static void test_ucache_yields(void)
     heap_gpu = BIG_GPU;
     heap_size = 16UL << 20;
     Fresh(1);
+    Core_UCacheTop(&core);
     Core_UCacheFix(&core, 2UL << 20);
     n = UgFill(&shr);
     CHECK_INT(shr, 0);
@@ -5363,7 +5375,7 @@ static void test_ucache_refused_fixed(void)
  * draw what GL draws (the flush copies from the new mirror) */
 static void test_ucache_grow_staged(void)
 {
-    ULONG d, i, n, frame;
+    ULONG d, i, n, frame, misses;
     ULONG *old;
 
     heap_gpu = BIG_GPU;
@@ -5371,21 +5383,23 @@ static void test_ucache_grow_staged(void)
     UcSetup();
     vram_now = vram;
     Core_SetVram(&core, HostVramBegin, HostVramEnd, staging);
+    Core_UCacheTop(&core);
     CHECK_INT(core.ustaged, 1);
     CHECK_INT(core.ucache_size, CORE_UCACHE_BYTES);
     old = core.ushadow;
+    misses = 0;
     for (frame = 0; frame < 6; frame++)
     {
         if (frame == 3)
         {
-            /* as if the frames before had thrashed it (test_ucache_grow) */
-            core.ug_run = 7;
-            core.stat_uc_cap += 100;
+            /* as if the frames before had sent much of it again */
+            core.ug_again = CORE_UCACHE_BYTES;
             Core_UCacheFrame(&core);
             CHECK_INT(core.stat_uc_grows, 1);
             CHECK_INT(core.ucache_size, 2 * CORE_UCACHE_BYTES);
             CHECK(core.ushadow != NULL && core.ushadow != old);
             CHECK_INT((ULONG) ((size_t) core.ushadow & 15), 0);
+            misses = core.stat_uc_misses;
         }
         collect_from = (ULONG) (cs.ptr - stream);
         n = 0;
@@ -5400,10 +5414,764 @@ static void test_ucache_grow_staged(void)
         Core_GpuIdle(&core);
     }
     collect_from = 0;
+    CHECK_INT(core.stat_uc_misses, misses);     /* the entries came along */
     CHECK_INT(core.stat_stream_wraps, 0);
     CHECK_INT(Core_GetError(&core), GL_NO_ERROR);
     vram_now = NULL;
     UgDefault();
+}
+
+/* --- The cache grows before the frames stall (2026-12-29) -------------------------
+ *
+ * GLBench's The Valley on the A4000D: 7 MB of static meshes drawn in a
+ * frame, some twice, and a 4 MB cache that sent up to 14.5 MB a frame over
+ * the bus for nine frames before it grew. These run such patterns and look
+ * at two things. What was sent AGAIN (a static block that had been sent
+ * before): no frame may send more than a quarter of what it draws. And the
+ * bytes: every draw's vertices and indices, where its packets say they are,
+ * read when the GPU may be reading them LAST -- at the next wait for it, or
+ * at the frame's end -- so a block written over too early, or left behind
+ * by a grow, a shrink or the staged copy, shows. */
+#define UP_BV   4000            /* vertices of a static block: 64,000 bytes */
+#define UP_SH   64              /* the next one starts so many further on: its own bytes */
+#define UP_NB   300
+#define UP_NX   1200            /* ... and its indices, one further on each */
+#define UP_NV   300             /* vertices of a block of new data (a model): 7,200 bytes */
+#define UP_ND   1024
+
+static float up_pos[(UP_BV + UP_NB * UP_SH) * 3];
+static ULONG up_want[(UP_BV + UP_NB * UP_SH) * 4];
+static UWORD up_ix[UP_NX + UP_NB + 1];
+static ULONG up_mod[UP_NV * 6];         /* x y z, argb, s t */
+static UBYTE up_seen[UP_NB];
+static ULONG up_infr[UP_NB];            /* the frame + 1 it was last drawn in */
+static struct { ULONG v, i, block, id; } up_draw[UP_ND];
+static ULONG up_n;
+static ULONG up_from;                   /* checked up to here */
+static struct R2ChkState up_st;
+static ULONG up_bad_bytes, up_bad_packets, up_disorder;     /* all to stay 0 */
+static ULONG up_id, up_frame;
+static ULONG up_set, up_again;          /* this frame: bytes of its distinct blocks, sent again */
+static ULONG up_stalls, up_worst, up_total;     /* frames over a quarter, the worst, all */
+
+static void UpModel(ULONG id, ULONG *m)
+{
+    ULONG i;
+    float f;
+
+    for (i = 0; i < UP_NV; i++, m += 6)
+    {
+        f = (float) (i % 17) * 0.05f;           memcpy(&m[0], &f, 4);
+        f = (float) (i % 23) * 0.04f;           memcpy(&m[1], &f, 4);
+        f = (float) (id * 512 + i) * 0.001f;    memcpy(&m[2], &f, 4);
+        ((UBYTE *) &m[3])[0] = 255;
+        ((UBYTE *) &m[3])[1] = (UBYTE) id;
+        ((UBYTE *) &m[3])[2] = (UBYTE) (id >> 8);
+        ((UBYTE *) &m[3])[3] = (UBYTE) i;
+        f = (float) i;                          memcpy(&m[4], &f, 4);
+        f = (float) id;                         memcpy(&m[5], &f, 4);
+    }
+}
+
+/* Everything emitted has been drawn now, the last draw not before now */
+static void UpCheck(void)
+{
+    static ULONG m[UP_NV * 6];
+    struct R2ChkCfg cfg;
+    struct R2ChkError err;
+    const ULONG *v;
+    const UBYTE *b;
+    ULONG d, k, col;
+    int ok;
+
+    if (core.ustaged)
+        HostFlushStaged();
+    Cfg(&cfg);
+    if (R2Chk_Run(&cfg, &up_st, stream + up_from, (ULONG) (cs.ptr - stream) - up_from, cs.swap, up_from, &err)
+        != R2CE_OK)
+        up_bad_packets++;
+    up_from = (ULONG) (cs.ptr - stream);
+    for (d = 0; d < up_n; d++)
+    {
+        ok = up_draw[d].v >= heap_gpu && up_draw[d].i >= heap_gpu
+          && up_draw[d].v - heap_gpu < heap_size && up_draw[d].i - heap_gpu < heap_size;
+        if (ok)
+        {
+            v = &vram[(up_draw[d].v - heap_gpu) / 4];
+            if (up_draw[d].block != 0)
+                ok = memcmp(v, up_want + (up_draw[d].block - 1) * UP_SH * 4, UP_BV * 16) == 0;
+            else
+            {
+                UpModel(up_draw[d].id, m);
+                for (k = 0; k < UP_NV * 6; k++)
+                {
+                    b = (const UBYTE *) &m[k];
+                    col = ((ULONG) b[1] << 24) | ((ULONG) b[2] << 16) | ((ULONG) b[3] << 8) | b[0];
+                    if (v[k] != (k % 6 == 3 ? col : R2_OUT(&cs, m[k])))
+                        ok = 0;
+                }
+            }
+            v = &vram[(up_draw[d].i - heap_gpu) / 4];
+            col = up_draw[d].block;             /* its first index in up_ix */
+            for (k = 0; k < (up_draw[d].block != 0 ? UP_NX : UP_NV) / 2; k++)
+                if (v[k] != R2_OUT(&cs, ((ULONG) up_ix[col + k * 2 + 1] << 16) | up_ix[col + k * 2]))
+                    ok = 0;
+        }
+        if (!ok)
+            up_bad_bytes++;
+    }
+    up_n = 0;
+}
+
+static void UpStart(ULONG heap, ULONG staged)
+{
+    static UBYTE texel[2 * 2 * 4];
+    ULONG i;
+    float f;
+
+    heap_gpu = BIG_GPU;
+    heap_size = heap;
+    idle_hook = NULL;
+    Fresh(1);
+    if (up_want[3] == 0)
+        for (i = 0; i < UP_BV + UP_NB * UP_SH; i++)
+        {
+            f = up_pos[i * 3 + 0] = (float) (i % 101) * 0.01f - 0.5f;
+            up_want[i * 4 + 0] = R2_OUT(&cs, R2Cs_FloatBits(f));
+            f = up_pos[i * 3 + 1] = (float) (i % 89) * 0.01f - 0.5f;
+            up_want[i * 4 + 1] = R2_OUT(&cs, R2Cs_FloatBits(f));
+            f = up_pos[i * 3 + 2] = (float) i * 0.0001f;
+            up_want[i * 4 + 2] = R2_OUT(&cs, R2Cs_FloatBits(f));
+            up_want[i * 4 + 3] = 0xffffffffUL;
+        }
+    for (i = 0; i < UP_NX + UP_NB + 1; i++)
+        up_ix[i] = (UWORD) ((i * i) % UP_NV);
+    memset(vram, 0x55, heap_size);
+    vram_now = vram;
+    if (staged)
+        Core_SetVram(&core, HostVramBegin, HostVramEnd, staging);
+    Core_UCacheTop(&core);
+    Core_Viewport(&core, 0, 0, W_, H_);
+    Core_TexParameteri(&core, GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    Core_BindTexture(&core, GL_TEXTURE_2D, 1);
+    Core_TexImage2D(&core, GL_TEXTURE_2D, 0, 4, 2, 2, 0, GL_RGBA, GL_UNSIGNED_BYTE, texel);
+    Core_EnableClientState(&core, GL_VERTEX_ARRAY, 1);
+    Core_ColorPointer(&core, 4, MGL_UBYTE_ARGB, 24, up_mod + 3);
+    Core_TexCoordPointer(&core, 2, GL_FLOAT, 24, up_mod + 4);
+    Core_Hint(&core, GL_RGL_STATIC_ARRAYS_HINT, GL_NICEST);
+    memset(up_seen, 0, sizeof(up_seen));
+    memset(up_infr, 0, sizeof(up_infr));
+    R2Chk_Reset(&up_st);
+    up_n = up_from = up_frame = up_id = 0;
+    up_set = up_again = up_stalls = up_worst = up_total = 0;
+    idle_hook = UpCheck;
+}
+
+static void UpEnd(void)
+{
+    idle_hook = NULL;
+    vram_now = NULL;
+    CHECK_INT(up_bad_bytes, 0);
+    CHECK_INT(up_bad_packets, 0);
+    CHECK_INT(up_disorder, 0);
+    CHECK_INT(Core_GetError(&core), GL_NO_ERROR);
+    up_bad_bytes = up_bad_packets = up_disorder = 0;
+    UgDefault();
+}
+
+/* The packets of the draw just made: LOAD_VBPNTR for one array, then
+ * R2E_DrawIndexed's eight dwords */
+static void UpNote(ULONG block, ULONG id)
+{
+    const ULONG *p;
+
+    p = cs.ptr - 12;
+    if (up_n == UP_ND || p < stream || p[0] != R2_OUT(&cs, R2_PKT3(R2_OP_3D_LOAD_VBPNTR, 2))
+        || p[8] != R2_OUT(&cs, R2_PKT3(R2_OP_INDX_BUFFER, 2)))
+    {
+        up_bad_packets++;
+        return;
+    }
+    up_draw[up_n].v = R2_OUT(&cs, p[3]);
+    up_draw[up_n].i = R2_OUT(&cs, p[10]);
+    up_draw[up_n].block = block;
+    up_draw[up_n].id = id;
+    up_n++;
+}
+
+static void UpStatic(ULONG b)
+{
+    ULONG w;
+
+    w = core.stat_stream_bytes;
+    Core_VertexPointer(&core, 3, GL_FLOAT, 0, up_pos + b * UP_SH * 3);
+    Core_LockArrays(&core, 0, UP_BV);
+    Core_DrawElements(&core, GL_TRIANGLES, UP_NX, GL_UNSIGNED_SHORT, up_ix + b + 1);
+    Core_UnlockArrays(&core);
+    UpNote(b + 1, 0);
+    w = core.stat_stream_bytes - w;
+    if (up_infr[b] != up_frame + 1)
+        up_set += UP_BV * 16;
+    up_infr[b] = up_frame + 1;
+    if (up_seen[b])
+        up_again += w;
+    up_seen[b] = 1;
+}
+
+/* A block no frame had before, keyed by its bytes (GLQuake's models) */
+static void UpNew(void)
+{
+    UpModel(++up_id, up_mod);
+    Core_Hint(&core, GL_RGL_STATIC_ARRAYS_HINT, GL_DONT_CARE);
+    Core_EnableClientState(&core, GL_COLOR_ARRAY, 1);
+    Core_EnableClientState(&core, GL_TEXTURE_COORD_ARRAY, 1);
+    Core_Enable(&core, GL_TEXTURE_2D, 1);
+    Core_VertexPointer(&core, 3, GL_FLOAT, 24, up_mod);
+    Core_LockArrays(&core, 0, UP_NV);
+    Core_DrawElements(&core, GL_TRIANGLES, UP_NV, GL_UNSIGNED_SHORT, up_ix);
+    Core_UnlockArrays(&core);
+    UpNote(0, up_id);
+    Core_Enable(&core, GL_TEXTURE_2D, 0);
+    Core_EnableClientState(&core, GL_TEXTURE_COORD_ARRAY, 0);
+    Core_EnableClientState(&core, GL_COLOR_ARRAY, 0);
+    Core_Hint(&core, GL_RGL_STATIC_ARRAYS_HINT, GL_NICEST);
+}
+
+/* The frame's end as the library has it: the flush, the GPU idle, the cache */
+static void UpFrame(void)
+{
+    UpCheck();
+    if (!UcRingOrdered())
+        up_disorder++;
+    cs.ptr = stream;                    /* the back end took it */
+    up_from = 0;
+    Core_GpuIdle(&core);
+    Core_UCacheFrame(&core);
+    if (!UcRingOrdered())
+        up_disorder++;
+    if (up_again * 4 > up_set)
+        up_stalls++;
+    if (up_again > up_worst)
+        up_worst = up_again;
+    up_total += up_again;
+    up_set = up_again = 0;
+    up_frame++;
+}
+
+/* The program's promise does not count (as if buffers were loaded between
+ * all frames): only what is sent again does */
+static void UpFrameNoWord(void)
+{
+    UpFrame();
+    core.ug_gen = ~core.static_gen;
+}
+
+/* 512 x 512 x 32 bit textures from name first on: 1.33 MB each, room for
+ * their mipmaps included */
+static ULONG UpTextures(ULONG first, ULONG n)
+{
+    ULONG i;
+
+    for (i = 0; i < n; i++)
+    {
+        Core_BindTexture(&core, GL_TEXTURE_2D, first + i);
+        Core_TexImage2D(&core, GL_TEXTURE_2D, 0, GL_RGBA8, 512, 512, 0, GL_RGBA, GL_UNSIGNED_BYTE, ug_tex);
+    }
+    Core_BindTexture(&core, GL_TEXTURE_2D, 1);
+    return Core_GetError(&core);
+}
+
+/* Blocks for kb KB of vertices and indices (64,000 + 2,400 bytes each) */
+#define UP_KB(kb) ((ULONG) (kb) * 1024 / 66432)
+
+/* A set that comes into view bit by bit, from half of it on, with a few new
+ * blocks in every frame: below and above each size (a ring over 80% full
+ * of blocks in use, with new ones coming, may have no piece left long enough) */
+static void test_ucache_comes_in(void)
+{
+    static const struct { ULONG kb, grows, mb; } set[] = {
+        { 3200, 0, 4 }, { 4300, 1, 8 }, { 7300, 1, 8 }, { 8500, 2, 16 }, { 15000, 2, 16 }, { 17000, 3, 0 }
+    };
+    ULONG k, f, b, up, nb, word, staged;
+
+    for (word = 0; word < 2; word++)
+        for (k = 0; k < sizeof(set) / sizeof(set[0]); k++)
+        {
+            staged = (word && k >= 1 && k <= 3);
+            UpStart(32UL << 20, staged);
+            nb = UP_KB(set[k].kb);
+            for (f = 0; f < 50; f++)
+            {
+                up = nb / 2 + nb * f / 60;
+                if (up > nb)
+                    up = nb;
+                UpNew();
+                for (b = 0; b < up; b++)
+                    UpStatic(b);
+                UpNew();
+                UpNew();
+                if (word)
+                    UpFrame();
+                else
+                    UpFrameNoWord();
+            }
+            CHECK_INT(core.stat_uc_grows, set[k].grows);
+            CHECK(set[k].mb == 0 || core.ucache_size == set[k].mb << 20);
+            CHECK_INT(core.stat_uc_refused, 0);
+            CHECK_INT(core.stat_uc_shrinks, 0);
+            CHECK_INT(up_stalls, 0);
+            /* the block that found the ring full is all that goes twice */
+            if (word)
+                CHECK(up_total <= set[k].grows * 70000UL);
+            CHECK_INT(core.ucache_off + core.ucache_size, core.heap.size);
+            UpEnd();
+        }
+}
+
+/* The Valley: 118 blocks (7.5 MB) in all; 110 in view as the ride begins,
+ * 75 at its lake, every other one drawn a second time (the mirror); step:
+ * the ride's speed. Until 2026-12-29 eight frames or more sent nearly all
+ * of it again; at twice the speed the cache never grew. */
+static void UpValley(ULONG step, ULONG word, ULONG frames)
+{
+    ULONG f, b, t, n, lo;
+
+    for (f = 0; f < frames; f++)
+    {
+        t = f * step % 24;
+        t = (t < 12) ? t : 24 - t;              /* 0 .. 12 .. 0 */
+        n = 110 - t * 3;
+        lo = t * 2 / 3;
+        for (b = 0; b < n; b += 2)              /* the mirror's pass */
+            UpStatic((lo + b) % 118);
+        for (b = 0; b < n; b++)
+            UpStatic((lo + b) % 118);
+        UpNew();
+        if (word)
+            UpFrame();
+        else
+            UpFrameNoWord();
+    }
+}
+
+static void test_ucache_valley(void)
+{
+    ULONG step, word;
+
+    for (step = 1; step <= 2; step++)
+        for (word = 0; word < 2; word++)
+        {
+            UpStart(30UL << 20, 0);
+            CHECK_INT(UpTextures(10, 2), GL_NO_ERROR);
+            UpValley(step, word, 30);
+            CHECK_INT(core.stat_uc_grows, 1);
+            CHECK_INT(core.ucache_size, 8UL << 20);
+            CHECK_INT(up_stalls, 0);
+            CHECK_INT(core.stat_uc_refused, 0);
+            UpEnd();
+        }
+    /* a 16 MB heap has room for the 7.5 MB too, beside 4 MB of textures */
+    UpStart(16UL << 20, 0);
+    CHECK_INT(UpTextures(10, 3), GL_NO_ERROR);
+    UpValley(1, 1, 30);
+    CHECK(core.ucache_size > 15UL << 19);
+    CHECK_INT(up_stalls, 0);
+    UpEnd();
+    /* staged, and memory in which the GPU may still write (a depth buffer
+     * given back in this epoch): not before the frame's end */
+    UpStart(30UL << 20, 1);
+    core.ug_busy = core.epoch;
+    UpValley(1, 1, 1);
+    CHECK(core.stat_stream_wraps > 0);
+    UpValley(1, 1, 30);
+    CHECK_INT(core.ucache_size, 8UL << 20);
+    CHECK(up_stalls <= 1);
+    CHECK_INT(core.udirty_all, 0);
+    UpEnd();
+}
+
+/* GLQuake: 7 MB of a world passed through, 14 blocks of it in view, 30
+ * models new in every frame. And 5.6 MB new in every frame. Neither grows. */
+static void test_ucache_quake(void)
+{
+    ULONG f, b;
+
+    UpStart(16UL << 20, 0);
+    CHECK_INT(UpTextures(10, 4), GL_NO_ERROR);
+    for (f = 0; f < 800; f++)
+    {
+        for (b = 0; b < 14; b++)
+            UpStatic((f / 8 + b) % 110);
+        for (b = 0; b < 30; b++)
+            UpNew();
+        UpFrame();
+    }
+    CHECK_INT(core.stat_uc_grows, 0);
+    CHECK_INT(core.stat_uc_refused, 0);
+    CHECK_INT(core.ucache_size, CORE_UCACHE_BYTES);
+    CHECK_INT(up_stalls, 0);
+    CHECK(core.stat_uc_written > 800UL * 30 * UP_NV * 24);      /* the models went into it */
+    UpEnd();
+
+    UpStart(16UL << 20, 0);
+    for (f = 0; f < 30; f++)
+    {
+        for (b = 0; b < 750; b++)
+            UpNew();
+        UpFrame();
+    }
+    CHECK(core.stat_uc_written > 100UL << 20);
+    CHECK_INT(core.stat_uc_cap, 0);
+    CHECK_INT(core.stat_uc_grows, 0);
+    UpEnd();
+}
+
+/* The heap's room decides. Half of what is free below the cache at most:
+ * with 4.8 MB free it takes 2.4; what is left stays for textures, and a
+ * second try is refused and leaves it calm. Too little room: refused. */
+static void test_ucache_full_heap(void)
+{
+    ULONG f, b, sent;
+
+    UpStart(16UL << 20, 0);
+    CHECK_INT(UpTextures(10, 5), GL_NO_ERROR);          /* 0.5 + 6.7 + 4 of 16 */
+    for (f = 0; f < 20; f++)
+    {
+        for (b = 0; b < UP_KB(7700); b++)
+            UpStatic(b);
+        UpFrame();
+    }
+    CHECK_INT(core.stat_uc_grows, 1);
+    CHECK(core.ucache_size > 6UL << 20 && core.ucache_size < 7UL << 20);
+    CHECK_INT(core.ucache_size & 0xffff, 0);
+    CHECK_INT(core.stat_uc_refused, 1);
+    CHECK_INT(core.ug_why, UG_HEAP);
+    CHECK_INT(core.heap.fails, 1);                      /* rglread.c VramRefused's sum */
+    CHECK(core.ug_calm >= 280);
+    CHECK(core.heap.size - core.heap.used >= 2UL << 20);
+    CHECK_INT(UpTextures(30, 1), GL_NO_ERROR);          /* there is room for it */
+    CHECK_INT(core.stat_uc_shrinks, 0);
+    UpEnd();
+
+    UpStart(16UL << 20, 0);
+    CHECK_INT(UpTextures(10, 8), GL_NO_ERROR);          /* 0.8 left */
+    for (f = 0; f < 20; f++)
+    {
+        for (b = 0; b < UP_KB(5000); b++)
+            UpStatic(b);
+        UpFrame();
+    }
+    CHECK_INT(core.stat_uc_grows, 0);
+    CHECK_INT(core.stat_uc_refused, 1);
+    CHECK_INT(core.ucache_size, CORE_UCACHE_BYTES);
+    UpEnd();
+
+    /* RadeonGLUploadCache=n: that size and no other */
+    for (sent = 2; sent <= 12; sent += 5)
+    {
+        UpStart(16UL << 20, sent == 7);
+        Core_UCacheFix(&core, sent << 20);
+        CHECK_INT(core.ucache_size, sent << 20);
+        CHECK_INT(core.ucache_off + core.ucache_size, core.heap.size);
+        CHECK_INT(core.heap.used, core.stream_size + (sent << 20) + 96);    /* the 2 x 2 texture */
+        for (f = 0; f < 6; f++)
+        {
+            for (b = 0; b < UP_KB(sent * 1024 * 5 / 4); b++)
+                UpStatic(b);
+            UpFrame();
+        }
+        CHECK(core.stat_uc_cap > 0);
+        CHECK_INT(core.stat_uc_grows + core.stat_uc_refused + core.stat_uc_shrinks, 0);
+        CHECK_INT(core.ucache_size, sent << 20);
+        UpEnd();
+    }
+}
+
+/* Textures in the middle: they get their room, the cache keeps the half it
+ * can, and grows again only after the calm. staged: the mirror, too. */
+static void test_ucache_textures(void)
+{
+    ULONG f, b, staged, hits, off, size;
+
+    for (staged = 0; staged < 2; staged++)
+    {
+        UpStart(16UL << 20, staged);
+        for (f = 0; f < 4; f++)
+        {
+            for (b = 0; b < UP_KB(6000); b++)
+                UpStatic(b);
+            UpFrame();
+        }
+        CHECK_INT(core.ucache_size, 8UL << 20);
+        off = core.ucache_off;
+        CHECK_INT(UpTextures(10, 6), GL_NO_ERROR);      /* 7.5 MB were free */
+        CHECK_INT(core.stat_uc_shrinks, 1);
+        CHECK_INT(core.ucache_size, 4UL << 20);
+        CHECK_INT(core.ucache_off, off + (4UL << 20));
+        CHECK(core.uq_n > 0);                           /* the upper half is still there */
+        CHECK_INT(core.ug_calm, 300);
+        hits = core.stat_uc_hits;
+        up_seen[0] = up_seen[1] = 1;
+        for (b = 0; b < UP_KB(6000); b++)
+            UpStatic(b);
+        UpFrame();
+        CHECK(core.stat_uc_hits > hits);
+        /* a set that fits again, long enough for the calm to pass; then the
+         * big one: 3.5 MB are free, 1.7 of them for the cache */
+        for (f = 0; f < 200; f++)
+        {
+            for (b = 0; b < (f < 100 ? UP_KB(6000) : 20); b += (f < 100 ? 9 : 1))
+                UpStatic(b);
+            UpFrame();
+        }
+        CHECK_INT(core.stat_uc_grows, 1);
+        for (f = 0; f < 90; f++)
+        {
+            for (b = 0; b < 20; b++)
+                UpStatic(b);
+            UpFrame();
+        }
+        for (f = 0; f < 5; f++)                         /* still calm */
+        {
+            for (b = 0; b < UP_KB(5000); b++)
+                UpStatic(b);
+            UpFrame();
+        }
+        CHECK(core.ug_calm > 0);
+        CHECK_INT(core.stat_uc_grows, 1);
+        for (f = 0; f < 6; f++)
+        {
+            for (b = 0; b < UP_KB(5000); b++)
+                UpStatic(b);
+            UpFrame();
+        }
+        CHECK_INT(core.stat_uc_grows, 2);
+        CHECK(core.ucache_size > 5UL << 20 && core.ucache_size < 6UL << 20);
+        /* all of it to textures in the end, and the draws are still right */
+        for (f = 0; f < 12 && core.ucache_on; f++)
+        {
+            size = core.ucache_size;
+            CHECK_INT(UpTextures(20 + f, 1), GL_NO_ERROR);
+            CHECK(core.ucache_size <= size);
+            for (b = 0; b < 30; b++)
+                UpStatic(b);
+            UpFrame();
+        }
+        CHECK_INT(core.ucache_on, 0);
+        UpEnd();
+    }
+}
+
+/* S3TC blocks and a cube map in a full heap: the cache makes room for them
+ * as it does for any texture (until 2026-12-29 GL_OUT_OF_MEMORY) */
+static void test_ucache_other_textures(void)
+{
+    ULONG kind, b, f;
+
+    for (kind = 0; kind < 2; kind++)
+    {
+        UpStart(16UL << 20, 0);
+        for (b = 0; b < 50; b++)
+            UpStatic(b);
+        UpFrame();
+        CHECK_INT(UpTextures(10, 8), GL_NO_ERROR);              /* 0.8 MB left */
+        CHECK_INT(core.stat_uc_shrinks, 0);
+        if (kind == 0)
+        {
+            Core_BindTexture(&core, GL_TEXTURE_2D, 40);         /* 1.33 MB with its levels */
+            Core31_CompressedTexImage2D(&core, GL_TEXTURE_2D, 0, GL_COMPRESSED_RGBA_S3TC_DXT5_EXT, 1024, 1024,
+                                        0, 1L << 20, ug_tex);
+            Core_BindTexture(&core, GL_TEXTURE_2D, 1);
+        }
+        else
+        {
+            Core_BindTexture(&core, GL_TEXTURE_CUBE_MAP, 40);   /* 2 MB */
+            for (f = 0; f < 6; f++)
+                Core_TexImage2DX(&core, GL_TEXTURE_CUBE_MAP_POSITIVE_X + f, 0, GL_RGBA8, 256, 256, 0,
+                                 GL_RGBA, GL_UNSIGNED_BYTE, ug_tex);
+        }
+        CHECK_INT(Core_GetError(&core), GL_NO_ERROR);
+        CHECK(core.tex[40] != NULL && core.tex[40]->gpu != 0);
+        CHECK_INT(core.stat_uc_shrinks, 1);
+        CHECK_INT(core.ucache_size, 2UL << 20);
+        for (b = 0; b < 50; b++)
+            UpStatic(b);
+        UpFrame();
+        UpEnd();
+    }
+}
+
+/* A resize in the middle of things: the ring half round, and the staged
+ * copy with ranges still to do -- as many as it can note, the last two out of
+ * order, or all of the cache */
+static void test_ucache_midway(void)
+{
+    ULONG way, b, i, bad;
+
+    for (way = 0; way < 4; way++)
+    {
+        UpStart(16UL << 20, 1);
+        memset(core.ushadow, 0x55, core.ucache_size);   /* the ring's end that no block fits in */
+        for (b = 0; b < 60; b++)
+            UpStatic(b);
+        UpFrame();
+        core.ug_calm = 10;                      /* no grow of its own */
+        for (b = 100; b < 140; b++)             /* 2.6 MB: over the oldest */
+            UpStatic(b);
+        UpFrame();
+        CHECK_INT(core.stat_uc_grows, 0);
+        CHECK(core.ucache_pos > 2UL << 20 && core.ucache_pos < 3UL << 20);
+        if (way != 0)
+        {
+            /* new bytes in the mirror, not yet copied */
+            for (i = 0; i < CORE_UDIRTY; i++)
+            {
+                core.udirty_off[i] = 65536 + i * 131072 - (i == CORE_UDIRTY - 1 ? 180000 & ~31UL : 0);
+                core.udirty_len[i] = 4096;
+                for (b = 0; b < 1024; b++)
+                    core.ushadow[core.udirty_off[i] / 4 + b] ^= 0x01010101UL * (i + 1);
+            }
+            core.udirty_n = CORE_UDIRTY;
+            if (way == 2)
+            {
+                core.udirty_n = 5;              /* (of no meaning then) */
+                core.udirty_all = 1;
+            }
+        }
+        if (way == 3)
+            CHECK_INT(Core_UCacheShrink(&core), 1);     /* the host's idle copies it first */
+        else
+        {
+            core.ug_calm = 0;
+            core.ug_again = core.ucache_size;
+            core.ug_busy = core.epoch;      /* the GPU may still write below it: not now */
+            CHECK_INT(Core_UGrow(&core, 0), 0);
+            CHECK_INT(core.stat_uc_refused, 0);
+            core.ug_busy = core.epoch - 1;
+            CHECK_INT(Core_UGrow(&core, 0), 1);
+            CHECK_INT(core.ucache_size, 8UL << 20);
+            CHECK_INT(core.ucache_pos, 0);
+            CHECK_INT(core.udirty_all, 0);
+            CHECK(core.udirty_n < CORE_UDIRTY);
+        }
+        CHECK(UcRingOrdered());
+        if (way == 0)
+        {
+            CHECK_INT(Core_UCacheShrink(&core), 1);     /* and back: the old size, the same bytes */
+            CHECK(UcRingOrdered());
+        }
+        HostFlushStaged();
+        bad = 0;
+        /* (a grow's new half: written by nobody yet) */
+        for (i = (way == 1 || way == 2) ? core.ucache_size / 8 : 0; i < core.ucache_size / 4; i++)
+            if (vram[core.ucache_off / 4 + i] != core.ushadow[i])
+                bad++;
+        CHECK_INT(bad, 0);
+        CHECK_INT(core.udirty_n, 0);
+        if (way != 0)
+            up_n = 0;
+        else
+            for (b = 100; b < 140; b++)
+                UpStatic(b);
+        UpFrame();
+        UpEnd();
+    }
+    /* the ring's position in the half that stays */
+    UpStart(16UL << 20, 0);
+    core.ug_calm = 10;
+    for (b = 0; b < 60; b++)
+        UpStatic(b);
+    UpFrame();
+    for (b = 100; b < 140; b++)
+        UpStatic(b);
+    UpFrame();
+    i = core.ucache_pos;
+    b = core.uq_n;
+    CHECK(i > 2UL << 20);
+    CHECK_INT(Core_UCacheShrink(&core), 1);
+    CHECK_INT(core.ucache_pos, i - (2UL << 20));
+    CHECK(UcRingOrdered());
+    CHECK(core.uq_n > b / 3 && core.uq_n < b * 2 / 3);
+    for (b = 110; b < 140; b++)
+        UpStatic(b);
+    UpFrame();
+    UpEnd();
+}
+
+/* A shrink with no fast RAM for two mirrors at a time: an empty cache, not
+ * a wrong one; none for one: off */
+static void test_ucache_less_poor(void)
+{
+    ULONG b, round;
+
+    for (round = 0; round < 2; round++)
+    {
+        UpStart(16UL << 20, 1);
+        for (b = 0; b < 50; b++)
+            UpStatic(b);
+        UpFrame();
+        raw_fail_once = round ? 0 : 1;
+        raw_fail_from = round ? (2UL << 20) : 0;
+        CHECK_INT(Core_UCacheShrink(&core), 1);
+        raw_fail_once = 0;
+        raw_fail_from = 0;
+        CHECK_INT(core.ucache_on, round ? 0 : 1);
+        CHECK_INT(core.uq_n, 0);
+        CHECK_INT(core.ucache_size, round ? 0 : 2UL << 20);
+        for (b = 0; b < 50; b++)
+            UpStatic(b);
+        UpFrame();
+        UpEnd();
+    }
+}
+
+/* Two contexts, a heap each: one grows, the other does not notice */
+static void test_ucache_two_contexts(void)
+{
+    static struct Core other;
+    static struct R2Cs other_cs;
+    static ULONG other_stream[200000];
+    static ULONG other_vram[(8UL << 20) / 4];
+    struct CoreTarget t;
+    struct CoreEnv e;
+    ULONG f, b;
+
+    memset(&other, 0, sizeof(other));
+    R2Cs_InitBuffer(&other_cs, other_stream, sizeof(other_stream) / 4, 1);
+    Target(&t);
+    Env(&e);
+    e.wait_idle = NULL;
+    CHECK_INT(Core_Init(&other, &other_cs, &e, &t, 0x08000000UL, other_vram, 8UL << 20), GL_NO_ERROR);
+    Core_UCacheTop(&other);
+    CHECK_INT(other.ucache_off, 4UL << 20);
+    Core_EnableClientState(&other, GL_VERTEX_ARRAY, 1);
+    Core_Hint(&other, GL_RGL_STATIC_ARRAYS_HINT, GL_NICEST);
+    UpStart(32UL << 20, 0);
+    for (f = 0; f < 6; f++)
+    {
+        for (b = 0; b < 100; b++)
+        {
+            UpStatic(b);
+            if (b < 10)
+            {
+                Core_VertexPointer(&other, 3, GL_FLOAT, 0, up_pos + b * UP_SH * 3);
+                Core_LockArrays(&other, 0, UP_BV);
+                Core_DrawElements(&other, GL_TRIANGLES, UP_NX, GL_UNSIGNED_SHORT, up_ix + b + 1);
+                Core_UnlockArrays(&other);
+            }
+        }
+        UpFrame();
+        Core_GpuIdle(&other);
+        Core_UCacheFrame(&other);
+    }
+    CHECK_INT(core.ucache_size, 8UL << 20);
+    CHECK_INT(up_stalls, 0);
+    CHECK_INT(other.ucache_size, 4UL << 20);
+    CHECK_INT(other.stat_uc_misses, 20);
+    CHECK_INT(other.stat_uc_hits, 100);
+    CHECK_INT(other.stat_uc_grows + other.stat_uc_refused, 0);
+    Core_Free(&other);
+    UpEnd();
 }
 
 static void test_frames_through_ring(void)
@@ -7905,6 +8673,15 @@ int main(void)
     test_ucache_yields();
     test_ucache_refused_fixed();
     test_ucache_grow_staged();
+    test_ucache_comes_in();
+    test_ucache_valley();
+    test_ucache_quake();
+    test_ucache_full_heap();
+    test_ucache_textures();
+    test_ucache_other_textures();
+    test_ucache_midway();
+    test_ucache_less_poor();
+    test_ucache_two_contexts();
     test_packfast();
     test_frames_through_ring();
     test_polygon_mode();
