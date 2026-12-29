@@ -1084,9 +1084,12 @@ Accepted but without effect: edge flags and colour-index values,
 GL_POINT_SMOOTH and GL_POLYGON_SMOOTH (GL_LINE_SMOOTH works since 0.24),
 glDrawBuffer and glReadBuffer (RadeonGL draws into the picture being
 built and reads from it), texture priorities, mglProhibit... and
-mglProposeCloseDesktop. glTexCoord4f divides by q at each corner (the
-Radeon is not given q). mglLockBack hands out the frame being drawn
+mglProposeCloseDesktop. mglLockBack hands out the frame being drawn
 since 0.20 (see the History).
+
+glTexCoord4f and glTexCoordPointer with four coordinates give the Radeon
+the q, and it divides at each pixel. Only a 3D texture's coordinates are
+divided at each corner.
 
 Paletted textures: since 0.70 a texture can have a palette of its own
 (glColorTable(GL_TEXTURE_2D) while it is bound), and the shared palette
