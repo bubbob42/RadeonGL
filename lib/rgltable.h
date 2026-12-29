@@ -31,5 +31,12 @@ void Rgltab_SwitchDisplay(GLcontext context);
  * out at the first lock; a real big lock arms the SPLIT slots (glDrawElements,
  * glDrawArrays, glUnlockArrays) until its unlock */
 void Rgltab_SplitLock(struct Rgl *r, ULONG count);
+/* The table follows the context's state (Core_SetStateHook's function); the
+ * four slots while vertices carry a normal. rglvbo.c Vbo_Sync asks for these */
+void Rgltab_Sync(struct Core *c);
+void Rgltab_LitVertex4f(GLcontext context, GLfloat x, GLfloat y, GLfloat z, GLfloat w);
+void Rgltab_LitVertex3fv(GLcontext context, GLfloat *v);
+void Rgltab_LitNormal3f(GLcontext context, GLfloat x, GLfloat y, GLfloat z);
+void Rgltab_LitNormal3fv(GLcontext context, GLfloat *n);
 
 #endif /* RADEONGL_RGLTABLE_H */
