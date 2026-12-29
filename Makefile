@@ -1300,7 +1300,8 @@ build/host/test_fbolist: build/host/test_fbolist.o build/host/lib_rgldlist.o bui
 	$(HOSTCC) $^ $(LIBSHIM_LINK) -o $@ -lm
 # The draws from vertex buffer objects (lib/rglvbo.c, 2026-12-29), each beside
 # the same one vertex by vertex from memory
-build/host/test_vbo.o: test/host/test_vbo.c test/host/testkit.h test/host/r200sim.h $(LIBSHIM_DEPS) build/host/vp_transform.h
+build/host/test_vbo.o: test/host/test_vbo.c test/host/testkit.h test/host/r200sim.h $(LIBSHIM_DEPS) build/host/vp_transform.h \
+                       build/host/vp_light1.h
 	$(HOSTCC) $(LIBSHIM_CFLAGS) $(LIBSHIM_INC) -c $< -o $@
 build/host/test_vbo: build/host/test_vbo.o build/host/lib_rglvbo.o build/host/lib_rgl31.o build/host/lib_rgltable.o \
                      build/host/lib_rgldlist.o build/host/lib_rglsplit.o build/host/r200sim.o $(HOST_CORE_OBJS) \

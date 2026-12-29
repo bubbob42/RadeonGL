@@ -36,7 +36,14 @@
  *   address   an address that comes back
  *   contexts  two of a task; the table when they go
  *   refused   errors, no memory
+ *   parts     a mesh drawn in parts, the pointers once: every layout and mode,
+ *             dword by dword what a lock and the hints come to
+ *   ends      whatever ends that state, or must not: between two parts
+ *   meshes    which vertices the parts share, what is counted, the tables
+ *   between   parts and all that comes between them, in any order
  *   random    all of it, in any order
+ *   alone     a list of a mesh that is drawn without the others from now on
+ *   current   a mesh on the short way, and another current value in its middle
  *
  * The memory AllocVec gives has 32 bit addresses and comes back at once, the
  * last freed first: the same address as often as can be.
@@ -64,6 +71,7 @@
 #include "r2check.h"
 #include "r200sim.h"
 #include "vp_transform.h"
+#include "vp_light1.h"
 
 #define W_          64
 #define H_          64
@@ -102,7 +110,7 @@ static struct World *cur;
 
 static MGLDispatchTable tab_ours, tab_right;
 static char task_ours, task_right;
-static struct CoreVProg prog;
+static struct CoreVProg prog, lit_prog;  /* position and colour; position and normal, a light in two locals */
 static int verbose;
 
 /* --- exec, and what the library's other objects have --------------------------------- */
@@ -216,6 +224,7 @@ static void T_GLVertex3fv(GLcontext x, GLfloat *v) { Core_Vertex4f(CORE(x), v[0]
 static void T_GLNormal3f(GLcontext x, GLfloat a, GLfloat b, GLfloat c) { Core_Normal3f(CORE(x), a, b, c); }
 static void T_GLColor4f(GLcontext x, GLfloat r, GLfloat g, GLfloat b, GLfloat a) { Core_Color4f(CORE(x), r, g, b, a); }
 static void T_GLTexCoord2f(GLcontext x, GLfloat s, GLfloat t) { Core_TexCoord2f(CORE(x), s, t); }
+static void T_GLMultiTexCoord2f(GLcontext x, GLenum u, GLfloat s, GLfloat t) { Core_MultiTexCoord2f(CORE(x), u, s, t); }
 static void T_GLLoadIdentity(GLcontext x) { Core_LoadIdentity(CORE(x)); }
 static void T_GLOrtho(GLcontext x, GLdouble l, GLdouble r, GLdouble b, GLdouble t, GLdouble n, GLdouble f) { Core_Ortho(CORE(x), l, r, b, t, n, f); }
 static void T_GLTranslatef(GLcontext x, GLfloat a, GLfloat b, GLfloat c) { Core_Translatef(CORE(x), a, b, c); }
@@ -275,6 +284,7 @@ const MGLDispatchTable MiniGLDispatchTable =
     .currentContext = &Rgl_CurrentContext,
     .GLBegin = T_GLBegin, .GLEnd = T_GLEnd, .GLVertex4f = T_GLVertex4f, .GLVertex3fv = T_GLVertex3fv,
     .GLNormal3f = T_GLNormal3f, .GLColor4f = T_GLColor4f, .GLTexCoord2f = T_GLTexCoord2f,
+    .GLMultiTexCoord2fARB = T_GLMultiTexCoord2f,
     .GLLoadIdentity = T_GLLoadIdentity, .GLOrtho = T_GLOrtho, .GLTranslatef = T_GLTranslatef,
     .GLViewport = T_GLViewport, .GLScissor = T_GLScissor, .GLFrontFace = T_GLFrontFace, .GLCullFace = T_GLCullFace,
     .GLBindTexture = T_GLBindTexture, .GLActiveTextureARB = T_GLActiveTextureARB,
@@ -307,7 +317,8 @@ const MGLDispatchTable MiniGLDispatchTable =
 static APTR HostAlloc(APTR env, ULONG size) { (void) env; return AllocVec(size, MEMF_CLEAR); }
 static void HostFree(APTR env, APTR mem, ULONG size) { (void) env; (void) size; FreeVec(mem); }
 static void Render(void);
-static LONG HostIdle(APTR env) { (void) env; Render(); return 0; }  /* the stream is full: the card reads it */
+static ULONG idles;
+static LONG HostIdle(APTR env) { (void) env; idles++; Render(); return 0; }  /* the stream is full: the card reads it */
 
 static void Enter(ULONG w)
 {
@@ -709,11 +720,15 @@ static ULONG Ix(const struct Draw *d, ULONG i)
 }
 
 /* the current values, before a draw: what the arrays do not give */
+static float now_green = 0.7f, now_nx = 0.0f;
+static float now_st[4] = { 0.3f, 0.4f, 0.6f, 0.2f };     /* unit 0, unit 1 */
+
 static void Current(void)
 {
-    T->GLColor4f(X, 0.9f, 0.7f, 0.2f, 1.0f);
-    T->GLNormal3f(X, 0.0f, 0.0f, 1.0f);
-    T->GLTexCoord2f(X, 0.3f, 0.4f);
+    T->GLColor4f(X, 0.9f, now_green, 0.2f, 1.0f);
+    T->GLNormal3f(X, now_nx, 0.0f, 1.0f - now_nx * 0.5f);
+    T->GLTexCoord2f(X, now_st[0], now_st[1]);
+    T->GLMultiTexCoord2fARB(X, GL_TEXTURE1_ARB, now_st[2], now_st[3]);
 }
 
 /* vertex by vertex, in the context that has no buffers */
@@ -815,11 +830,59 @@ static void Issue(const struct Draw *d, ULONG how, GLuint eb, ULONG off)
     }
 }
 
+/* What rglvbo.c has noted of the meshes in parts, right behind a draw: nothing
+ * points into memory that has gone, and the vertices held are all in the buffers */
+static void Sound(void)
+{
+    const struct RglVbo *x;
+    const struct V31Buf *b, *o;
+    const struct VboRange *e;
+    ULONG h, i, k, found;
+
+    if ((x = cur->rgl.vbo) == NULL)
+        return;
+    for (h = 0; h < VBO_HASH; h++)
+        for (b = x->hash[h]; b != NULL; b = b->next)
+            if (b->range != NULL)
+            {
+                for (i = 0; i < b->range_size; i++)
+                {
+                    e = b->range[i].next;
+                    if (e != NULL && (const UBYTE *) e >= pool && (const UBYTE *) e < pool + POOL_SIZE
+                        && (e < b->range || e >= b->range + b->range_size))
+                        CHECK_INT(i, 0xffffffffUL);     /* (a table that has gone) */
+                }
+                CHECK(b->link == (struct VboRange **) &b->part
+                      || ((const UBYTE *) b->link > (const UBYTE *) b->range
+                          && (const UBYTE *) b->link < (const UBYTE *) (b->range + b->range_size)));
+            }
+    if (core.lk_valid != VBO_HELD)
+        return;
+    CHECK(x->hold_n == x->hold_hi - x->hold_lo + 1 && x->hold_n <= 12288);
+    for (k = 0; k < VBO_KINDS; k++)
+        if ((x->on >> k) & 1)
+            CHECK(x->hold_hi * x->from[k].step < x->from[k].room);
+    for (k = 0; k < VBO_ARRAYS && x->hold_buf[k] != NULL; k++)
+    {
+        for (o = NULL, h = 0; h < VBO_HASH; h++)
+            for (b = x->hash[h]; b != NULL; b = b->next)
+                if (b == x->hold_buf[k])
+                    o = b;
+        for (found = i = 0; i < k; i++)
+            found |= (x->hold_buf[i] == x->hold_buf[k]);
+        CHECK(o != NULL && !found);
+    }
+}
+
+static ULONG each_pointer;          /* a pointer call before each draw: not a mesh in parts */
+
 static ULONG Shot(const struct Draw *d, ULONG how, GLuint eb, ULONG off, const char *name)
 {
     ULONG was[7];
     ULONG sent;
 
+    if (each_pointer)
+        PointAt(VA_, 0);
     Current();
     Wipe();
     Meter();
@@ -842,6 +905,7 @@ static ULONG Shot(const struct Draw *d, ULONG how, GLuint eb, ULONG off, const c
         CHECK_INT(core.lock_first, was[5]);
     sent = Sent();
     CHECK_INT(core.lock_count, 0);
+    Sound();
     (void) Same(d, name);
     return sent;
 }
@@ -873,6 +937,12 @@ static void Start(ULONG l, ULONG w, ULONG h, ULONG usage)
     Load(usage);
     Point(0);
 }
+
+/* the vertex program of this file reads the position and the colour */
+static ULONG HasColour(ULONG l) { return l == L_COLOUR || l == L_LITCOL || l == L_TEXCOL || l == L_TEX2COL; }
+
+static ULONG HasNormal(ULONG l) { return l == L_LIT || l == L_LITTEX || l == L_LITCOL; }
+static ULONG HasProgram(ULONG l) { return HasColour(l) || HasNormal(l); }       /* (what it reads, in arrays) */
 
 /* The table of the task as a program without buffers has it */
 static ULONG TableIs(const MGLDispatchTable *t)
@@ -935,7 +1005,9 @@ static void test_layouts(void)
                     sent = Shot(&d, how, ib, 0, name);
                     if (how == HOW_ELEMENT)
                         continue;
-                    if (l < L_KEYED && i > 0)
+                    /* (no key for the last ones' vertices. But the same list again and no
+                     * pointer between: as in a lock, from the second one of a frame on) */
+                    if ((l < L_KEYED && i > 0) || (how <= HOW_RANGE && i == 3))
                         CHECK_INT(sent, 0);
                     else
                         CHECK(sent != 0);
@@ -1064,6 +1136,8 @@ enum { WR_SAME, WR_LARGER, WR_NULLSUB, WR_SUB, WR_MAP, WR_MAPRO, WR_DELETE, WR_D
 static const char *const wr_name[NWR] = { "same", "larger", "null-sub", "sub", "map", "map-ro", "delete", "dynamic",
                                           "usage", "twice" };
 
+static ULONG same_place = 1;        /* a buffer made anew gets the address of the one deleted */
+
 /* write p into the buffer *b (bound to target), one way */
 static void Write_(ULONG way, ULONG target, GLuint *b, const void *p, ULONG size)
 {
@@ -1110,7 +1184,8 @@ static void Write_(ULONG way, ULONG target, GLuint *b, const void *p, ULONG size
         T->GLGenBuffers(X, 1, b);
         T->GLBindBuffer(X, target, *b);
         T->GLBufferData(X, target, (GLsizeiptr) size, p, GL_STATIC_DRAW);
-        CHECK(was == (target == GL_ARRAY_BUFFER ? world[TESTED].rgl.vbo->ab : world[TESTED].rgl.vbo->eb)->data);
+        CHECK(!same_place
+              || was == (target == GL_ARRAY_BUFFER ? world[TESTED].rgl.vbo->ab : world[TESTED].rgl.vbo->eb)->data);
     }
     else if (way == WR_DYNAMIC)
         T->GLBufferData(X, target, (GLsizeiptr) size, p, GL_DYNAMIC_DRAW);
@@ -2215,6 +2290,7 @@ static void test_recent(void)
 
     Start(L_WORLD, 30, 30, GL_STATIC_DRAW);
     lit_least = 0;
+    each_pointer = 1;
     d = whole;
     d.count = 12;
     d.right = ix;
@@ -2277,6 +2353,7 @@ static void test_recent(void)
     for (k = 0; k < 3; k++)
         CHECK_INT(Shot(&d, HOW_ELEMENTS, ib, 0, "recent-grown"), 0);
     lit_least = 200;
+    each_pointer = 0;
 }
 
 /* GLBench's geom.lay rows, one after the other in one context (its
@@ -2529,6 +2606,7 @@ static void test_ranges(void)
             all[n++] = list[((i * 18) % (grid_i - 72)) + (k * 5) % 72];
     b = NewBuf(GL_ELEMENT_ARRAY_BUFFER, all, n * 2, GL_STATIC_DRAW);
     e = cur->rgl.vbo->eb;
+    each_pointer = 1;
     for (round = 0; round < 3; round++)
     {
         for (i = 0; i < 1500; i += (round == 2) ? 1 : 13)
@@ -2556,6 +2634,7 @@ static void test_ranges(void)
         n = 1500 * per;
         Frame();
     }
+    each_pointer = 0;
     CHECK(e->range_size <= 2048);
     /* a write: every range is another */
     for (i = 0; i < n; i++)
@@ -2858,7 +2937,7 @@ static void Group(ULONG g, ULONG on)
     else if (g == G_VP)
     {
         if (on)
-            VProg_Bind(&core, &prog);
+            VProg_Bind(&core, (HasNormal(lay) || !HasColour(lay)) ? &lit_prog : &prog);
         VProg_Enable(&core, on);
         Rgltab_Arm(&core);                  /* rglprog.c's */
         Rgltab_TableReset(&cur->rgl);
@@ -3581,6 +3660,7 @@ static void test_refused(void)
     T->GLDrawArrays(X, 77, 0, 30);
     Refused(GL_INVALID_ENUM);
     /* the two short ways say which call it was, as the long one */
+    Point(0);
     cur->rgl.err_where = NULL;
     T->GLDrawElements(X, 77, (GLsizei) whole.count, GL_UNSIGNED_SHORT, NULL);
     CHECK(cur->rgl.err_where != NULL && strcmp(cur->rgl.err_where, "glDrawElements") == 0);
@@ -3712,6 +3792,1628 @@ static void test_refused(void)
     }
 }
 
+/* The brake (V31Buf.hot) changes what a draw costs, never what it shows: let go
+ * behind a write, a buffer that is written every few draws is drawn the static
+ * way */
+static void LetGo(ULONG target)
+{
+    struct V31Buf *b;
+
+    b = (target == GL_ARRAY_BUFFER) ? cur->rgl.vbo->ab : cur->rgl.vbo->eb;
+    if (b != NULL)
+    {
+        b->hot = 0;
+        Vbo_State(cur->rgl.vbo, b);
+    }
+}
+
+/* --- a mesh in parts --------------------------------------------------------------------------------------- */
+
+static ULONG thorough;              /* "parts 0 0" and the others here: every layout, more seeds */
+
+#define PARTS   12
+static struct Draw part[PARTS];
+static ULONG part_n;
+
+static ULONG PartOff(ULONG k) { return (ULONG) ((const UBYTE *) part[k].right - (const UBYTE *) list); }
+
+/* whole, cut into n lists behind one another (without the mesh's last vertex:
+ * E_OFFSET has the pointer one further on) */
+static void Cut(ULONG n, ULONG mode)
+{
+    ULONG k, per;
+
+    per = (grid_i - 6) / n / 12 * 12;
+    CHECK(per != 0 && n <= PARTS);
+    part_n = n;
+    for (k = 0; k < n; k++)
+    {
+        part[k] = whole;
+        part[k].mode = mode;
+        part[k].count = per;
+        part[k].right = list + k * per;
+    }
+}
+
+#define HELD    (core.lk_valid == VBO_HELD)
+
+/* one of them. (short_way: rglvbo.c Part has drawn it. The core's way and Hold
+ * lock the range for the draw, and what that word had is gone) */
+static ULONG short_way;
+
+static ULONG PShot(ULONG k, const char *name)
+{
+    ULONG sent;
+
+    core.lock_first = 0x123456L;
+    sent = Shot(&part[k], HOW_ELEMENTS, ib, PartOff(k), name);
+    short_way = core.lock_first == 0x123456L;
+    return sent;
+}
+
+/* Every layout and mode, with a program and without. And the same dwords as the
+ * program's own lock under its hints, with the arrays in its memory */
+static void test_parts(void)
+{
+    static ULONG at[2][PARTS + 1];
+    struct Array keep[NARR];
+    ULONG l, vp, mode, frame, k, i, n, sent, all, other, lo, hi;
+    char name[80];
+
+    lit_least = 3;
+    for (l = 0; l < NLAY; l++)
+        for (vp = 0; vp < 3; vp++)              /* (2: the normal is the program's only, no light) */
+            for (mode = GL_POINTS; mode <= GL_POLYGON; mode++)
+            {
+                if ((vp && !HasProgram(l)) || (vp == 2 && !HasNormal(l)) || (!thorough && vp != (mode + l) % 3))
+                    continue;
+                snprintf(name, sizeof(name), "parts-mode%lu-vp%lu", (unsigned long) mode, (unsigned long) vp);
+                Start(l, 20, 18, GL_STATIC_DRAW);
+                Cut(8, mode);
+                for (i = 0; i < 2; i++)
+                {
+                    Enter(i ? TESTED : RIGHT);
+                    if (vp == 2)
+                        T->MGLSetState(X, GL_LIGHTING, GL_FALSE);
+                }
+                if (vp)
+                    Both(G_VP, 1);
+                for (frame = 0; frame < 5; frame++)
+                {
+                    if (frame != 4)
+                        Point(0);                   /* (4: none since the last frame) */
+                    for (all = k = 0; k < part_n; k++)
+                    {
+                        sent = PShot(k, name);
+                        all += sent;
+                        if (mode == GL_LINE_LOOP || l >= L_KEYED)
+                            continue;
+                        /* 0: each on its own, the lists are read; 1: one block, and the lists
+                         * for it; 2: all is there */
+                        CHECK_INT(HELD, frame != 0);
+                        if (frame == 1 && k > 0)
+                            CHECK_INT(sent, part[k].count * 2);
+                        if (frame >= 2)
+                            CHECK_INT(sent, 0);
+                        CHECK_INT(short_way, frame >= 2 && k > 0);
+                    }
+                    if (frame == 1 && mode != GL_LINE_LOOP && l < L_KEYED)
+                        CHECK(all <= (grid_v * 11 + grid_i / 2) * 4 + part_n * 4);     /* (each vertex once) */
+                    Frame();
+                    CHECK(!HELD);
+                }
+                if (vp)
+                    Both(G_VP, 0);
+            }
+    lit_least = 200;
+    /* the stream, a matrix between the parts */
+    for (l = 0; l < NLAY; l++)
+        for (vp = 0; vp < 2; vp++)
+        {
+            if (vp && !HasProgram(l))
+                continue;
+            Start(l, 20, 18, GL_STATIC_DRAW);
+            Cut(8, GL_TRIANGLES);
+            for (lo = 0xffff, hi = i = 0; i < part_n * part[0].count; i++)
+            {
+                lo = (list[i] < lo) ? list[i] : lo;     /* (the lock that rglvbo.c's block is) */
+                hi = (list[i] > hi) ? list[i] : hi;
+            }
+            memcpy(keep, arr, sizeof(arr));
+            if (vp)
+                Both(G_VP, 1);
+            for (other = 0; other < 2; other++)
+            {
+                /* (warm: everything is on the card, all state is sent) */
+                memcpy(arr, keep, sizeof(arr));
+                if (other)
+                {
+                    for (k = 0; k < NARR; k++)
+                        arr[k].buf = 0;
+                    Hints(GL_NICEST, GL_NICEST);
+                    T->GLBindBuffer(X, GL_ELEMENT_ARRAY_BUFFER, 0);
+                }
+                for (frame = 0; frame < 4; frame++)
+                {
+                    T->GLLoadIdentity(X);
+                    Point(0);
+                    Current();
+                    Render();
+                    if (other)
+                        T->GLLockArrays(X, (GLint) lo, (GLsizei) (hi - lo + 1));
+                    n = (ULONG) (cur->cs.ptr - cur->stream);
+                    for (k = 0; k < part_n; k++)
+                    {
+                        at[other][k] = (ULONG) (cur->cs.ptr - cur->stream) - n;
+                        T->GLTranslatef(X, 0.5f, 0.25f, 0.0f);
+                        T->GLDrawElements(X, part[k].mode, (GLsizei) part[k].count, part[k].type,
+                                          other ? part[k].right : (const GLvoid *) (size_t) PartOff(k));
+                    }
+                    at[other][k] = (ULONG) (cur->cs.ptr - cur->stream) - n;
+                    if (other)
+                        T->GLUnlockArrays(X);
+                    if (frame == 3 && !other)
+                        memcpy(first_dw, cur->stream + n, at[0][k] * 4);
+                    else if (frame == 3)
+                        for (k = 0; k < part_n; k++)
+                        {
+                            /* two addresses are others, and nothing else */
+                            CHECK_INT(at[1][k], at[0][k]);
+                            for (sent = 0, i = at[0][k]; i < at[0][k + 1]; i++)
+                                if (first_dw[i] != cur->stream[n + i])
+                                {
+                                    sent++;
+                                    CHECK(R2Cs_Swap32(first_dw[i]) >= TEX_GPU && R2Cs_Swap32(cur->stream[n + i]) >= TEX_GPU
+                                          && R2Cs_Swap32(first_dw[i]) < TEX_GPU + TEX_SIZE);
+                                }
+                            CHECK(sent <= 2);
+                        }
+                    Frame();
+                }
+            }
+            T->GLLoadIdentity(X);
+            Hints(GL_DONT_CARE, GL_DONT_CARE);
+            if (vp)
+                Both(G_VP, 0);
+        }
+}
+
+/* --- what ends it ---------------------------------------------------------------------------------------------- */
+
+/* Things a program does between two parts, on and off again. (Those that
+ * come first can stay on while others come and go) */
+enum { E_MATRIX, E_TEXTURE, E_UNIT0, E_UNIT1, E_GREEN, E_COORD, E_NORMAL, E_LIGHT, E_FLAT, E_CULL, E_PLANE, E_LOGICOP,
+       E_VP, E_CARRAY, E_NARRAY, E_TARRAY, E_HINTS, E_OFFSET, E_OTHER, E_MEMORY, NSTAY, E_AGAIN = NSTAY,
+       E_WRITEV, E_WRITEE = E_WRITEV + NWR, E_LIST = E_WRITEE + NWR, E_LOCK, E_LOCKED, E_BEGIN, E_MEMLIST, E_ARRAYS,
+       E_MULTI, E_RANGE, E_BYTES, E_LONGS, E_SHORTS, E_REPLAY, E_CLEAR, E_FRAME, E_WRAP, E_FILL, E_LOST, E_SHRINK, E_FLOOD,
+       E_TEXNEW, E_TEXSUB, E_SECOND, E_WIDE, E_STREAM, E_LOCAL, E_LINES, E_STIPPLE, E_SELECTED, E_FB, E_NOTHING, E_LOOP, E_REFUSED, E_BADPROG,
+       E_INTER, E_DELETE, E_INBEGIN, E_DYNHINT, NEV };
+
+static struct Vert second[1200];                /* other vertices (E_OTHER, and those a unit has when it comes on) */
+static float dyn[1200 * 3];                     /* the arrays E_UNIT1 and E_LIGHT switch on: a buffer that is not static */
+static GLuint vb2, dynb, ib2, streamb;
+static struct Vert stream_v[1200];
+static UWORD list2[8000];
+static ULONG ev_on[NEV];
+static ULONG ev_seed;
+
+#define OTHERTEX    43
+
+static void TexOf(ULONG name, ULONG seed)
+{
+    ULONG m[64], i;
+
+    for (i = 0; i < 64; i++)
+        m[i] = R2Cs_Swap32((((i + seed) * 0x35UL) << 24) | (((i * seed) * 0x51UL & 0xff) << 16) | ((255 - i * 3) << 8) | 0xffUL);
+    T->GLBindTexture(X, GL_TEXTURE_2D, name);
+    Core_TexParameteri(&core, GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    Core_TexParameteri(&core, GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    Core_TexImage2D(&core, GL_TEXTURE_2D, 0, GL_RGBA8, 8, 8, 0, GL_RGBA, GL_UNSIGNED_BYTE, m);
+}
+
+static void Client(ULONG k, ULONG on)
+{
+    static const GLenum cs[3] = { GL_VERTEX_ARRAY, GL_COLOR_ARRAY, GL_NORMAL_ARRAY };
+    ULONG w;
+
+    arr[k].on = on;
+    for (w = 0; w < 2; w++)
+    {
+        Enter(w ? RIGHT : TESTED);
+        if (k >= T0_)
+            T->GLClientActiveTextureARB(X, GL_TEXTURE0_ARB + k - T0_);
+        if (on)
+            T->GLEnableClientState(X, k < T0_ ? cs[k] : GL_TEXTURE_COORD_ARRAY);
+        else
+            T->GLDisableClientState(X, k < T0_ ? cs[k] : GL_TEXTURE_COORD_ARRAY);
+        T->GLClientActiveTextureARB(X, GL_TEXTURE0_ARB);
+    }
+    Enter(TESTED);
+}
+
+/* the arrays that are on and not read lie in a buffer of the program's that is
+ * written each time before they are */
+static void DynFill(void)
+{
+    ULONG i;
+
+    for (i = 0; i < 1200 * 3; i++)
+        dyn[i] = (float) ((i * 7 + ev_seed * 31) % 64) / 16.0f - ((i % 3 == 0) ? 2.0f : 0.0f);
+    T->GLBindBuffer(X, GL_ARRAY_BUFFER, dynb);
+    T->GLBufferSubData(X, GL_ARRAY_BUFFER, 0, sizeof(dyn), dyn);
+}
+
+static void DynArray(ULONG k)
+{
+    arr[k].type = GL_FLOAT;
+    arr[k].size = (k == NA_) ? 3 : 2;
+    arr[k].stride = 12;
+    arr[k].buf = dynb;
+    arr[k].off = 0;
+    arr[k].copy = (const UBYTE *) dyn;
+    PointAt(k, 0);
+    Client(k, 1);
+}
+
+/* the mesh of the parts and all that the events need */
+static void Stage(ULONG l, ULONG w, ULONG h, ULONG mode)
+{
+    ULONG i, r;
+
+    memset(ev_on, 0, sizeof(ev_on));
+    now_green = 0.7f;
+    now_nx = 0.0f;
+    now_st[0] = now_st[1] = 0.3f;
+    now_st[2] = now_st[3] = 0.6f;
+    in_fb = 0;
+    Fresh();
+    Grid(w, h, 77 + ev_seed);
+    CHECK(grid_v <= 1200 && grid_i <= 8000);
+    memcpy(second, mesh, sizeof(second));
+    Grid(w, h, 1 + ev_seed);
+    Layout(l);
+    Load(GL_STATIC_DRAW);
+    vb2 = NewBuf(GL_ARRAY_BUFFER, second, sizeof(second), GL_STATIC_DRAW);
+    for (i = 0; i < grid_i; i++)
+        list2[i] = list[(i + 90) % grid_i];
+    ib2 = NewBuf(GL_ELEMENT_ARRAY_BUFFER, list2, grid_i * 2, GL_STATIC_DRAW);
+    dynb = NewBuf(GL_ARRAY_BUFFER, dyn, sizeof(dyn), GL_DYNAMIC_DRAW);
+    streamb = NewBuf(GL_ARRAY_BUFFER, second, sizeof(second), GL_STREAM_DRAW);
+    DynFill();
+    if (!arr[NA_].on)
+        DynArray(NA_);
+    if (!arr[T0_].on)
+        DynArray(T0_);
+    if (!arr[T1_].on)
+        DynArray(T1_);
+    for (r = 0; r < 2; r++)
+    {
+        Enter(r ? RIGHT : TESTED);
+        TexOf(OTHERTEX, 5);
+        T->GLBindTexture(X, GL_TEXTURE_2D, MARKTEX);
+        T->GLNewList(X, 4, GL_COMPILE);
+        T->GLBegin(X, GL_TRIANGLES);
+        for (i = 0; i < 90; i++)
+            T->GLVertex4f(X, (float) ((i * 17) % 60), (float) ((i * 23) % 60), 0.0f, 1.0f);
+        T->GLEnd(X);
+        T->GLEndList(X);
+    }
+    Enter(TESTED);
+    Point(0);
+    Cut(8, mode);
+}
+
+static void EvState(ULONG u, ULONG cap)
+{
+    ULONG on;
+
+    on = !Core_IsEnabled(&core, cap);
+    if (cap == GL_TEXTURE_2D)
+        on = !core.tex_enabled[u];
+    State(u, cap, on);
+    Enter(RIGHT);
+    State(u, cap, on);
+    if (cap == GL_LIGHTING)
+        State(0, GL_LIGHT0, 1);
+    Enter(TESTED);
+    if (cap == GL_LIGHTING)
+        State(0, GL_LIGHT0, 1);
+}
+
+/* What lies on the ground in GLBench's Valley: n draws from a GL_STREAM_DRAW
+ * buffer, all of it new each time, with a list that never changes; then the
+ * arrays are where they were. The bytes sent */
+static ULONG Streamed(ULONG n, const char *name)
+{
+    struct Array keep[NARR];
+    struct Draw d;
+    ULONG i, sent;
+
+    ev_seed++;
+    for (i = 0; i < 1200; i++)
+    {
+        stream_v[i] = second[i];
+        stream_v[i].p[0] += (float) ((i * 3 + ev_seed) % 11);
+        stream_v[i].c[2] ^= (GLubyte) (ev_seed * 37);
+        stream_v[i].n[1] = (float) ((i + ev_seed) % 5) / 5.0f;
+        stream_v[i].s0[0] += (float) (ev_seed % 7);
+    }
+    T->GLBindBuffer(X, GL_ARRAY_BUFFER, streamb);
+    T->GLBufferData(X, GL_ARRAY_BUFFER, sizeof(stream_v), stream_v, GL_STREAM_DRAW);
+    memcpy(keep, arr, sizeof(arr));
+    for (i = 0; i < NARR; i++)
+        if (arr[i].on && arr[i].buf != dynb && arr[i].copy != NULL)
+        {
+            arr[i].buf = streamb;
+            arr[i].copy = (const UBYTE *) stream_v + arr[i].off;
+            PointAt(i, 0);
+        }
+    for (i = sent = 0; i < n; i++)
+    {
+        d = part[(ev_seed + i) % part_n];
+        d.right = list2 + PartOff((ev_seed + i) % part_n) / 2;
+        sent += Shot(&d, HOW_ELEMENTS, ib2, PartOff((ev_seed + i) % part_n), name);
+        CHECK(!HELD);
+    }
+    memcpy(arr, keep, sizeof(arr));
+    for (i = 0; i < NARR; i++)
+        if (arr[i].on)
+            PointAt(i, 0);
+    return sent;
+}
+
+/* Event e, the first time; the second time it is taken back. 0: not with this
+ * layout */
+/* the vertex program's light */
+static void Lights(ULONG seed)
+{
+    float v[4];
+
+    v[0] = (float) (seed % 5) * 0.2f - 0.4f;
+    v[1] = 0.4f;
+    v[2] = 0.8f;
+    v[3] = 0.0f;
+    VProg_Local(&lit_prog, 0, v);
+    v[0] = 0.9f;
+    v[1] = (float) (seed % 7 + 3) * 0.1f;
+    v[2] = 0.5f;
+    v[3] = 1.0f;
+    VProg_Local(&lit_prog, 1, v);
+}
+
+static ULONG Event(ULONG e, const char *name)
+{
+    static ULONG wide[60];
+    static UBYTE narrow[60];
+    static UWORD few[6];
+    static struct Vert mem[1200];
+    struct Draw d;
+    ULONG on, r, i, n;
+    GLuint b;
+    const GLvoid *p;
+
+    on = ev_on[e] ^= 1;
+    ev_seed++;
+    d = part[ev_seed % part_n];
+    if (e < E_LINES && e >= NSTAY)
+        ev_on[e] = on = 0;                      /* (once each time) */
+    if (e == E_MATRIX || e == E_TEXTURE)
+    {
+        for (r = 0; r < 2; r++)
+        {
+            Enter(r ? RIGHT : TESTED);
+            if (e == E_MATRIX)
+                T->GLTranslatef(X, on ? 3.0f : -3.0f, on ? -2.0f : 2.0f, 0.0f);
+            else
+                T->GLBindTexture(X, GL_TEXTURE_2D, on ? OTHERTEX : MARKTEX);
+        }
+        Enter(TESTED);
+    }
+    else if (e == E_UNIT0 || e == E_UNIT1 || e == E_LIGHT)
+    {
+        /* (an array nobody has read since it was written is read now) */
+        DynFill();
+        EvState(e == E_UNIT1, e == E_LIGHT ? GL_LIGHTING : GL_TEXTURE_2D);
+    }
+    else if (e == E_GREEN)
+        now_green = on ? 0.2f : 0.7f;
+    else if (e == E_COORD)
+        now_st[(ev_seed >> 1) & 3] = on ? 0.8f : 0.3f;
+    else if (e == E_NORMAL)
+        now_nx = on ? 1.5f : 0.0f;
+    else if (e == E_FLAT || e == E_CULL || e == E_PLANE || e == E_LOGICOP)
+        Both(e == E_FLAT ? G_FLAT : e == E_CULL ? G_CULL : e == E_PLANE ? G_PLANE : G_LOGICOP, on);
+    else if (e == E_VP)
+    {
+        Both(G_VP, on);
+    }
+    else if (e == E_LOCAL)
+        Lights(ev_seed);
+    else if (e == E_CARRAY || e == E_NARRAY || e == E_TARRAY)
+    {
+        i = e == E_CARRAY ? CA_ : e == E_NARRAY ? NA_ : T0_ + (ev_seed >> 2 & 1);
+        if (arr[i].copy == NULL)
+        {
+            ev_on[e] ^= 1;
+            return 0;
+        }
+        Client(i, !arr[i].on);
+    }
+    else if (e == E_HINTS)
+        Hints(on ? GL_NICEST : GL_DONT_CARE, on ? GL_NICEST : GL_DONT_CARE);
+    else if (e == E_OFFSET)
+    {
+        /* (the list's highest vertex is one less then: the last one is read past the mesh) */
+        arr[VA_].off += on ? sizeof(struct Vert) : 0 - sizeof(struct Vert);
+        arr[VA_].copy += on ? (LONG) sizeof(struct Vert) : -(LONG) sizeof(struct Vert);
+        PointAt(VA_, 0);
+    }
+    else if (e == E_OTHER || e == E_MEMORY)
+    {
+        /* one array from another buffer, or from memory */
+        i = (e == E_MEMORY) ? VA_ : (arr[CA_].copy != NULL) ? CA_ : (arr[NA_].buf == vb || arr[NA_].buf == vb2) ? NA_ : T0_;
+        if (e == E_OTHER && arr[i].buf == dynb)
+        {
+            ev_on[e] ^= 1;
+            return 0;
+        }
+        n = arr[i].off;
+        memcpy(mem, mesh, sizeof(mem));
+        arr[i].buf = on ? (e == E_OTHER ? vb2 : 0) : vb;
+        arr[i].copy = (const UBYTE *) (on ? (e == E_OTHER ? second : mem) : mesh) + n;
+        PointAt(i, 0);
+    }
+    else if (e == E_AGAIN)
+        Point(0);
+    else if (e >= E_WRITEV && e < E_WRITEV + NWR)
+    {
+        if (e - E_WRITEV != WR_MAPRO)
+            for (i = 0; i < grid_v; i++)
+            {
+                mesh[i].p[0] += (float) ((i * 5 + ev_seed) % 7) - 3.0f;
+                mesh[i].c[1] ^= 0x55;
+                mesh[i].n[0] = -mesh[i].n[0];
+                mesh[i].s0[0] += 0.7f;
+            }
+        if (ev_on[E_MEMORY])
+        {
+            memcpy(mem, mesh, sizeof(mem));     /* the program's own array, too: it says so */
+            if (ev_on[E_HINTS])
+            {
+                Hints(GL_FASTEST, GL_FASTEST);
+                Hints(GL_NICEST, GL_NICEST);
+            }
+        }
+        b = vb;
+        Write_(e - E_WRITEV, GL_ARRAY_BUFFER, &vb, mesh, grid_v * sizeof(struct Vert));
+        LetGo(GL_ARRAY_BUFFER);
+        if (e - E_WRITEV == WR_DELETE)
+            for (i = 0; i < NARR; i++)
+                if (arr[i].buf == b)
+                {
+                    arr[i].buf = vb;
+                    if (arr[i].copy != NULL)
+                        PointAt(i, 0);
+                }
+    }
+    else if (e >= E_WRITEE && e < E_WRITEE + NWR)
+    {
+        if (e - E_WRITEE != WR_MAPRO)
+            for (i = 0; i + 1 < grid_i; i++)
+                list[i] = (UWORD) ((list[i] + 1 + ev_seed % 3) % (grid_v - 1));
+        Write_(e - E_WRITEE, GL_ELEMENT_ARRAY_BUFFER, &ib, list, grid_i * 2);
+        LetGo(GL_ELEMENT_ARRAY_BUFFER);
+    }
+    else if (e == E_LIST)
+    {
+        /* the same place in another element buffer */
+        d.right = list2 + PartOff(1) / 2;
+        d.count = part[1].count;
+        for (i = 0; i < 2; i++)
+            (void) Shot(&d, HOW_ELEMENTS, ib2, PartOff(1), name);
+    }
+    else if (e == E_LOCK || e == E_LOCKED)
+    {
+        T->GLLockArrays(X, 0, (GLsizei) grid_v);
+        CHECK(!HELD);
+        for (i = 0; i < 2 && e == E_LOCKED; i++)
+        {
+            Current();
+            Wipe();
+            Issue(&part[i * 2], HOW_ELEMENTS, ib, PartOff(i * 2));
+            CHECK(!HELD);
+            (void) Same(&part[i * 2], name);
+        }
+        T->GLUnlockArrays(X);
+    }
+    else if (e == E_BEGIN)
+        (void) Shot(&d, HOW_ELEMENT, 0, 0, name);
+    else if (e == E_MEMLIST)
+        (void) Shot(&d, HOW_ELEMENTS, 0, 0, name);
+    else if (e == E_ARRAYS || e == E_MULTI)
+    {
+        d.type = 0;
+        d.first = 7;
+        d.count = (grid_v - 8) / 12 * 12;
+        (void) Shot(&d, e == E_ARRAYS ? HOW_ARRAYS : HOW_MULTI, 0, 0, name);
+        d.count = 9;                            /* (too few for the lock's way) */
+        d.first = 40;
+        i = lit_least;
+        lit_least = 0;
+        (void) Shot(&d, HOW_ARRAYS, 0, 0, name);
+        lit_least = i;
+    }
+    else if (e == E_RANGE)
+    {
+        range_lo = 0;
+        range_hi = grid_v - 1;
+        (void) Shot(&d, HOW_RANGE, ib, (ULONG) ((const UBYTE *) d.right - (const UBYTE *) list), name);
+    }
+    else if (e == E_BYTES || e == E_LONGS || e == E_SHORTS)
+    {
+        i = lit_least;
+        lit_least = 0;
+        for (n = 0; n < 60; n++)
+        {
+            wide[n] = (n * 13 + ev_seed) % (grid_v - 1);
+            narrow[n] = (UBYTE) wide[n];
+        }
+        for (n = 0; n < 6; n++)
+            few[n] = (UWORD) ((n * 37 + ev_seed) % (grid_v - 1));
+        d.type = e == E_BYTES ? GL_UNSIGNED_BYTE : e == E_LONGS ? GL_UNSIGNED_INT : GL_UNSIGNED_SHORT;
+        d.count = e == E_SHORTS ? 6 : 60;
+        d.right = p = e == E_BYTES ? (const void *) narrow : e == E_LONGS ? (const void *) wide : (const void *) few;
+        b = NewBuf(GL_ELEMENT_ARRAY_BUFFER, p, e == E_BYTES ? 60 : e == E_LONGS ? 240 : 12, GL_STATIC_DRAW);
+        for (n = 0; n < 3; n++)
+            (void) Shot(&d, HOW_ELEMENTS, b, 0, name);
+        T->GLDeleteBuffers(X, 1, &b);
+        lit_least = i;
+    }
+    else if (e == E_REPLAY)
+        T->GLCallList(X, 4);
+    else if (e == E_CLEAR)
+        T->GLClear(X, GL_COLOR_BUFFER_BIT);
+    else if (e == E_FRAME)
+    {
+        Frame();
+        CHECK(!HELD);
+    }
+    else if (e == E_WRAP || e == E_FILL)
+    {
+        /* the stream from its start: what lay there is written over */
+        if (e == E_WRAP)
+            core.stream_pos = core.stream_size - 32;
+        for (i = 0; i < (e == E_WRAP ? 2UL : 40UL); i++)
+            T->GLCallList(X, 4);
+        Core_Clear(&core, GL_COLOR_BUFFER_BIT);
+    }
+    else if (e == E_LOST)
+    {
+        Render();
+        Core_Rebase(&core, TEX_GPU, COLOR_GPU, DEPTH_GPU);
+        CHECK(!HELD);
+        for (i = 0; i < core.ucache_region / 4; i++)
+            cur->vram[(core.heap.gpu + core.ucache_off) / 4 + i] = 0x7f7f7f7fUL;
+        /* (the textures: their owner sends them again) */
+    }
+    else if (e == E_SHRINK)
+    {
+        Render();
+        Core_GpuIdle(&core);
+        (void) Core_UCacheShrink(&core);
+    }
+    else if (e == E_FLOOD)
+    {
+        /* so many other blocks that this one's lists are gone, a frame on */
+        for (i = 0; i < 24; i++)
+        {
+            d.type = 0;
+            d.first = i;
+            d.count = (grid_v - 30) / 12 * 12;
+            Issue(&d, HOW_ARRAYS, 0, 0);
+            if (i == 12)
+                Frame();
+        }
+        Frame();
+        Point(0);
+    }
+    else if (e == E_TEXNEW || e == E_TEXSUB)
+    {
+        for (r = 0; r < 2; r++)
+        {
+            Enter(r ? RIGHT : TESTED);
+            if (e == E_TEXNEW)
+                TexOf(MARKTEX, ev_seed);
+            else
+            {
+                T->GLBindTexture(X, GL_TEXTURE_2D, MARKTEX);
+                Core_TexSubImage2D(&core, GL_TEXTURE_2D, 0, 1, 1, 5, 6, GL_RGBA, GL_UNSIGNED_BYTE, dyn + ev_seed % 7);
+            }
+            if (ev_on[E_TEXTURE])
+                T->GLBindTexture(X, GL_TEXTURE_2D, OTHERTEX);
+        }
+        Enter(TESTED);
+    }
+    else if (e == E_SECOND)
+    {
+        /* another context of the task's, with buffers: its own state */
+        if (!world[SECOND].alive)
+        {
+            Create(SECOND, &tab_ours, (struct Task *) (void *) &task_ours);
+            (void) NewBuf(GL_ELEMENT_ARRAY_BUFFER, list2, grid_i * 2, GL_STATIC_DRAW);
+            (void) NewBuf(GL_ARRAY_BUFFER, second, sizeof(second), GL_STATIC_DRAW);
+            T->GLEnableClientState(X, GL_VERTEX_ARRAY);
+        }
+        Enter(SECOND);
+        for (i = 0; i < 12; i++)
+        {
+            if ((i & 3) == 0)
+                T->GLVertexPointer(X, 3, GL_FLOAT, sizeof(struct Vert), NULL);
+            T->GLDrawElements(X, GL_TRIANGLES, (GLsizei) part[i & 3].count, GL_UNSIGNED_SHORT,
+                              (const GLvoid *) (size_t) PartOff(i & 3));
+        }
+        CHECK(HELD || (cur->rgl.tab_hooks & 32) != 0);  /* (one table for both contexts) */
+        Render();
+        Frame();
+        Enter(TESTED);
+    }
+    else if (e == E_WIDE)
+    {
+        for (r = 0; r < 2; r++)
+        {
+            Enter(r ? RIGHT : TESTED);
+            T->GLActiveTextureARB(X, GL_TEXTURE0_ARB + 2);
+            T->GLBindTexture(X, GL_TEXTURE_2D, OTHERTEX);
+            T->MGLSetState(X, GL_TEXTURE_2D, 1);
+            T->GLActiveTextureARB(X, GL_TEXTURE0_ARB);
+        }
+        Enter(TESTED);
+        for (i = 0; i < 2; i++)
+            (void) Shot(&part[i], HOW_ELEMENTS, ib, PartOff(i), name);
+        for (r = 0; r < 2; r++)
+        {
+            Enter(r ? RIGHT : TESTED);
+            T->GLActiveTextureARB(X, GL_TEXTURE0_ARB + 2);
+            T->MGLSetState(X, GL_TEXTURE_2D, 0);
+            T->GLActiveTextureARB(X, GL_TEXTURE0_ARB);
+        }
+        Enter(TESTED);
+    }
+    else if (e == E_STREAM)
+        (void) Streamed(1 + ev_seed % 3, name);
+    else if (e == E_LINES)
+        Both(G_LINES, on);
+    else if (e == E_STIPPLE)
+    {
+        unlisted = 1;
+        Both(G_STIPPLE, on);
+    }
+    else if (e == E_SELECTED)
+        Both(G_SELECTED, on);
+    else if (e == E_FB)
+        Both(G_FB, on);
+    else if (e == E_NOTHING)
+    {
+        /* an empty scissor box (glClear touches nothing, either) */
+        for (r = 0; r < 2; r++)
+        {
+            Enter(r ? RIGHT : TESTED);
+            T->GLScissor(X, 5, 5, on ? 0 : 60, on ? 0 : 60);
+            T->MGLSetState(X, GL_SCISSOR_TEST, (GLboolean) on);
+        }
+        Enter(TESTED);
+    }
+    else if (e == E_LOOP)
+    {
+        for (i = 0; i < part_n; i++)
+            part[i].mode = on ? GL_LINE_LOOP : GL_TRIANGLES;
+    }
+    else if (e == E_REFUSED)
+    {
+        /* what GL refuses, and what draws nothing */
+        Render();
+        n = (ULONG) (cur->cs.ptr - cur->stream);
+        T->GLBindBuffer(X, GL_ELEMENT_ARRAY_BUFFER, ib);
+        T->GLDrawElements(X, 77, (GLsizei) d.count, GL_UNSIGNED_SHORT, NULL);
+        CHECK_HEX(Core_GetError(&core), GL_INVALID_ENUM);
+        T->GLDrawElements(X, GL_TRIANGLES, -4, GL_UNSIGNED_SHORT, NULL);
+        CHECK_HEX(Core_GetError(&core), GL_INVALID_VALUE);
+        T->GLDrawElements(X, GL_TRIANGLES, (GLsizei) d.count, GL_FLOAT, NULL);
+        CHECK_HEX(Core_GetError(&core), GL_INVALID_ENUM);
+        i = cur->rgl.vbo->eb->size;
+        r = cur->rgl.vbo->eb->range_n;
+        T->GLDrawElements(X, GL_TRIANGLES, 30, GL_UNSIGNED_SHORT, (const GLvoid *) (size_t) (i - 20));
+        CHECK_HEX(Core_GetError(&core), GL_INVALID_OPERATION);
+        T->GLDrawElements(X, GL_TRIANGLES, 30, GL_UNSIGNED_SHORT, (const GLvoid *) (size_t) (i + 20));
+        CHECK_HEX(Core_GetError(&core), GL_INVALID_OPERATION);
+        T->GLDrawElements(X, GL_TRIANGLES, (GLsizei) (i / 12 * 3), GL_UNSIGNED_INT, (const GLvoid *) (size_t) (i / 2));
+        CHECK_HEX(Core_GetError(&core), GL_INVALID_OPERATION);
+        CHECK_INT(cur->rgl.vbo->eb->range_n, r);                /* (nobody has read them) */
+        T->GLDrawElements(X, GL_TRIANGLES, 0, GL_UNSIGNED_SHORT, NULL);
+        T->GLDrawElements(X, GL_TRIANGLES, 2, GL_UNSIGNED_SHORT, NULL);
+        CHECK_HEX(Core_GetError(&core), GL_NO_ERROR);
+        if (!ev_on[E_VP] && (cur->rgl.tab_hooks & 32) == 0)     /* (those send their state first) */
+            CHECK_INT(cur->cs.ptr - cur->stream, n);
+        cur->rgl.err_where = NULL;
+    }
+    else if (e == E_BADPROG)
+    {
+        /* a program that is on and not there */
+        if (ev_on[E_VP])
+            return 0;
+        Render();
+        VProg_Bind(&core, NULL);
+        VProg_Enable(&core, 1);
+        Rgltab_Arm(&core);
+        Rgltab_TableReset(&cur->rgl);
+        T->GLBindBuffer(X, GL_ELEMENT_ARRAY_BUFFER, ib);
+        cur->rgl.err_where = NULL;
+        T->GLDrawElements(X, GL_TRIANGLES, (GLsizei) part[1].count, GL_UNSIGNED_SHORT, (const GLvoid *) (size_t) PartOff(1));
+        CHECK_HEX(Core_GetError(&core), GL_INVALID_OPERATION);
+        CHECK(cur->rgl.err_where != NULL || (cur->rgl.tab_hooks & 32) != 0);     /* (X31 keeps no words) */
+        VProg_Enable(&core, 0);
+        Rgltab_Arm(&core);
+        Rgltab_TableReset(&cur->rgl);
+    }
+    else if (e == E_INTER)
+    {
+        struct Array keep[NARR];
+
+        /* (position and colour from the second buffer, the others off) */
+        memcpy(keep, arr, sizeof(arr));
+        T->GLBindBuffer(X, GL_ARRAY_BUFFER, vb2);
+        T->GLInterleavedArrays(X, GL_V3F, sizeof(struct Vert), NULL);
+        Enter(RIGHT);
+        T->GLInterleavedArrays(X, GL_V3F, sizeof(struct Vert), second);
+        Enter(TESTED);
+        memset(arr, 0, sizeof(arr));
+        for (i = 0; i < 2; i++)
+        {
+            Current();
+            Wipe();
+            Issue(&part[i], HOW_ELEMENTS, ib, PartOff(i));
+            Render();
+            Keep(pic[0]);
+            Right(&part[i]);
+            CHECK_INT(memcmp(pic[0], pic[1], sizeof(pic[0])), 0);
+        }
+        memcpy(arr, keep, sizeof(arr));
+        for (i = 0; i < NARR; i++)
+            if (arr[i].copy != NULL)
+            {
+                PointAt(i, 0);
+                Client(i, arr[i].on);
+            }
+    }
+    else if (e == E_DELETE)
+    {
+        /* a buffer that no array has any more goes: the counts of the draws
+         * before it are not its own any longer */
+        b = NewBuf(GL_ARRAY_BUFFER, second, sizeof(second), GL_STATIC_DRAW);
+        d.right = list;
+        n = arr[VA_].buf;
+        p = arr[VA_].copy;
+        i = arr[VA_].off;
+        arr[VA_].buf = b;
+        arr[VA_].off = 0;
+        arr[VA_].copy = (const UBYTE *) second;
+        PointAt(VA_, 0);
+        for (r = 0; r < 3; r++)
+            (void) Shot(&part[r], HOW_ELEMENTS, ib, PartOff(r), name);
+        arr[VA_].buf = (GLuint) n;
+        arr[VA_].copy = (const UBYTE *) p;
+        arr[VA_].off = i;
+        PointAt(VA_, 0);
+        T->GLDeleteBuffers(X, 1, &b);
+        b = NewBuf(GL_ELEMENT_ARRAY_BUFFER, list2, grid_i * 2, GL_STATIC_DRAW);
+        T->GLDeleteBuffers(X, 1, &b);
+    }
+    else if (e == E_INBEGIN)
+    {
+        T->GLBindBuffer(X, GL_ELEMENT_ARRAY_BUFFER, ib);
+        T->GLBegin(X, GL_TRIANGLES);
+        T->GLDrawElements(X, GL_TRIANGLES, (GLsizei) part[2].count, GL_UNSIGNED_SHORT, (const GLvoid *) (size_t) PartOff(2));
+        T->GLEnd(X);
+        CHECK_HEX(Core_GetError(&core), GL_INVALID_OPERATION);
+    }
+    else if (e == E_DYNHINT)
+        T->GLHint(X, GL_RGL_DYNAMIC_ARRAYS_HINT, on ? GL_NICEST : GL_DONT_CARE);
+    CHECK_INT(Core_GetError(&core), GL_NO_ERROR);
+    return 1;
+}
+
+/* Parts, one of these, parts, the same back, parts: in the first frame, and when
+ * all of it lies on the card. (Each with one layout; "ends 0 0": with all) */
+static void test_ends(void)
+{
+    ULONG l, e, turn, i, frame;
+    char name[80];
+
+    same_place = 0;
+    for (l = 0; l < NLAY; l++)
+        for (e = 0; e < NEV; e++)
+        {
+            if (!thorough && (e * 3 + l) % NLAY != 0)
+                continue;
+            snprintf(name, sizeof(name), "ends-%lu", (unsigned long) e);
+            if (e == E_LOCAL && HasColour(l) && !HasNormal(l))
+                continue;
+            blend_probe = (e == E_SELECTED) ? "8" : NULL;
+            lit_least = 0;
+            Stage(l, 20, 16, GL_TRIANGLES);
+            if (e == E_FLOOD || (l & 1) != 0)
+                Core_UCacheFix(&core, 262144);
+            if (e == E_LOCAL)
+                (void) Event(E_VP, name);
+            for (frame = 0; frame < 3; frame++)
+            {
+                Point(0);
+                for (i = 0; i < part_n * (frame == 0) * 2; i++)
+                    (void) PShot(i % part_n, name);
+                for (turn = 0; turn < 4; turn++)
+                {
+                    for (i = 0; i < 3; i++)
+                        (void) PShot((turn * 3 + i) % part_n, name);
+                    if (!Event(e, name))
+                        break;
+                    for (i = 0; i < 2; i++)
+                    {
+                        (void) PShot((turn * 3 + 2 - i) % part_n, name);
+                        /* what the vertices do not have in them does not end it */
+                        if (frame == 2 && (e == E_MATRIX || e == E_TEXTURE || e == E_FLAT || e == E_CULL
+                                           || ((e == E_VP || e == E_LOCAL) && HasProgram(l))
+                                           || e == E_CLEAR || e == E_LIST || e == E_RANGE || e == E_HINTS))
+                            CHECK(short_way);
+                    }
+                }
+                if (turn < 4)
+                    break;
+                Frame();
+            }
+            unlisted = 0;
+        }
+    same_place = 1;
+    blend_probe = NULL;
+    lit_least = 200;
+}
+
+/* --- which meshes, how often ------------------------------------------------------------------------------------- */
+
+static ULONG p_sent, p_held, p_quick;
+
+/* the pointers, n of the parts */
+static void Pass(ULONG from, ULONG n, const char *name)
+{
+    ULONG k;
+
+    p_sent = p_held = p_quick = 0;
+    Point(0);
+    for (k = from; k < from + n; k++)
+    {
+        p_sent += PShot(k % part_n, name);
+        p_held += HELD;
+        p_quick += short_way;
+    }
+}
+
+/* the arrays from the first mesh or the second one, n vertices on */
+static void Whose(ULONG other, ULONG n)
+{
+    static ULONG base[NARR];
+    static ULONG had;
+    ULONG i;
+
+    for (i = 0; i < NARR; i++)
+        if (arr[i].on)
+        {
+            arr[i].off -= had * sizeof(struct Vert);
+            base[i] = arr[i].off;
+            arr[i].buf = other ? vb2 : vb;
+            arr[i].off = base[i] + n * sizeof(struct Vert);
+            arr[i].copy = (const UBYTE *) (other ? second : mesh) + arr[i].off;
+        }
+    had = n;
+}
+
+/* the vertices that n parts have together */
+static ULONG Together(ULONG from, ULONG n)
+{
+    ULONG k, i, v, lo, hi;
+
+    lo = 0xffffffffUL;
+    hi = 0;
+    for (k = from; k < from + n; k++)
+        for (i = 0; i < part[k].count; i++)
+        {
+            v = ((const UWORD *) part[k].right)[i];
+            lo = (v < lo) ? v : lo;
+            hi = (v > hi) ? v : hi;
+        }
+    return hi - lo + 1;
+}
+
+static ULONG VertexBytes(void) { return (4 + core.x_vdw + (core.lk_units & 1) * 2 + (core.lk_units & 2)) * 4; }
+
+/* the card's buffer has no room left: more of it; lost: and what is on the
+ * card is not there any more */
+static ULONG needs, need_least, need_lost;
+static LONG Need(struct R2Cs *cs, ULONG ndw)
+{
+    needs++;
+    if (ndw < need_least)
+        need_least = ndw;
+    cs->end = cur->stream + STREAM_DW;
+    if (need_lost)
+        core.lk_valid = 0;              /* (Core_GpuIdle) */
+    return R2_OK;
+}
+
+static void test_meshes(void)
+{
+    struct RglVbo *x;
+    struct V31Buf *b;
+    struct Draw d;
+    ULONG l, i, j, k, n, sent, own, grown, quick;
+    float green;
+
+    lit_least = 0;
+    for (l = 0; l < L_KEYED; l += thorough ? 1 : 2)
+    {
+        /* two in turn, three parts each, a list drawn under both */
+        Stage(l, 16, 12, GL_TRIANGLES);
+        for (i = 0; i < 5; i++)
+        {
+            for (sent = k = 0; k < 6; k++)
+            {
+                Whose(k & 1, 0);
+                Pass(k / 2 * 3, 3, "meshes-two");
+                sent += p_sent;
+                if (i >= 3)
+                    CHECK_INT(p_quick, 2);
+            }
+            if (i >= 3)
+            {
+                CHECK_INT(sent, 0);
+                for (j = 0; j < VBO_GROUPS; j++)
+                    CHECK_INT(cur->rgl.vbo->group[j].learn, 0); /* (its lists are not looked through again) */
+            }
+            Frame();
+        }
+        Whose(0, 0);
+        /* no room in the stream for the block (it is on the card, but array.c asks):
+         * the card is waited for after a while, not each time */
+        Stage(l, 16, 12, GL_TRIANGLES);
+        for (i = 0; i < 4; i++)
+            Pass(0, 8, "meshes-full");
+        CHECK_INT(p_quick, 7);
+        for (n = i = 0; i < 24; i++)
+        {
+            Frame();
+            core.stream_pos = (core.stream_size - grid_v * VertexBytes() * 2 / 3) & ~31UL;
+            idles = 0;
+            Pass(0, 2, "meshes-full");
+            n += idles;
+        }
+        CHECK(n >= 1 && n <= 3);
+        /* more than the table of groups holds: each one's vertices one further on.
+         * Three pairs of lists for them, or four lists: then a mesh may get the
+         * range of another one's two */
+        for (j = 0; j < 2; j++)
+        {
+            Whose(0, 0);
+            Stage(l, 18, 18, GL_TRIANGLES);
+            Cut(12, GL_TRIANGLES);
+            for (i = 0; i < 3; i++)
+            {
+                for (k = 0; k < 90; k++)
+                {
+                    Whose(k & 1, k);
+                    Pass(k % 3 * (j ? 1 : 3), 2, "meshes-many");
+                    if (HELD && j == 0)
+                        CHECK_INT(cur->rgl.vbo->hold_n, Together(k % 3 * 3, 2));
+                    if (i > 0 && j == 0)
+                        CHECK_INT(p_quick, 1);
+                }
+                Frame();
+            }
+        }
+        for (i = 0; i < 4; i++)
+        {
+            Whose(0, 0);
+            Pass(0, 6, "meshes-many");
+        }
+        CHECK_INT(p_quick, 5);
+        /* one part more in each frame: its block grows, and not each time */
+        Stage(l, 18, 16, GL_TRIANGLES);
+        Cut(12, GL_TRIANGLES);
+        for (grown = i = 0; i < 16; i++)
+        {
+            Pass(0, (i < 12) ? i + 1 : 12, "meshes-grow");
+            grown += p_sent > part[0].count * 2 * 12 + 100 * VertexBytes();
+            Frame();
+        }
+        CHECK(grown <= 6);
+        CHECK_INT(p_sent, 0);
+        CHECK_INT(p_quick, 11);
+        /* the part in front of the others is drawn later than they: their block takes it in */
+        Stage(l, 18, 16, GL_TRIANGLES);
+        for (i = 0; i < 3; i++)
+            Pass(1, 7, "meshes-front");
+        CHECK_INT(p_quick, 6);
+        for (i = 0; i < 4; i++)
+            Pass(0, 8, "meshes-front");
+        CHECK_INT(p_quick, 7);
+        /* a list that is drawn alone from now on: the short way for one draw again */
+        Cut(12, GL_TRIANGLES);
+        for (i = 0; i < 3; i++)
+            Pass(0, 12, "meshes-alone");
+        for (i = 0; i < 12; i++)
+            Pass(3, 1, "meshes-alone");
+        b = cur->rgl.vbo->eb;
+        CHECK(b->recent->off == PartOff(3) && b->recent->count == part[3].count);
+        Pass(0, 12, "meshes-alone");
+        Pass(0, 12, "meshes-alone");
+        Pass(0, 12, "meshes-alone");
+        CHECK_INT(p_quick, 11);
+        /* new lists while the vertices stay: the table of ranges grows, and is full once */
+        Pass(0, 4, "meshes-lists");
+        d = part[1];
+        for (i = 0; i < ((l == 0) ? 1200UL : 60UL); i++)
+        {
+            d.count = 12 + i % 40 * 3;
+            k = i / 40 * 12 + 6;
+            d.right = list + k;
+            (void) Shot(&d, HOW_ELEMENTS, ib, k * 2, "meshes-lists");
+            CHECK(HELD);
+        }
+        Pass(0, 4, "meshes-lists");
+        Pass(0, 4, "meshes-lists");
+        Pass(0, 4, "meshes-lists");
+        CHECK_INT(p_quick, 3);
+        /* a current colour for each: a block for each, as without parts, nothing sent
+         * again; the same one for all: one block again */
+        Stage(l, 16, 12, GL_TRIANGLES);
+        green = now_green;
+        for (i = 0; i < 8; i++)
+        {
+            Point(0);
+            for (sent = k = 0; k < 8; k++)
+            {
+                now_green = (float) (k + 1) * 0.1f;
+                sent += PShot(k, "meshes-colours");
+            }
+            Frame();
+            if (i >= 4 && !arr[CA_].on)
+                CHECK(cur->rgl.vbo->apart != 0);    /* (it is not tried with each) */
+            if (i >= 4 && !HasColour(l) && !core.vnorm)
+                CHECK(sent <= 2 * (part[0].count * 2 + 100 * VertexBytes()));
+        }
+        now_green = green;
+        for (i = 0; i < 6; i++)
+            Pass(0, 8, "meshes-colours");
+        CHECK_INT(p_quick, 7);
+        CHECK_INT(cur->rgl.vbo->poor, 0);
+        /* no array for a value that the vertices need: another one in the middle of
+         * the parts, colour, normal, either unit's two coordinates */
+        for (j = 0; j < 6; j++)
+        {
+            Layout(l);
+            if (arr[(j == 0) ? CA_ : (j == 1) ? NA_ : T0_ + (j - 2) / 2].on)
+                continue;
+            Stage(l, 16, 12, GL_TRIANGLES);
+            if (j != 0)
+            {
+                Client((j == 1) ? NA_ : T0_ + (j - 2) / 2, 0);  /* (Stage's, from a dynamic buffer) */
+                if (j == 1)
+                    Both(G_VP, 1);      /* (the simulator has no light, it runs light1.vp) */
+                else
+                    EvState((j >= 4) ? 1 : 0, GL_TEXTURE_2D);
+            }
+            for (i = 0; i < 6; i++)
+            {
+                Point(0);
+                for (k = 0; k < 8; k++)
+                {
+                    if (k == 5 && j == 0)
+                        now_green = (i & 1) ? 0.7f : 0.2f;
+                    else if (k == 5 && j == 1)
+                        now_nx = (i & 1) ? 0.0f : 1.5f;
+                    else if (k == 5)
+                        now_st[j - 2] = (i & 1) ? 0.3f : 0.8f;
+                    (void) PShot(k, "meshes-current");
+                }
+                Frame();
+            }
+        }
+        Stage(l, 16, 12, GL_TRIANGLES);
+        if (HasColour(l))
+        {
+            for (i = 0; i < 3; i++)
+                Pass(0, 8, "meshes-short");
+            CHECK_INT(p_quick, 7);
+            /* the colours from a buffer that has them for the first parts only */
+            n = arr[CA_].buf;
+            Frame();
+            arr[CA_].buf = NewBuf(GL_ARRAY_BUFFER, mesh, Together(0, 4) * sizeof(struct Vert), GL_STATIC_DRAW);
+            for (i = 0; i < 5; i++)
+                Pass(0, 4, "meshes-short");
+            CHECK_INT(p_quick, 3);
+            arr[CA_].buf = n;
+            for (i = 0; i < 5; i++)
+                Pass(0, 8, "meshes-short");
+            CHECK_INT(p_quick, 7);
+        }
+        /* half of it written in the middle: the mesh goes once a frame, not the lists */
+        for (i = 0; i < 8; i++)
+        {
+            Pass(0, 4, "meshes-sub");
+            sent = p_sent;
+            for (k = 0; k < grid_v / 2; k++)
+            {
+                mesh[k].c[0] ^= 0x33;
+                mesh[k].n[1] = -mesh[k].n[1];
+                mesh[k].s0[1] += 0.3f;
+                mesh[k].s1[1] += 0.3f;
+                mesh[k].p[0] += (i & 1) ? 1.5f : -1.5f;
+            }
+            T->GLBindBuffer(X, GL_ARRAY_BUFFER, vb);
+            T->GLBufferSubData(X, GL_ARRAY_BUFFER, 0, (GLsizeiptr) (grid_v / 2 * sizeof(struct Vert)), mesh);
+            CHECK(!HELD);
+            for (k = 4; k < 8; k++)
+                sent += PShot(k, "meshes-sub");
+            CHECK_INT(cur->rgl.vbo->ab->st, 1);
+            if (i >= 4)
+                CHECK(sent <= grid_v * VertexBytes() + 3 * part[0].count * 2);
+            Frame();
+        }
+        /* the Valley: parts, draws from the buffer that is new in each frame, parts */
+        for (i = 0; i < 6; i++)
+        {
+            Pass(0, 5, "meshes-valley");
+            sent = p_sent;
+            quick = p_quick;
+            for (k = 0; k < i % 4; k++)
+            {
+                CHECK(Streamed(1, "meshes-valley") != 0);
+                Pass(5 + k, 2, "meshes-valley");
+                sent += p_sent;
+                quick += p_quick;
+            }
+            if (i >= 4)
+            {
+                CHECK_INT(sent, 0);
+                CHECK_INT(quick, 4 + i % 4);
+            }
+            Frame();
+        }
+        /* lists in a dynamic buffer between the parts, others each time */
+        for (i = 0; i < 6; i++)
+        {
+            Pass(0, 3, "meshes-list-dynamic");
+            for (j = 0; j < grid_i; j++)
+                list2[j] = list[(j + i * 30) % grid_i];
+            if (i == 0)
+                n = NewBuf(GL_ELEMENT_ARRAY_BUFFER, list2, grid_i * 2, GL_DYNAMIC_DRAW);
+            else
+            {
+                T->GLBindBuffer(X, GL_ELEMENT_ARRAY_BUFFER, (GLuint) n);
+                T->GLBufferSubData(X, GL_ELEMENT_ARRAY_BUFFER, 0, (GLsizeiptr) (grid_i * 2), list2);
+            }
+            (void) PShot(3, "meshes-list-dynamic");
+            for (k = 0; k < 2; k++)
+            {
+                d = part[k * 4];
+                d.right = list2 + k * 60;
+                (void) Shot(&d, HOW_ELEMENTS, (GLuint) n, k * 120, "meshes-list-dynamic");
+                (void) PShot(4 + k, "meshes-list-dynamic");
+            }
+        }
+        /* each part asks for its room, and draws nothing in an empty scissor */
+        for (i = 0; i < 4; i++)
+        {
+            Frame();
+            Pass(0, 4, "meshes-room");
+        }
+        b = cur->rgl.vbo->eb;
+        for (n = i = 0; i < b->range_size; i++)
+            if (b->range[i].stamp == b->writes && b->range[i].hold != 0 && b->range[i].off < PartOff(4)
+                && b->range[i].off != 0)        /* (the first part goes by the core's key) */
+            {
+                k = core.uslot[b->range[i].slot & core.uslot_mask];
+                CHECK(k != 0 && core.uq[k - 1].epoch == core.epoch && core.uq[k - 1].ref);  /* (stays for this frame) */
+                n++;
+            }
+        CHECK_INT(n, 3);
+        /* what a part has drawn with is not written over while the card may read it */
+        for (k = 0; k < 2; k++)
+            if (core.tex_enabled[k])
+            {
+                Frame();
+                Core_GpuIdle(&core);
+                Point(0);
+                (void) PShot(0, "meshes-room");
+                core.tex[core.bound[k]]->use_epoch = core.epoch - 1;
+                (void) PShot(1, "meshes-room");
+                CHECK(short_way && core.tex[core.bound[k]]->use_epoch == core.epoch);
+            }
+        /* one's block is another's now, in the same slot */
+        for (i = 0; i < b->range_size; i++)
+            if (b->range[i].stamp == b->writes && b->range[i].off == PartOff(2))
+                core.uq[core.uslot[b->range[i].slot & core.uslot_mask] - 1].h2 ^= 1;
+        Pass(0, 2, "meshes-room");
+        (void) PShot(2, "meshes-room");
+        CHECK(!short_way && HELD);
+        (void) PShot(3, "meshes-room");
+        CHECK(short_way);
+        Point(0);
+        cur->cs.need = Need;
+        for (need_lost = 0; need_lost < 2; need_lost++)
+            for (k = 0; k < 4; k++)
+            {
+                cur->cs.end = cur->cs.ptr + 8;
+                needs = 0;
+                need_least = 0xffffffffUL;
+                core.lock_first = 0x123456L;
+                T->GLDrawElements(X, part[k].mode, (GLsizei) part[k].count, part[k].type, (const GLvoid *) (size_t) PartOff(k));
+                CHECK((core.lock_first == 0x123456L) == (k != 0 && !need_lost) || (k == 0 && need_lost));
+                CHECK_INT(needs, 1);
+                CHECK(need_least >= CORE_STATE_MAX);
+            }
+        cur->cs.need = NULL;
+        CHECK(HELD);
+        T->GLScissor(X, 5, 5, 0, 0);
+        T->MGLSetState(X, GL_SCISSOR_TEST, GL_TRUE);
+        for (n = core.stat_lock_draws, k = 0; k < 4; k++)
+            T->GLDrawElements(X, part[k].mode, (GLsizei) part[k].count, part[k].type, (const GLvoid *) (size_t) PartOff(k));
+        CHECK_INT(core.stat_lock_draws, n);
+        T->MGLSetState(X, GL_SCISSOR_TEST, GL_FALSE);
+        T->GLScissor(X, 0, 0, W_, H_);
+        Pass(0, 4, "meshes-room");
+        /* behind the first part the place and the count of the second, but bytes */
+        d = part[1];
+        d.type = GL_UNSIGNED_BYTE;
+        for (i = 0; i < 4; i++)
+        {
+            Pass(0, 3, "meshes-list-type");
+            Pass(0, 1, "meshes-list-type");
+            CHECK(HELD);
+            (void) Shot(&d, HOW_ELEMENTS, ib, PartOff(1), "meshes-list-type");
+        }
+        /* the lists in two buffers; one is mapped: refused, whatever is on the card */
+        n = NewBuf(GL_ELEMENT_ARRAY_BUFFER, list, grid_i * 2, GL_STATIC_DRAW);
+        for (i = 0; i < 4; i++)
+        {
+            Pass(0, 3, "meshes-list-mapped");
+            for (k = 0; k < 3; k++)
+                (void) Shot(&part[k], HOW_ELEMENTS, (GLuint) n, PartOff(k), "meshes-list-mapped");
+        }
+        T->GLBindBuffer(X, GL_ELEMENT_ARRAY_BUFFER, (GLuint) n);
+        CHECK(T->GLMapBuffer(X, GL_ELEMENT_ARRAY_BUFFER, GL_READ_ONLY) != NULL);
+        Pass(0, 3, "meshes-list-mapped");
+        CHECK(HELD);
+        T->GLBindBuffer(X, GL_ELEMENT_ARRAY_BUFFER, (GLuint) n);
+        T->GLDrawElements(X, part[1].mode, (GLsizei) part[1].count, GL_UNSIGNED_SHORT, (const GLvoid *) (size_t) PartOff(1));
+        CHECK_HEX(Core_GetError(&core), GL_INVALID_OPERATION);
+        cur->rgl.err_where = NULL;
+        CHECK(T->GLUnmapBuffer(X, GL_ELEMENT_ARRAY_BUFFER));
+        /* the brake counts the parts, too: eight of each content are enough, two are not */
+        Pass(0, 8, "meshes-brake");
+        for (i = 0; i < 5; i++)
+        {
+            mesh[5].p[1] += 1.0f;
+            Write_(WR_SAME, GL_ARRAY_BUFFER, &vb, mesh, grid_v * sizeof(struct Vert));
+            CHECK_INT(cur->rgl.vbo->ab->hot, 0);
+            Pass(0, 8, "meshes-brake");
+        }
+        CHECK_INT(p_held, 8);
+        for (i = 0; i < 5; i++)
+        {
+            mesh[5].p[1] -= 1.0f;
+            Write_(WR_SAME, GL_ARRAY_BUFFER, &vb, mesh, grid_v * sizeof(struct Vert));
+            CHECK_INT(cur->rgl.vbo->ab->hot, i);
+            Pass(0, 2, "meshes-brake");
+        }
+        CHECK_INT(p_held, 0);
+        for (i = 0; i < 4; i++)
+            Pass(0, 8, "meshes-brake");
+        CHECK_INT(p_quick, 7);
+        CHECK_INT(cur->rgl.vbo->ab->hot, 0);
+        /* the same for the lists */
+        for (i = 0; i < 6; i++)
+        {
+            list[7] ^= 1;
+            Write_(WR_SAME, GL_ELEMENT_ARRAY_BUFFER, &ib, list, grid_i * 2);
+            CHECK_INT(cur->rgl.vbo->eb->hot, 0);
+            for (k = 0; k < 9; k++)
+                if ((i & 1) == 0 || k == 0)
+                    Pass(0, 3, "meshes-brake-lists");
+                else
+                {
+                    /* (the first one drawn is not the first of the mesh) */
+                    Point(0);
+                    for (p_quick = j = 0; j < 3; j++)
+                    {
+                        (void) PShot((j + 2) % 3, "meshes-brake-lists");
+                        p_quick += short_way;
+                    }
+                }
+            CHECK_INT(p_quick, 2);
+        }
+        /* each list drawn alone, then new ones over them: the block has nothing of the old */
+        Start(l, 16, 12, GL_STATIC_DRAW);
+        Cut(8, GL_TRIANGLES);
+        for (k = 0; k < 8; k++)
+            Pass(k, 1, "meshes-lists-new");
+        CHECK(cur->rgl.vbo->group == NULL);
+        list[7] ^= 1;
+        Write_(WR_SAME, GL_ELEMENT_ARRAY_BUFFER, &ib, list, grid_i * 2);
+        for (i = 0; i < 3; i++)
+            Pass(0, 3, "meshes-lists-new");
+        CHECK_INT(cur->rgl.vbo->hold_n, Together(0, 3));
+        CHECK_INT(p_quick, 2);
+        /* three that are not at the mesh's start */
+        Start(l, 16, 12, GL_STATIC_DRAW);
+        Cut(8, GL_TRIANGLES);
+        for (i = 0; i < 3; i++)
+            Pass(4, 3, "meshes-lists-new");
+        CHECK_INT(cur->rgl.vbo->hold_n, Together(4, 3));
+        CHECK_INT(p_quick, 2);
+        /* nor of a list of bytes with the arrays at the same place */
+        Start(l, 16, 12, GL_STATIC_DRAW);
+        Cut(8, GL_TRIANGLES);
+        d = part[0];
+        d.type = GL_UNSIGNED_BYTE;
+        d.right = list;
+        d.count = grid_i / 3 * 3;
+        Point(0);
+        (void) Shot(&d, HOW_ELEMENTS, ib, 0, "meshes-list-bytes");
+        for (i = 0; i < 3; i++)
+            Pass(0, 3, "meshes-list-bytes");
+        CHECK_INT(cur->rgl.vbo->hold_n, Together(0, 3));
+        CHECK_INT(p_quick, 2);
+        /* no memory for the groups, for the ranges */
+        for (i = 0; i < 4; i++)
+        {
+            Start(l, 16, 12, GL_STATIC_DRAW);
+            Cut(8, GL_TRIANGLES);
+            for (k = 0; k < 8 * (i & 1); k++)
+                Pass(k, 1, "meshes-memory");    /* (each alone: the ranges are known) */
+            alloc_fail = (LONG) (i / 2);
+            Pass(0, 8, "meshes-memory");
+            Pass(0, 8, "meshes-memory");
+            alloc_fail = -1;
+            CHECK_INT(Core_GetError(&core), GL_NO_ERROR);
+            x = cur->rgl.vbo;
+            if (i == 1)
+            {
+                CHECK(x->group == NULL);
+                CHECK_INT(p_held, 0);
+            }
+            for (k = 0; k < 4; k++)
+                Pass(0, 8, "meshes-memory");
+            CHECK_INT(p_quick, 7);
+        }
+        /* a cache that it does not stay in, two of eight parts are drawn: not much more
+         * is sent than by each part alone (all of it each time: 2.3 times) */
+        for (own = sent = k = 0; k < 2; k++)
+        {
+            Start(l, 16, 24, GL_STATIC_DRAW);
+            Cut(8, GL_TRIANGLES);
+            for (i = 0; i < 3; i++)
+                Pass(0, 8, "meshes-cache");
+            for (i = 0; i < 48; i++)
+            {
+                Point(0);
+                for (j = 0; j < 2; j++)
+                {
+                    if (k == 0)
+                        Point(0);
+                    n = PShot(j, "meshes-cache");
+                    own += (k == 0) ? n : 0;
+                    sent += (k == 0) ? 0 : n;
+                }
+                Frame();
+                Core_GpuIdle(&core);
+                Core_UCacheFix(&core, (i & 1) ? 65536 : 131072);
+            }
+        }
+        CHECK(sent <= own * 2);
+        CHECK(own != 0);
+    }
+    /* a list so long that with the whole mesh it is too much for a lock: as the
+     * second part (none is held then), as the fifth one */
+    for (l = 1; l < 5; l += 3)
+    {
+        Fresh();
+        Grid(120, 120, 2);
+        Layout(L_LITTEX);
+        Load(GL_STATIC_DRAW);
+        Cut(12, GL_TRIANGLES);
+        part[l].right = list;
+        part[l].count = 60000;          /* 10200 vertices */
+        part[6].count = 26000 / 12 * 12; /* ... and 11600 in that window */
+        for (i = 0; i < ((l == 1) ? 28UL : 6UL); i++)     /* (VBO_NARROW) */
+        {
+            n = core.stat_lock_draws;
+            Pass(0, 12, "meshes-long");
+            CHECK_INT(core.stat_lock_draws - n, 12);
+            Frame();
+        }
+        CHECK_INT(p_sent, 0);
+        if (l == 4)
+            CHECK(p_quick >= 3);
+    }
+    /* more than a quarter of the cache is not kept there (array.c UAlloc): the parts are */
+    Fresh();
+    Grid(55, 45, 2);
+    Layout(L_LITTEX);
+    Load(GL_STATIC_DRAW);
+    Core_UCacheFix(&core, 262144);
+    CHECK(grid_v * VertexBytes() > core.ucache_size / 4);
+    Cut(8, GL_TRIANGLES);
+    for (i = 0; i < 5; i++)
+    {
+        Pass(0, 8, "meshes-quarter");
+        Frame();
+    }
+    CHECK_INT(p_sent, 0);
+    /* one that is too much for a lock by itself: in pieces (arraysplit.c), not vertex by vertex */
+    Fresh();
+    Grid(120, 120, 2);
+    n = grid_i;
+    for (i = 0; i < 60000; i += 3)
+    {
+        k = i / 3 * 14000 / 20000;
+        list[90000 + i] = (UWORD) k;
+        list[90001 + i] = (UWORD) (k + 1);
+        list[90002 + i] = (UWORD) (k + 120);
+    }
+    CHECK(n <= 90000);
+    grid_i = 150000;
+    Layout(L_LITTEX);
+    Load(GL_STATIC_DRAW);
+    grid_i = n;
+    Cut(12, GL_TRIANGLES);
+    part[3].right = list + 90000;
+    part[3].count = 60000;
+    for (i = 0; i < 5; i++)
+    {
+        n = core.stat_lock_draws;
+        Pass(0, 12, "meshes-longest");
+        CHECK(core.stat_lock_draws - n >= 12);
+        Frame();
+    }
+    /* the program's own lock of as much, from memory: rglsplit.c's, buffers or not */
+    T->GLBindBuffer(X, GL_ARRAY_BUFFER, 0);
+    T->GLBindBuffer(X, GL_ELEMENT_ARRAY_BUFFER, 0);
+    for (k = 0; k < NARR; k++)
+        arr[k].buf = 0;
+    Point(0);
+    T->GLLockArrays(X, 0, (GLsizei) grid_v);
+    n = core.stat_lock_draws;
+    for (k = 0; k < 12; k++)
+        T->GLDrawElements(X, part[k].mode, (GLsizei) part[k].count, part[k].type, part[k].right);
+    CHECK(core.stat_lock_draws - n >= 12);
+    T->GLUnlockArrays(X);
+    /* a list that starts in the others' window, and with them it is too much for a
+     * block (Sound asks), above them and below: on its own, the others not */
+    for (l = 0; l < 2; l++)
+    {
+        Fresh();
+        Grid(150, 120, 2);
+        Layout(L_COLOUR);
+        Load(GL_STATIC_DRAW);
+        Cut(12, GL_TRIANGLES);
+        if (l == 0)
+        {
+            part[4].right = list + 48000;       /* vertices 8053 .. 14000 or so */
+            part[4].count = 36000;
+        }
+        else
+            for (k = 0; k < 6; k++)
+            {
+                part[k].right = list + ((k == 4) ? 0 : 9000 + k * 7800);
+                part[k].count = (k == 4) ? 600 : (k == 5) ? 28200 : 12000;
+            }
+        for (i = 0; i < 6; i++)
+        {
+            n = core.stat_lock_draws;
+            Pass(0, 6, "meshes-widest");
+            CHECK_INT(core.stat_lock_draws - n, 6);
+            CHECK(Together(0, 6) > 12288 && Together(4, 1) < 12288 && Together(5, 1) < 12288
+                  && ((const UWORD *) part[4].right)[0] < 8192 && ((const UWORD *) part[5].right)[0] < 8192);
+            Frame();
+        }
+        CHECK_INT(p_sent, 0);
+        CHECK(p_quick >= 3);
+    }
+    /* more vertices than a group's window, than a group may have */
+    for (l = 0; l < 4; l += 3)
+        for (k = 0; k < 2; k++)
+        {
+            Fresh();
+            Grid(k ? 150 : 100, k ? 120 : 90, 2);
+            Layout(l);
+            Load(GL_STATIC_DRAW);
+            Cut(12, GL_TRIANGLES);
+            for (i = 0; i < 5; i++)
+            {
+                Pass(0, 12, "meshes-wide");
+                Frame();
+            }
+            CHECK_INT(p_sent, 0);
+            CHECK(p_quick >= 9 || grid_v * VertexBytes() > core.ucache_size / 4);
+        }
+    lit_least = 200;
+}
+
+static ULONG rand_from = 1, rand_to = 11;       /* seeds; test_vbo random FROM TO: others */
+
+/* The same things as in "ends", in any order */
+static void test_between(void)
+{
+    ULONG seed, step, l, e, i, quick, held, draws;
+    char name[80];
+
+    lit_least = 0;
+    same_place = 0;
+    quick = held = draws = 0;
+    for (seed = rand_from; seed < (thorough ? rand_to : rand_from + 12); seed++)
+    {
+        rseed = seed * 2654435761UL + 99;
+        ev_seed = seed;
+        l = seed % NLAY;
+        blend_probe = (seed & 16) ? "8" : NULL;
+        snprintf(name, sizeof(name), "between %lu", (unsigned long) seed);
+        Stage(l, 14 + Rnd(6), 11 + Rnd(5), GL_TRIANGLES);
+        if (Rnd(3) == 0)
+            Core_UCacheFix(&core, 262144);
+        for (step = 0; step < 90; step++)
+        {
+            i = Rnd(part_n);
+            for (e = 2 + Rnd(6); e != 0; e--)
+            {
+                (void) PShot(Rnd(4) ? i++ % part_n : Rnd(part_n), name);
+                draws++;
+                quick += short_way;
+                held += HELD;
+            }
+            e = Rnd(16);
+            if (e < 3)
+                Point(0);
+            else if (e == 3)
+                Frame();
+            else
+            {
+                /* (not all of them on all the time) */
+                for (e = Rnd(NEV), i = 0; i < 12 && !ev_on[e]; i++)
+                    e = Rnd(NEV);
+                if (e == E_SELECTED && blend_probe == NULL)
+                    continue;
+                if (e == E_FLOOD && Rnd(4))
+                    continue;
+                if (!Event(e, name))
+                    continue;
+                if (e >= NSTAY && e >= E_LINES)
+                {
+                    /* back again after a few */
+                    for (i = Rnd(3); i != 0; i--)
+                        (void) PShot(Rnd(part_n), name);
+                    (void) Event(e, name);
+                }
+            }
+        }
+        unlisted = 0;
+    }
+    printf("  between: %lu parts, %lu the short way, %lu held\n", (unsigned long) draws, (unsigned long) quick,
+           (unsigned long) held);
+    CHECK(quick != 0);
+    CHECK(quick * 8 > draws || draws < 2000);       /* (a few seeds alone say nothing) */
+    same_place = 1;
+    blend_probe = NULL;
+    lit_least = 200;
+}
+
 /* --- all of it, in any order ------------------------------------------------------------------------------------------------ */
 
 #define RV      100                 /* vertices every array has */
@@ -3752,21 +5454,12 @@ static void RFill(ULONG *p, ULONG size, ULONG type)
             p[i] = Rnd(RV) | (Rnd(RV) << 8) | (Rnd(RV) << 16) | (Rnd(RV) << 24);
 }
 
-/* The brake (V31Buf.hot) changes what a draw costs, never what it shows: in every
- * other seed it is let go behind each write, so that these buffers, written every
- * few draws, are drawn the static way (and most arrays are in the first one) */
-static ULONG rand_cool;
+static ULONG rand_cool;             /* in every other seed (LetGo) */
 
 static void RCool(ULONG target)
 {
-    struct V31Buf *b;
-
-    b = (target == GL_ARRAY_BUFFER) ? cur->rgl.vbo->ab : cur->rgl.vbo->eb;
-    if (rand_cool && b != NULL)
-    {
-        b->hot = 0;
-        Vbo_State(cur->rgl.vbo, b);
-    }
+    if (rand_cool)
+        LetGo(target);
 }
 
 static ULONG RHinted(void) { return core.static_arrays | core.static_indices; }
@@ -4004,7 +5697,6 @@ static void RDraw(const char *name)
         T->GLUnlockArrays(X);
 }
 
-static ULONG rand_from = 1, rand_to = 11;       /* seeds; test_vbo random FROM TO: others */
 
 static void test_random(void)
 {
@@ -4118,6 +5810,101 @@ static void test_random(void)
 /* --- ------------------------------------------------------------------------------------------------------------------------- */
 
 static const char *only;
+/* A list of a mesh that is drawn alone from now on, any or the first one: from the
+ * mesh's block a few times (VBO_ALONE), then the short way for one draw. One
+ * that was read while the block was there already: that way at once. All of them
+ * are a mesh again when they come again */
+static void test_alone(void)
+{
+    const struct VboRange *e;
+    ULONG l, i, k, n, q;
+
+    lit_least = 0;
+    for (l = 0; l < L_KEYED; l++)
+    {
+        Stage(l, 16, 12, GL_TRIANGLES);
+        for (k = 0; k < 3; k++)
+        {
+            if (k == 2)
+                Cut(12, GL_TRIANGLES);  /* (new lists) */
+            for (i = 0; i < 4; i++)
+                Pass(0, 12, "alone-mesh");
+            CHECK_INT(p_quick, 11);
+            q = (k == 1) ? 0 : 3;
+            for (n = i = 0; i < 16; i++)
+            {
+                Pass(q, 1, "alone");
+                if (k == 2 && i == 0)
+                    CHECK(p_sent != 0);         /* (its own vertices, once) */
+                else
+                    CHECK_INT(p_sent, 0);
+                e = cur->rgl.vbo->eb->recent;
+                if (e->off == PartOff(q) && e->count == part[q].count)
+                    n++;
+                else
+                    CHECK_INT(n, 0);
+            }
+            CHECK_INT(n, (k == 2) ? 16 : 7);
+        }
+        for (i = 0; i < 3; i++)
+            Pass(0, 12, "alone-mesh");
+        CHECK_INT(p_quick, 11);
+        Frame();
+    }
+    lit_least = 200;
+}
+
+/* A mesh whose parts all go the short way, and then another current value in the
+ * middle that no array gives: colour, normal, either unit's two coordinates;
+ * back again, and with nothing changed */
+static void test_current(void)
+{
+    ULONG l, i, j, k, n;
+
+    lit_least = 0;
+    for (n = l = 0; l < L_KEYED; l++)
+        for (j = 0; j < 6; j++)
+        {
+            Stage(l, 16, 12, GL_TRIANGLES);
+            Layout(l);
+            if (arr[(j == 0) ? CA_ : (j == 1) ? NA_ : T0_ + (j - 2) / 2].on)
+                continue;
+            Stage(l, 16, 12, GL_TRIANGLES);
+            if (j != 0)
+            {
+                Client((j == 1) ? NA_ : T0_ + (j - 2) / 2, 0);
+                if (j == 1)
+                    Both(G_VP, 1);
+                else
+                    EvState((j >= 4) ? 1 : 0, GL_TEXTURE_2D);
+            }
+            for (i = 0; i < 4; i++)
+            {
+                for (k = 0; k < 4; k++)
+                    Pass(0, 8, "current-same");
+                if (j != 1)             /* (a normal of no array: each part on its own) */
+                    CHECK_INT(p_quick, 7);
+                Point(0);
+                for (k = 0; k < 8; k++)
+                {
+                    if (k == 5 && j == 0)
+                        now_green = (i & 1) ? 0.7f : 0.2f;
+                    else if (k == 5 && j == 1)
+                        now_nx = (i & 1) ? 0.0f : 1.5f;
+                    else if (k == 5)
+                        now_st[j - 2] = (i & 1) ? 0.3f : 0.8f;
+                    (void) PShot(k, "current");
+                    if ((k == 4 || k == 5) && j != 1)
+                        CHECK_INT(short_way, (k == 4) ? 1 : 0);
+                }
+                n++;
+                Frame();
+            }
+        }
+    CHECK(n > 40);
+    lit_least = 200;
+}
+
 static void Run(const char *name, void (*test)(void))
 {
     int was;
@@ -4141,6 +5928,7 @@ int main(int argc, char **argv)
     {
         rand_from = (ULONG) atol(argv[2]);
         rand_to = (ULONG) atol(argv[3]);
+        thorough = 1;
     }
     if ((size_t) (void *) pool >> 32 != 0)
     {
@@ -4148,6 +5936,8 @@ int main(int argc, char **argv)
         return 0;
     }
     CHECK_INT(VProg_Load(&prog, vp_transform, sizeof(vp_transform), &why), 0);
+    CHECK_INT(VProg_Load(&lit_prog, vp_light1, sizeof(vp_light1), &why), 0);
+    Lights(0);
     Run("layouts", test_layouts);
     Run("writes", test_writes);
     Run("pointers", test_pointers);
@@ -4169,7 +5959,13 @@ int main(int argc, char **argv)
     Run("address", test_address);
     Run("contexts", test_contexts);
     Run("refused", test_refused);
+    Run("parts", test_parts);
+    Run("ends", test_ends);
+    Run("meshes", test_meshes);
+    Run("between", test_between);
     Run("random", test_random);
+    Run("alone", test_alone);
+    Run("current", test_current);
     Fresh();
     return tk_done("test_vbo");
 }
