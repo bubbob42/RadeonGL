@@ -3,17 +3,14 @@
  * glDrawArrays and glDrawElements with a cube map or a unit above 1 on
  * (tex13.c sets wide_on) pack each locked vertex once into the stream and
  * let the card walk the indices (Tex13_DrawLocked, below). Without it they
- * go vertex by vertex as before, in tex13.c (Tex13_DrawArraysEach,
+ * go vertex by vertex as before, in coord4.c (Tex13_DrawArraysEach,
  * Tex13_DrawElementsEach).
  *
  * Kept out of tex13.c and linked LAST, behind every other object of the
  * library (Makefile CORE_LAST): GLQuake never draws wide, but it measured
  * 0.4 % slower with the fast path inside tex13.c (ab_wide.sh, six pads: the
  * library's objects behind it moved), and still 0.8 % with tex13.o padded
- * to its 0.23 size (ab_wide2.sh: tex13's own functions had moved). tex13.c
- * now differs from 0.23 in the two names alone, so tex13.o keeps 0.23's
- * bytes and nothing GLQuake runs moves. FetchWide is tex13.c's, copied:
- * sharing it would change tex13.o.
+ * to its 0.23 size (ab_wide2.sh: tex13's own functions had moved).
  */
 
 #include <exec/types.h>
@@ -21,36 +18,11 @@
 #include "core.h"
 #include "coreint.h"
 #include "r200reg.h"
+#define ARRAYFETCH_OWN              /* the attributes: coord4.c Tex13_Fetch */
 #include "arrayfetch.h"
 
-/* --- tex13.c's FetchWide (a copy, see above) ---------------------------------------------- */
-
-/* pos NULL: the attributes alone (glArrayElement without a vertex array,
- * which must not read the vertex pointer: compat.c's way does the same) */
-static void FetchWide(struct Core *c, ULONG i, float *pos)
-{
-    const UBYTE *p;
-    ULONG u;
-    ULONG t;
-
-    if (pos != NULL)
-        Fetch(c, i, pos);           /* the colour, units 0 and 1's s and t, the position */
-    else
-        FetchAttribs(c, i);
-    for (u = 0; u < CORE_UNITS; u++)
-    {
-        if (!c->ta[u].enabled)
-            continue;
-        p = Elem(&c->ta[u], i);
-        t = c->ta[u].type;
-        if (u >= CORE_NARROW)
-        {
-            c->cur_st[u][0] = Comp(p, t, 0);
-            c->cur_st[u][1] = (c->ta[u].size >= 2) ? Comp(p, t, 1) : 0.0f;
-        }
-        c->cur_r[u] = (c->ta[u].size >= 3) ? Comp(p, t, 2) : 0.0f;
-    }
-}
+/* (the attributes of every unit: coord4.c Tex13_Fetch, 2026-12-29) */
+CORE_FILL(WideLock_FillA, 824)
 
 /* --- Wide draws on locked arrays (2026-11-30) ----------------------------------------------
  * GLBench's Motherboard (7.6 fps) and Demo Party: a sphere with a cube map,
@@ -127,7 +99,7 @@ static ULONG Tex13_DrawLocked(struct Core *c, ULONG mode, ULONG n, ULONG type, c
     {
         if (c->vnorm && c->na.enabled)
             FetchNormal(c, first + k);
-        FetchWide(c, first + k, pos);   /* the current values: what Tex13_Emit packs */
+        Tex13_Fetch(c, first + k, pos); /* the current values: what Tex13_Emit packs */
         Tex13_Emit(c, p + k * vd, R2_FBITS(pos[0]), R2_FBITS(pos[1]), R2_FBITS(pos[2]));
     }
     /* the indices rebased to the lock, two to a dword, the first in the
@@ -159,8 +131,12 @@ static ULONG Tex13_DrawLocked(struct Core *c, ULONG mode, ULONG n, ULONG type, c
     c->stat_lock_draws++;
     c->stat_lock_uploads++;
     c->stat_stream_bytes += lcount * vd * 4 + ((n + 1) / 2) * 4;
+    if (c->q_in != 0)
+        Coord4_Drawn(c);
     return 1;
 }
+
+CORE_FILL(WideLock_FillF, 418)
 
 /* the wide fast path's conditions (the caller checked the vertex array,
  * the count and the scissor) */

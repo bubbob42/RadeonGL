@@ -4,7 +4,7 @@
  * of calls minigl.library already has -- no new slot.
  *
  *   texture units 2..5     the R200's six; vertices and array draws of more
- *                          than two units take this file's slow way
+ *                          than two units take coord4.c's slow way
  *   cube maps              GL_TEXTURE_CUBE_MAP, six faces, reflection and
  *                          normal-map texgen (texgen.c), three coordinates
  *   the combiner           ARB_texture_env_combine, _dot3, _crossbar and ATI's
@@ -40,8 +40,10 @@
 #include "core.h"
 #include "coreint.h"
 #include "r200reg.h"
-#include "arrayfetch.h"
 #include "core31.h"
+
+/* (the vertices of arrays, until 2026-12-29) */
+CORE_FILL(Tex13_FillA, 1184)
 
 /* --- Routing -------------------------------------------------------------------- */
 
@@ -81,14 +83,15 @@ void Tex13_Update(struct Core *c)
     ULONG wide;
     ULONG route;
 
-    wide = (c->cube_on | c->vol_on) ? 1UL : 0UL;
+    route = c->cube_on | c->vol_on;
+    wide = (route | c->q_in) ? 1UL : 0UL;           /* (q: coord4.c) */
     for (u = CORE_NARROW; u < CORE_UNITS; u++)
         if (c->tex_enabled[u])
             wide = 1;
-    /* V30's little-endian arrays read on this file's way alone (LeIn) */
+    /* V30's little-endian arrays read on the wide way alone (coord4.c LeIn) */
     if (!c->array_xform)
         wide = 1;
-    route = (c->active_unit >= CORE_NARROW || c->cube_on || c->vol_on) ? 1UL : 0UL;
+    route = (c->active_unit >= CORE_NARROW || route) ? 1UL : 0UL;
     if (route && !c->x_route)
         SyncRoute(c);
     c->x_route = route;
@@ -99,6 +102,8 @@ void Tex13_Update(struct Core *c)
     }
     c->vslow = (c->vnorm || c->wide_on) ? 1UL : 0UL;
 }
+
+CORE_FILL0(Tex13_FillU)
 
 /* Everything unit u draws must go out again */
 static void DirtyUnit(struct Core *c, ULONG u)
@@ -1781,254 +1786,8 @@ ULONG Tex13_PpCntl(struct Core *c, ULONG v, ULONG units)
     return v | (((1UL << n) - 1) * R_TEX_BLEND_0_ENABLE);
 }
 
-/* --- Wide vertices ------------------------------------------------------------------------ */
-
-static ULONG Comps(struct Core *c, ULONG u)
-{
-    return ((c->cube_on | c->vol_on) & (1UL << u)) ? 3UL : 2UL;
-}
-
-ULONG Tex13_Dw(struct Core *c, ULONG units)
-{
-    ULONG n;
-    ULONG u;
-
-    n = 4 + c->x_vdw;
-    for (u = 0; u < CORE_UNITS; u++)
-        if (units & (1UL << u))
-            n += Comps(c, u);
-    return n;
-}
-
-ULONG Tex13_Fmt1(struct Core *c, ULONG units)
-{
-    ULONG f;
-    ULONG u;
-
-    f = 0;
-    for (u = 0; u < CORE_UNITS; u++)
-        if (units & (1UL << u))
-            f |= Comps(c, u) << (3 * u);
-    return f;
-}
-
-/* RE_CNTL: STQn_D3D for each drawn cube unit's coordinate set (set u,
- * as Tex13_Fmt1 lays them out), the rest as R2E_RasterDefaults left it */
-void Tex13_ReCntl(struct Core *c, ULONG units)
-{
-    ULONG d3d;
-    ULONG u;
-
-    d3d = 0;
-    for (u = 0; u < CORE_UNITS; u++)
-        if ((units & (c->cube_on | c->vol_on)) & (1UL << u))
-            d3d |= R_VTX_STQ0_D3D << (2 * u);
-    if (d3d == c->hw_stq_d3d)
-        return;
-    (void) R2E_Reg(c->cs, R_RE_CNTL, R_PERSPECTIVE_ENABLE | R_SCISSOR_ENABLE | d3d);
-    c->hw_stq_d3d = d3d;
-}
-
-void Tex13_Emit(struct Core *c, ULONG *p, ULONG x, ULONG y, ULONG z)
-{
-    ULONG b[3 + 3 + 1 + 3 * CORE_UNITS];
-    ULONG n;
-    ULONG u;
-    ULONG k;
-
-    b[0] = x;
-    b[1] = y;
-    b[2] = z;
-    n = 3;
-    if (c->vnorm)
-    {
-        b[n++] = R2_FBITS(c->cur_normal[0]);
-        b[n++] = R2_FBITS(c->cur_normal[1]);
-        b[n++] = R2_FBITS(c->cur_normal[2]);
-    }
-    b[n++] = c->cur_color;
-    for (u = 0; u < CORE_UNITS; u++)
-    {
-        if (!(c->units_on & (1UL << u)))
-            continue;
-        b[n++] = R2_FBITS(c->cur_st[u][0]);
-        b[n++] = R2_FBITS(c->cur_st[u][1]);
-        if ((c->cube_on | c->vol_on) & (1UL << u))
-            b[n++] = R2_FBITS(c->cur_r[u]);
-    }
-    for (k = 0; k < n; k++)
-    {
-        if (c->cs->swap)
-            R2_SWAPI(b[k]);
-        p[k] = b[k];
-    }
-}
-
-/* --- Wide array draws: glArrayElement's way, every unit, r too ------------------------------ */
-
-/* pos NULL: the attributes alone (glArrayElement without a vertex array,
- * which must not read the vertex pointer: compat.c's way does the same) */
-static void FetchWide(struct Core *c, ULONG i, float *pos)
-{
-    const UBYTE *p;
-    ULONG u;
-    ULONG t;
-
-    if (pos != NULL)
-        Fetch(c, i, pos);           /* the colour, units 0 and 1's s and t, the position */
-    else
-        FetchAttribs(c, i);
-    for (u = 0; u < CORE_UNITS; u++)
-    {
-        if (!c->ta[u].enabled)
-            continue;
-        p = Elem(&c->ta[u], i);
-        t = c->ta[u].type;
-        if (u >= CORE_NARROW)
-        {
-            c->cur_st[u][0] = Comp(p, t, 0);
-            c->cur_st[u][1] = (c->ta[u].size >= 2) ? Comp(p, t, 1) : 0.0f;
-        }
-        c->cur_r[u] = (c->ta[u].size >= 3) ? Comp(p, t, 2) : 0.0f;
-    }
-}
-
-/* V30 (2026-11-25, docs/concept-v30-le-arrays.md): MGL_ARRAY_TRANSFORMATIONS
- * off promises little-endian arrays -- positions, normals, texture
- * coordinates, float colours; bytes have no byte order, index lists stay
- * native (PiStorm3D gl/src/vertexarray.c v_LoadU32). Tex13_Update routes
- * every array draw here then (wide_on), so this is the one reader to
- * teach: vertex i's elements, swapped into c->le_buf, stand in for the
- * enabled arrays while FetchWide and FetchNormal read element 0. */
-#define LE_ARRAYS (3 + CORE_UNITS)
-
-static struct CoreArray *LeArray(struct Core *c, ULONG k)
-{
-    if (k == 0)
-        return &c->va;
-    if (k == 1)
-        return &c->ca;
-    if (k == 2)
-        return &c->na;
-    return &c->ta[k - 3];
-}
-
-/* the arrays' pointers into save[], each enabled one at its swapped copy */
-static void LeIn(struct Core *c, ULONG i, const UBYTE **save)
-{
-    struct CoreArray *a;
-    const UBYTE *p;
-    UBYTE *d;
-    ULONG k;
-    ULONG n;
-    ULONG ts;
-    ULONG b;
-    ULONG j;
-
-    for (k = 0; k < LE_ARRAYS; k++)
-    {
-        a = LeArray(c, k);
-        save[k] = a->ptr;
-        if (!a->enabled || a->ptr == NULL)
-            continue;
-        p = Elem(a, i);
-        a->ptr = p;
-        ts = TypeSize(a->type);
-        if (ts < 2)
-            continue;               /* bytes: read where they are */
-        d = (UBYTE *) c->le_buf[k];
-        n = a->size * ts;           /* at most 4 x 8 bytes */
-        for (b = 0; b < n; b += ts)
-            for (j = 0; j < ts; j++)
-                d[b + j] = p[b + ts - 1 - j];
-        a->ptr = d;
-    }
-}
-
-static void LeOut(struct Core *c, const UBYTE *const *save)
-{
-    ULONG k;
-
-    for (k = 0; k < LE_ARRAYS; k++)
-        LeArray(c, k)->ptr = save[k];
-}
-
-static void WideVertex(struct Core *c, ULONG i)
-{
-    const UBYTE *save[LE_ARRAYS];
-    float pos[4];
-
-    if (!c->array_xform)
-    {
-        LeIn(c, i, save);
-        i = 0;
-    }
-    if (c->vnorm && c->na.enabled)
-        FetchNormal(c, i);
-    FetchWide(c, i, pos);
-    if (!c->array_xform)
-        LeOut(c, save);
-    Core_Vertex3f(c, pos[0], pos[1], pos[2]);   /* Fetch divided by w */
-}
-
-/* Vertex by vertex. widelock.c's Tex13_DrawArrays and Tex13_DrawElements
- * try the locked fast path first and come here without it (2026-11-30: the
- * fast path lives there so that tex13.o keeps 0.23's bytes). */
-void Tex13_DrawArraysEach(struct Core *c, ULONG mode, LONG first, LONG count)
-{
-    LONG i;
-
-    if (!c->va.enabled || count == 0 || CORE_SCISSOR_EMPTY(c))
-        return;
-    Core_Begin(c, mode);
-    for (i = 0; i < count; i++)
-        WideVertex(c, (ULONG) (first + i));
-    Core_End(c);
-}
-
-void Tex13_DrawElementsEach(struct Core *c, ULONG mode, LONG count, ULONG type, const void *idx)
-{
-    LONG i;
-    ULONG k;
-
-    if (!c->va.enabled || count == 0 || idx == NULL || CORE_SCISSOR_EMPTY(c))
-        return;
-    Core_Begin(c, mode);
-    for (i = 0; i < count; i++)
-    {
-        if (type == GL_UNSIGNED_BYTE)
-            k = ((const UBYTE *) idx)[i];
-        else if (type == GL_UNSIGNED_SHORT)
-            k = ((const UWORD *) idx)[i];
-        else
-            k = ((const ULONG *) idx)[i];
-        WideVertex(c, k);
-    }
-    Core_End(c);
-}
-
-void Tex13_ArrayElement(struct Core *c, LONG i)
-{
-    const UBYTE *save[LE_ARRAYS];
-    float pos[4];
-    ULONG k;
-
-    if (c->ea.enabled && c->ea.ptr != NULL)
-        Core_EdgeFlag(c, c->ea.ptr[(ULONG) i * (c->ea.stride ? c->ea.stride : 1UL)]);
-    k = (ULONG) i;
-    if (!c->array_xform)
-    {
-        LeIn(c, k, save);           /* V30's little-endian arrays (above) */
-        k = 0;
-    }
-    if (c->na.enabled)
-        FetchNormal(c, k);
-    FetchWide(c, k, c->va.enabled ? pos : NULL);
-    if (!c->array_xform)
-        LeOut(c, save);
-    if (c->va.enabled)
-        Core_Vertex3f(c, pos[0], pos[1], pos[2]);
-}
+/* The wide vertices and the draws of them: coord4.c (2026-12-29) */
+CORE_FILL(Tex13_Fill0, 2066)
 
 /* --- Queries, the light model ------------------------------------------------------------- */
 
@@ -2051,10 +1810,7 @@ ULONG Tex13_Query(struct Core *c, ULONG pname, float *v)
             v[0] = (float) c->bound_2d[u];
             return 1;
         case GL_CURRENT_TEXTURE_COORDS:
-            v[0] = c->cur_st[u][0];
-            v[1] = c->cur_st[u][1];
-            v[2] = c->cur_r[u];
-            v[3] = 1.0f;
+            Coord4_Current(c, v);               /* (coord4.c) */
             return 4;
         case GL_TEXTURE_CUBE_MAP:
         case GL_TEXTURE_GEN_R:
@@ -2068,6 +1824,8 @@ ULONG Tex13_Query(struct Core *c, ULONG pname, float *v)
     }
     return 0;
 }
+
+CORE_FILL(Tex13_FillQ, 10)
 
 void Tex13_LightModel(struct Core *c, ULONG pname, float v)
 {

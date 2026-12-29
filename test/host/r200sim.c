@@ -892,7 +892,10 @@ static void PvsVertex(struct Sim *s, const float *in, struct V *v)
         || ((sel & SIM_OUTPUT_DISCRETE_FOG) && r.written[SIM_PVS_OUT_FOG] == 0)
         || ((sel & SIM_OUTPUT_PT_SIZE) && r.written[SIM_PVS_OUT_PSIZE] == 0);
     for (u = 0; u < 6; u++)
-        if ((sel & (R_OUTPUT_TEX_0 << u)) && r.written[SIM_PVS_OUT_TEX0 + u] == 0)
+        if ((sel & (R_OUTPUT_TEX_0 << u))
+            && (r.written[SIM_PVS_OUT_TEX0 + u] == 0
+                || (((REG(s, R_SE_TCL_OUTPUT_VTX_FMT_1) >> (3 * u)) & 7) > 3    /* a q nobody wrote */
+                    && !(r.written[SIM_PVS_OUT_TEX0 + u] & 8))))
             miss = 1;
     if (miss)
     {

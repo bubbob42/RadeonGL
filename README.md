@@ -409,8 +409,9 @@ accepted without effect). Not there yet:
   bit). Textures beyond the heap are not swapped out.
 - Accepted without effect: edge flags and colour-index values,
   `GL_POINT_SMOOTH` and `GL_POLYGON_SMOOTH`,
-  `glDrawBuffer` and `glReadBuffer`, texture priorities. `glTexCoord4f`
-  divides by q at each corner.
+  `glDrawBuffer` and `glReadBuffer`, texture priorities.
+- A 3D texture's coordinates are divided by q at each corner, all others at
+  each pixel (`glTexCoord4f`, `glTexCoordPointer` with four).
 - Paletted textures: since 0.70 a texture can have its own palette
   (`glColorTable(GL_TEXTURE_2D)` while it is bound), and the shared one
   serves while `GL_SHARED_TEXTURE_PALETTE_EXT` is on; when either changes,

@@ -1,0 +1,14 @@
+!!ARBvp1.0
+# coord4.vp -- test_coord4.c (2026-12-29): two units' coordinates handed on.
+# The test makes unit 0's four of it (the compiler takes no z or w of
+# vertex.texcoord); of unit 1's s and t alone are written, nothing to divide by.
+ATTRIB pos      = vertex.position;
+PARAM  mvp[4]   = { state.matrix.mvp };
+DP4 result.position.x, mvp[0], pos;
+DP4 result.position.y, mvp[1], pos;
+DP4 result.position.z, mvp[2], pos;
+DP4 result.position.w, mvp[3], pos;
+MOV result.color, vertex.color;
+SWZ result.texcoord[0], vertex.texcoord[0], x, y, 0, 1;
+MOV result.texcoord[1].xy, vertex.texcoord[1];
+END

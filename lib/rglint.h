@@ -147,8 +147,15 @@ BOOL Rgldl_RecU(GLcontext x, APTR fn, ULONG u);
 BOOL Rgldl_RecFv(GLcontext x, APTR fn, ULONG e, const GLfloat *v, ULONG n);
 /* rgl31.c: the function a list's call fn runs as now */
 APTR V31_Replay(GLcontext x, APTR fn);
-/* rgl31.c: cube maps or 3D textures came on (core31.c's core31_tex_r) */
-void V31_TexR(struct Core *c);
+/* rglcoord4.c: glTexCoord2f and glMultiTexCoord2f with r (and q) set back.
+ * V31_TexR: cube maps or 3D textures came on (core31.c's core31_tex_r);
+ * Coord4_Slots: a q did (coord4.c's core_coord4_slots) */
+#define TAB_R   128UL       /* rgltable.c's group; c->q_slots: r to 0 ... */
+#define TAB_Q   256UL       /* ... that alone: and q to 1 */
+void  V31_TexR(struct Core *c);
+ULONG Coord4_Slots(struct Core *c);
+void  V31_AimRQ(MGLDispatchTable *t, ULONG want);
+extern APTR rgl_list_tc2f, rgl_list_mtc2f;
 /* rglglut.c: a task's GLUT state, when the task leaves */
 void Rglg_ClientGone(struct Task *task);
 /* rglcompat.c: the GLU quadric object (opaque to programs); its settings first */

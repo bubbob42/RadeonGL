@@ -258,7 +258,7 @@ static ULONG DrawDw(struct Core *c, ULONG units)
 
     dw = 4 + c->x_vdw + ((units & 1) ? 2UL : 0UL) + ((units & 2) ? 2UL : 0UL);
     if (c->wide_on)
-        dw = Tex13_Dw(c, units);
+        dw = Coord4_ProgDw(c, units);
     return 2 + dw * (CORE_IMMD_VERTS + 1);
 }
 

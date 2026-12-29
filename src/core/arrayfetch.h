@@ -74,6 +74,7 @@ static const UBYTE *Elem(const struct CoreArray *a, ULONG i)
     return a->ptr + i * stride;
 }
 
+#ifndef ARRAYFETCH_OWN          /* coord4.c has its own FetchAttribs and Fetch */
 /* The current attributes from the arrays; the position into pos[4]. */
 /* Vertex i's colour and texture coordinates into the current ones. */
 static void FetchAttribs(struct Core *c, ULONG i)
@@ -111,7 +112,10 @@ static void FetchAttribs(struct Core *c, ULONG i)
     }
 }
 
+#endif
+
 #ifndef ARRAYFETCH_ATTRIBS
+#ifndef ARRAYFETCH_OWN
 static void Fetch(struct Core *c, ULONG i, float *pos)
 {
     const UBYTE *p;
@@ -129,6 +133,7 @@ static void Fetch(struct Core *c, ULONG i, float *pos)
         pos[2] /= pos[3];
     }
 }
+#endif
 
 /* Vertex i's normal into the current one (lit draws only: DrawArrays and
  * DrawElements call it in a loop of their own, so the unlit loop stays as

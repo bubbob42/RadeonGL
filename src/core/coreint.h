@@ -106,6 +106,20 @@ void  Proj_Format(struct Core *c, ULONG units);
 ULONG Proj_Fmt1(struct Core *c, ULONG units);
 void  Proj_Program(struct Core *c);         /* a vertex program goes on or off: Core_UpdateVnorm, too */
 #define TG_ALL ((1UL << CORE_UNITS) - 1)    /* tg_look: every unit */
+/* Vertices with a q (coord4.c) */
+void  Coord4_Pointer(struct Core *c, LONG size, ULONG type, LONG stride, const void *p);
+ULONG Coord4_ProgDw(struct Core *c, ULONG units);      /* Tex13_Dw for VProg_Prepare */
+void  Coord4_Drawn(struct Core *c);         /* behind an array draw with q_in not 0 */
+ULONG Coord4_Outputs(struct Core *c);       /* the coordinates the running program writes a w for */
+void  Proj_Own(struct Core *c);             /* q_in or a texgen changed: q_gen (texproj.c) */
+void  Proj_Planes(struct Core *c);          /* q_plane for the draw that begins */
+void  Coord4_TexCoord2f(struct Core *c, float s, float t);
+extern ULONG (*core_coord4_slots)(struct Core *c);     /* the library's, or NULL (tests): coord4.c */
+void  Core_DrawElementsXBase(struct Core *c, ULONG mode, LONG count, ULONG type, const void *idx);  /* polymode.c */
+void  Core_DrawArraysXBase(struct Core *c, ULONG mode, LONG first, LONG count);
+/* polymode.c's private stream, dwords: a glBegin's state and a full packet,
+ * CORE_STATE_MAX + 2 + CORE_SPLIT_VD_MAX x (CORE_IMMD_VERTS + 1) at most */
+#define CORE_PM_DW 9216UL
 /* Fog (fog.c): defaults; the shadows forgotten at D_INIT; the TCL's fog
  * mode bits for UCP_VERT_BLEND_CTL; what D_FOG asks for */
 void  Fog_Defaults(struct Core *c);

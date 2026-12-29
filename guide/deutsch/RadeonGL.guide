@@ -1183,9 +1183,12 @@ Angenommen, aber ohne Wirkung: Kantenmarken und Farbindex-Werte,
 GL_POINT_SMOOTH und GL_POLYGON_SMOOTH (GL_LINE_SMOOTH wirkt seit 0.24),
 glDrawBuffer und glReadBuffer (RadeonGL zeichnet in das Bild, das gerade
 entsteht, und liest von dort), die Texturprioritäten, mglProhibit... und
-mglProposeCloseDesktop. glTexCoord4f teilt an jeder Ecke durch q (die
-Radeon bekommt q nicht). mglLockBack gibt seit 0.20 das Bild heraus, das
+mglProposeCloseDesktop. mglLockBack gibt seit 0.20 das Bild heraus, das
 gerade entsteht (siehe die Versionen).
+
+glTexCoord4f und glTexCoordPointer mit vier Koordinaten geben der Radeon
+das q, und sie teilt an jedem Pixel. Nur die Koordinaten einer 3D-Textur
+werden an jeder Ecke geteilt.
 
 Texturen mit Farbpalette: Seit 0.70 kann eine Textur eine eigene
 Palette haben (glColorTable(GL_TEXTURE_2D), während sie gebunden ist),

@@ -61,12 +61,19 @@
 
 /* --- Units that divide ----------------------------------------------------------------- */
 
-/* The units that have their q out of the TCL */
-static ULONG Projected(const struct Core *c)
+/* The units that have their q out of the TCL: a q row's, the vertices' own
+ * (coord4.c); under a vertex program those it writes a w for, while the
+ * vertices have a q */
+static ULONG Projected(struct Core *c)
 {
-    if (c->q_rows == 0 || (c->vp != NULL && c->vp->active))
+    ULONG q;
+
+    q = c->q_rows | c->q_in;
+    if (q == 0)
         return 0;
-    return c->q_rows & ~(c->cube_on | c->vol_on);
+    if (c->vp != NULL && c->vp->active)
+        q = (c->q_in != 0) ? Coord4_Outputs(c) : 0UL;
+    return q & ~(c->cube_on | c->vol_on);
 }
 
 /* EmitTexture's registers for unit u: tex13.c's part and the kind */
@@ -115,7 +122,7 @@ static void Rows(struct Core *c, ULONG rows)
 
     d = c->q_rows ^ rows;
     c->q_rows = rows;
-    if (rows != 0)
+    if ((rows | c->q_in) != 0)
     {
         c->tex_x |= TEX_X_PROJ;
         c->fmt_more = 1;
@@ -127,8 +134,9 @@ static void Rows(struct Core *c, ULONG rows)
             Kind(c, u);
 }
 
-/* SE_TCL_OUTPUT_VTX_FMT_1: as the vertices have them (SE_VTX_FMT_1), but four
- * for a unit with a q row */
+/* SE_TCL_OUTPUT_VTX_FMT_1: two, three for a cube map or a 3D texture, four for
+ * a unit that divides. (The vertices' own, SE_VTX_FMT_1, but for a q row and
+ * for a q that does not leave the TCL) */
 ULONG Proj_Fmt1(struct Core *c, ULONG units)
 {
     ULONG f;
@@ -136,6 +144,11 @@ ULONG Proj_Fmt1(struct Core *c, ULONG units)
     ULONG u;
 
     f = Tex13_Fmt1(c, units);
+    if (c->q_in != 0)
+        for (u = 0; u < CORE_UNITS; u++)
+            if ((units & c->q_in) & (1UL << u))
+                f = (f & ~(7UL << (3 * u)))
+                  | ((((c->cube_on | c->vol_on) & (1UL << u)) ? 3UL : 2UL) << (3 * u));
     q = Projected(c) & units;
     for (u = 0; q != 0; u++, q >>= 1)
         if (q & 1)
@@ -147,20 +160,27 @@ ULONG Proj_Fmt1(struct Core *c, ULONG units)
  * output's too */
 void Proj_Format(struct Core *c, ULONG units)
 {
+    ULONG f;
+
     if (c->wide_on || c->hw_stq_d3d != 0)
         Tex13_ReCntl(c, units);
-    if ((Projected(c) & units) != 0)
-        (void) R2E_Reg(c->cs, R_SE_TCL_OUTPUT_VTX_FMT_1, Proj_Fmt1(c, units));
-    c->fmt_more = c->hw_stq_d3d | c->q_rows;
+    if (c->q_in != 0 || (Projected(c) & units) != 0)
+    {
+        f = Proj_Fmt1(c, units);
+        if (f != Tex13_Fmt1(c, units))
+            (void) R2E_Reg(c->cs, R_SE_TCL_OUTPUT_VTX_FMT_1, f);
+    }
+    c->fmt_more = c->hw_stq_d3d | c->q_rows | c->q_in;
 }
 
-/* VProg_Update: a program goes on or off, and what it writes nobody divides:
- * the units with a q row get their other kind with their textures (the
- * vertex format is marked there) */
+/* VProg_Update: a program goes on or off, or it is another one, and what is
+ * divided changes with it: the units get their other kind with their
+ * textures (the vertex format is marked there) */
 void Proj_Program(struct Core *c)
 {
     Core_UpdateVnorm(c);
-    c->dirty |= c->q_rows * D_TEX0;
+    c->q_prog = NULL;               /* (an object may lie where a deleted one was) */
+    c->dirty |= ((c->q_in != 0) ? TG_ALL : c->q_rows) * D_TEX0;
 }
 
 /* Point sprites (sprite.c): the rasteriser makes the coordinates of a unit
@@ -184,12 +204,12 @@ void Sprite_Points(struct Core *c, ULONG mode)
     ULONG units;
 
     Sprite_PointsBase(c, mode);     /* the state is out behind it, flat: with coordinates of its own */
-    if ((c->q_rows | c->q_aside) == 0 || IN_BEGIN(c))
+    if ((c->q_rows | c->q_in | c->q_aside) == 0 || IN_BEGIN(c))
         return;
     s = Core31_Sprite(c, 0);
     units = 0;
     if (s != NULL && s->flat)
-        units = c->q_rows & (s->sent >> R_PS_GEN_TEX_0_SHIFT) & TG_ALL;
+        units = ((c->q_in != 0) ? TG_ALL : c->q_rows) & (s->sent >> R_PS_GEN_TEX_0_SHIFT);
     Aside(c, units);
 }
 
@@ -211,6 +231,8 @@ void Sprite_Post(struct Core *c)
 #define TG_COMP_T       2UL
 #define TG_COMP_R       4UL
 #define TG_COMP_Q       8UL
+
+#define PLANE_BYTES     (CORE_UNITS * 16 * sizeof(float))   /* q_plane */
 
 static const float ident[16] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
 
@@ -315,8 +337,83 @@ static void Needs(struct Core *c)
     }
 }
 
+/* A unit whose vertices have a q, S and T by planes: GL divides what the planes
+ * make by the vertex's q. The TCL has one vector for both, and a plane's
+ * constant takes the q's place in it, its z the r's. Such a unit's planes are
+ * worked out at the vertex (coord4.c Generate), by each coordinate's own mode,
+ * and the TCL has all four of the vertex. A generated Q leaves none of the
+ * vertex's to lose; sphere, reflection and normal maps have no constant. */
+void Proj_Own(struct Core *c)
+{
+    ULONG own;
+    ULONG d;
+    ULONG m;
+    ULONG u;
+    ULONG k;
+
+    own = 0;
+    for (u = 0; u < CORE_UNITS; u++)
+    {
+        if (!((c->q_in >> u) & 1) || c->tg_on[u] == 0 || (Generated(c, u, Mode(c, u)) & TG_COMP_Q))
+            continue;
+        for (k = 0; k < 4; k++)
+        {
+            m = ModeOf(c, u, k);
+            if (((c->tg_on[u] >> k) & 1) && m != GL_OBJECT_LINEAR && m != GL_EYE_LINEAR)
+                break;
+        }
+        if (k == 4)
+            own |= 1UL << u;
+    }
+    if (own != 0 && c->q_plane == NULL)
+        c->q_plane = (float *) c->env.alloc(c->env.env, PLANE_BYTES);
+    if (c->q_plane == NULL)
+        own = 0;                    /* the TCL's, without the q */
+    d = own ^ c->q_gen;
+    c->q_gen = own;
+    if (d == 0)
+        return;
+    c->tg_look |= d;
+    c->dirty |= D_TEXGEN | D_VTXFMT;
+}
+
+/* Their planes on the object's x y z 1, with the modelview the draw has */
+void Proj_Planes(struct Core *c)
+{
+    const float *mv;
+    const float *p;
+    float *r;
+    float f;
+    ULONG mode;
+    ULONG u;
+    ULONG k;
+    ULONG i;
+    ULONG j;
+
+    mv = c->mv[c->mv_top].m;
+    for (u = 0; u < CORE_UNITS; u++)
+        for (k = 0; k < 4; k++)
+        {
+            if (!((c->q_gen >> u) & 1) || !((c->tg_on[u] >> k) & 1))
+                continue;
+            mode = ModeOf(c, u, k);
+            p = Plane(c, u, k, mode);
+            r = c->q_plane + 16 * u + 4 * k;
+            for (i = 0; i < 4; i++)
+            {
+                f = p[i];
+                if (mode != GL_OBJECT_LINEAR)
+                    for (f = 0.0f, j = 0; j < 4; j++)
+                        f += p[j] * mv[4 * i + j];
+                r[i] = f;
+            }
+        }
+}
+
 static void Changed(struct Core *c)
 {
+    if ((c->q_in | c->q_gen) != 0)
+        Proj_Own(c);                /* (GLQuake's light pass sets two planes a surface) */
     Needs(c);
     Core_UpdateVnorm(c);            /* and Core_Extras: x_eye follows tg_eyepos */
     Core_TexmChanged(c);            /* the active unit is looked at again (texfinal.c) */
@@ -405,6 +502,9 @@ void Compat_Free(struct Core *c)
     if (c->tg_more != NULL)
         c->env.free(c->env.env, c->tg_more, sizeof(struct CoreTexgen));
     c->tg_more = NULL;
+    if (c->q_plane != NULL)
+        c->env.free(c->env.env, c->q_plane, PLANE_BYTES);
+    c->q_plane = NULL;
     Compat_FreeBase(c);
 }
 
@@ -428,6 +528,8 @@ ULONG VProg_Aside(struct Core *c)
     q = c->tg_on[0] & TG_COMP_Q;
     if (q)
         UnitQ(c, 0);
+    c->q_kept = c->cur_qx[0];       /* the program's current q: its rectangle has 1 (coord4.c) */
+    c->cur_qx[0] = 0;
     return VProg_AsideBase(c) | q;
 }
 
@@ -435,6 +537,7 @@ void VProg_AsideEnd(struct Core *c, ULONG was)
 {
     if (was & TG_COMP_Q)
         UnitQ(c, 1);
+    c->cur_qx[0] = c->q_kept;
     VProg_AsideEndBase(c, was & ~TG_COMP_Q);
 }
 
@@ -601,6 +704,7 @@ ULONG Texgen_Update(struct Core *c)
     ULONG need;
     ULONG old;
     ULONG rows;
+    ULONG on;
     ULONG v[5];
 
     look = c->tg_look;
@@ -629,12 +733,13 @@ ULONG Texgen_Update(struct Core *c)
         tm = c->texm[u][c->tex_top[u]].m;
         gen = 0;
         mode = 0;
-        if (c->tg_on[u] != 0)
+        on = ((c->q_gen >> u) & 1) ? 0UL : c->tg_on[u];     /* (Proj_Own) */
+        if (on != 0)
         {
             mode = Mode(c, u);
             gen = Generated(c, u, mode);
         }
-        if (gen != 0 || (c->tg_on[u] & 7) != 0)
+        if (gen != 0 || (on & 7) != 0)
         {
             input &= ~(0xfUL << sh);
             /* the components passed through: all that are not generated (the

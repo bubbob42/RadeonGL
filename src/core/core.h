@@ -621,8 +621,21 @@ struct Core
     ULONG q_aside;                          /* ... whose coordinates a draw's point sprites make */
     ULONG fmt_more;                         /* not 0: Hw_VertexFormat asks Proj_Format, too */
     struct CoreTexgen *tg_more;             /* R's and Q's planes, once a program sets one (texproj.c) */
-    ULONG free_fields[CORE_UNITS * 4 - 6];  /* nothing, since 2026-12-28 (a copy of the colours that
-                                             * nothing read): every place stays */
+    /* Texture coordinates with a q (coord4.c, 2026-12-29) */
+    ULONG q_in;                             /* units whose vertices carry four coordinates */
+    ULONG q_ptr;                            /* ... whose glTexCoordPointer had four */
+    ULONG cur_qx[CORE_UNITS];               /* the current q's bits ^ 1.0's: 0 is 1.0 */
+    ULONG q_idle;                           /* draws in a row that needed none of them */
+    ULONG q_ask;                            /* the table's slots: 0 not asked for, 1 they are in, 2 not */
+    ULONG q_slots;                          /* what of them the library has in (lib/rglcoord4.c) */
+    ULONG q_word;                           /* a q's bits, read back as a float */
+    ULONG q_kept;                           /* unit 0's cur_qx during VProg_Aside */
+    const struct CoreVProg *q_prog;         /* the program and the load of it that write a w for the */
+    ULONG q_serial, q_outputs;              /* coordinates q_outputs (Coord4_Outputs) */
+    ULONG q_gen;                            /* units whose planes are worked out at the vertex: */
+    float *q_plane;                         /* 4 x 4 a unit, S T R Q on the object's x y z 1 */
+                                            /* (24 longwords with q_rows' six: a copy of the colours that
+                                             * nothing read, until 2026-12-28. Every place stays) */
     ULONG tf_color[CORE_UNITS];             /* GL_TEXTURE_ENV_COLOR, per unit, as PP_TFACTOR_n wants
                                              * it: A R G B bytes */
     ULONG draw_buffer, read_buffer;         /* glDrawBuffer, glReadBuffer */
@@ -941,7 +954,7 @@ void Core_EnableClientState(struct Core *c, ULONG array, ULONG on);
 void Core_VertexPointer(struct Core *c, LONG size, ULONG type, LONG stride, const void *p);
 void Core_ColorPointer(struct Core *c, LONG size, ULONG type, LONG stride, const void *p);
 void Core_TexCoordPointer(struct Core *c, LONG size, ULONG type, LONG stride, const void *p);
-void Core_NormalPointer(struct Core *c, ULONG type, LONG stride, const void *p);
+void Core_NormalPointer(struct Core *c, ULONG type, LONG stride, const void *p);     /* coord4.c */
 void Core_LockArrays(struct Core *c, LONG first, LONG count);
 void Core_UnlockArrays(struct Core *c);
 void Core_DrawArrays(struct Core *c, ULONG mode, LONG first, LONG count);
@@ -1058,7 +1071,9 @@ void Core_CombExtra(struct Core *c, ULONG s, ULONG *cb, ULONG *ab);   /* hwstate
 void Core_ArrayElement(struct Core *c, LONG i);
 void Core_MultiDrawArrays(struct Core *c, ULONG mode, const LONG *first, const LONG *count,
                           LONG primcount);
-void Core_TexCoord4f(struct Core *c, float s, float t, float r, float q);
+void Core_TexCoord4f(struct Core *c, float s, float t, float r, float q);           /* coord4.c: */
+void Core_MultiTexCoord4f(struct Core *c, ULONG unit, float s, float t, float r, float q);
+void Coord4_Current(struct Core *c, float *v);  /* GL_CURRENT_TEXTURE_COORDS, r and q as they are */
 void Core_Perspective(struct Core *c, float fovy, float aspect, float zn, float zf);
 void Core_LookAt(struct Core *c, const float *eye, const float *centre, const float *up);
 void Core_DrawBuffer(struct Core *c, ULONG mode);
@@ -1211,19 +1226,21 @@ void  Tex13_Update(struct Core *c);     /* wide_on, vslow, x_route, comb_x, tex_
  * Core31_Validate24 points the target at the buffer and sends its depth
  * format and stencil: the narrow copy, GLQuake's, stays as it was. */
 #define COMB_X_Z24 0x80000000UL
-#define TEX_X_PROJ 2UL              /* tex_x: a unit has a q row (texproj.c) */
+#define TEX_X_PROJ 2UL              /* tex_x: a unit has a q row (texproj.c) or a q (coord4.c) */
 ULONG Core31_Validate24(struct Core *c, ULONG d);   /* the dirty bits left to the validate */
 void  Core31_ProgPre(struct Core *c);   /* under a program: ahead of its validate (vprog.c) */
 ULONG Tex13_UnitsOn(struct Core *c, ULONG on);      /* Core_UnitsOn's units 2.. (wide_on) */
+/* coord4.c, down to Tex13_Emit: */
 ULONG Tex13_Dw(struct Core *c, ULONG units);        /* a wide vertex's dwords */
 ULONG Tex13_Fmt1(struct Core *c, ULONG units);      /* SE_VTX_FMT_1 for it */
 void Tex13_ReCntl(struct Core *c, ULONG units);     /* RE_CNTL's STQn_D3D for the cube units */
 void  Tex13_Emit(struct Core *c, ULONG *p, ULONG x, ULONG y, ULONG z);  /* one wide vertex */
 void  Tex13_DrawArrays(struct Core *c, ULONG mode, LONG first, LONG count);   /* widelock.c */
 void  Tex13_DrawElements(struct Core *c, ULONG mode, LONG count, ULONG type, const void *idx);
-void  Tex13_DrawArraysEach(struct Core *c, ULONG mode, LONG first, LONG count);  /* tex13.c: */
+void  Tex13_DrawArraysEach(struct Core *c, ULONG mode, LONG first, LONG count);  /* coord4.c: */
 void  Tex13_DrawElementsEach(struct Core *c, ULONG mode, LONG count, ULONG type, const void *idx);
 void  Tex13_ArrayElement(struct Core *c, LONG i);
+void  Tex13_Fetch(struct Core *c, ULONG i, float *pos);    /* vertex i of the arrays, every unit */
 void  Tex13_Enable2D(struct Core *c, ULONG on);     /* glEnable(GL_TEXTURE_2D) while x_route */
 ULONG Tex13_Enable(struct Core *c, ULONG cap, ULONG on);  /* its caps: TRUE when one */
 ULONG Tex13_IsEnabled(struct Core *c, ULONG cap, ULONG *on);

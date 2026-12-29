@@ -160,7 +160,7 @@ static void T_GLVertex3fv(GLcontext x, GLfloat *v) { (void) x; Core_Vertex4f(&co
 static void T_GLNormal3f(GLcontext x, GLfloat a, GLfloat b, GLfloat c) { (void) x; Core_Normal3f(&core, a, b, c); }
 static void T_GLNormal3fv(GLcontext x, GLfloat *n) { (void) x; Core_Normal3f(&core, n[0], n[1], n[2]); }
 static void T_GLColor4f(GLcontext x, GLfloat r, GLfloat g, GLfloat b, GLfloat a) { (void) x; Core_Color4f(&core, r, g, b, a); }
-static void T_GLTexCoord2f(GLcontext x, GLfloat s, GLfloat t) { (void) x; Core_TexCoord2f(&core, s, t); }
+void Hook_GLTexCoord2f(GLcontext x, GLfloat s, GLfloat t) { (void) x; Core_TexCoord2f(&core, s, t); }
 static void T_GLLoadIdentity(GLcontext x) { (void) x; Core_LoadIdentity(&core); }
 static void T_GLPushMatrix(GLcontext x) { (void) x; Core_PushMatrix(&core); }
 static void T_GLPopMatrix(GLcontext x) { (void) x; Core_PopMatrix(&core); }
@@ -281,7 +281,7 @@ const MGLDispatchTable MiniGLDispatchTable =
     .MGLSwitchDisplay = Hook_MGLSwitchDisplay,
     .GLBegin = T_GLBegin, .GLEnd = T_GLEnd, .GLVertex4f = T_GLVertex4f, .GLVertex3fv = T_GLVertex3fv,
     .GLNormal3f = T_GLNormal3f, .GLNormal3fv = T_GLNormal3fv, .GLColor4f = T_GLColor4f,
-    .GLTexCoord2f = T_GLTexCoord2f, .GLLoadIdentity = T_GLLoadIdentity, .GLPushMatrix = T_GLPushMatrix,
+    .GLTexCoord2f = Hook_GLTexCoord2f, .GLLoadIdentity = T_GLLoadIdentity, .GLPushMatrix = T_GLPushMatrix,
     .GLPopMatrix = T_GLPopMatrix, .GLOrtho = T_GLOrtho, .GLTranslatef = T_GLTranslatef, .GLRotatef = T_GLRotatef,
     .GLGetIntegerv = T_GLGetIntegerv, .GLViewport = T_GLViewport, .GLScissor = T_GLScissor, .GLCullFace = T_GLCullFace, .GLFrontFace = T_GLFrontFace,
     .GLBindTexture = T_GLBindTexture, .GLTexEnvi = T_GLTexEnvi, .GLTexParameteri = T_GLTexParameteri,
@@ -2446,7 +2446,7 @@ static void test_texr(void)
                 CHECK_INT(rgl.tab_hooks, 0);
                 CHECK_INT(rgl.tab_armed, armed);
                 CHECK_INT(core31_tab_used, 0);
-                CHECK(tab.GLTexCoord2f == T_GLTexCoord2f);
+                CHECK(tab.GLTexCoord2f == Hook_GLTexCoord2f);
             }
             core.cur_r[0] = 0.5f;                       /* glTexCoord3f's */
             tab.GLTexCoord2f(X, 0.0f, 0.0f);
@@ -2455,7 +2455,7 @@ static void test_texr(void)
             for (k = 0; k < 3; k++)
             {
                 CHECK_INT(rgl.tab_hooks, 128);
-                CHECK(tab.GLTexCoord2f != T_GLTexCoord2f);
+                CHECK(tab.GLTexCoord2f != Hook_GLTexCoord2f);
                 core.cur_r[0] = 0.5f;
                 tab.GLTexCoord2f(X, 0.0f, 0.0f);
                 CHECK(core.cur_r[0] == 0.0f);
