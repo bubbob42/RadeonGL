@@ -123,7 +123,9 @@ static const struct Rule rules[] =
     { 0x3254, 0x3254, 0x04, 0, "RB3D_ZCACHE_CTLSTAT" },
     { 0x325c, 0x325c, 0x04, 0, "RB3D_DSTCACHE_CTLSTAT" },
     /* last: written when a vertex program is bound, not per frame */
-    { 0x22d0, 0x22d4, 0x04, 0, "VAP_PVS_CNTL_n" }
+    { 0x22d0, 0x22d4, 0x04, 0, "VAP_PVS_CNTL_n" },
+    /* glPolygonStipple's 32 rows (core31.c), sent when the pattern changed */
+    { 0x1cc8, 0x1ccc, 0x04, 0, "RE_STIPPLE_ADDR/DATA" }
 };
 
 #define NRULES (sizeof(rules) / sizeof(rules[0]))
@@ -257,8 +259,8 @@ static ULONG DepthCpp(ULONG z)
     return 0;
 }
 
-/* Bytes per texel of PP_TXFORMAT's format (Linux); 0 for the YUV,
- * bump-map and compressed formats RadeonGL never uses. */
+/* Bytes per texel of PP_TXFORMAT's format (Linux); 0 for the compressed
+ * ones (DxtBlock) and the YUV and bump-map formats RadeonGL never uses. */
 static ULONG TexCpp(ULONG format)
 {
     switch (format & R_TXFORMAT_FORMAT_MASK)
@@ -269,6 +271,20 @@ static ULONG TexCpp(ULONG format)
             return 2;
         case 6: case 7: case 22:            /* ARGB8888, RGBA8888, ABGR8888 */
             return 4;
+    }
+    return 0;
+}
+
+/* Bytes per 4 x 4 block of the compressed formats (Linux r100.c
+ * r100_track_compress_size; core31.c's textures); 0 for any other. */
+static ULONG DxtBlock(ULONG format)
+{
+    switch (format & R_TXFORMAT_FORMAT_MASK)
+    {
+        case 12:                            /* DXT1 */
+            return 8;
+        case 14: case 15:                   /* DXT2/3, DXT4/5 */
+            return 16;
     }
     return 0;
 }
@@ -866,6 +882,7 @@ static CHK_INLINE LONG CheckTextures(struct Ctx *c, ULONG pass1)
     const struct R2ChkTex *t;
     ULONG u;
     ULONG cpp;
+    ULONG block;
     ULONG bytes;
     ULONG d;
     ULONG lw;
@@ -887,7 +904,9 @@ static CHK_INLINE LONG CheckTextures(struct Ctx *c, ULONG pass1)
         if (!t->have_offset)
             return Err(c, R2CE_TEXTURE, R_PP_TXOFFSET_0 + u * R_PP_TXOFFSET_STRIDE, u);
         cpp = TexCpp(t->format);
-        if (cpp == 0)
+        block = cpp == 0 ? DxtBlock(t->format) : 0;
+        /* blocks: powers of two only, as core31.c stores them */
+        if (cpp == 0 && (block == 0 || (t->format & R_TXFORMAT_NON_POWER2)))
             return Err(c, R2CE_FORMAT, R_PP_TXFORMAT_0 + u * R_PP_TXUNIT_STRIDE, t->format);
         if (t->format & R_TXFORMAT_NON_POWER2)
         {
@@ -903,7 +922,8 @@ static CHK_INLINE LONG CheckTextures(struct Ctx *c, ULONG pass1)
         }
         else
         {
-            /* every level's rows padded to 32 bytes (Mesa radeon_mipmap_tree) */
+            /* every level's rows, of texels or of blocks, padded to 32 bytes
+             * (Mesa radeon_mipmap_tree) */
             lw = (t->format >> R_TXFORMAT_WIDTH_SHIFT) & 0xf;
             lh = (t->format >> R_TXFORMAT_HEIGHT_SHIFT) & 0xf;
             if (lw > 11 || lh > 11)
@@ -921,7 +941,10 @@ static CHK_INLINE LONG CheckTextures(struct Ctx *c, ULONG pass1)
                 d = (1UL << (t->format_x & 0xfUL)) >> l;    /* slices (3D: TXFORMAT_X's depth) */
                 if (d == 0)
                     d = 1;
-                bytes += ((w * cpp + 31) & ~31UL) * h * d;
+                if (block != 0)
+                    bytes += ((((w + 3) >> 2) * block + 31) & ~31UL) * ((h + 3) >> 2) * d;
+                else
+                    bytes += ((w * cpp + 31) & ~31UL) * h * d;
             }
         }
         if (!InRange(c->cfg, R2K_TEXTURE, t->offset, bytes))
@@ -1298,5 +1321,7 @@ LONG R2Chk_Run(const struct R2ChkCfg *cfg, struct R2ChkState *st,
     return R2CE_OK;
 }
 
-/* 2026-12-27: what is linked behind keeps its place (NoteProgram's Bank) */
-const unsigned char R2Chk_Pad[4] = { 0x52 };
+/* 2026-12-27: what is linked behind keeps its place (NoteProgram's Bank);
+ * 2026-12-29: 348 bytes of checks more, filled up to 2 KB, the step in which
+ * the 68060's cache sets repeat */
+const unsigned char R2Chk_Pad[4 + 2048 - 348] = { 0x52 };
