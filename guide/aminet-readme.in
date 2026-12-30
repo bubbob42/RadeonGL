@@ -178,7 +178,7 @@ the package (the installed drawer's Licences, and Source/LICENSE).
 
 HISTORY
 
-0.78 (30.12.2026)
+0.80 (30.12.2026)
   - static vertex buffers (GL_STATIC_DRAW) are drawn from the card's memory
     (9750 coloured triangles a draw: 0.61 -> 23.5 million a second)
   - the upload cache grows as soon as a scene needs it

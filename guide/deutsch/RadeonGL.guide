@@ -346,7 +346,7 @@ mit dem 31.0-SDK übersetzt sind, öffnen sie, und Programme mit dem
     * Vertex-Pufferobjekte (glGenBuffers ... glMapBuffer): Arrays und
       Elementlisten im Fast-RAM; ein Zeichenbefehl aus einem
       Elementpuffer sperrt die Ecken, die er braucht, selbst und nimmt so
-      den schnellen Weg. Seit 0.78 werden Puffer mit GL_STATIC_DRAW aus
+      den schnellen Weg. Seit 0.80 werden Puffer mit GL_STATIC_DRAW aus
       dem Speicher der Karte gezeichnet (siehe unten)
     * Framebuffer-Objekte (EXT_framebuffer_object): Zeichnen in eine
       Textur (RGBA8, RGB565, RGB5_A1, RGBA4) mit einem
@@ -392,7 +392,7 @@ neuen Aufrufe schalten sich erst bei ihrer ersten Verwendung zu.
       das, und ein Programm, das auf diesen Versionen laufen soll, sollte
       es weiter tun. 0.77 zeichnet ihn richtig herum.
 
-@{b}Statische Vertex-Puffer@{ub} (seit 0.78)
+@{b}Statische Vertex-Puffer@{ub} (seit 0.80)
 
 Ein Modell, das sich nie ändert, gehört in Vertex-Pufferobjekte, die mit
 GL_STATIC_DRAW gefüllt sind: Seine Eckpunkte und seine Indexliste gehen
@@ -403,7 +403,7 @@ Testrechner, Millionen Dreiecke je Sekunde, aus statischen Puffern:
 
                                 9750 Dreiecke      128 Dreiecke
                                 je Aufruf          je Aufruf
-                                0.77     0.78      0.77     0.78
+                                0.77     0.80      0.77     0.80
         Farben                  0,61     23,5      0,14     2,68
         zwei Texturen           0,96     15,1      0,24     1,87
         beleuchtet              0,24      8,9      0,06     1,96
@@ -1383,11 +1383,11 @@ Hardware getestet.
 
 @{b}Versionen@{ub}
 
-0.78 (30.12.2026)
+0.80 (30.12.2026)
     * Vertex-Pufferobjekte, die mit GL_STATIC_DRAW gefüllt sind, werden
       aus dem Speicher der Karte gezeichnet: Eckpunkte und Indexliste
       gehen einmal dorthin. Millionen Dreiecke je Sekunde in Aufrufen zu
-      9750 (0.77 -> 0.78): farbig 0,61 -> 23,5, mit zwei Texturen 0,96 ->
+      9750 (0.77 -> 0.80): farbig 0,61 -> 23,5, mit zwei Texturen 0,96 ->
       15,1, beleuchtet 0,24 -> 8,9. In GLBenchs Szenen aus Puffern, Bilder
       je Sekunde: The Valley 0,4 -> 16,8. Eine Anordnung geht noch den
       alten Weg: eine Textur ohne Beleuchtung und ohne Gleitkomma-Farbe.

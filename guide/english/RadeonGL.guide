@@ -324,7 +324,7 @@ before.
 
     * vertex buffer objects (glGenBuffers ... glMapBuffer): arrays and
       element lists kept in fast RAM; an element-buffer draw locks the
-      vertices it uses by itself, so it goes the fast way. Since 0.78
+      vertices it uses by itself, so it goes the fast way. Since 0.80
       GL_STATIC_DRAW buffers are drawn from the card's memory (below)
     * framebuffer objects (EXT_framebuffer_object): drawing into a texture
       (RGBA8, RGB565, RGB5_A1, RGBA4) with a 16-bit depth renderbuffer,
@@ -367,7 +367,7 @@ calls switch in at their first use.
       is to run on those versions should keep doing so. 0.77 draws it
       upright.
 
-@{b}Static vertex buffers@{ub} (since 0.78)
+@{b}Static vertex buffers@{ub} (since 0.80)
 
 A mesh that never changes belongs into vertex buffer objects filled with
 GL_STATIC_DRAW: its vertices and its index list go to the card once, and
@@ -378,7 +378,7 @@ second, from static buffers:
 
                                 9750 triangles     128 triangles
                                 a draw             a draw
-                                0.77     0.78      0.77     0.78
+                                0.77     0.80      0.77     0.80
         colours                 0.61     23.5      0.14     2.68
         two textures            0.96     15.1      0.24     1.87
         lit                     0.24      8.9      0.06     1.96
@@ -531,7 +531,7 @@ Installer puts it into LIBS:.
     * @{b}Speed@{ub}: draw models from locked arrays (glLockArraysEXT),
       and when their arrays never change, say so with
       GL_RGL_STATIC_ARRAYS_HINT, or keep them in GL_STATIC_DRAW buffers
-      (since 0.78). A model with normals stays in the card's memory only
+      (since 0.80). A model with normals stays in the card's memory only
       then; else its vertices cross the bus again every frame. The locks that RadeonGL takes by itself (since 0.77)
       keep no vertices on the card, and they leave out draws with normals
       (see @{" Which programs work " link Programs}): a model with normals
@@ -1270,10 +1270,10 @@ was tested on real hardware.
 
 @{b}History@{ub}
 
-0.78 (30.12.2026)
+0.80 (30.12.2026)
     * vertex buffer objects filled with GL_STATIC_DRAW are drawn from the
       card's memory: the vertices and the index list go there once.
-      Million triangles a second in draws of 9750 (0.77 -> 0.78): coloured
+      Million triangles a second in draws of 9750 (0.77 -> 0.80): coloured
       0.61 -> 23.5, with two textures 0.96 -> 15.1, lit 0.24 -> 8.9. In
       GLBench's scenes from buffers, frames a second: The Valley 0.4 ->
       16.8. One layout still goes the old way: one texture without
