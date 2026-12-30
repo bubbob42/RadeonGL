@@ -492,12 +492,13 @@ void Card_Target(const struct Card *k, struct CoreTarget *t);
 /* After Core_Init: the hooks and the staging buffer. */
 void Card_Attach(struct Card *k, struct Core *c);
 
-/* k->flip_on, triple buffering's two ways (any value but 0: the thirds are
- * shown in turn, every flush locks the screen):
+/* k->flip_on, triple buffering's two ways (any value but 0: the thirds, or
+ * ChangeScreenBuffer's buffers, are shown in turn, every flush locks the
+ * screen):
  *   direct   the core draws straight into the hidden third;
- *   resolve  (2026-12-28, supersampling with panning) the core draws into
- *            the doubled back buffer of its own, as without triple buffering,
- *            and the present filters it down into the hidden third.
+ *   resolve  (2026-12-28, supersampling) the core draws into the doubled
+ *            back buffer of its own, as without triple buffering, and the
+ *            present filters it down into the hidden third (or buffer).
  * Where the frame is, its address and its rows, only direct moves to the
  * screen. The sign tells the two apart: a test of it is as long as the
  * test for 0 it replaced, and card.o keeps its size. */

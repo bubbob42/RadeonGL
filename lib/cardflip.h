@@ -166,15 +166,18 @@ struct CardFlip
     ULONG pace_gaveup;          /* ... CF_PACE_SLEEPS and still not known: panned anyway */
     ULONG pace_samples;         /* ... line-time pairs their reads gave FlipLine (no bound yet) */
 
-    /* 2026-12-28, supersampling with panning (card.h CARD_FLIP_RESOLVE):
-     * sm.draw is the third the present filters the doubled back buffer
-     * into, not the core's target. Appended, as step R's */
+    /* 2026-12-28, supersampling with panning, 2026-12-30 with
+     * ChangeScreenBuffer too (card.h CARD_FLIP_RESOLVE): sm.draw is the third
+     * (the screen buffer) the present filters the doubled back buffer into,
+     * not the core's target. Appended, as step R's */
     ULONG swap;                 /* the flush about to come carries the present (rglss.c) */
-    ULONG resolves;             /* presents filtered into a third (the log) */
+    ULONG resolves;             /* presents filtered into a third or buffer (the log) */
 
     /* 2026-12-30: the last Intuition screen asked for (CardFlip_CsbDepth) */
     ULONG csb_depth;            /* its SA_Depth, 0: none yet */
     ULONG csb_max;              /* the mode's DimensionInfo.MaxDepth, 0: not known */
+    ULONG rows;                 /* bytes a row of the thirds or buffers (k->pitch is the */
+                                /* target's: supersampled the doubled back buffer's) */
 };
 
 /* mglChooseNumberOfBuffers: the next screen context's wish (reset when a
@@ -228,11 +231,15 @@ void CardFlip_Free(struct Card *k);
  * finished frame shown.
  * Supersampled (CARD_FLIP_RESOLVE) only the present's flush draws into the
  * third: Safe waits for it, and prepares Beam, in that flush alone; Present
- * filters the back buffer into it first; After retargets nothing. */
+ * filters the back buffer into it first; After retargets nothing (switching
+ * it hands the next flush the next screen buffer to lock). Held: switching,
+ * sm.draw may not be drawn into (its SafeMessage is out, or it is on show
+ * since a switch was refused for good): no resolve. */
 void CardFlip_Safe(struct Card *k);
 void CardFlip_Settled(struct Card *k);
 void CardFlip_Present(struct Card *k);          /* rglss.c, then: */
 void CardFlip_PresentBase(struct Card *k);      /* cardflip.c */
+BOOL CardFlip_Held(struct Card *k);
 void CardFlip_After(struct Card *k);
 /* Beam: in the lock, right before the frame's commands go into the ring.
  * Acts on Safe's preparation only: a flush that draws into a third a pan

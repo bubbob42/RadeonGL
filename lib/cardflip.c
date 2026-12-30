@@ -57,8 +57,9 @@
  * is neither shown nor about to be (rglss.c CardFlip_Present, src/core/
  * ssaa.c). The bookkeeping, the pan at the next flush's start and cure B
  * are the same; only that last flush may wait for the third. Up to 0.77
- * supersampling switched triple buffering off; with RadeonGLFlip=csb it
- * still does.
+ * supersampling switched triple buffering off. 2026-12-30: with
+ * RadeonGLFlip=csb and csbnowait too, into the screen buffer sm.draw; the
+ * messages, the gate and the switch are the ones described below.
  *
  * RadeonGLFlip=csb (2026-11-12): the corrected ChangeScreenBuffer way, to
  * be measured against the panning on the card -- the NDK's documented
@@ -1613,6 +1614,7 @@ static void CsbOpen(struct Card *k, struct CardFlip *f)
         return;
     }
     f->panel = 0;                   /* card.c TargetAt: the buffer's own address */
+    f->rows = rows;
     k->pitch = rows / k->bpp;
     FlipSm_Init(&f->sm);            /* buffer 0 shown (installed: no switch, no message) */
     f->sm.pipe = EnvCsbPipe();
@@ -1676,6 +1678,7 @@ void CardFlip_OpenBase(struct Card *k)
         return;
     }
     f->panel = rows * k->height;
+    f->rows = rows;
     FlipSm_Init(&f->sm);
     f->presented = 0;
     f->why[0] = 0;
@@ -2002,10 +2005,10 @@ void CardFlip_Safe(struct Card *k)
     BOOL into;
 
     f = k->flip;
-    /* does this flush draw into the third? Always when the core draws
-     * straight into it; supersampled (CARD_FLIP_RESOLVE) only the one with
-     * the present, whose last pass fills it: a flush in the middle of a
-     * frame pans, and waits for nothing else */
+    /* does this flush draw into the third (the screen buffer)? Always when
+     * the core draws straight into it; supersampled (CARD_FLIP_RESOLVE) only
+     * the one with the present, whose last pass fills it: a flush in the
+     * middle of a frame pans, and waits for nothing else */
     into = (BOOL) (!CARD_RESOLVE(k) || f->swap != 0);
     f->swap = 0;
     f->beam_go = 0;                 /* a flush that left before its kick decided nothing */
@@ -2013,7 +2016,7 @@ void CardFlip_Safe(struct Card *k)
     if (f->mode == CARD_FLIP_CSB)
     {
         CsbExpire(f);
-        if (FlipSm_MustWait(&f->sm))
+        if (into && FlipSm_MustWait(&f->sm))
             CsbWaitSafe(k, f);
         return;
     }
@@ -2056,6 +2059,22 @@ void CardFlip_Safe(struct Card *k)
      * it might get there after that blank, and would stand a whole refresh */
     if (into && f->sm.draw < CARD_FLIP_N && (f->beam_left & (1UL << f->sm.draw)) != 0)
         BeamRef(k, f);
+}
+
+/* The screen buffer sm.draw still belongs to the display: rglss.c Resolve
+ * filters nothing into it. Either its SafeMessage is out -- never after
+ * CardFlip_Safe in the flush with the present, a present that came another
+ * way would find out here -- or it is the one shown: Intuition refused for a
+ * second to switch away from it (FlipSm_Unshow). The frame ready then is
+ * asked for again after this flush, and once that switch took, sm.draw is a
+ * buffer left like any other. (Drawn into straight there is no such way out:
+ * the core has begun its frame there; on_shown counts it.) */
+BOOL CardFlip_Held(struct Card *k)
+{
+    struct CardFlip *f;
+
+    f = k->flip;
+    return (BOOL) (f->mode == CARD_FLIP_CSB && (FlipSm_MustWait(&f->sm) || f->sm.draw == f->sm.show));
 }
 
 void CardFlip_Beam(struct Card *k)
@@ -2142,7 +2161,7 @@ void CardFlip_Settled(struct Card *k)
         /* the buffer drawn into, as this flush's lock found it */
         b = &k->b[CARD_SCREEN];
         Seen(f, f->sm.draw, b->gpu);
-        if (b->bpr != k->pitch * k->bpp || (b->gpu & 15) != 0)
+        if (b->bpr != f->rows || (b->gpu & 15) != 0)
             f->badrows++;
     }
     FlipSm_Settled(&f->sm);
@@ -2182,7 +2201,7 @@ void CardFlip_PresentBase(struct Card *k)
             {
                 gpu = k->fb_start + ((ULONG) ri.Memory - (ULONG) k->membase) % k->ap_size;
                 Seen(f, f->next, gpu);
-                if ((ULONG) ri.BytesPerRow != k->pitch * k->bpp || (gpu & 15) != 0)
+                if ((ULONG) ri.BytesPerRow != f->rows || (gpu & 15) != 0)
                     f->badrows++;
                 else
                     f->next_gpu = gpu;
@@ -2230,10 +2249,10 @@ void CardFlip_After(struct Card *k)
          * the next frame draws into the third the present chose */
         old = f->sm.draw;
         FlipSm_Ran(&f->sm, (BOOL) (k->pending != 0), f->next);
+        if (f->sm.draw != old && f->mode == CARD_FLIP_CSB)
+            k->b[CARD_SCREEN].bm = f->sb[f->sm.draw]->sb_BitMap;   /* the next flush locks it */
         if (f->sm.draw != old && !CARD_RESOLVE(k))      /* (a resolve: the core's target stays) */
         {
-            if (f->mode == CARD_FLIP_CSB)
-                k->b[CARD_SCREEN].bm = f->sb[f->sm.draw]->sb_BitMap;   /* the next flush locks it */
             k->color_gpu = f->next_gpu;
             c = k->core;
             c->target.color_gpu = f->next_gpu;
@@ -2304,7 +2323,8 @@ void CardFlip_After(struct Card *k)
 }
 
 /* A filler, no code (2026-12-30): this object grew by 796 bytes for the depth
- * of a 32-bit screen, and what is linked behind it (vprog.o, rglprog.o,
- * vpparam.o: the vertex program path) keeps its 68060 cache sets, which repeat
- * every 2 KB. tools/hot_layout.py warns when this number is wrong. */
-const unsigned char CardFlip_Pad[2048 - 796] = { 0x52 };
+ * of a 32-bit screen and by 116 for supersampling with ChangeScreenBuffer, and
+ * what is linked behind it (vprog.o, rglprog.o, vpparam.o: the vertex program
+ * path) keeps its 68060 cache sets, which repeat every 2 KB.
+ * tools/hot_layout.py warns when this number is wrong. */
+const unsigned char CardFlip_Pad[2048 - 796 - 116] = { 0x52 };

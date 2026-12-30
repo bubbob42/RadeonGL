@@ -14,19 +14,19 @@
  * as it does any back buffer. Everything is drawn at that size; the
  * present filters it down (src/core/ssaa.c).
  *
- * Triple buffering by panning goes with it (2026-12-28; card.h
- * CARD_FLIP_RESOLVE): the present filters into the hidden third of the
- * tall GL screen and the display is panned onto it, no tear and no wait
- * for the beam as in the copy with vertical sync. The three ways:
+ * Triple buffering goes with it (2026-12-28; card.h CARD_FLIP_RESOLVE): the
+ * present filters into the hidden third of the tall GL screen and the display
+ * is panned onto it, no tear and no wait for the beam as in the copy with
+ * vertical sync. With RadeonGLFlip=csb and csbnowait too (2026-12-30): there
+ * the hidden one is a screen buffer with an address of its own, and
+ * ChangeScreenBuffer shows it, by the same rules as without supersampling
+ * (cardflip.c). The three ways, a third standing for a screen buffer too:
  *
  *   k->flip_on  target           the present              asked for
  *   direct      the third        nothing to copy          three buffers
  *   resolve     its own, doubled filters into the third   ... supersampled
- *   0           its own          copies (supersampled:    two buffers, or
- *                                filters) onto the screen  csb supersampled
- *
- * RadeonGLFlip=csb is not used with it: the present is the copy, as it was
- * for every supersampled screen up to 0.77.
+ *   0           its own          copies (supersampled:    two buffers, or the
+ *                                filters) onto the screen  three not to be had
  *
  * What the program sets in pixels is doubled on its way in (viewport,
  * scissor, and with 2x2 line width and point size) and halved again in
@@ -83,7 +83,6 @@ struct SsNote
     ULONG asked_x, asked_y;         /* RadeonGLSupersample */
     ULONG rx, ry;                   /* what the back buffer got */
     ULONG screen_w, screen_h;
-    ULONG untripled;                /* three buffers asked for the csb way: not with it */
     const char *why;                /* off: the reason; or what changed */
 };
 
@@ -176,20 +175,27 @@ static BOOL Room(struct Card *k, ULONG rx, ULONG ry)
  * size, before AllocTarget, and triple buffering. Only a fresh screen (no
  * back buffer yet): the call in CloseGLScreen's failure path reopens
  * ChangeScreenBuffer's buffers as they were, whatever RadeonGLSupersample
- * says by now -- its back buffer is still the old one. */
+ * says by now -- its back buffer is still the old one, and so are its rows
+ * and, doubled, the present that filters it. */
 void CardFlip_Open(struct Card *k)
 {
     struct SsNote *n;
-    struct CardFlip *f;
     ULONG rx;
     ULONG ry;
+    ULONG pitch;
 
     if (k->b[CARD_TARGET].bm != NULL || k->flip_on || k->width != k->show_w || k->height != k->show_h)
     {
+        pitch = k->pitch;
         CardFlip_OpenBase(k);
+        if (k->width != k->show_w || k->height != k->show_h)
+        {
+            k->pitch = pitch;
+            if (k->flip_on)
+                k->flip_on = CARD_FLIP_RESOLVE;
+        }
         return;
     }
-    f = k->flip;
     Want(&rx, &ry);
     n = Note(k);
     n->asked_x = rx;
@@ -198,7 +204,6 @@ void CardFlip_Open(struct Card *k)
     n->ry = 1;
     n->screen_w = k->width;
     n->screen_h = k->height;
-    n->untripled = 0;
     n->why = NULL;
     if (rx * ry > 1)
     {
@@ -212,34 +217,22 @@ void CardFlip_Open(struct Card *k)
             n->why = "off: the doubled size would be beyond the Radeon's 2048 pixels";
             rx = ry = 1;
         }
-        else if (!Room(k, rx, ry))
-        {
-            n->why = "off: not enough room on the card (the back buffer and a 16 MB texture heap)";
-            rx = ry = 1;
-        }
+    }
+    /* the thirds or the screen buffers, while k->width and height are the
+     * screen's still, and before the room is measured: Intuition's two more
+     * buffers come out of the same memory. If they are there, the present
+     * filters into one, else (two buffers, no tall screen, no ScreenBuffers)
+     * onto the screen */
+    CardFlip_OpenBase(k);
+    if (rx * ry > 1 && !Room(k, rx, ry))
+    {
+        n->why = "off: not enough room on the card (the back buffer and a 16 MB texture heap)";
+        rx = ry = 1;
     }
     if (rx * ry == 1)
-    {
-        CardFlip_OpenBase(k);
-        return;
-    }
-    if (f != NULL && f->mode == CARD_FLIP_CSB)
-    {
-        /* no ScreenBuffers: the present copies the big back buffer, filtered */
-        k->flip_on = 0;
-        n->untripled = 1;
-        f->why[0] = 0;
-        Append(f->why, sizeof(f->why), "RadeonGLFlip=csb does not go with supersampling");
-    }
-    else
-    {
-        /* the thirds, while k->width and height are the screen's still; if
-         * they are there, the present filters into one, else (two buffers,
-         * no tall screen) onto the screen */
-        CardFlip_OpenBase(k);
-        if (k->flip_on)
-            k->flip_on = CARD_FLIP_RESOLVE;
-    }
+        return;                     /* (three buffers stay, drawn into straight) */
+    if (k->flip_on)
+        k->flip_on = CARD_FLIP_RESOLVE;
     k->width *= rx;
     k->height *= ry;
     n->rx = rx;
@@ -270,12 +263,12 @@ BOOL CardFlip_Changed(struct Card *k)
     return (BOOL) (rx != n->asked_x || ry != n->asked_y);
 }
 
-/* --- supersampling with panning ------------------------------------------------------------- */
+/* --- supersampling with triple buffering ---------------------------------------------------- */
 
 /* The end of a frame (rgl.c: one flush, with the present). Supersampled,
- * only that flush draws into the hidden third, so only it may wait for the
- * third to leave the display; CardFlip_Safe hears of it here (card.c's hot
- * CardFlush keeps its bytes) */
+ * only that flush draws into the hidden third (or screen buffer), so only it
+ * may wait for the third to leave the display; CardFlip_Safe hears of it here
+ * (card.c's hot CardFlush keeps its bytes) */
 void Rgl_SwitchDisplay(GLcontext context)
 {
     struct Rgl *r;
@@ -296,8 +289,9 @@ void Rgl_SwitchDisplay(GLcontext context)
  * piece: nobody shows the third yet, so there is no beam to stay ahead of,
  * vertical sync or not. The screen's address in b[CARD_SCREEN] becomes the
  * third's until the next lock: what the present writes to, and so what
- * CardFlush lets the checker accept -- this third and no other. FALSE:
- * nothing drawn. */
+ * CardFlush lets the checker accept -- this third and no other.
+ * ChangeScreenBuffer's sm.draw is a bitmap of its own, the one the flush
+ * locked as b[CARD_SCREEN], and panel is 0. FALSE: nothing drawn. */
 static BOOL Resolve(struct Card *k)
 {
     struct CoreScreen s;
@@ -313,7 +307,7 @@ static BOOL Resolve(struct Card *k)
     s.format = k->show_format;
     s.width = k->show_w;
     s.height = k->show_h;
-    if ((s.gpu & 15) != 0 || s.pitch % 8 != 0 || b->bpr * k->show_h != f->panel)
+    if ((s.gpu & 15) != 0 || s.pitch % 8 != 0 || b->bpr != f->rows || CardFlip_Held(k))
     {
         k->noscreen++;              /* as card.c's copy */
         k->presents--;              /* (it counts this one) */
@@ -334,7 +328,8 @@ static BOOL Resolve(struct Card *k)
 
 /* A frame's end in the lock (card.c). Supersampled its picture goes into
  * the third first; nothing drawn (glBegin still open, an address the Radeon
- * cannot draw to) is nothing to show: the bookkeeping stays as it is */
+ * cannot draw to, a screen buffer the display has) is nothing to show: the
+ * bookkeeping stays as it is, and the next present goes into the same third */
 void CardFlip_Present(struct Card *k)
 {
     if (CARD_RESOLVE(k) && !Resolve(k))
@@ -443,12 +438,12 @@ void CardFlip_Log(struct LogOut *f, struct Card *k)
             }
             if (CARD_RESOLVE(k))
             {
-                Rgl_LogPut(f, " into the hidden third of the triple buffering's screen (");
+                Rgl_LogPut(f, k->flip->mode == CARD_FLIP_CSB
+                              ? " into the triple buffering's hidden screen buffer ("
+                              : " into the hidden third of the triple buffering's screen (");
                 PutU(f, k->flip->resolves);
                 Rgl_LogPut(f, " times)");
             }
-            if (n->untripled)
-                Rgl_LogPut(f, "; triple buffering not used with it (RadeonGLFlip=csb)");
         }
         else
             Rgl_LogPut(f, n->why != NULL ? n->why : "off");
@@ -987,7 +982,8 @@ const GLubyte *SsHook_GLGetString(GLcontext context, GLenum name)
         if (ss_ext[0] == 0)
         {
             Append(ss_ext, sizeof(ss_ext), (const char *) s);
-            Append(ss_ext, sizeof(ss_ext), " GL_RGL_supersample GL_RGL_supersample_flip");
+            /* _flip: three buffers by panning, _csb: by ChangeScreenBuffer */
+            Append(ss_ext, sizeof(ss_ext), " GL_RGL_supersample GL_RGL_supersample_flip GL_RGL_supersample_csb");
         }
         return (const GLubyte *) ss_ext;
     }
@@ -995,8 +991,9 @@ const GLubyte *SsHook_GLGetString(GLcontext context, GLenum name)
 }
 
 /* A filler, no code: this object grew by 2056 bytes on the way to 0.77 and by
- * 788 on 2026-12-28 (supersampling with panning), and what is linked behind
+ * 788 on 2026-12-28 (supersampling with panning), and lost 52 on 2026-12-30
+ * (ChangeScreenBuffer too, the way without it gone), and what is linked behind
  * it (rglprog.o, clrfinal.o, vpparam.o: the vertex program path) keeps its
  * 68060 cache sets, which repeat every 2 KB. tools/hot_layout.py warns when
  * this number is wrong. */
-const unsigned char Rglss_Pad[2048 - 8 - 788] = { 0x52 };
+const unsigned char Rglss_Pad[2048 - 8 - 788 + 52] = { 0x52 };

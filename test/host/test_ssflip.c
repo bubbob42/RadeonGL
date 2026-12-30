@@ -1,8 +1,8 @@
 /*
  * test_ssflip.c -- supersampling with triple buffering by panning
- * (2026-12-28), and what stands beside it: the library's own card.c,
- * cardflip.c, cardwait.c, cardmem.c, rglss.c, rglread.c and the core on a
- * model of the board.
+ * (2026-12-28) and by ChangeScreenBuffer (2026-12-30), and what stands beside
+ * it: the library's own card.c, cardflip.c, cardwait.c, cardmem.c, rglss.c,
+ * rglread.c and the core on a model of the board.
  *
  * The model: video RAM with an allocator behind Picasso96's calls; a command
  * processor that takes the ring's packets one by one, each at its time, and
@@ -13,7 +13,9 @@
  * Every picture carries its number. Asked of every frame that is shown:
  * whole, unchanged while the beam goes through it, none drawn into
  * meanwhile, in their order. Asked of the ring: a wait for the blank only
- * in the flush that draws into the third.
+ * in the flush that draws into the third. Asked of ChangeScreenBuffer: no
+ * DBufInfo used again with a message out, none before the last switch's
+ * DispMessage (csb), nothing drawn into a buffer before its SafeMessage.
  *
  * The library keeps pointers in longwords (tag lists): program, heap and
  * stack must lie below 4 GB (-no-pie, a stack of our own): Linux alone.
@@ -90,7 +92,8 @@ struct IntuitionBase *IntuitionBase = &ibase;
 /* what the program does, for the checks */
 static double cost_draw = 300.0, cost_resolve = 1500.0;     /* a draw's time on the engine */
 static ULONG watch;                     /* the display is panned or switched: look at what it shows */
-static ULONG tears, changed, gaps, broken, stray, midwait, latewait, shown_n;
+static ULONG tears, changed, gaps, back, broken, stray, midwait, latewait, shown_n;
+static ULONG reused, ungated, unsafe;   /* ChangeScreenBuffer's rules broken */
 static ULONG shown_id;                  /* the number last shown, ~0 none */
 static double vwait_max;
 
@@ -235,6 +238,8 @@ static void ScanStart(void)
     shown_n++;
     if (shown_id != ~0U && id != shown_id && id != (shown_id + 1) % IDS)
         gaps++;
+    if (shown_id != ~0U && (id + IDS - shown_id) % IDS > IDS / 2)
+        back++;                         /* an older one than before */
     shown_id = id;
 }
 
@@ -289,6 +294,8 @@ static void Period(double us)           /* a mode with another refresh, no scree
 /* one packet of the ring, at cp.t */
 static struct BitMap *BmAt(ULONG gpu);
 static BOOL OnScreen(struct BitMap *bm);
+static BOOL Unsafe(struct BitMap *bm, double t);
+static void Post(void);
 static void CpStep(void)
 {
     ULONG *ring;
@@ -348,6 +355,7 @@ static void CpStep(void)
             stray++;
         else if (OnScreen(bm))
         {
+            unsafe += Unsafe(bm, t0);
             cp.waited = 0;
             cp.eng = t0 + (CARD_DIRECT(K) ? cost_draw : cost_resolve);
             i = wr_n++ % NWRITE;
@@ -391,6 +399,7 @@ static void To(double t)
     REG(0x0210) = LineAt(now) << 16;            /* CRTC_VLINE_CRNT_VLINE */
     REG(R_CRTC_OFFSET) = crt.reg;
     REG(R_RBBM_STATUS) = (cp.rptr != cp.wptr || cp.eng > now) ? R_RBBM_ACTIVE : 64UL;
+    Post();
 }
 
 static BOOL Busy(void) { return (BOOL) ((cp.on && cp.rptr != cp.wptr) || cp.eng > now); }
@@ -445,7 +454,9 @@ LONG R2Cp_Stop(const struct R2Hw *hw, const struct R2CpSaved *s, ULONG us, ULONG
 static struct BitMap bms[NBM];
 static struct Library p96lib;
 static ULONG small_board;               /* the largest free block Picasso96 names, 0 the truth */
+static ULONG room_left;                 /* ... this, less Intuition's two more screen buffers */
 static ULONG no_tall;                   /* a screen three times as tall does not open */
+static ULONG no_buffer;                 /* AllocScreenBuffer's call of this number (1 .. 3) fails */
 static ULONG visitor;                   /* a window keeps the screen open */
 /* Intuition's screen: what SA_Depth it was asked for, the deepest it opens
  * (24: no alpha bits), a format of its own instead of the mode's, a screen
@@ -620,6 +631,7 @@ ULONG p96GetModeIDAttr(ULONG id, ULONG a)
     return 0;
 }
 ULONG p96BestModeIDTagList(struct TagItem *t) { (void) t; return (ULONG) INVALID_ID; }
+static struct ScreenBuffer sbs[3];
 ULONG GetVPModeID(struct ViewPort *vp) { return vp->mode; }
 void p96GetBoardDataTagList(ULONG board, struct TagItem *t)
 {
@@ -633,11 +645,14 @@ void p96GetBoardDataTagList(ULONG board, struct TagItem *t)
         else if (t->ti_Tag == P96BD_BoardName)
             *(const char **) (size_t) t->ti_Data = "model";
         else
-            *(ULONG *) (size_t) t->ti_Data = (small_board != 0) ? small_board : big;
+            *(ULONG *) (size_t) t->ti_Data = (small_board != 0) ? small_board : (room_left == 0) ? big
+                : room_left - (sbs[1].sb_BitMap != NULL ? sbs[1].sb_BitMap->lost : 0)
+                            - (sbs[2].sb_BitMap != NULL ? sbs[2].sb_BitMap->lost : 0);
 }
 
 /* --- Intuition's screens and windows ------------------------------------------------------- */
 
+static double safe_at[3];               /* screen buffer i was left: its SafeMessage comes then */
 static struct Screen the_scr;
 static struct RasInfo the_ras;
 static struct Window the_win;
@@ -667,6 +682,7 @@ static struct Screen *ScreenOf(ULONG id, ULONG w, ULONG h)
     crt.reg = crt.on_show = FB + s->RastPort.BitMap->off;
     opens++;
     wr_n = 0;                           /* nothing drawn into this one */
+    safe_at[0] = safe_at[1] = safe_at[2] = 0.0;
     shown_id = ~0U;
     scan_id = ~0U;
     return s;
@@ -750,12 +766,54 @@ void ScrollVPort(struct ViewPort *vp)
     To(now + 80.0);
 }
 
-/* ChangeScreenBuffer: returns at the blank that took it, both messages there */
-static struct ScreenBuffer sbs[3];
+/* ChangeScreenBuffer: refused the next refuse times; returns at the blank that
+ * took it, both messages msg_late refreshes later (Radeon.card: one, measured
+ * 2026-11-13; 0: there already), or never */
 static struct DBufInfo dbi[3];
-static struct Message *due[8];
-static struct MsgPort *due_port[8];
+static ULONG refuse, msg_late, msg_never;
+static ULONG freed;                     /* FreeScreenBuffer calls */
+#define NDUE 16
+static struct { struct Message *m; struct MsgPort *p; double at; BOOL told; } due[NDUE];
 static ULONG due_n;
+static BOOL Out(struct Message *m)      /* sent or on its way, not taken yet */
+{
+    ULONG i;
+
+    for (i = 0; i < due_n; i++)
+        if (due[i].m == m)
+            return TRUE;
+    return FALSE;
+}
+static void Send(struct Message *m, double at)
+{
+    CHECK(due_n < NDUE && !Out(m));
+    if (due_n == NDUE)
+        return;
+    due[due_n].m = m;
+    due[due_n].p = m->mn_ReplyPort;
+    due[due_n].told = FALSE;
+    due[due_n++].at = at;
+}
+static void Post(void)                  /* what has come by now signals its port's task */
+{
+    ULONG i;
+
+    for (i = 0; i < due_n; i++)
+        if (!due[i].told && due[i].at <= now)
+        {
+            due[i].told = TRUE;
+            Signal(due[i].p->mp_SigTask, 1UL << due[i].p->mp_SigBit);
+        }
+}
+static BOOL Unsafe(struct BitMap *bm, double t)
+{
+    ULONG i;
+
+    for (i = 0; i < 3; i++)
+        if (sbs[i].sb_BitMap == bm && t < safe_at[i])
+            return TRUE;
+    return FALSE;
+}
 struct ScreenBuffer *AllocScreenBuffer(struct Screen *s, struct BitMap *bm, ULONG flags)
 {
     ULONG i;
@@ -764,18 +822,23 @@ struct ScreenBuffer *AllocScreenBuffer(struct Screen *s, struct BitMap *bm, ULON
     for (i = 0; i < 3 && sbs[i].sb_BitMap != NULL; i++)
         ;
     CHECK(i < 3);
+    if (no_buffer == i + 1)
+        return NULL;
     sbs[i].sb_BitMap = (flags & SB_SCREEN_BITMAP) ? s->RastPort.BitMap
                                                   : Make((ULONG) s->Width, (ULONG) s->Height, s->RastPort.BitMap->bpp);
     if (i != 0 && i == buffer_odd)
         sbs[i].sb_BitMap->bpp ^= 6;
+    memset(&dbi[i], 0, sizeof(dbi[i]));
     sbs[i].sb_DBufInfo = &dbi[i];
     return &sbs[i];
 }
 void FreeScreenBuffer(struct Screen *s, struct ScreenBuffer *sb)
 {
+    CHECK(!Out(&sb->sb_DBufInfo->dbi_SafeMessage) && !Out(&sb->sb_DBufInfo->dbi_DispMessage));
     if (sb->sb_BitMap != s->RastPort.BitMap)
         Gone(sb->sb_BitMap);
     sb->sb_BitMap = NULL;
+    freed++;
 }
 static BOOL OnScreen(struct BitMap *bm)
 {
@@ -784,16 +847,34 @@ static BOOL OnScreen(struct BitMap *bm)
 }
 ULONG ChangeScreenBuffer(struct Screen *s, struct ScreenBuffer *sb)
 {
+    double at;
+    ULONG i;
+
+    if (refuse != 0)
+    {
+        refuse--;
+        return FALSE;
+    }
+    reused += Out(&sb->sb_DBufInfo->dbi_SafeMessage) || Out(&sb->sb_DBufInfo->dbi_DispMessage);
+    for (i = 0; i < 3; i++)
+    {
+        if (!K->flip->sm.pipe && Out(&dbi[i].dbi_DispMessage))
+            ungated++;                  /* csb: the last switch not seen yet */
+        if (sbs[i].sb_BitMap == s->RastPort.BitMap)
+            safe_at[i] = NEVER;
+    }
     IdleWait();
-    s->RastPort.BitMap = sb->sb_BitMap;
     crt.reg = FB + sb->sb_BitMap->off;
     do
         To(BeamNext());
     while (crt.on_show != crt.reg || !crt.inside);
-    due[due_n] = &sb->sb_DBufInfo->dbi_SafeMessage;
-    due_port[due_n++] = sb->sb_DBufInfo->dbi_SafeMessage.mn_ReplyPort;
-    due[due_n] = &sb->sb_DBufInfo->dbi_DispMessage;
-    due_port[due_n++] = sb->sb_DBufInfo->dbi_DispMessage.mn_ReplyPort;
+    at = msg_never ? NEVER : now + (double) msg_late * T_;
+    for (i = 0; i < 3; i++)
+        if (sbs[i].sb_BitMap == s->RastPort.BitMap)
+            safe_at[i] = at;
+    s->RastPort.BitMap = sb->sb_BitMap;
+    Send(&sb->sb_DBufInfo->dbi_SafeMessage, at);
+    Send(&sb->sb_DBufInfo->dbi_DispMessage, at);
     pans++;
     return TRUE;
 }
@@ -803,12 +884,11 @@ struct Message *GetMsg(struct MsgPort *p)
     struct Message *m;
 
     for (i = 0; i < due_n; i++)
-        if (due_port[i] == p)
+        if (due[i].p == p && due[i].at <= now)
         {
-            m = due[i];
+            m = due[i].m;
             due_n--;
             memmove(due + i, due + i + 1, (due_n - i) * sizeof(due[0]));
-            memmove(due_port + i, due_port + i + 1, (due_n - i) * sizeof(due_port[0]));
             return m;
         }
     return NULL;
@@ -931,7 +1011,14 @@ void SendIO(struct IORequest *r)
 struct IORequest *CheckIO(struct IORequest *r) { To(now + 1.0); return (!io_out || now >= io_end) ? r : NULL; }
 void AbortIO(struct IORequest *r) { (void) r; io_end = now; }
 LONG WaitIO(struct IORequest *r) { (void) r; if (io_out && now < io_end) To(io_end); io_out = 0; return 0; }
-void Delay(LONG ticks) { Helper(); To(now + (double) ticks * 20000.0); }
+void Delay(LONG ticks)
+{
+    double end;
+
+    /* the helper runs meanwhile, when a message comes in the middle too */
+    for (end = now + (double) ticks * 20000.0; Helper(), now < end; )
+        To(end - now > 1000.0 ? now + 1000.0 : end);
+}
 void WaitTOF(void) { To(BeamNext() + 1.0); }
 BYTE AllocSignal(LONG n)
 {
@@ -942,6 +1029,10 @@ BYTE AllocSignal(LONG n)
         if (sig_free & (1UL << i))
         {
             sig_free &= ~(1UL << i);
+            if (running == &me.pr_Task)
+                sig_me &= ~(1UL << i);
+            else
+                sig_help &= ~(1UL << i);
             return (BYTE) i;
         }
     return -1;
@@ -1084,7 +1175,8 @@ static void EnvE(APTR e) { Card_VramEnd(&((struct Rgl *) e)->rad); }
 
 static void Reset(void)                 /* the counters */
 {
-    tears = changed = gaps = broken = stray = midwait = latewait = shown_n = 0;
+    tears = changed = gaps = back = broken = stray = midwait = latewait = shown_n = 0;
+    reused = ungated = unsafe = 0;
     vwait_max = 0.0;
 }
 
@@ -1146,6 +1238,7 @@ static void CloseIt(void)
     CHECK_INT(held, 0);
     CHECK_INT(port_used, 0);
     CHECK_INT(sig_free, 0x00ff0000UL);
+    CHECK_INT(due_n, 0);
 }
 
 /* a rectangle in the back buffer's own pixels, y from the bottom */
@@ -1228,21 +1321,25 @@ static void Draw_(ULONG mids)
 static void Swap_(void)
 {
     struct CardFlip *f;
-    ULONG draw, dropped, res;
+    ULONG draw, dropped, res, no;
 
     f = K->flip;
+    no = K->noscreen;
     draw = (f != NULL) ? f->sm.draw : 0;
     res = (K->flip_on && K->b[CARD_SCREEN].bm != NULL) ? FB + K->b[CARD_SCREEN].bm->off + draw * f->panel : 0;
     dropped = K->dropped + K->hidden;
     Rgl_SwitchDisplay(X);
     CHECK_INT(K->lost, 0);
-    if (CARD_RESOLVE(K) && check_on && dropped == K->dropped + K->hidden)
+    if (CARD_RESOLVE(K) && check_on && dropped == K->dropped + K->hidden && no == K->noscreen)
     {
-        /* the checker let the present into this third and no other */
+        /* the checker let the present into this third (this screen buffer)
+         * and no other */
         CHECK_HEX(K->cfg.range[3].gpu, res);
-        CHECK_INT(K->cfg.range[3].size, f->panel);
+        CHECK_INT(K->cfg.range[3].size, ScreenPitch() * K->bpp * K->show_h);
         CHECK_INT(K->cfg.range[3].kinds, R2K_COLOR);
     }
+    if (K->flip_on && f->mode == CARD_FLIP_CSB)     /* the next flush locks the next one */
+        CHECK(K->b[CARD_SCREEN].bm == f->sb[f->sm.draw]->sb_BitMap);
     frame_id = (frame_id + 1) % IDS;
 }
 static void Frame(ULONG mids)
@@ -1260,10 +1357,16 @@ static void Clean(const char *what)
     CHECK_INT(stray, 0);
     CHECK_INT(midwait, 0);
     CHECK_INT(latewait, 0);
-    if (tears + changed + broken + stray + midwait + latewait != 0)
-        printf("  ... %s: tears %lu, changed %lu, broken %lu, stray %lu, waits in mid-frame %lu, late waits %lu\n", what,
+    CHECK_INT(back, 0);
+    CHECK_INT(reused, 0);
+    CHECK_INT(ungated, 0);
+    CHECK_INT(unsafe, 0);
+    if (tears + changed + broken + stray + midwait + latewait + back + reused + ungated + unsafe != 0)
+        printf("  ... %s: tears %lu, changed %lu, broken %lu, stray %lu, waits in mid-frame %lu, late waits %lu, back %lu,"
+               " a DBufInfo reused %lu, before the DispMessage %lu, before the SafeMessage %lu\n", what,
                (unsigned long) tears, (unsigned long) changed, (unsigned long) broken, (unsigned long) stray,
-               (unsigned long) midwait, (unsigned long) latewait);
+               (unsigned long) midwait, (unsigned long) latewait, (unsigned long) back, (unsigned long) reused,
+               (unsigned long) ungated, (unsigned long) unsafe);
 }
 
 /* --- the states ---------------------------------------------------------------------------------- */
@@ -1272,7 +1375,8 @@ struct Ask { ULONG buffers; const char *flip; const char *ss; };
 static const struct Ask asks[] = {
     { 2, NULL, NULL },  { 2, NULL, "1x2" },  { 2, NULL, "2x2" },
     { 3, NULL, NULL },  { 3, NULL, "1x2" },  { 3, NULL, "2x2" },
-    { 3, "csb", NULL }, { 3, "csb", "1x2" }, { 3, "csb", "2x2" }
+    { 3, "csb", NULL }, { 3, "csb", "1x2" }, { 3, "csb", "2x2" },
+    { 3, "csbnowait", NULL }, { 3, "csbnowait", "1x2" }, { 3, "csbnowait", "2x2" }
 };
 #define NASK (sizeof(asks) / sizeof(asks[0]))
 static const char *Name(const struct Ask *a)
@@ -1301,7 +1405,9 @@ static const char *Text(void)
 }
 
 /* csb after a resize that was refused: its screen buffers are made again, so
- * the first flush finds the core's address stale and is dropped (as in 0.77) */
+ * the first flush finds the core's address stale and is dropped (as in 0.77),
+ * supersampled it is the back buffer's and is not; csb or csbnowait is what is
+ * asked for by then */
 static BOOL reopened;
 
 /* is the screen what a asks for, w x h? off: supersampling was refused */
@@ -1314,8 +1420,16 @@ static void Is(const struct Ask *a, ULONG w, ULONG h, BOOL off)
     fails = (ULONG) tk_fail;
     rx = (!off && a->ss != NULL && a->ss[0] == '2') ? 2 : 1;
     ry = (!off && a->ss != NULL) ? 2 : 1;
-    flip = (a->buffers != 3) ? 0 : (ry == 1) ? CARD_FLIP_DIRECT : (a->flip != NULL) ? 0 : CARD_FLIP_RESOLVE;
+    flip = (a->buffers != 3) ? 0 : (ry == 1) ? CARD_FLIP_DIRECT : CARD_FLIP_RESOLVE;
     CHECK_HEX(K->flip_on, flip);
+    if (flip != 0)
+    {
+        CHECK_INT(K->flip->mode, a->flip != NULL ? CARD_FLIP_CSB : CARD_FLIP_PAN);
+        t = reopened ? env_flip : a->flip;
+        CHECK_INT(K->flip->sm.pipe != 0, a->flip != NULL && t != NULL && strcmp(t, "csbnowait") == 0);
+        CHECK_INT(K->flip->rows, K->b[CARD_SCREEN].bm->w * K->bpp);
+        CHECK_INT(K->flip->panel, a->flip != NULL ? 0 : K->flip->rows * h);
+    }
     CHECK_INT(K->show_w, w);
     CHECK_INT(K->show_h, h);
     CHECK_INT(K->width, w * rx);
@@ -1352,9 +1466,12 @@ static void Is(const struct Ask *a, ULONG w, ULONG h, BOOL off)
     CHECK(off ? strncmp(t, want, 5) == 0 : strcmp(t, want) == 0);
     t = Text();
     CHECK((strstr(t, "supersampling") != NULL) == (a->ss != NULL));
-    CHECK((strstr(t, "into the hidden third") != NULL) == (flip == CARD_FLIP_RESOLVE));
-    CHECK((strstr(t, "triple buffering not used with it") != NULL) == (ry == 2 && a->flip != NULL));
+    CHECK((strstr(t, "into the hidden third") != NULL) == (flip == CARD_FLIP_RESOLVE && a->flip == NULL));
+    CHECK((strstr(t, "into the triple buffering's hidden screen buffer") != NULL)
+          == (flip == CARD_FLIP_RESOLVE && a->flip != NULL));
+    CHECK(strstr(t, "not used with it") == NULL);
     CHECK((strstr(t, "on, panning") != NULL) == (flip != 0 && a->flip == NULL));
+    CHECK((strstr(t, "on, ChangeScreenBuffer") != NULL) == (flip != 0 && a->flip != NULL));
     CHECK((strstr(t, "off (?)") != NULL) == 0);
     if ((ULONG) tk_fail != fails)
         printf("  ... %s, %lu x %lu; the log:\n%s\n", Name(a), (unsigned long) w, (unsigned long) h, t);
@@ -1408,6 +1525,12 @@ static void Go(const struct Ask *a, ULONG n)
         Begun();
         Delay(3);                       /* csb: its helper switches while the program waits */
         To(now + 3.0 * T_);
+        if (msg_late != 0)
+        {
+            Begun();                    /* the switch before that one had its messages out */
+            Delay(3);
+            To(now + 3.0 * T_);
+        }
         CHECK_INT(shown_id, want);
         CHECK(pans >= n - 1);
         CHECK_INT(gaps, 0);
@@ -1575,8 +1698,9 @@ static void test_noroom(void)
 {
     static const struct Ask a = { 3, NULL, "2x2" };
     static const struct Ask b = { 3, NULL, "1x2" };
+    static const struct Ask c = { 3, "csb", "2x2" };
     static const struct Ask two = { 2, NULL, "2x2" };
-    ULONG was;
+    ULONG was, i;
 
     small_board = 18UL << 20;           /* the heap, not the back buffer too */
     small_board -= 1UL << 20;
@@ -1610,6 +1734,21 @@ static void test_noroom(void)
     CloseIt();
     small_board = 0;
 
+    /* ChangeScreenBuffer's two more buffers come out of the same memory: just
+     * enough without them is not enough, with panning's one tall screen it is */
+    for (i = 0; i < 3; i++)
+    {
+        room_left = (17UL << 20) + 128 * 96 * 4 + 4096 + 128 * 96 * 2 + 8192 + (i == 2 ? 0x20000UL : 0UL);
+        Set(&c);
+        if (i == 0)
+            env_flip = NULL;
+        OpenAt(64, 48);
+        Is(i == 0 ? &a : &c, 64, 48, (BOOL) (i == 1));
+        Go(i == 0 ? &a : &c, 6);
+        CloseIt();
+    }
+    room_left = 0;
+
     /* the Radeon's 2048 pixels: 2 x 2 becomes 1 x 2, and that is refused */
     Set(&a);
     OpenAt(1280, 96);
@@ -1635,6 +1774,49 @@ static void test_noroom(void)
     Go(&a, 5);
     CloseIt();
     no_tall = 0;
+}
+
+/* no screen buffers, or none that fit: the copy, supersampled if it was asked
+ * for; at the next size they may be there. A screen that a refused resize
+ * reopens without them: the copy too, from the back buffer it had */
+static void test_nobuffers(void)
+{
+    ULONG i, n;
+
+    for (i = 6; i < NASK; i++)
+        for (n = 1; n < 6; n++)
+        {
+            no_buffer = (n < 4) ? n : 0;
+            buffer_odd = (n < 4) ? 0 : n - 3;
+            Set(&asks[i]);
+            OpenAt(64, 48);
+            CHECK_INT(K->flip_on, 0);
+            CHECK_INT(K->width, asks[i].ss != NULL && asks[i].ss[0] == '2' ? 128 : 64);
+            CHECK_INT(K->height, asks[i].ss != NULL ? 96 : 48);
+            CHECK(strstr(Text(), n < 4 ? "AllocScreenBuffer" : "not in the GL screen's format") != NULL);
+            CHECK(strstr(Text(), "hidden") == NULL);
+            CHECK_INT(due_n, 0);
+            Go(&asks[i], 5);
+            no_buffer = buffer_odd = 0;
+            CHECK_INT(Rgl_ResizeContext(X, 80, 60), GL_TRUE);
+            W = 80;
+            H = 60;
+            Hook_GLViewport(X, 0, 0, 80, 60);
+            Is(&asks[i], 80, 60, FALSE);
+            Go(&asks[i], 5);
+            if (asks[i].ss != NULL && n < 4)
+            {
+                visitor = 1;
+                no_buffer = n;
+                CHECK_INT(Rgl_ResizeContext(X, 64, 48), GL_FALSE);
+                visitor = no_buffer = 0;
+                CHECK_INT(K->flip_on, 0);
+                CHECK_INT(K->height, 120);
+                CHECK_INT(K->pitch, (K->width + 15) & ~15U);
+                Go(&asks[i], 5);
+            }
+            CloseIt();
+        }
 }
 
 /* --- the present and the beam ---------------------------------------------------------------------- */
@@ -1711,25 +1893,201 @@ static void test_beam(void)
     build = 200.0;
 }
 
+/* --- ChangeScreenBuffer's messages ------------------------------------------------------------------ */
+
+/* n frames whose messages come late refreshes after the switch: Clean's rules,
+ * and the display goes on. pace: the 68k's time for a part of a frame, us */
+static void Late(const struct Ask *a, ULONG late, double draw, double resolve, double pace, ULONG mids, ULONG n)
+{
+    ULONG i, fails;
+    struct CardFlip *f;
+    double t;
+
+    fails = (ULONG) tk_fail;
+    Set(a);
+    OpenAt(48, 32);
+    cost_draw = draw;
+    cost_resolve = resolve;
+    build = pace;
+    msg_late = late;
+    pans = 0;
+    watch = 1;
+    t = now;
+    f = K->flip;
+    CHECK(K->flip_on != 0 && f->helper != NULL);
+    for (i = 0; i < n; i++)
+        Frame(mids > 3 ? (i * 7) % 4 : mids);
+    Clean(Name(a));
+    CHECK_INT(f->on_shown, 0);
+    CHECK_INT(f->safe_forced, 0);
+    CHECK_INT(f->given_up, 0);
+    CHECK_INT(f->badrows + f->offboard, 0);
+    CHECK_INT(K->noscreen, 0);
+    CHECK_INT(K->presents, n);
+    CHECK_INT(f->resolves, CARD_RESOLVE(K) ? n : 0);
+    CHECK(pans >= n / 4 && shown_n > n / 4);
+    if (verbose || (ULONG) tk_fail != fails)
+        printf("  %-40s messages %lu late, %5.0f us a part, %lu flushes (0: 1 to 4): %lu switches in %lu frames,"
+               " %lu never shown, %lu safe waits, %.1f ms a frame\n", Name(a), (unsigned long) late, pace,
+               (unsigned long) (mids > 3 ? 0 : mids + 1), (unsigned long) pans, (unsigned long) n,
+               (unsigned long) f->sm.dropped, (unsigned long) f->safe_waits, (now - t) / 1000.0 / n);
+    CloseIt();                              /* (the last messages may be out) */
+}
+
+static void test_messages(void)
+{
+    static const double speed[][3] = {      /* a pass, the resolve, the 68k's part of a frame */
+        { 300.0, 1500.0, 200.0 }, { 1500.0, 2000.0, 5200.0 }, { 7000.0, 9000.0, 1000.0 }, { 400.0, 10000.0, 9000.0 }
+    };
+    ULONG i, late, s, m;
+
+    for (i = 6; i < NASK; i++)
+        for (late = 0; late < 4; late++)
+            for (s = 0; s < 4; s++)
+                for (m = 0; m < 5; m += 2)
+                    Late(&asks[i], late, speed[s][0], speed[s][1], speed[s][2], m, 20);
+    cost_draw = 300.0;
+    cost_resolve = 1500.0;
+    build = 200.0;
+    msg_late = 0;
+}
+
+/* Intuition refuses the switch: tried again; for more than a second: given
+ * up, the frame ready again. Supersampled nothing is filtered into the buffer
+ * the display then still shows, and it goes on when the switch takes */
+static void test_busy(void)
+{
+    ULONG i, n, r, ups;
+
+    for (i = 6; i < NASK; i++)
+        for (r = 1; r < 200; r = r * 5 + 2)
+        {
+            if (r > 40 && asks[i].ss == NULL)
+                continue;               /* straight into it: as ever (on_shown counts it) */
+            Set(&asks[i]);
+            OpenAt(64, 48);
+            msg_late = 1;
+            Go(&asks[i], 5);
+            ups = 0;
+            for (n = 0; n < 4; n++)
+            {
+                refuse = r;
+                Reset();
+                watch = 1;
+                Frame(n);
+                Frame(1);
+                Settle();
+                Frame(2);
+                Clean(Name(&asks[i]));
+                ups = K->flip->given_up;
+                watch = 0;
+            }
+            CHECK((ups != 0) == (r > 50));
+            CHECK_INT(K->flip->on_shown, 0);
+            refuse = 0;
+            Settle();
+            Settle();
+            Go(&asks[i], 8);
+            CloseIt();
+            msg_late = 0;
+        }
+}
+
+/* the end, or another size, with messages out: they are waited for; one that
+ * never comes: its buffer is not freed, nor are the ports it may come to */
+static void test_exit(void)
+{
+    ULONG i, late, n, was, out;
+
+    out = 0;
+    for (i = 6; i < NASK; i++)
+    {
+        for (late = 1; late < 8; late += 3)
+            for (n = 1; n < 5; n++)
+            {
+                Set(&asks[i]);
+                OpenAt(64, 48);
+                msg_late = late;
+                Draw_(1);
+                for (was = 0; was < n; was++)
+                    Frame(was % 3);
+                Mid();
+                Delay(1);               /* the helper switches now */
+                out += (due_n != 0);
+                was = freed;
+                if (n & 1)
+                {
+                    CHECK_INT(Rgl_ResizeContext(X, 80, 60), GL_TRUE);
+                    CHECK_INT(freed, was + 3);
+                    CHECK_INT(due_n, 0);
+                    W = 80;
+                    H = 60;
+                    Hook_GLViewport(X, 0, 0, 80, 60);
+                    Is(&asks[i], 80, 60, FALSE);
+                    msg_late = 0;
+                    Go(&asks[i], 4);
+                    was += 3;
+                }
+                CloseIt();
+                CHECK_INT(freed, was + 3);
+                msg_late = 0;
+            }
+        /* never */
+        Set(&asks[i]);
+        OpenAt(64, 48);
+        Go(&asks[i], 4);
+        msg_never = 1;
+        Frame(0);
+        Mid();
+        Begun();
+        Delay(3);
+        CHECK_INT(due_n, 2);
+        was = freed;
+        rgl_list = NULL;
+        Core_Free(&core);
+        Card_Close(K);
+        CHECK(scr == NULL);
+        CHECK_INT(freed, was + 2);
+        CHECK_INT(due_n, 2);
+        CHECK_INT(vecs, vecs_before);
+        CHECK(port_used == 3 || port_used == 6);    /* the two of them, Card_Open's gone */
+        for (n = 0; n < NBM; n++)
+            CHECK_INT(bms[n].live, 0);
+        /* (this model's own tidying) */
+        for (n = 0; n < 3; n++)
+            sbs[n].sb_BitMap = NULL;
+        due_n = 0;
+        port_used = 0;
+        sig_free = 0x00ff0000UL;
+        msg_never = 0;
+    }
+    CHECK(out >= 6 * 8);                /* of 6 x 12 */
+}
+
 /* behind another screen: no frame is drawn or shown, and it goes on after */
 static void test_behind(void)
 {
-    static const struct Ask a = { 3, NULL, "2x2" };
-    ULONG i, n;
+    static const struct Ask on[] = { { 3, NULL, "2x2" }, { 3, "csb", "2x2" }, { 3, "csbnowait", "1x2" } };
+    ULONG i, n, j;
 
-    Set(&a);
-    OpenAt(64, 48);
-    Go(&a, 6);
-    ibase.FirstScreen = &wb;
-    n = K->hidden;
-    pans = 0;
-    for (i = 0; i < 3; i++)
-        Frame(i);
-    CHECK_INT(K->hidden, n + 3);
-    CHECK_INT(pans, 0);
-    ibase.FirstScreen = scr;
-    Go(&a, 8);
-    CloseIt();
+    for (j = 0; j < 3; j++)
+    {
+        Set(&on[j]);
+        OpenAt(64, 48);
+        Go(&on[j], 6);
+        ibase.FirstScreen = &wb;
+        n = K->hidden;
+        pans = 0;
+        for (i = 0; i < 3; i++)
+            Frame(i);
+        CHECK_INT(K->hidden, n + 3);
+        CHECK_INT(pans, 0);
+        ibase.FirstScreen = scr;
+        Frame(1);                       /* (the hidden frames' numbers are not missed) */
+        Settle();
+        Go(&on[j], 8);
+        CloseIt();
+    }
 }
 
 /* --- what the program reads ------------------------------------------------------------------------ */
@@ -1823,10 +2181,12 @@ static void Move(struct BitMap *b)
 
 static void test_moved(void)
 {
-    static const struct Ask on[] = { { 3, NULL, "2x2" }, { 3, NULL, "1x2" }, { 3, NULL, NULL }, { 2, NULL, "2x2" } };
+    static const struct Ask on[] = { { 3, NULL, "2x2" }, { 3, NULL, "1x2" }, { 3, NULL, NULL }, { 2, NULL, "2x2" },
+                                     { 3, "csb", "2x2" }, { 3, "csbnowait", "1x2" } };
+    struct BitMap *sb;
     ULONG i, m, when, dropped, id;
 
-    for (i = 0; i < 4; i++)
+    for (i = 0; i < 6; i++)
         for (m = 0; m < 2; m++)
             for (when = 0; when < 3; when++)
             {
@@ -1844,6 +2204,7 @@ static void test_moved(void)
                     Mid();
                 Part(1);
                 Part(2);
+                sb = K->b[CARD_SCREEN].bm;      /* (csb: the one this present fills) */
                 Swap_();
                 /* the addresses the core draws to have changed: that flush is
                  * dropped. The screen's alone, supersampled or copied: no,
@@ -1851,8 +2212,9 @@ static void test_moved(void)
                 CHECK_INT(K->moved, dropped + ((m == 0 || i == 2) ? 1 : 0));
                 IdleWait();
                 if (m == 1 && i != 2)
-                    CHECK(Picture(FB + K->b[CARD_SCREEN].bm->off + (K->flip_on ? K->flip->sm.kick * K->flip->panel : 0),
-                                  ScreenPitch(), id));
+                    CHECK(Picture(FB + sb->off + (K->flip_on ? K->flip->sm.kick * K->flip->panel : 0), ScreenPitch(), id));
+                if (K->flip_on && K->flip->mode == CARD_FLIP_CSB)
+                    CHECK_INT(K->flip->moved[0] + K->flip->moved[1] + K->flip->moved[2], m);
                 CHECK_INT(stray, 0);
                 Settle();
                 Frame(0);                   /* the display off what was half drawn */
@@ -1869,6 +2231,7 @@ static void test_moved(void)
 static void test_checker(void)
 {
     static const struct Ask a = { 3, NULL, "2x2" };
+    static const struct Ask b = { 3, "csb", "1x2" };
     struct R2Cs cs;
     struct R2ChkState st;
     struct R2ChkError err;
@@ -1904,10 +2267,41 @@ static void test_checker(void)
         }
     }
     CloseIt();
+    /* the same of the screen buffers, each a bitmap of its own (3: none's) */
+    Set(&b);
+    OpenAt(64, 48);
+    Go(&b, 6);
+    for (n = 0; n < 6; n++)
+    {
+        third = K->flip->sm.draw;
+        Frame(n % 3);
+        for (i = 0; i < 4; i++)
+        {
+            c = core;
+            R2Cs_InitBuffer(&cs, buf, 4096, 1);
+            c.cs = &cs;
+            c.sync = 0;
+            s.gpu = (i < 3) ? FB + K->flip->sb[i]->sb_BitMap->off : FB + VRAM_SIZE - 0x10000UL;
+            s.pitch = ScreenPitch();
+            s.format = K->show_format;
+            s.width = 64;
+            s.height = 48;
+            Core_Present(&c, &s, 0, 0);
+            CHECK_INT(cs.error, R2_OK);
+            R2Chk_Reset(&st);
+            CHECK((R2Chk_Run(&K->cfg, &st, buf, (ULONG) (cs.ptr - buf), 1, 0, &err) == R2CE_OK) == (i == third));
+        }
+    }
+    CloseIt();
     /* and without the checker the same frames */
     check_on = 0;
+    Set(&a);
     OpenAt(64, 48);
     Go(&a, 12);
+    CloseIt();
+    Set(&b);
+    OpenAt(64, 48);
+    Go(&b, 12);
     CloseIt();
     check_on = 1;
 }
@@ -1917,65 +2311,177 @@ static void test_checker(void)
  * on as soon as the screen suits again */
 static void test_noscreen(void)
 {
-    static const struct Ask a = { 3, NULL, "2x2" };
-    ULONG draw, no, pr, off;
+    static const struct Ask on[] = { { 3, NULL, "2x2" }, { 3, "csb", "2x2" }, { 3, "csbnowait", "1x2" } };
+    struct BitMap *b;
+    struct FlipSm sm;
+    ULONG no, pr, off, j, i;
 
-    Set(&a);
-    OpenAt(64, 48);
-    Go(&a, 6);
-    Settle();
-    draw = K->flip->sm.draw;
-    no = K->noscreen;
-    pr = K->presents;
-    off = scr->RastPort.BitMap->off;
-    pans = 0;
-    scr->RastPort.BitMap->off = off + 8;
-    Draw_(1);
-    Rgl_SwitchDisplay(X);
-    scr->RastPort.BitMap->off = off;
-    CHECK_INT(K->lost, 0);
-    CHECK_INT(K->noscreen, no + 1);
-    CHECK_INT(K->presents, pr);
-    CHECK_INT(K->flip->sm.draw, draw);
-    CHECK_INT(K->flip->sm.kick, CARD_FLIP_NONE);
-    Settle();
-    CHECK_INT(pans, 0);
-    Go(&a, 6);
-    CloseIt();
+    for (j = 0; j < 3; j++)
+    {
+        Set(&on[j]);
+        OpenAt(64, 48);
+        Go(&on[j], 6);
+        Settle();
+        sm = K->flip->sm;
+        no = K->noscreen;
+        pr = K->presents;
+        b = K->b[CARD_SCREEN].bm;
+        off = b->off;
+        pans = 0;
+        b->off = off + 8;
+        Draw_(1);
+        Rgl_SwitchDisplay(X);
+        b->off = off;
+        CHECK_INT(K->lost, 0);
+        CHECK_INT(K->noscreen, no + 1);
+        CHECK_INT(K->presents, pr);
+        CHECK(K->b[CARD_SCREEN].bm == b);
+        CHECK_INT(sm.kick, CARD_FLIP_NONE);
+        CHECK(memcmp(&sm, &K->flip->sm, sizeof(sm)) == 0);
+        Settle();
+        CHECK_INT(pans, 0);
+        Go(&on[j], 6);
+        CloseIt();
+    }
+
+    /* csb: this one may be drawn into, but none for the next frame: this one
+     * is not shown and the next goes into the same buffer */
+    for (j = 1; j < 3; j++)
+        for (i = 0; i < 2; i++)
+        {
+            Set(&on[j]);
+            OpenAt(64, 48);
+            Go(&on[j], 6);
+            Settle();
+            sm = K->flip->sm;
+            b = K->b[CARD_SCREEN].bm;
+            for (no = 0; no < 3; no++)
+                if (sbs[no].sb_BitMap != b)
+                {
+                    if (i == 0)
+                        sbs[no].sb_BitMap->board = 0;
+                    else
+                        sbs[no].sb_BitMap->w += 16;
+                }
+            pans = 0;
+            Draw_(1);
+            Rgl_SwitchDisplay(X);
+            for (no = 0; no < 3; no++)
+                if (sbs[no].sb_BitMap != b)
+                {
+                    if (i == 0)
+                        sbs[no].sb_BitMap->board = 1;
+                    else
+                        sbs[no].sb_BitMap->w -= 16;
+                }
+            CHECK(K->b[CARD_SCREEN].bm == b);
+            CHECK_INT(K->flip->sm.draw, sm.draw);
+            CHECK_INT(K->flip->sm.show, sm.show);
+            CHECK_INT(K->flip->sm.kick, CARD_FLIP_NONE);
+            CHECK_INT(K->flip->sm.ready, CARD_FLIP_NONE);
+            CHECK_INT(K->flip->sm.dropped, sm.dropped + 1);
+            Settle();
+            CHECK_INT(pans, 0);
+            Go(&on[j], 6);
+            CloseIt();
+        }
 }
 
-/* mglEnableSync does nothing to a panned screen: the resolve goes into a
- * third nobody shows, in one piece and with no wait of the copy's */
+/* a present that did not come through mglSwitchDisplay has waited for no
+ * SafeMessage: nothing is drawn into a buffer whose message is out, and the
+ * bookkeeping stays (the library has no such present) */
+static void test_held(void)
+{
+    static const struct Ask on[] = { { 3, "csb", "2x2" }, { 3, "csbnowait", "1x2" } };
+    struct FlipSm sm;
+    ULONG j, i, seen_, no;
+
+    for (j = 0; j < 2; j++)
+    {
+        Set(&on[j]);
+        OpenAt(64, 48);
+        msg_late = 6;
+        seen_ = 0;
+        watch = 1;
+        for (i = 0; i < 24; i++)
+        {
+            Draw_(0);
+            no = K->noscreen;
+            sm = K->flip->sm;
+            CHECK_INT(Card_Flush(K, TRUE), R2_OK);
+            if (K->noscreen != no)
+            {
+                seen_++;
+                CHECK_INT(K->flip->sm.draw, sm.draw);
+                CHECK_INT(K->flip->sm.kick, CARD_FLIP_NONE);
+            }
+            else
+                frame_id = (frame_id + 1) % IDS;
+            if (i % 3 == 2)
+                Delay(1);
+        }
+        CHECK(seen_ != 0);
+        CHECK_INT(unsafe, 0);
+        CHECK_INT(tears, 0);
+        CHECK_INT(K->flip->safe_waits, 0);
+        watch = 0;
+        Settle();
+        Settle();
+        msg_late = 0;
+        Go(&on[j], 6);
+        CloseIt();
+    }
+}
+
+/* mglEnableSync does nothing to a panned or switched screen: the resolve goes
+ * into a third nobody shows, in one piece and with no wait of the copy's */
 static void test_sync(void)
 {
-    static const struct Ask a = { 3, NULL, "2x2" };
-    ULONG n;
+    static const struct Ask on[] = { { 3, NULL, "2x2" }, { 3, "csb", "2x2" }, { 3, "csbnowait", "1x2" } };
+    ULONG n, j;
 
-    Set(&a);
-    OpenAt(64, 48);
-    core.sync = 1;
-    n = wr_n;
-    Go(&a, 20);
-    CHECK_INT(wr_n - n, 20);            /* one draw into the screen a frame, no bands */
-    CHECK_INT(core.sync, 1);
-    CHECK_INT(K->vsyncs, 0);
-    CHECK_INT(K->vsync_off, 0);
-    CloseIt();
+    for (j = 0; j < 3; j++)
+    {
+        Set(&on[j]);
+        OpenAt(64, 48);
+        core.sync = 1;
+        n = wr_n;
+        Go(&on[j], 20);
+        CHECK_INT(wr_n - n, 20);        /* one draw into the screen a frame, no bands */
+        CHECK_INT(core.sync, 1);
+        CHECK_INT(K->vsyncs, 0);
+        CHECK_INT(K->vsync_off, 0);
+        CloseIt();
+    }
 }
 
+/* the extensions, each a word of its own (GLQuake's Makefile and its search
+ * of the string want these names) */
 static void test_names(void)
 {
     static const struct Ask a = { 3, NULL, NULL };
-    const char *s, *p;
+    static const char *const word[] = { "GL_second", "GL_RGL_supersample", "GL_RGL_supersample_flip",
+                                        "GL_RGL_supersample_csb" };
+    const char *s, *p, *last;
+    ULONG i, n;
 
     Set(&a);
     OpenAt(64, 48);
     s = (const char *) SsHook_GLGetString(X, GL_EXTENSIONS);
     CHECK(strncmp(s, "GL_first GL_second", 18) == 0);
-    p = strstr(s, "GL_RGL_supersample ");
-    CHECK(p != NULL && p[-1] == ' ');
-    p = strstr(s, "GL_RGL_supersample_flip");
-    CHECK(p != NULL && p[-1] == ' ' && (p[23] == 0 || p[23] == ' '));
+    last = s;
+    for (i = 0; i < 4; i++)
+    {
+        n = 0;
+        for (p = s; (p = strstr(p, word[i])) != NULL; p++)
+            if ((p == s || p[-1] == ' ') && (p[strlen(word[i])] == 0 || p[strlen(word[i])] == ' '))
+            {
+                n++;
+                CHECK(p > last);
+                last = p;
+            }
+        CHECK_INT(n, 1);
+    }
     CloseIt();
 }
 
@@ -1986,8 +2492,10 @@ static char low_stack[4 << 20] __attribute__((aligned(16)));
 
 static const struct { const char *name; void (*fn)(void); } all[] = {
     { "states", test_states }, { "depth", test_depth }, { "names", test_names }, { "live", test_live }, { "refused", test_refused },
-    { "noroom", test_noroom }, { "beam", test_beam }, { "behind", test_behind }, { "readback", test_readback },
-    { "moved", test_moved }, { "checker", test_checker }, { "noscreen", test_noscreen }, { "sync", test_sync }
+    { "noroom", test_noroom }, { "nobuffers", test_nobuffers }, { "beam", test_beam }, { "messages", test_messages },
+    { "busy", test_busy }, { "exit", test_exit }, { "behind", test_behind }, { "readback", test_readback },
+    { "moved", test_moved }, { "checker", test_checker }, { "noscreen", test_noscreen }, { "held", test_held },
+    { "sync", test_sync }
 };
 static const char *only;                /* test_ssflip NAME: that one, and more of it told */
 
