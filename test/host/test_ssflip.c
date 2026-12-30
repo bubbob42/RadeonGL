@@ -447,6 +447,12 @@ static struct Library p96lib;
 static ULONG small_board;               /* the largest free block Picasso96 names, 0 the truth */
 static ULONG no_tall;                   /* a screen three times as tall does not open */
 static ULONG visitor;                   /* a window keeps the screen open */
+/* Intuition's screen: what SA_Depth it was asked for, the deepest it opens
+ * (24: no alpha bits), a format of its own instead of the mode's, a screen
+ * buffer (1, 2) in another format; the mode's MaxDepth, 0 no answer, and
+ * whether Picasso96 knows its colour bits */
+static ULONG intui_asked, intui_max = 24, intui_odd, buffer_odd;
+static ULONG dims = 24, colour_bits = 1;
 static ULONG opens;                     /* screens opened */
 
 static struct BitMap *BmAt(ULONG gpu)
@@ -609,6 +615,7 @@ ULONG p96GetModeIDAttr(ULONG id, ULONG a)
         case P96IDA_ISP96:          return 1;
         case P96IDA_RGBFORMAT:      return (id & 15) == 2 ? RGBFB_R5G6B5PC : RGBFB_B8G8R8A8;
         case P96IDA_COMPATIBLEFORMATS: return RGBFF_R5G6B5PC;
+        case P96IDA_BITSPERPIXEL:   return !colour_bits ? ~0U : (id & 15) == 2 ? 16 : 24;
     }
     return 0;
 }
@@ -681,7 +688,21 @@ struct Screen *p96OpenScreenTagList(struct TagItem *t)
     return ScreenOf(Tag(t, P96SA_DisplayID), Tag(t, P96SA_Width), h);
 }
 struct Screen *OpenScreenTagList(APTR ns, struct TagItem *t)
-{ (void) ns; return ScreenOf(Tag(t, SA_DisplayID), Tag(t, SA_Width), Tag(t, SA_Height)); }
+{
+    struct Screen *s;
+
+    (void) ns;
+    intui_asked = Tag(t, SA_Depth);
+    if (intui_asked > intui_max)
+    {
+        *(ULONG *) (size_t) Tag(t, SA_ErrorCode) = OSERR_TOODEEP;
+        return NULL;
+    }
+    s = ScreenOf(Tag(t, SA_DisplayID), Tag(t, SA_Width), Tag(t, SA_Height));
+    if (intui_odd)
+        s->RastPort.BitMap->bpp ^= 6;       /* 2 for 4, 4 for 2 */
+    return s;
+}
 BOOL CloseScreen(struct Screen *s)
 {
     CHECK(s == scr);
@@ -745,6 +766,8 @@ struct ScreenBuffer *AllocScreenBuffer(struct Screen *s, struct BitMap *bm, ULON
     CHECK(i < 3);
     sbs[i].sb_BitMap = (flags & SB_SCREEN_BITMAP) ? s->RastPort.BitMap
                                                   : Make((ULONG) s->Width, (ULONG) s->Height, s->RastPort.BitMap->bpp);
+    if (i != 0 && i == buffer_odd)
+        sbs[i].sb_BitMap->bpp ^= 6;
     sbs[i].sb_DBufInfo = &dbi[i];
     return &sbs[i];
 }
@@ -967,7 +990,15 @@ void InitRastPort(struct RastPort *rp) { rp->BitMap = NULL; }
 void p96RectFill(struct RastPort *rp, UWORD a, UWORD b, UWORD c, UWORD d, ULONG argb) { (void) rp; (void) a; (void) b; (void) c; (void) d; (void) argb; }
 ULONG AvailMem(ULONG f) { (void) f; return 256UL << 20; }
 struct DateStamp *DateStamp(struct DateStamp *d) { d->ds_Days = 1; d->ds_Minute = 0; d->ds_Tick = (LONG) (now / 20000.0); return d; }
-ULONG GetDisplayInfoData(APTR h, UBYTE *b, ULONG s, ULONG t, ULONG id) { (void) h; (void) b; (void) s; (void) t; (void) id; return 0; }
+ULONG GetDisplayInfoData(APTR h, UBYTE *b, ULONG s, ULONG t, ULONG id)
+{
+    (void) h;
+    if (t != DTAG_DIMS || dims == 0)
+        return 0;
+    CHECK_INT(s, sizeof(struct DimensionInfo));
+    ((struct DimensionInfo *) (void *) b)->MaxDepth = (UWORD) ((id & 15) == 2 ? (dims < 16 ? dims : 16) : dims);
+    return s;
+}
 struct MsgPort *FindPort(STRPTR n) { (void) n; return NULL; }
 void CurrentTime(ULONG *s, ULONG *us) { *s = 1; *us = 0; }
 void CopyMem(const void *a, void *b, ULONG n) { memcpy(b, a, n); }
@@ -1403,6 +1434,72 @@ static void test_states(void)
             CloseIt();
         }
     depth = 32;
+}
+
+/* the depth Intuition's screen is asked for (2026-12-30: a 32-bit mode's
+ * without its alpha bits; up to 0.80 every one was refused), and the copy with
+ * a word in the log when it does not come or its buffers do not fit */
+static void Depth(ULONG d, ULONG max, ULONG bits, ULONG deepest, ULONG asked, const char *why)
+{
+    static const struct Ask csb = { 3, "csb", NULL };
+    ULONG fails;
+
+    fails = (ULONG) tk_fail;
+    depth = d;
+    dims = max;
+    colour_bits = bits;
+    intui_max = deepest;
+    Set(&csb);
+    OpenAt(64, 48);
+    CHECK_INT(intui_asked, asked);
+    CHECK_INT(K->bpp, d / 8);
+    if (why == NULL)
+        Is(&csb, 64, 48, FALSE);
+    else
+    {
+        CHECK_INT(K->flip_on, 0);
+        CHECK(strstr(Text(), why) != NULL);
+        CHECK(strstr(Text(), "triple buffering: off (") != NULL);
+    }
+    Go(&csb, 6);
+    CloseIt();
+    if ((ULONG) tk_fail != fails)
+        printf("  ... %lu bits, MaxDepth %lu, colour bits %lu, Intuition takes %lu\n", (unsigned long) d,
+               (unsigned long) max, (unsigned long) bits, (unsigned long) deepest);
+    depth = 32;
+    dims = 24;
+    colour_bits = 1;
+    intui_max = 24;
+}
+
+static void test_depth(void)
+{
+    ULONG d;
+
+    /* 16 bits as ever, whatever the mode says */
+    Depth(16, 24, 1, 24, 16, NULL);
+    Depth(16, 15, 1, 24, 16, NULL);
+    Depth(16, 0, 1, 24, 16, NULL);
+    Depth(16, 0, 0, 24, 16, NULL);
+    /* 32: MaxDepth; no answer: the colour bits */
+    Depth(32, 24, 1, 24, 24, NULL);
+    Depth(32, 24, 0, 24, 24, NULL);
+    Depth(32, 0, 1, 24, 24, NULL);
+    Depth(32, 32, 1, 32, 32, NULL);
+    /* refused all the same: both numbers in the log */
+    Depth(32, 32, 1, 24, 32, "too deep for Intuition (depth 32, the mode's MaxDepth 32)");
+    Depth(32, 24, 1, 16, 24, "too deep for Intuition (depth 24, the mode's MaxDepth 24)");
+    Depth(32, 0, 0, 24, 32, "too deep for Intuition (depth 32, the mode's MaxDepth not known)");
+    /* another format than the mode's: the screen, or one of the two buffers */
+    for (d = 16; d <= 32; d += 16)
+    {
+        intui_odd = 1;
+        Depth(d, 24, 1, 24, d == 16 ? 16 : 24, "not in the mode's pixel format (depth ");
+        intui_odd = 0;
+        for (buffer_odd = 1; buffer_odd < 3; buffer_odd++)
+            Depth(d, 24, 1, 24, d == 16 ? 16 : 24, "a screen buffer is not in the GL screen's format");
+        buffer_odd = 0;
+    }
 }
 
 /* every state to every other, at the same size and at another one */
@@ -1888,7 +1985,7 @@ static int result;
 static char low_stack[4 << 20] __attribute__((aligned(16)));
 
 static const struct { const char *name; void (*fn)(void); } all[] = {
-    { "states", test_states }, { "names", test_names }, { "live", test_live }, { "refused", test_refused },
+    { "states", test_states }, { "depth", test_depth }, { "names", test_names }, { "live", test_live }, { "refused", test_refused },
     { "noroom", test_noroom }, { "beam", test_beam }, { "behind", test_behind }, { "readback", test_readback },
     { "moved", test_moved }, { "checker", test_checker }, { "noscreen", test_noscreen }, { "sync", test_sync }
 };

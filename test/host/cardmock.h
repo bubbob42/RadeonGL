@@ -61,8 +61,10 @@ struct Process *CreateNewProc(struct TagItem *t);
 #define BMA_HEIGHT      0UL
 #define BMA_WIDTH       4UL
 #define DTAG_NAME       0x80003000UL
+#define DTAG_DIMS       0x80001000UL
 struct Rectangle { WORD MinX, MinY, MaxX, MaxY; };
 struct NameInfo { UBYTE Name[32]; };
+struct DimensionInfo { ULONG Header[4]; UWORD MaxDepth, MinRasterWidth; ULONG rest[16]; };
 struct DBufInfo { struct Message dbi_SafeMessage, dbi_DispMessage; };
 ULONG NextDisplayInfo(ULONG id);
 ULONG ModeNotAvailable(ULONG id);
@@ -106,7 +108,7 @@ ULONG ChangeScreenBuffer(struct Screen *s, struct ScreenBuffer *sb);
 #define RGBFF_B8G8R8A8  (1UL << RGBFB_B8G8R8A8)
 enum { P96BMA_BOARDMEMBASE = 0x400, P96BMA_BOARDMEMIOBASE };
 enum { P96IDA_WIDTH = 0x500, P96IDA_HEIGHT, P96IDA_DEPTH, P96IDA_ISP96, P96IDA_BOARDNUMBER, P96IDA_RGBFORMAT,
-       P96IDA_COMPATIBLEFORMATS };
+       P96IDA_COMPATIBLEFORMATS, P96IDA_BITSPERPIXEL };
 enum { P96SA_DisplayID = 0x600, P96SA_Width, P96SA_Height, P96SA_RGBFormat, P96SA_Depth, P96SA_Title,
        P96SA_ShowTitle, P96SA_Quiet, P96SA_AutoScroll, P96SA_DClip };
 enum { P96BIDTAG_NominalWidth = 0x700, P96BIDTAG_NominalHeight, P96BIDTAG_Depth, P96BIDTAG_FormatsAllowed };

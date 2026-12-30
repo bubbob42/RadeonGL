@@ -1814,7 +1814,7 @@ static struct Screen *OpenIntuiScreen(struct Card *k, ULONG id, ULONG w, ULONG h
     t[0].ti_Tag = SA_DisplayID;     t[0].ti_Data = id;
     t[1].ti_Tag = SA_Width;         t[1].ti_Data = w;
     t[2].ti_Tag = SA_Height;        t[2].ti_Data = h;
-    t[3].ti_Tag = SA_Depth;         t[3].ti_Data = p96GetModeIDAttr(id, P96IDA_DEPTH);
+    t[3].ti_Tag = SA_Depth;         t[3].ti_Data = CardFlip_CsbDepth(k, id);
     t[4].ti_Tag = SA_Type;          t[4].ti_Data = CUSTOMSCREEN;
     t[5].ti_Tag = SA_Title;         t[5].ti_Data = (ULONG) "RadeonGL";
     t[6].ti_Tag = SA_ShowTitle;     t[6].ti_Data = FALSE;
@@ -1859,8 +1859,9 @@ static struct Screen *OpenIntuiScreen(struct Card *k, ULONG id, ULONG w, ULONG h
  * added since 0.75; CardFlush, which GCC emits behind this, keeps its place
  * (tools/hot_layout.py). Code added in front of it: take it from here.
  * (380 until 2026-12-28: CARD_DIRECT's tests made AllocTarget and Card_Open
- * 44 bytes shorter.) */
-const UBYTE Card_LayoutPad[424] = { 0 };
+ * 44 bytes shorter; 424 until 2026-12-30: CardFlip_CsbDepth's call is 4
+ * bytes longer than the one it replaced.) */
+const UBYTE Card_LayoutPad[420] = { 0 };
 
 /* The GL screen closed the way it was opened; FALSE while a visitor window
  * holds it */

@@ -121,6 +121,7 @@
 #include <intuition/screens.h>
 #include <graphics/gfx.h>
 #include <graphics/view.h>
+#include <graphics/displayinfo.h>
 #include <libraries/Picasso96.h>
 #include <proto/exec.h>
 #include <proto/dos.h>
@@ -1356,12 +1357,81 @@ BOOL CardFlip_ChangedBase(struct Card *k)
     return (BOOL) (want != now);
 }
 
+/* The depth Intuition's GL screen is asked for in mode id. A 32-bit mode's
+ * P96IDA_DEPTH counts the alpha bits (Picasso96API.doc); asked for all of
+ * them Intuition refused the screen (OSERR_TOODEEP, seen on the card with
+ * 0.80, 2026-12-30), and csb was the copy on every 32-bit screen. So no more
+ * than the mode's own MaxDepth (graphics.doc GetDisplayInfoData, DTAG_DIMS);
+ * without an answer its colour bits (P96IDA_BITSPERPIXEL). 15 and 16 bits as
+ * they are. Which format Intuition opens then is not in our hands: card.c
+ * compares it with the mode's. */
+ULONG CardFlip_CsbDepth(struct Card *k, ULONG id)
+{
+    struct DimensionInfo di;
+    ULONG depth;
+    ULONG max;
+
+    depth = p96GetModeIDAttr(id, P96IDA_DEPTH);
+    di.MaxDepth = 0;
+    max = (GetDisplayInfoData(NULL, (UBYTE *) &di, sizeof(di), DTAG_DIMS, id) > 0) ? (ULONG) di.MaxDepth : 0UL;
+    if (k->flip != NULL)
+        k->flip->csb_max = max;
+    if (depth > 16)
+    {
+        if (max == 0)
+            max = p96GetModeIDAttr(id, P96IDA_BITSPERPIXEL);    /* (~0: not known) */
+        if (max != 0 && max < depth)
+            depth = max;
+    }
+    if (k->flip != NULL)
+        k->flip->csb_depth = depth;
+    return depth;
+}
+
+/* s, or a number, behind what is in f->why */
+static void WhyMore(struct CardFlip *f, const char *s)
+{
+    ULONG i;
+
+    for (i = 0; f->why[i] != 0; i++)
+        ;
+    while (*s != 0 && i + 1 < sizeof(f->why))
+        f->why[i++] = *s++;
+    f->why[i] = 0;
+}
+
+static void WhyNumber(struct CardFlip *f, ULONG v)
+{
+    char b[12];
+    ULONG i;
+
+    i = sizeof(b) - 1;
+    b[i] = 0;
+    do
+    {
+        b[--i] = (char) ('0' + v % 10);
+        v /= 10;
+    } while (v != 0);
+    WhyMore(f, b + i);
+}
+
 void CardFlip_CsbFailed(struct Card *k, const char *why)
 {
-    if (k->flip == NULL)
+    struct CardFlip *f;
+
+    f = k->flip;
+    if (f == NULL)
         return;
-    k->flip->mode = 0;              /* neither way: the copy path */
-    FlipWhy(k->flip, why);
+    f->mode = 0;                    /* neither way: the copy path */
+    FlipWhy(f, why);
+    WhyMore(f, " (depth ");
+    WhyNumber(f, f->csb_depth);
+    WhyMore(f, ", the mode's MaxDepth ");
+    if (f->csb_max != 0)
+        WhyNumber(f, f->csb_max);
+    else
+        WhyMore(f, "not known");
+    WhyMore(f, ")");
 }
 
 void CardFlip_TallFailed(struct Card *k)
@@ -2232,3 +2302,9 @@ void CardFlip_After(struct Card *k)
     if (presented && f->sm.draw == f->sm.show)
         f->on_shown++;
 }
+
+/* A filler, no code (2026-12-30): this object grew by 796 bytes for the depth
+ * of a 32-bit screen, and what is linked behind it (vprog.o, rglprog.o,
+ * vpparam.o: the vertex program path) keeps its 68060 cache sets, which repeat
+ * every 2 KB. tools/hot_layout.py warns when this number is wrong. */
+const unsigned char CardFlip_Pad[2048 - 796] = { 0x52 };

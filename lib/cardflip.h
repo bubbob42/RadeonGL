@@ -31,7 +31,7 @@ struct CardFlip
     ULONG next, next_gpu;       /* a present's choice for the next frame, from its lock */
     ULONG presented;            /* this flush presented (CardFlip_Present) */
     ULONG switched;             /* E clock of the last switch: the third it left is safe a refresh later */
-    char why[72];               /* off: why (the log) */
+    char why[112];              /* off: why (the log) */
 
     /* The pan in a helper task (2026-11-12: ScrollVPort waits ~7 ms for
      * the beam on Radeon.card -- in the game's task that cost 15%) */
@@ -171,6 +171,10 @@ struct CardFlip
      * into, not the core's target. Appended, as step R's */
     ULONG swap;                 /* the flush about to come carries the present (rglss.c) */
     ULONG resolves;             /* presents filtered into a third (the log) */
+
+    /* 2026-12-30: the last Intuition screen asked for (CardFlip_CsbDepth) */
+    ULONG csb_depth;            /* its SA_Depth, 0: none yet */
+    ULONG csb_max;              /* the mode's DimensionInfo.MaxDepth, 0: not known */
 };
 
 /* mglChooseNumberOfBuffers: the next screen context's wish (reset when a
@@ -182,6 +186,8 @@ extern ULONG Card_Buffers;
  * RadeonGLFlip=csb); CsbFailed: it did not open as needed, the Picasso96
  * screen and the copy path follow */
 BOOL CardFlip_Csb(struct Card *k);
+/* ... the SA_Depth for a screen in mode id */
+ULONG CardFlip_CsbDepth(struct Card *k, ULONG id);
 void CardFlip_CsbFailed(struct Card *k, const char *why);
 
 /* The program's buffering wish (RadeonGLBuffers or mglChooseNumberOfBuffers,
