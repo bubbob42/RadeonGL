@@ -1423,9 +1423,9 @@ Hardware getestet.
       Teilung, glTexCoord4f 10 % langsamer; ein bis drei Koordinaten wie
       bisher
     * Eine neue GL_TEXTURE_ENV_COLOR oder Texturmatrix zwischen zwei
-      Aufrufen kostet weniger: tausend Aufrufe je Sekunde 8,3 -> 18,1 mit
-      neuer Farbe, 9,7 -> 13,4 mit neuer Matrix, 4,7 -> 11,4 mit beiden
-      (GLQuakes gl_dlightpass 1, demo3: 5,8 % weniger Zeit)
+      Aufrufen kostet weniger: tausend Aufrufe je Sekunde 8,4 -> 15,1 mit
+      neuer Farbe, 9,7 -> 13,5 mit neuer Matrix, 4,7 -> 9,7 mit beiden
+      (GLQuakes gl_dlightpass 1, demo3: 4,8 % weniger Zeit)
     * Behoben: Eine Textureinheit, die von GL_COMBINE auf GL_MODULATE,
       GL_REPLACE, GL_DECAL, GL_BLEND oder GL_ADD zurückgestellt wurde,
       konnte ohne ihre Textur zeichnen, wenn sie als einzige an war und

@@ -1307,9 +1307,9 @@ was tested on real hardware.
       they had without the division, glTexCoord4f 10 % slower; one, two
       or three coordinates as before
     * a new GL_TEXTURE_ENV_COLOR or texture matrix between two draws costs
-      less: thousand draws a second 8.3 -> 18.1 with a new colour, 9.7 ->
-      13.4 with a new matrix, 4.7 -> 11.4 with both (GLQuake's
-      gl_dlightpass 1, demo3: 5.8 % less time)
+      less: thousand draws a second 8.4 -> 15.1 with a new colour, 9.7 ->
+      13.5 with a new matrix, 4.7 -> 9.7 with both (GLQuake's
+      gl_dlightpass 1, demo3: 4.8 % less time)
     * fixed: a texture unit set back from GL_COMBINE to GL_MODULATE,
       GL_REPLACE, GL_DECAL, GL_BLEND or GL_ADD could draw without its
       texture when it was the only one on and not unit 0
