@@ -188,15 +188,16 @@ needs.
   set it for itself as a local variable. The Radeon does the extra work,
   not the 68060: GLQuake's demo1 at 640 x 480 runs at 33.4 fps with it and
   33.7 without (at 1280 x 720 with 1x2: 32.2 against 34.1). With three
-  buffers the frame is filtered into the hidden one and shown by panning,
-  without tearing; up to 0.77, and still with `RadeonGLFlip=csb`, it is
-  copied onto the screen, as with two. Off, with a line in the log, when the
+  buffers the frame is filtered into a hidden one, which is then shown by
+  panning or, with `RadeonGLFlip=csb`, by `ChangeScreenBuffer`; with two it
+  is copied onto the screen. Off, with a line in the log, when the
   card has no room for the bigger picture. Since 0.26 a program can ask what
   its screen got: `glGetString(GL_RGL_SUPERSAMPLE)` (`0x52474C07`,
   RadeonGL's extension `GL_RGL_supersample`) answers `2x2`, `1x2`, `off`, or
   `off: ` and the reason (beyond 2048 pixels, no room on the card).
   `GL_RGL_supersample_flip` among the extensions says that this library pans
-  with supersampling: a program that asked for two buffers because of it may
+  with supersampling, `GL_RGL_supersample_csb` that it switches with
+  `ChangeScreenBuffer`: a program that asked for two buffers because of it may
   ask for three. GLQuake for R200 68k 1.8 offers it under Video Options >
   Supersampling (Off, 2x, 4x) and shows what the screen got. GLQuake,
   without (left) and with 2x2 (right), and below a part of each, four times

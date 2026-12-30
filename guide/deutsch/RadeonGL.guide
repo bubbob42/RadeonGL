@@ -900,16 +900,19 @@ durchscheinen lässt, setzt der Einsteller mit Use so eine Vorgabe
     ausgelastet ist, etwa eine 9000 mit halb so schnellem Speicher,
     verliert viel mehr. Gelesen, wenn das Programm seinen Bildschirm
     öffnet; ein Programm kann es für sich als lokale Variable setzen. Mit
-    drei Puffern durch Verschieben wird das Bild in den verborgenen Puffer
-    heruntergerechnet; bis 0.77, und mit RadeonGLFlip csb weiterhin, wird
-    es auf den Bildschirm kopiert, wie bei zweien. Hat die Karte keinen
-    Platz für das größere Bild (bei 640 x 480 etwa 5 MB neben einem
+    drei Puffern wird das Bild in einen verborgenen Puffer
+    heruntergerechnet, der dann so gezeigt wird, wie RadeonGLFlip es
+    sagt: durch Verschieben oder mit ChangeScreenBuffer (csb, csbnowait).
+    Bei zweien, oder wenn die drei nicht zu haben sind, wird es auf den
+    Bildschirm kopiert. Hat die Karte keinen Platz für das größere Bild
+    (bei 640 x 480 etwa 5 MB neben den Puffern des Bildschirms und einem
     16-MB-Texturspeicher), bleibt es aus, und die Protokolldatei sagt
     warum. Ein Programm kann fragen, was sein Bildschirm bekommen hat
-    (GL_RGL_supersample, seit 0.26), und ob die Bibliothek damit
-    verschiebt (die Erweiterung GL_RGL_supersample_flip); GLQuake for R200
-    68k 1.8 stellt es unter Video Options > Supersampling ein und zeigt
-    die Antwort.
+    (GL_RGL_supersample, seit 0.26), und ob die Bibliothek damit drei
+    Puffer zeigt: Die Erweiterung GL_RGL_supersample_flip steht für das
+    Verschieben, GL_RGL_supersample_csb für ChangeScreenBuffer. GLQuake
+    for R200 68k 1.8 stellt es unter Video Options > Supersampling ein
+    und zeigt die Antwort.
 
     Die Grenzen: mglLockBack gibt das größere Bild heraus, mit dessen
     Breite und Höhe; mit 1x2 behalten Linien und Punkte ihre Breite im

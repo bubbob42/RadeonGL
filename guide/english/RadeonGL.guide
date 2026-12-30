@@ -828,14 +828,17 @@ editor's Use sets a default over a saved value.
     card that is busy already, such as a 9000 with its memory at half
     speed, loses much more. Read when the program opens its screen; a
     program may set it for itself as a local variable. With three buffers
-    shown by panning, the frame is filtered into the hidden one; up to
-    0.77, and still with RadeonGLFlip csb, it is copied onto the screen,
-    as with two. When the card has no room for the bigger picture (at 640
-    x 480 about 5 MB besides a 16 MB texture heap), it stays off and the
-    log says why. A program can ask what its screen got
-    (GL_RGL_supersample, since 0.26) and whether the library pans with it
-    (the extension GL_RGL_supersample_flip); GLQuake for R200 68k 1.8 sets
-    it under Video Options > Supersampling and shows the answer.
+    the frame is filtered into a hidden one, which is then shown the way
+    RadeonGLFlip says: by panning, or by ChangeScreenBuffer (csb,
+    csbnowait). With two, or when the three cannot be had, it is copied
+    onto the screen. When the card has no room for the bigger picture (at
+    640 x 480 about 5 MB besides the screen's buffers and a 16 MB texture
+    heap), it stays off and the log says why. A program can ask what its
+    screen got (GL_RGL_supersample, since 0.26) and whether the library
+    shows three buffers with it: the extension GL_RGL_supersample_flip
+    stands for panning, GL_RGL_supersample_csb for ChangeScreenBuffer.
+    GLQuake for R200 68k 1.8 sets it under Video Options > Supersampling
+    and shows the answer.
 
     Its limits: mglLockBack hands out the bigger picture, with its own
     width and height; with 1x2 lines and points keep their width in the
