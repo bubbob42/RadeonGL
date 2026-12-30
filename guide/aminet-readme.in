@@ -190,7 +190,8 @@ HISTORY
   - fixed: GL_COMBINE back to an older texture mode could lose the texture
   - fixed: GL_COMBINE and GL_BLEND in turn could use an old colour
   - fixed: the command check refused S3TC textures and polygon stipples
-  - other programs run as fast as with 0.77
+  - other programs run as fast as with 0.77 (Omega Tide: up to 1 %
+    slower)
 
 0.77 (27.12.2026)
   - point sprites (GL_ARB_point_sprite): a texture over every point, 1 to

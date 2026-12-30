@@ -1317,7 +1317,8 @@ was tested on real hardware.
       environment colour of the draw before could be used
     * fixed: with the command check on (RadeonGLCheck=1) S3TC textures and
       the polygon stipple were refused, and the program lost its picture
-    * programs that use none of this run as fast as with 0.77
+    * programs that use none of this run as fast as with 0.77 (Omega
+      Tide: up to 1 % slower)
 
 0.77 (27.12.2026)
     * point sprites: GL_ARB_point_sprite, named in GL_EXTENSIONS.

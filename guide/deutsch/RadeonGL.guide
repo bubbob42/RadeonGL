@@ -1436,7 +1436,7 @@ Hardware getestet.
       S3TC-Texturen und das Flächenmuster abgelehnt, und das Programm
       verlor sein Bild
     * Programme, die nichts davon verwenden, laufen so schnell wie mit
-      0.77
+      0.77 (Omega Tide: bis zu 1 % langsamer)
 
 0.77 (27.12.2026)
     * Punkt-Sprites: GL_ARB_point_sprite, in GL_EXTENSIONS genannt.
