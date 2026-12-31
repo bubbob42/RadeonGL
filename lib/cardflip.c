@@ -134,10 +134,13 @@
 
 #include "rgl_dispatch.h"
 #include "card.h"
+#include "rglint.h"
 #define FLIP_SM_FUNCTIONS
 #include "cardflip.h"
 #include "r200reg.h"
+#include "r2pm4.h"
 #include "r2emit.h"
+#include "sprite.h"
 
 #define NONE CARD_FLIP_NONE
 
@@ -2348,9 +2351,180 @@ void CardFlip_Finish(struct Card *k)
     CardFlip_After(k);
 }
 
+/* --- several contexts, one Radeon (2026-12-31) ------------------------------------------------------
+ *
+ * The Radeon keeps its state -- the address it draws to, the scissor, the
+ * stipple, the vertex program -- from one flush to the next, and a core sends
+ * only what changed. So commands that run behind another card's must bring
+ * the whole state (Core_Forget before the first of them was built).
+ *
+ * With more than one card open every flush ends with Core_Forget, and all the
+ * cards' commands are whole. The gap was the card that was ALONE at its last
+ * flush: what it builds from then on goes on from the state it left on the
+ * Radeon. Up to 0.81 nobody told it when another card opened, drew and closed
+ * before its next flush (GLBench state.contexts.left, MEASURED on Hamiller:
+ * its clear and its quads were not in its buffer at all but, by the address
+ * the closed screen left, in memory that was free again).
+ *
+ * There is one such card at most (it was the only one): card_rest. When
+ * another card's commands run, its state is gone (core_gone_hook set), and:
+ *
+ *   - this task's own is flushed before the other card opens, in mid-frame
+ *     too, and told (Card_Newcomer): it loses nothing.
+ *   - another task's is left alone -- it may be building commands this very
+ *     moment, and nothing here may write into its core or its buffer. It
+ *     finds the hook itself: at its next glClear (Cleared, through
+ *     core_gone_hook) or flush (Card_Turn), and is told if nothing is
+ *     collected yet. Commands it has collected by then are run if they begin
+ *     with a whole state all the same (Whole: behind a present that copies),
+ *     else dropped, as when Picasso96 has moved a bitmap (card.c CardFlush
+ *     2.): one batch, once for each time another program's context comes.
+ *     Most often there is none: while the other context opens this one waits
+ *     for card_sem at its flush, which then runs before the other's first,
+ *     and is whole from there on. */
+static struct Card *card_rest;      /* what this card builds goes on from its last flush's state */
+static ULONG turn_flushes, turn_sent;
+
+#define WHOLE_DW 64                 /* R2E_TclDefaults' room */
+#define SENT(k) ((k)->dwords + (k)->cp_resets)      /* another number once the Radeon's state changed */
+
+/* k's collected commands begin with every register (D_INIT: hwvalid.h; a wait
+ * may come first: hangwait.c), and the context has nothing that D_INIT leaves
+ * out and only Core_Forget sends again: a program's code, a fragment shader
+ * (c->vp), the stipple's rows (core31.c's record, which Core31_Sprite finds) */
+static BOOL Whole(const struct Card *k)
+{
+    struct R2Cs cs;
+    ULONG buf[WHOLE_DW];
+    const ULONG *p;
+    ULONG i, n;
+
+    if (k->core->vp != NULL || Core31_Sprite(k->core, 0) != NULL)
+        return FALSE;
+    R2Cs_InitBuffer(&cs, buf, WHOLE_DW, k->cs.swap);
+    (void) R2E_TclDefaults(&cs);
+    n = (ULONG) (cs.ptr - buf);
+    p = k->cmd;
+    if (*p == R2_OUT(&k->cs, R2_PKT0(R_WAIT_UNTIL, 0)))
+        p += 2;
+    if (cs.error != R2_OK || k->cs.ptr < p + n)
+        return FALSE;
+    for (i = 0; i < n; i++)
+        if (p[i] != buf[i])
+            return FALSE;
+    return TRUE;
+}
+
+/* k's state is on the Radeon (NULL: nobody's) */
+static void Rest(struct Card *k)
+{
+    card_rest = k;
+    core_gone_hook = NULL;
+}
+
+/* core_gone_hook, glClear in the program's own task: most frames begin with
+ * one, so that the frame is whole and not dropped */
+static void Cleared(struct Core *c)
+{
+    Card_Obtain();
+    if (card_rest != NULL && card_rest->core == c && card_rest->cs.ptr == card_rest->cmd)
+    {
+        Core_Forget(c);
+        Rest(NULL);
+    }
+    Card_Release();
+}
+
+/* another card's commands ran, or the engine was reset for one */
+static void Gone(void)
+{
+    Card_Alone = NULL;
+    if (card_rest != NULL)
+        core_gone_hook = Cleared;
+}
+
+/* (a flush that asks for one more meanwhile gets none: card.c CardFlush) */
+void Card_Turn(struct Card *k)
+{
+    if (k->in_flush)
+        return;
+    turn_flushes = k->flushes;
+    turn_sent = SENT(k);
+    if (k != card_rest || core_gone_hook == NULL || k->core == NULL)
+        return;
+    if (k->cs.ptr == k->cmd)
+        Core_Forget(k->core);
+    else if (!Whole(k))
+        k->drop_next = 1;
+    Rest(NULL);
+}
+
+void Card_Ran(struct Card *k, ULONG users)
+{
+    if (k->in_flush)
+        return;
+    if (card_rest != k && SENT(k) != turn_sent)
+        Gone();
+    if (k->flushes == turn_flushes || k->core == NULL)
+        return;                     /* nothing was collected */
+    if (users > 1)
+    {
+        /* the next commands may follow another card's: whole (the
+         * dropped-frame path) */
+        Core_Forget(k->core);
+        if (card_rest == k)
+            Rest(NULL);
+        return;
+    }
+    Rest(k);
+    Card_Alone = k;
+    Card_Task = SysBase->ThisTask;
+}
+
+/* Before the new card takes any memory (bitmaps may move for it). Only a
+ * card this task flushed last: another task may be in the middle of a call
+ * with any other. Whether the new one opens or not does no harm: the state
+ * is sent once more. Left as they are, for Card_Turn: a context inside
+ * glBegin, and one whose back buffer the program holds locked (mglLockBack;
+ * a flush would give the lock back) with commands collected. */
+void Card_Newcomer(void)
+{
+    struct Card *k;
+    struct Rgl *r;
+
+    k = card_rest;
+    if (k == NULL || k->core == NULL || Card_Task != SysBase->ThisTask)
+        return;
+    r = (struct Rgl *) k->core;     /* its first member (rglint.h) */
+    if (k->core->prim != CORE_NO_PRIM || (k->cs.ptr != k->cmd && r->lb_lock != 0))
+        return;
+    (void) Card_Flush(k, FALSE);
+    Core_Forget(k->core);
+    Rest(NULL);
+    Card_Alone = NULL;
+}
+
+void Card_Came(struct Card *k)
+{
+    Card_Alone = NULL;
+    if (k->cp_resets != 0)
+        Gone();
+}
+
+void Card_Left(struct Card *k)
+{
+    if (card_rest == k)
+        Rest(NULL);
+    if (Card_Alone == k)
+        Card_Alone = NULL;
+    if (k->cp_resets != 0)
+        Gone();                     /* (at the close, or it was refused after one) */
+}
+
 /* A filler, no code (2026-12-30): this object grew by 796 bytes for the depth
- * of a 32-bit screen, by 116 for supersampling with ChangeScreenBuffer and by
- * 184 for glFinish, and what is linked behind it (vprog.o, rglprog.o,
- * vpparam.o: the vertex program path) keeps its 68060 cache sets, which repeat
- * every 2 KB. tools/hot_layout.py warns when this number is wrong. */
-const unsigned char CardFlip_Pad[2048 - 796 - 116 - 184] = { 0x52 };
+ * of a 32-bit screen, by 116 for supersampling with ChangeScreenBuffer, by 184
+ * for glFinish and by 776 for several contexts (2026-12-31), and what is linked
+ * behind it (vprog.o, rglprog.o, vpparam.o: the vertex program path) keeps its
+ * 68060 cache sets, which repeat every 2 KB. tools/hot_layout.py warns when
+ * this number is wrong. */
+const unsigned char CardFlip_Pad[2048 - 796 - 116 - 184 - 776] = { 0x52 };

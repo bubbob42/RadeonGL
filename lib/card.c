@@ -35,11 +35,14 @@ struct Device *TimerBase = NULL;
  * nest); a frame another card left running is settled first; with more
  * than one card no frame is left running past a flush, and each flush
  * leaves its core to send its whole state again, since another card may
- * load the engine before its next one. */
+ * load the engine before its next one. What a card that was alone at its
+ * last flush does when others come and go: cardflip.c, Card_Turn. */
 static struct SignalSemaphore card_sem;
 static ULONG card_users;            /* cards open */
 static ULONG card_p96;              /* our opens of Picasso96API.library */
 static struct Card *card_running;   /* the card whose kicked frame may still run */
+struct Card *Card_Alone;            /* card.h */
+struct Task *Card_Task;
 
 void Card_Init(void)
 {
@@ -1504,18 +1507,18 @@ unlock:
 LONG Card_Flush(struct Card *k, BOOL present)
 {
     LONG e;
-    ULONG ran;
+    BOOL others;
 
     Card_Obtain();
     SettleOthers(k);
-    ran = k->flushes;
+    others = CARD_OTHERS(k);        /* FALSE for a program with one context, from its second flush on */
+    if (others)
+        Card_Turn(k);
     e = CardFlush(k, present, (BOOL) (!k->overlap || card_users > 1));
     if (k->pending)
         card_running = k;
-    /* several cards: the next commands may follow another card's on the
-     * engine -- they carry the whole state (the dropped-frame path) */
-    if (card_users > 1 && k->flushes != ran && k->core != NULL)
-        Core_Forget(k->core);
+    if (others)
+        Card_Ran(k, card_users);
     Card_Release();
     return e;
 }
@@ -1525,17 +1528,19 @@ LONG Card_Flush(struct Card *k, BOOL present)
 LONG Card_WaitIdle(struct Card *k)
 {
     LONG e;
-    ULONG ran;
+    BOOL others;
 
     if (k->in_flush)
         return R2_OK;
     Card_Obtain();
     SettleOthers(k);
-    ran = k->flushes;
+    others = CARD_OTHERS(k);
+    if (others)
+        Card_Turn(k);
     e = CardFlush(k, FALSE, TRUE);
     SettleAlone(k, FALSE);
-    if (card_users > 1 && k->flushes != ran && k->core != NULL)
-        Core_Forget(k->core);
+    if (others)
+        Card_Ran(k, card_users);
     Card_Release();
     return (k->lost != 0) ? R2_ETIMEOUT : e;
 }
@@ -1764,7 +1769,10 @@ static const char *ChipCheck(struct Card *k)
     }
     v = HwRead(k, R_PP_TFACTOR_0);
     if (R2Cp_Stop(&k->hw, &k->saved, TIMEOUT_US, &reset) != R2_OK)
+    {
+        k->cp_resets++;
         (void) Reset3D(k);
+    }
     HwWrite(k, R_PP_TFACTOR_0, tf);
     if (e != R2_OK || rptr != 16 || v != CANARY_VALUE)
         return "the command processor's self-test (the canary) failed";
@@ -1860,8 +1868,9 @@ static struct Screen *OpenIntuiScreen(struct Card *k, ULONG id, ULONG w, ULONG h
  * (tools/hot_layout.py). Code added in front of it: take it from here.
  * (380 until 2026-12-28: CARD_DIRECT's tests made AllocTarget and Card_Open
  * 44 bytes shorter; 424 until 2026-12-30: CardFlip_CsbDepth's call is 4
- * bytes longer than the one it replaced.) */
-const UBYTE Card_LayoutPad[420] = { 0 };
+ * bytes longer than the one it replaced; 420 until 2026-12-31: the calls for
+ * several contexts, Card_Turn and the others of cardflip.c.) */
+const UBYTE Card_LayoutPad[296] = { 0 };
 
 /* The GL screen closed the way it was opened; FALSE while a visitor window
  * holds it */
@@ -2429,6 +2438,7 @@ static ULONG Counted(struct Card *k, ULONG res)
     {
         k->counted = 1;
         card_users++;
+        Card_Came(k);
     }
     Card_Release();
     return res;
@@ -2447,6 +2457,7 @@ ULONG Card_Open(struct Card *k, ULONG w, ULONG h, ULONG depth, ULONG modeid, ULO
                 char *why, ULONG whylen)
 {
     Card_Obtain();
+    Card_Newcomer();
     SettleOthers(k);
     return Counted(k, CardOpen(k, w, h, depth, modeid, check, why, whylen));
 }
@@ -2455,6 +2466,7 @@ ULONG Card_OpenWindow(struct Card *k, struct Window *win, const struct CardOpts 
                       char *why, ULONG whylen)
 {
     Card_Obtain();
+    Card_Newcomer();
     SettleOthers(k);
     return Counted(k, CardOpenWindow(k, win, o, check, why, whylen));
 }
@@ -2463,6 +2475,7 @@ ULONG Card_OpenOwnWindow(struct Card *k, LONG x, LONG y, ULONG w, ULONG h, const
                          ULONG check, char *why, ULONG whylen)
 {
     Card_Obtain();
+    Card_Newcomer();
     SettleOthers(k);
     return Counted(k, CardOpenOwnWindow(k, x, y, w, h, o, check, why, whylen));
 }
@@ -2471,6 +2484,7 @@ ULONG Card_OpenBitMap(struct Card *k, struct BitMap *bm, const struct CardOpts *
                       char *why, ULONG whylen)
 {
     Card_Obtain();
+    Card_Newcomer();
     SettleOthers(k);
     return Counted(k, CardOpenBitMap(k, bm, o, check, why, whylen));
 }
@@ -2981,6 +2995,7 @@ void Card_Close(struct Card *k)
     }
     if (card_running == k)
         card_running = NULL;
+    Card_Left(k);
     if (card_users == 0)
         TimerBase = NULL;           /* (every card's timer.device is the same base) */
     P96Release(k);

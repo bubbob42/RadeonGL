@@ -709,6 +709,8 @@ void VProg_Quiet(struct Core *c, ULONG on)
         return;
     if (on)
     {
+        if (core_gone_hook != NULL)
+            core_gone_hook(c);      /* ahead of the first command, as Core_Clear */
         /* the clear and the present turn the program off in SE_VAP_CNTL
          * while its last draw may still run: flushed first, as in Send and
          * VProg_Update. MEASURED 2026-12-24 (GLBench shader.vp.held.program,
@@ -747,5 +749,6 @@ void VProg_FsChanged(struct Core *c)
 /* vprog.o at 10,896 bytes, 0.73's size (see VProg_Update above; the
  * parameters went to vpparam.c 2026-12-23; 216 until VProg_Quiet's flush,
  * 2026-12-24, +24; 192 until FsOff left hw_tfs alone, 2026-12-28, -8, and
- * 200 until it set fmt_more, +8): nothing reads it */
-const char VProg_LayoutPad[192] = "layout pad (vprog.c)";
+ * 200 until it set fmt_more, +8; 192 until VProg_Quiet asked core_gone_hook,
+ * 2026-12-31, +16): nothing reads it */
+const char VProg_LayoutPad[176] = "layout pad (vprog.c)";

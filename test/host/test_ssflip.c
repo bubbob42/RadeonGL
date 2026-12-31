@@ -17,6 +17,9 @@
  * DBufInfo used again with a message out, none before the last switch's
  * DispMessage (csb), nothing drawn into a buffer before its SafeMessage.
  * Asked of glFinish: three blanks later the last frame is on show.
+ * Asked of several contexts (2026-12-31): every draw goes into a bitmap of
+ * the context whose ring it is in, and the pictures are the ones that context
+ * draws when it is alone.
  *
  * The library keeps pointers in longwords (tag lists): program, heap and
  * stack must lie below 4 GB (-no-pie, a stack of our own): Linux alone.
@@ -175,6 +178,11 @@ static struct Rgl ctx;
 #define X ((GLcontext) &ctx)
 #define core (ctx.core)
 
+/* further contexts, of this program or of another (test_others) */
+#define NMORE 2
+static struct Rgl more[NMORE];
+static ULONG more_on;                   /* bit i: more[i] is open */
+
 /* the picture at gpu, the screen's size: number id, its left half one
  * colour, its right the other, a block of the other at the bottom left. The
  * edges run through the middle of a pixel where supersampling has two
@@ -297,23 +305,46 @@ static struct BitMap *BmAt(ULONG gpu);
 static BOOL OnScreen(struct BitMap *bm);
 static BOOL Unsafe(struct BitMap *bm, double t);
 static void Post(void);
+static void Drew(struct Rgl *r);
+static void Wrote(ULONG reg, ULONG v);
+
+/* the context the ring belongs to (one is opened: it may have none yet) */
+static struct Rgl *RingOf(void)
+{
+    struct BitMap *bm;
+    ULONG i;
+
+    bm = BmAt(cp.gpu);
+    for (i = 0; i < NMORE; i++)
+        if ((more_on & (1UL << i)) && bm != NULL && bm == more[i].rad.b[CARD_RING].bm)
+            return &more[i];
+    return &ctx;
+}
+
+/* the engine hangs behind the next open's canary: a reset, which takes the registers */
+static ULONG stuck, stuck_next, resets, broken;
+static void Garbage(void);
+
 static void CpStep(void)
 {
     ULONG *ring;
-    ULONG h, len, i, reg, v, tris, gpu, line;
+    ULONG h, len, i, reg, v, tris, gpu, line, tf;
     double t0, t;
     struct BitMap *bm;
+    struct Rgl *r;
 
     ring = (ULONG *) (void *) (vram + (cp.gpu - FB));
     h = Swap(ring[cp.rptr]);
     len = (R2_PKT_TYPE(h) == 2) ? 1 : 2 + R2_PKT_COUNT(h);
     CHECK(cp.rptr + len <= cp.size);
     tris = sim.tris;
+    tf = 0;
     if (R2_PKT_TYPE(h) == 0)
         for (i = 0; i + 1 < len; i++)
         {
             reg = R2_PKT0_ONE_REG_WR(h) ? R2_PKT0_REG(h) : R2_PKT0_REG(h) + 4 * i;
             v = Swap(ring[cp.rptr + 1 + i]);
+            Wrote(reg, v);
             if (reg == R_CRTC_GUI_TRIG_VLINE)
                 cp.trig = v;
             else if (reg == R_WAIT_UNTIL)
@@ -344,15 +375,35 @@ static void CpStep(void)
                 cp.waited = 0;
             }
             else if (reg == R_PP_TFACTOR_0)
+            {
                 REG(reg) = v;
+                if (v == 0xa5c3c3a5UL)
+                {
+                    tf = v;
+                    stuck |= stuck_next;
+                    stuck_next = 0;
+                    if (broken)
+                        REG(reg) = ~v;          /* (it reads back wrong: the open is refused) */
+                }
+            }
         }
+    v = sim.reg[R_PP_TFACTOR_0 / 4];
     Sim_Run(&sim, ring + cp.rptr, len);
+    if (tf != 0)
+        sim.reg[R_PP_TFACTOR_0 / 4] = v;        /* the open's canary: card.c puts the old value back */
     if (sim.tris != tris)
     {
         gpu = sim.reg[R_RB3D_COLOROFFSET / 4];
         bm = BmAt(gpu);
         t0 = (cp.t > cp.eng) ? cp.t : cp.eng;
-        if (bm == NULL || (bm != K->b[CARD_TARGET].bm && !OnScreen(bm)))
+        r = RingOf();
+        Drew(r);
+        if (r != &ctx)                  /* its back buffer, its screen or bitmap */
+        {
+            stray += (bm == NULL || (bm != r->rad.b[CARD_TARGET].bm && bm != r->rad.b[CARD_SCREEN].bm));
+            cp.eng = t0 + cost_draw;
+        }
+        else if (bm == NULL || (bm != K->b[CARD_TARGET].bm && !OnScreen(bm)))
             stray++;
         else if (OnScreen(bm))
         {
@@ -446,6 +497,13 @@ LONG R2Cp_Stop(const struct R2Hw *hw, const struct R2CpSaved *s, ULONG us, ULONG
     IdleWait();
     cp.on = 0;
     *reset = 0;
+    if (stuck)
+    {
+        stuck = 0;
+        resets++;
+        Garbage();
+        return R2_ETIMEOUT;
+    }
     return R2_OK;
 }
 
@@ -566,12 +624,20 @@ ULONG p96GetBitMapAttr(struct BitMap *b, ULONG a)
     return 0;
 }
 
+static struct Card *nested;                     /* this card's flushes ask for another one inside */
+static ULONG nested_n;
+
 LONG p96LockBitMap(struct BitMap *b, UBYTE *ri, ULONG size)
 {
     struct RenderInfo *i;
 
     (void) size;
     CHECK(b->live);
+    if (nested != NULL && nested->in_flush)
+    {
+        nested_n++;
+        CHECK_INT(Card_Flush(nested, FALSE), R2_OK);    /* (a buffer full inside a flush: core Need) */
+    }
     IdleWait();
     To(now + 15.0);
     i = (struct RenderInfo *) (void *) ri;
@@ -657,12 +723,63 @@ static double safe_at[3];               /* screen buffer i was left: its SafeMes
 static struct Screen the_scr;
 static struct RasInfo the_ras;
 static struct Window the_win;
+/* further ones, in front of it while they are open: what they show nobody
+ * looks at, the first one's offset waits (behind_reg) */
+static struct Screen more_scr[NMORE];
+static struct RasInfo more_ras[NMORE];
+static struct Window more_win[NMORE];
+static ULONG more_scr_on;
+static ULONG behind_reg;
+static void Front(void)                 /* one opened or closed: who is in front? */
+{
+    ULONG i;
+    struct Screen *f;
+
+    f = (scr != NULL) ? scr : &wb;
+    for (i = 0; i < NMORE; i++)
+        if (more_scr_on & (1UL << i))
+            f = &more_scr[i];
+    if (f == scr && ibase.FirstScreen != f)
+        crt.reg = crt.on_show = behind_reg;
+    ibase.FirstScreen = f;
+}
+static struct Screen *MoreScreen(ULONG id, ULONG w, ULONG h)
+{
+    struct Screen *s;
+    ULONG i;
+
+    for (i = 0; i < NMORE && (more_scr_on & (1UL << i)); i++)
+        ;
+    CHECK(i < NMORE);
+    s = &more_scr[i];
+    memset(s, 0, sizeof(*s));
+    s->RastPort.BitMap = Make(w, h, id & 15);
+    if (!s->RastPort.BitMap->board)
+    {
+        Gone(s->RastPort.BitMap);
+        return NULL;
+    }
+    s->ViewPort.mode = id;
+    s->ViewPort.RasInfo = &more_ras[i];
+    more_ras[i].RxOffset = more_ras[i].RyOffset = 0;
+    s->Width = (WORD) w;
+    s->Height = (WORD) h;
+    s->NextScreen = &wb;
+    To(now + 1000.0);
+    if (more_scr_on == 0)
+        behind_reg = crt.reg;
+    more_scr_on |= 1UL << i;
+    crt.reg = crt.on_show = FB + s->RastPort.BitMap->off;
+    Front();
+    return s;
+}
 
 static struct Screen *ScreenOf(ULONG id, ULONG w, ULONG h)
 {
     struct Screen *s;
 
-    CHECK(scr == NULL);
+    if (scr != NULL)
+        return MoreScreen(id, w, h);
     s = &the_scr;
     memset(s, 0, sizeof(*s));
     s->RastPort.BitMap = Make(w, h, id & 15);
@@ -722,25 +839,39 @@ struct Screen *OpenScreenTagList(APTR ns, struct TagItem *t)
 }
 BOOL CloseScreen(struct Screen *s)
 {
-    CHECK(s == scr);
+    if (s != scr)
+    {
+        CHECK(s >= more_scr && s < more_scr + NMORE && (more_scr_on & (1UL << (s - more_scr))));
+        IdleWait();
+        Gone(s->RastPort.BitMap);
+        more_scr_on &= ~(1UL << (s - more_scr));
+        Front();
+        return TRUE;
+    }
     if (visitor)
         return FALSE;
     IdleWait();
     Gone(s->RastPort.BitMap);
     scr = NULL;
-    ibase.FirstScreen = &wb;
+    Front();
     return TRUE;
 }
 BOOL p96CloseScreen(struct Screen *s) { return CloseScreen(s); }
 struct Window *OpenWindowTagList(APTR nw, struct TagItem *t)
 {
+    struct Screen *s;
+    struct Window *w;
+
     (void) nw;
+    s = (struct Screen *) (size_t) Tag(t, WA_CustomScreen);
+    CHECK(s == scr || (s >= more_scr && s < more_scr + NMORE));
     /* Intuition opens none wider than its screen */
-    if (Tag(t, WA_Width) > (ULONG) scr->Width || Tag(t, WA_Height) > (ULONG) scr->Height)
+    if (Tag(t, WA_Width) > (ULONG) s->Width || Tag(t, WA_Height) > (ULONG) s->Height)
         return NULL;
-    the_win.Width = (WORD) Tag(t, WA_Width);
-    the_win.WScreen = scr;
-    return &the_win;
+    w = (s == scr) ? &the_win : &more_win[s - more_scr];
+    w->Width = (WORD) Tag(t, WA_Width);
+    w->WScreen = s;
+    return w;
 }
 struct Window *OpenWindowTags(APTR nw, ...) { (void) nw; return NULL; }
 void CloseWindow(struct Window *w) { (void) w; }
@@ -761,7 +892,7 @@ void ScrollVPort(struct ViewPort *vp)
     CHECK(scr != NULL && vp == &scr->ViewPort);
     IdleWait();
     To(now + 300.0);
-    crt.reg = FB + scr->RastPort.BitMap->off
+    *(ibase.FirstScreen == scr ? &crt.reg : &behind_reg) = FB + scr->RastPort.BitMap->off
             + (ULONG) vp->RasInfo->RyOffset * scr->RastPort.BitMap->w * scr->RastPort.BitMap->bpp;
     pans++;
     To(now + 80.0);
@@ -865,10 +996,15 @@ ULONG ChangeScreenBuffer(struct Screen *s, struct ScreenBuffer *sb)
             safe_at[i] = NEVER;
     }
     IdleWait();
-    crt.reg = FB + sb->sb_BitMap->off;
-    do
-        To(BeamNext());
-    while (crt.on_show != crt.reg || !crt.inside);
+    if (ibase.FirstScreen != s)
+        behind_reg = FB + sb->sb_BitMap->off;
+    else
+    {
+        crt.reg = FB + sb->sb_BitMap->off;
+        do
+            To(BeamNext());
+        while (crt.on_show != crt.reg || !crt.inside);
+    }
     at = msg_never ? NEVER : now + (double) msg_late * T_;
     for (i = 0; i < 3; i++)
         if (sbs[i].sb_BitMap == s->RastPort.BitMap)
@@ -897,10 +1033,11 @@ struct Message *GetMsg(struct MsgPort *p)
 
 /* --- exec and dos: the clock, two tasks, the environment ------------------------------------ */
 
-static struct ExecBase eb;
+static struct Process me, help;         /* the program, cardflip.c's helper, */
+static struct Process other;            /* another program */
+static struct ExecBase eb = { 0, &me.pr_Task };
 struct ExecBase *SysBase = &eb;
-static struct Process me, help;         /* the program, cardflip.c's helper */
-static struct Task *running = &me.pr_Task;
+#define running (eb.ThisTask)
 static ULONG sig_me, sig_help, sig_free = 0x00ff0000UL;
 static ucontext_t uc_main, uc_test, uc_help;
 static ULONG help_live, help_done;
@@ -908,7 +1045,8 @@ static ULONG help_mask;
 static char help_stack[256 << 10] __attribute__((aligned(16)));
 static void (*help_entry)(void);
 static ULONG io_out;                    /* the timer request SendIO started, */
-static double io_end;                   /* ... until */
+static double io_end;                   /* ... until, */
+static struct MsgPort *io_port;         /* ... its port */
 
 ULONG ReadEClock(struct EClockVal *ev)
 {
@@ -971,7 +1109,7 @@ ULONG Wait(ULONG mask)
     for (;;)
     {
         if (io_out && now >= io_end)
-            sig_me |= 1UL << K->tport->mp_SigBit;
+            sig_me |= 1UL << io_port->mp_SigBit;
         if ((got = sig_me & mask) != 0)
             break;
         Helper();
@@ -1007,6 +1145,7 @@ void SendIO(struct IORequest *r)
 
     t = (struct timerequest *) r;
     io_out = 1;
+    io_port = r->io_Message.mn_ReplyPort;
     io_end = now + (double) t->tr_time.tv_micro;
 }
 struct IORequest *CheckIO(struct IORequest *r) { To(now + 1.0); return (!io_out || now >= io_end) ? r : NULL; }
@@ -1054,10 +1193,23 @@ struct MsgPort *CreateMsgPort(void)
     return &ports[i];
 }
 void DeleteMsgPort(struct MsgPort *p) { FreeSignal(p->mp_SigBit); port_used &= ~(1U << (p - ports)); }
-static struct timerequest the_req;
+static struct timerequest reqs[2 + NMORE];
+static ULONG req_used;
 static struct Device timer_dev;
-struct IORequest *CreateIORequest(struct MsgPort *p, ULONG size) { (void) p; (void) size; memset(&the_req, 0, sizeof(the_req)); return &the_req.tr_node; }
-void DeleteIORequest(struct IORequest *r) { (void) r; }
+struct IORequest *CreateIORequest(struct MsgPort *p, ULONG size)
+{
+    ULONG i;
+
+    (void) size;
+    for (i = 0; req_used & (1UL << i); i++)
+        ;
+    CHECK(i < 2 + NMORE);
+    req_used |= 1UL << i;
+    memset(&reqs[i], 0, sizeof(reqs[i]));
+    reqs[i].tr_node.io_Message.mn_ReplyPort = p;
+    return &reqs[i].tr_node;
+}
+void DeleteIORequest(struct IORequest *r) { req_used &= ~(1UL << ((struct timerequest *) (void *) r - reqs)); }
 LONG OpenDevice(STRPTR n, ULONG u, struct IORequest *r, ULONG f) { (void) n; (void) u; (void) f; r->io_Device = &timer_dev; return 0; }
 void CloseDevice(struct IORequest *r) { (void) r; }
 struct Library *OpenLibrary(const char *n, ULONG v) { (void) n; (void) v; return &p96lib; }
@@ -1240,6 +1392,7 @@ static void CloseIt(void)
     CHECK_INT(port_used, 0);
     CHECK_INT(sig_free, 0x00ff0000UL);
     CHECK_INT(due_n, 0);
+    CHECK_INT(req_used, 0);
 }
 
 /* a rectangle in the back buffer's own pixels, y from the bottom */
@@ -2770,6 +2923,947 @@ static void test_names(void)
     CloseIt();
 }
 
+/* --- several contexts on the one Radeon (2026-12-31) --------------------------------------------------
+ *
+ * The chip keeps its state from one context's commands to the next one's. The
+ * first context draws a frame in two halves; between them another context is
+ * opened, draws and is closed again, in every way that differs for the
+ * library. What the first one draws then must be what it draws when nobody
+ * comes: the picture in its buffer pixel by pixel, the picture on the screen,
+ * and at each draw every register it depends on -- behind another context's
+ * commands each register and each vector on the chip holds garbage here, as
+ * if that context had used all of them. */
+
+#include "sprite.h"
+#include "fshader.h"
+#include "r2pvs.h"
+#include "r2afs.h"
+
+/* (core is the first context's) */
+#define CORE_OF(r) ((struct Core *) (void *) (r))      /* its first member (rglint.h) */
+
+static struct BitMap *more_bm[NMORE];           /* a bitmap context's */
+static struct Screen wb_scr;                    /* a screen on the Radeon with the program's window on it */
+static struct Window wb_win;
+
+/* the registers a context wrote so far, and what it left in them; the
+ * stipple's rows go in through an address register */
+static UBYTE wrote[0x8000 / 4];
+static ULONG stip[32], stip_at;
+
+static void Wrote(ULONG reg, ULONG v)
+{
+    if (reg >= 0x8000)
+        return;
+    wrote[reg / 4] = 1;
+    if (reg == 0x1cc8)                          /* RE_STIPPLE_ADDR, _DATA */
+        stip_at = v;
+    else if (reg == 0x1ccc)
+        stip[stip_at++ & 31] = v;
+}
+
+static ULONG garbage;                           /* 0: the chip as the other context left it */
+static ULONG g0_vec[0x200 * 4];                 /* the vectors as a run finds them */
+static ULONG rnd_;
+static ULONG Rnd(void) { rnd_ = rnd_ * 1664525U + 1013904223U; return rnd_ ^ (rnd_ >> 13); }
+
+static void Garbage(void)
+{
+    ULONG i;
+
+    for (i = 0; i < 0x8000 / 4; i++)
+        if (wrote[i])
+            sim.reg[i] = Rnd();
+    for (i = 0; i < 0x200 * 4; i++)
+    {
+        sim.vecraw[i] = Rnd();
+        sim.vec[i] = (float) (LONG) sim.vecraw[i] / 65536.0f;
+    }
+    for (i = 0; i < 32; i++)
+        stip[i] = Rnd();
+}
+
+/* (core31.c's, vprog.c's own) */
+#define O_STIPPLE_ADDR  0x1cc8
+#define O_STIPPLE_DATA  0x1ccc
+#define O_STIPPLE_ON    0x1UL                   /* RE_CNTL */
+#define O_ROP_ON        (1UL << 6)              /* RB3D_CNTL */
+#define O_FOG_ON        (1UL << 22)             /* PP_CNTL */
+#define O_PROGRAM_ON    R2PVS_VAP_PROG_VTX_SHADER_ENABLE /* SE_VAP_CNTL */
+
+/* the draws of the first context: the chip's state at each */
+#define NDRAW 48
+struct Seen_ { ULONG reg[0x8000 / 4]; ULONG vec[0x200 * 4]; ULONG stip[32]; };
+static struct Seen_ alone[NDRAW], here[NDRAW];
+static struct Seen_ *rec;                       /* where Drew puts them, NULL nowhere */
+static ULONG rec_n, alone_n;
+
+static void Drew(struct Rgl *r)
+{
+    if (r != &ctx || rec == NULL)
+        return;
+    if (rec_n < NDRAW)
+    {
+        memcpy(rec[rec_n].reg, sim.reg, sizeof(sim.reg));
+        memcpy(rec[rec_n].vec, sim.vecraw, sizeof(sim.vecraw));
+        memcpy(rec[rec_n].stip, stip, sizeof(stip));
+    }
+    rec_n++;
+}
+
+/* --- what the first context draws: the state set once, before the first frame */
+
+static struct CoreVProg o_prog;
+static struct CoreFShader o_fs;
+static UBYTE o_blob[1024];
+static ULONG o_len;
+
+static void Dw(ULONG v)
+{
+    o_blob[o_len++] = (UBYTE) (v >> 24);
+    o_blob[o_len++] = (UBYTE) (v >> 16);
+    o_blob[o_len++] = (UBYTE) (v >> 8);
+    o_blob[o_len++] = (UBYTE) v;
+}
+
+#define O_SRC(i, cls) ((ULONG) R2PVS_MAKE_SRC(i, R2PVS_SEL_X, R2PVS_SEL_Y, R2PVS_SEL_Z, R2PVS_SEL_W, \
+                                              R2PVS_IN_CLASS_##cls, 0))
+#define O_DST(cls, mask) ((ULONG) R2PVS_MAKE_OP(0, R2PVS_OUT_CLASS_##cls, 0, mask))
+
+/* the position through the matrix, the colour times program.env[3] */
+static void Programs(void)
+{
+    static const ULONG mask[4] = { R2PVS_OUT_WRITE_X, R2PVS_OUT_WRITE_Y, R2PVS_OUT_WRITE_Z, R2PVS_OUT_WRITE_W };
+    static const float konst[4] = { 0.75f, 0.5f, 1.0f, 1.0f };
+    const char *why;
+    struct CoreFSArg a[2];
+    ULONG i;
+
+    o_len = 0;
+    Dw(RVP_MAGIC);
+    Dw(((ULONG) RVP_VERSION << 16) | RVP_HDR_SIZE);
+    Dw((5UL << 16) | 5);
+    Dw((3UL << 16) | 5);
+    Dw(0);
+    Dw(RVP_IN_POS | RVP_IN_COLOR0);
+    Dw(RVP_OUT_POS | RVP_OUT_COLOR0);
+    while (o_len < RVP_HDR_SIZE)
+        Dw(0);
+    for (i = 0; i < 4; i++)
+    {
+        Dw(O_DST(POS, mask[i]) | R2PVS_OP_DOT);
+        Dw(O_SRC(i, PARAM));
+        Dw(O_SRC(R2PVS_IN_POS, ATTR));
+        Dw((ULONG) R2PVS_UNUSED(O_SRC(R2PVS_IN_POS, ATTR)));
+    }
+    Dw(O_DST(COLOR, R2PVS_OUT_WRITE_ALL) | R2PVS_OP_MUL);
+    Dw(O_SRC(R2PVS_IN_COLOR0, ATTR));
+    Dw(O_SRC(4, PARAM));
+    Dw((ULONG) R2PVS_UNUSED(O_SRC(4, PARAM)));
+    for (i = 0; i < 4; i++)
+    {
+        Dw((i << 16) | RVP_BIND_MATRIX);
+        Dw(((ULONG) RVP_MTX_MVP << 16) | i);
+    }
+    Dw((4UL << 16) | RVP_BIND_ENV);
+    Dw(3UL << 16);
+    memset(&o_prog, 0, sizeof(o_prog));
+    CHECK_INT(VProg_Load(&o_prog, o_blob, o_len, &why), 0);
+
+    /* the colour times a constant */
+    a[0].index = GL_PRIMARY_COLOR;
+    a[0].rep = GL_NONE;
+    a[0].mod = 0;
+    a[1] = a[0];
+    a[1].index = R2AFS_GL_CON_0_ATI;
+    FShader_Init(&o_fs);
+    CHECK_INT(FShader_Begin(&o_fs), 0);
+    CHECK_INT(FShader_SetConstant(&o_fs, R2AFS_GL_CON_0_ATI, konst), 0);
+    CHECK_INT(FShader_ColorOp(&o_fs, R2AFS_GL_MUL_ATI, R2AFS_GL_REG_0_ATI, GL_NONE, 0, 2, a), 0);
+    CHECK_INT(FShader_AlphaOp(&o_fs, R2AFS_GL_MUL_ATI, R2AFS_GL_REG_0_ATI, 0, 2, a), 0);
+    CHECK_INT(FShader_End(&o_fs), 0);
+}
+
+static void Checks(struct Core *c, ULONG name, ULONG a, ULONG b)
+{
+    ULONG t[64], i;
+
+    for (i = 0; i < 64; i++)
+        t[i] = ((i ^ (i >> 3)) & 1) ? a : b;
+    Core_BindTexture(c, GL_TEXTURE_2D, name);
+    Core_TexParameteri(c, GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    Core_TexParameteri(c, GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    Core_TexImage2D(c, GL_TEXTURE_2D, 0, GL_RGBA, 8, 8, 0, GL_RGBA, GL_UNSIGNED_BYTE, t);
+}
+
+enum { S_PLAIN, S_TEXTURE, S_UNITS, S_LIGHT, S_PROGRAM, S_POINTS, S_MASKS, S_STENCIL, NSCENE };
+static const char *const scene_name[NSCENE] = { "plain", "texture", "two units", "light and fog", "program and shader",
+                                                "point sprites", "stipple, logic op, clip plane", "stencil" };
+
+static void Scene(struct Rgl *r, ULONG scene)
+{
+    static const float pos[4] = { 0.3f, 0.4f, 1.0f, 0.0f }, half[4] = { 0.5f, 0.75f, 0.25f, 1.0f };
+    static const float env3[4] = { 0.5f, 1.0f, 0.75f, 1.0f }, plane[4] = { 1.0f, 0.0f, 0.0f, 0.5f };
+    static const float dens[1] = { 0.4f };
+    static const double cplane[4] = { 1.0, 0.5, 0.0, 0.4 };
+    struct Core *c;
+    UBYTE rows[128];
+    ULONG i;
+
+    c = CORE_OF(r);
+    switch (scene)
+    {
+    case S_TEXTURE:
+        Checks(c, 1, 0xff30c0ffUL, 0x20ff4010UL);
+        Core_Enable(c, GL_TEXTURE_2D, 1);
+        Core_TexEnvi(c, GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
+        Core_Enable(c, GL_BLEND, 1);
+        Core_BlendFunc(c, GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        Core_Enable(c, GL_ALPHA_TEST, 1);
+        Core_AlphaFunc(c, GL_GREATER, 0.05f);
+        Core_Enable(c, GL_DEPTH_TEST, 1);
+        Core_DepthFunc(c, GL_LEQUAL);
+        Core_DepthRange(c, 0.1, 0.9);
+        Core_Enable(c, GL_SCISSOR_TEST, 1);
+        Core_Scissor(c, 3, 5, (LONG) c->target.width - 9, (LONG) c->target.height - 11);
+        Core_ColorMask(c, 1, 1, 0, 1);
+        Core_Enable(c, GL_CULL_FACE, 1);
+        Core_CullFace(c, GL_BACK);
+        Core_Enable(c, GL_POLYGON_OFFSET_FILL, 1);
+        Core_PolygonOffset(c, 1.0f, 2.0f);
+        Core_MatrixMode(c, GL_PROJECTION);
+        Core_Frustum(c, -1.0, 1.0, -1.0, 1.0, 1.0, 8.0);
+        Core_MatrixMode(c, GL_MODELVIEW);
+        Core_Translatef(c, 0.1f, 0.0f, -1.6f);
+        break;
+    case S_UNITS:
+        Checks(c, 1, 0xffffffffUL, 0xff404040UL);
+        Checks(c, 2, 0xff00ffffUL, 0xffff8000UL);
+        Core_BindTexture(c, GL_TEXTURE_2D, 1);
+        Core_Enable(c, GL_TEXTURE_2D, 1);
+        Core_ActiveTexture(c, GL_TEXTURE1_ARB);
+        Core_BindTexture(c, GL_TEXTURE_2D, 2);
+        Core_Enable(c, GL_TEXTURE_2D, 1);
+        Core_TexEnvi(c, GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_BLEND);
+        Core_TexEnvfv(c, GL_TEXTURE_ENV, GL_TEXTURE_ENV_COLOR, half);
+        Core_ActiveTexture(c, GL_TEXTURE0_ARB);
+        Core_Enable(c, GL_BLEND, 1);
+        Core_BlendFuncSeparate(c, GL_ONE, GL_ONE, GL_ZERO, GL_ONE);
+        Core_ShadeModel(c, GL_FLAT);
+        break;
+    case S_LIGHT:
+        Core_Enable(c, GL_LIGHTING, 1);
+        Core_Enable(c, GL_LIGHT0, 1);
+        Core_Lightfv(c, GL_LIGHT0, GL_POSITION, pos, 4);
+        Core_Lightfv(c, GL_LIGHT0, GL_DIFFUSE, half, 4);
+        Core_LightModelfv(c, GL_LIGHT_MODEL_AMBIENT, half, 4);
+        Core_Materialfv(c, GL_FRONT_AND_BACK, GL_AMBIENT, half, 4);
+        Core_Materialfv(c, GL_FRONT_AND_BACK, GL_SPECULAR, half, 4);
+        Core_Enable(c, GL_NORMALIZE, 1);
+        Core_Enable(c, GL_FOG, 1);
+        Core_Fogfv(c, GL_FOG_COLOR, half, 4);
+        Core_Fogfv(c, GL_FOG_DENSITY, dens, 1);
+        Checks(c, 1, 0xffffffffUL, 0xff804020UL);
+        Core_Enable(c, GL_TEXTURE_2D, 1);
+        Core_TexGeni(c, GL_S, GL_TEXTURE_GEN_MODE, GL_OBJECT_LINEAR);
+        Core_TexGenfv(c, GL_S, GL_OBJECT_PLANE, plane, 4);
+        Core_TexGenEnable(c, GL_TEXTURE_GEN_S, 1);
+        break;
+    case S_PROGRAM:
+        VProg_Env(c, 3, env3);
+        VProg_Bind(c, &o_prog);
+        VProg_Enable(c, 1);
+        VProg_FsBind(c, &o_fs);
+        VProg_FsEnable(c, 1);
+        break;
+    case S_POINTS:
+        Checks(c, 1, 0xff00ff00UL, 0xffff00ffUL);
+        Core_Enable(c, GL_TEXTURE_2D, 1);
+        Core_PointSize(c, 9.0f);
+        CHECK_INT(Core31_Enable(c, GL_POINT_SPRITE_ARB, 1), 1);
+        Core_TexEnvi(c, GL_POINT_SPRITE_ARB, GL_COORD_REPLACE_ARB, 1);
+        break;
+    case S_MASKS:
+        for (i = 0; i < 128; i++)
+            rows[i] = (UBYTE) (0x35 * i + (i >> 2));
+        Core31_PolygonStipple(c, rows);
+        Core_Enable(c, GL_POLYGON_STIPPLE, 1);
+        Core31_LogicOp(c, GL_XOR);
+        Core_Enable(c, GL_COLOR_LOGIC_OP, 1);
+        Core31_ClipPlane(c, GL_CLIP_PLANE0, cplane);
+        CHECK_INT(Core31_Enable(c, GL_CLIP_PLANE0, 1), 1);
+        break;
+    case S_STENCIL:
+        CHECK_INT(Core31_Z24(c), GL_NO_ERROR);
+        Core_Enable(c, GL_STENCIL_TEST, 1);
+        Core31_StencilCap(c);
+        Core31_StencilFunc(c, GL_NOTEQUAL, 3, 0x7f);
+        Core31_StencilOp(c, GL_KEEP, GL_INCR, GL_REPLACE);
+        Core31_StencilMask(c, 0x3f);
+        Core_Enable(c, GL_DEPTH_TEST, 1);
+        break;
+    }
+    CHECK_INT(Core_GetError(c), GL_NO_ERROR);
+}
+
+/* one draw as the library's hooks make it (rgl31.c's V31_Prep and V31_Post, a program's part) */
+static void Shot(struct Rgl *r, ULONG mode, float x0, float y0, float x1, float y1, float z, ULONG rgba)
+{
+    struct Core *c;
+    ULONG i, n;
+    float x, y;
+
+    c = CORE_OF(r);
+    if (Sprite_Active(c) || Core31_Active(c))
+    {
+        Sprite_Sync(c);
+        (void) Core31_Prep(c);
+        Sprite_Points(c, mode);
+    }
+    if (VProg_Enabled(c))
+        CHECK_INT(VProg_Prepare(c), 0);
+    n = (mode == GL_POINTS) ? 1 : 4;
+    Core_Begin(c, mode);
+    for (i = 0; i < n; i++)
+    {
+        x = (i == 1 || i == 2) ? x1 : x0;
+        y = (i >= 2) ? y1 : y0;
+        Core_Color4ub(c, (rgba >> 24) & 255, (rgba >> 16) & 255, (rgba >> 8) & 255, rgba & 255);
+        Core_Normal3f(c, x * 0.5f, 0.2f, 0.8f);
+        Core_MultiTexCoord2f(c, GL_TEXTURE1_ARB, y, x);
+        Core_TexCoord2f(c, x, y);
+        Core_Vertex3f(c, x, y, z);
+    }
+    Core_End(c);
+    Sprite_Post(c);
+    Core31_Post(c);
+}
+
+static void Clear_(struct Rgl *r, float g, ULONG more_)
+{
+    VProg_Quiet(CORE_OF(r), 1);                   /* (rgltable.c) */
+    Core_ClearColor(CORE_OF(r), 0.2f, g, 0.4f, 1.0f);
+    Core_Clear(CORE_OF(r), GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | more_);
+    VProg_Quiet(CORE_OF(r), 0);
+}
+
+static void Half_(struct Rgl *r, ULONG scene, ULONG half)
+{
+    ULONG mode;
+
+    mode = (scene == S_POINTS) ? GL_POINTS : GL_QUADS;
+    if (half == 0)
+    {
+        Clear_(r, 0.3f, scene == S_STENCIL ? GL_STENCIL_BUFFER_BIT : 0);
+        Shot(r, mode, -0.8f, -0.7f, 0.2f, 0.4f, 0.1f, 0xff8040ffUL);
+        Shot(r, mode, -0.3f, -0.2f, 0.6f, 0.9f, -0.1f, 0x40c0ff80UL);
+    }
+    else
+    {
+        Shot(r, mode, -0.5f, 0.1f, 0.8f, 0.7f, 0.2f, 0x20ff60ffUL);
+        Shot(r, mode, 0.0f, -0.9f, 0.9f, 0.0f, -0.2f, 0xe0e020c0UL);
+    }
+}
+
+/* --- the other contexts */
+
+enum { O_SCREEN, O_BITMAP, O_WINDOW };
+
+static ULONG MoreAsk(ULONG i, ULONG kind, ULONG w, ULONG h)
+{
+    struct CardOpts o;
+    char why[128];
+    ULONG res;
+
+    memset(&more[i], 0, sizeof(more[i]));
+    o.heap_top = 0;
+    Card_Buffers = 2;
+    env_flip = env_ss = NULL;
+    if (kind == O_SCREEN)
+        res = Card_Open(&more[i].rad, w, h, depth, 0, 1, why, sizeof(why));
+    else if (kind == O_BITMAP)
+    {
+        more_bm[i] = Make(w, h, depth / 8);
+        res = Card_OpenBitMap(&more[i].rad, more_bm[i], &o, 1, why, sizeof(why));
+    }
+    else
+    {
+        memset(&wb_scr, 0, sizeof(wb_scr));
+        memset(&wb_win, 0, sizeof(wb_win));
+        more_bm[i] = wb_scr.RastPort.BitMap = Make(w + 32, h + 32, depth / 8);
+        wb_scr.ViewPort.mode = 0x50001000UL + depth / 8;
+        wb_scr.Width = (WORD) (w + 32);
+        wb_scr.Height = (WORD) (h + 32);
+        wb_win.WScreen = &wb_scr;
+        wb_win.RPort = &wb_scr.RastPort;
+        wb_win.Width = (WORD) (w + 8);
+        wb_win.Height = (WORD) (h + 8);
+        wb_win.BorderLeft = wb_win.BorderTop = wb_win.BorderRight = wb_win.BorderBottom = 4;
+        res = Card_OpenWindow(&more[i].rad, &wb_win, &o, 1, why, sizeof(why));
+    }
+    if (verbose && res != CARD_OK)
+        printf("  not opened: %s\n", why);
+    return res;
+}
+
+static void MoreOpen(ULONG i, ULONG kind)
+{
+    struct CoreTarget t;
+    struct CoreEnv e;
+    struct Rgl *r;
+
+    r = &more[i];
+    CHECK_INT(MoreAsk(i, kind, 80, 60), CARD_OK);
+    more_on |= 1UL << i;
+    r->real = 1;
+    r->kind = r->rad.kind;
+    r->owner = running;
+    r->rad.overlap = overlap;
+    Card_ReadSwitches(&r->rad);
+    Card_Target(&r->rad, &t);
+    e.alloc = EnvA;
+    e.alloc_raw = NULL;
+    e.free = EnvF;
+    e.wait_idle = EnvI;
+    e.env = r;
+    CHECK_INT(Core_Init(CORE_OF(r), &r->rad.cs, &e, &t, r->rad.heap_gpu, NULL, r->rad.heap_size), GL_NO_ERROR);
+    Rgl_ViewsAttach(r);
+    Card_Attach(&r->rad, CORE_OF(r));
+    Core_SetVram(CORE_OF(r), EnvB, EnvE, r->rad.staging);
+    r->next = rgl_list;
+    rgl_list = r;
+    Core_Enable(CORE_OF(r), GL_DITHER, 0);
+    Core_Viewport(CORE_OF(r), 0, 0, (LONG) t.width, (LONG) t.height);
+}
+
+static void MoreClose(ULONG i)
+{
+    struct Rgl **p;
+    struct Rgl *r;
+
+    r = &more[i];
+    for (p = &rgl_list; *p != NULL && *p != r; p = &(*p)->next)
+        ;
+    CHECK(*p == r);
+    *p = r->next;
+    VProg_Free(CORE_OF(r));
+    Core31_Free(CORE_OF(r));
+    Core_Free(CORE_OF(r));
+    Card_Close(&r->rad);
+    CHECK_INT(r->rad.lost, 0);
+    more_on &= ~(1UL << i);
+    if (more_bm[i] != NULL)
+        Gone(more_bm[i]);
+    more_bm[i] = NULL;
+    memset(r, 0xee, sizeof(*r));                /* freed (rgl.c) */
+}
+
+/* it draws a frame of its own with much of the state, and shows it; the
+ * chip then holds what it left, and garbage everywhere */
+static void MoreDraw(ULONG i, ULONG swap)
+{
+    ULONG d;
+
+    d = more[i].rad.dwords;
+    if (more[i].frame++ == 0)
+        Scene(&more[i], S_MASKS);               /* (GLBench: the closed screen's stipple was still on) */
+    Clear_(&more[i], 0.9f, 0);
+    Shot(&more[i], GL_QUADS, -0.9f, -0.9f, 0.9f, 0.9f, 0.0f, 0xffffffffUL);
+    if (swap)
+    {
+        CHECK_INT(Card_Flush(&more[i].rad, TRUE), R2_OK);
+        Core_GpuIdle(CORE_OF(&more[i]));
+    }
+    else
+        CHECK_INT(Card_Flush(&more[i].rad, FALSE), R2_OK);
+    CHECK_INT(more[i].rad.lost, 0);
+    CHECK(more[i].rad.dwords != d);
+    IdleWait();
+    if (garbage)
+        Garbage();
+}
+
+enum { E_NONE, E_SCREEN, E_BITMAP, E_WINDOW, E_NOSWAP, E_FLUSHED, E_FULL, E_UNDRAWN, E_REFUSED, E_REFUSED_THEN,
+       E_TWO, E_TWO_BACK, E_STAYS, E_BEGIN, E_LOCKED, E_TASK, E_TASK_IDLE, E_TASK_UNDRAWN, E_TASK_OPEN, E_TASK_RESET, E_TASK_RESET_OPEN,
+       E_TASK_BROKEN, E_TASK_FULL, E_TASK_FLUSH, E_HANDED, NEVENT };
+static const char *const event_name[NEVENT] = {
+    "nobody", "a screen opened, drew, closed", "a bitmap's", "a window's", "... drew without showing it",
+    "... the first context's commands flushed before", "... the first context drew while it was open",
+    "opened and closed, nothing drawn", "refused", "refused, then another one",
+    "two, the first closed first", "two, the last closed first", "one stays open", "opened inside glBegin", "opened under mglLockBack",
+    "another program's", "another program's, nothing collected",
+    "another program's, nothing drawn", "another program's stays open", "another program's reset the engine, nothing drawn",
+    "another program's reset the engine and stays open", "another program's reset the engine and was refused",
+    "another program's, the first context drew while it was open",
+    "another program's between two flushes with nothing to do", "opened by a task that no longer draws with the first"
+};
+
+/* what may be lost of the frame it comes in (cardflip.c says why): commands
+ * collected when another program's context draws (whole: they began with the
+ * whole state, behind a present that copies), or begun behind it without a
+ * glClear; the same inside glBegin. Nothing before the frame's glClear (at 1). */
+static BOOL Loses(ULONG event, ULONG at, BOOL whole)
+{
+    switch (event)
+    {
+    case E_BEGIN:
+        return (BOOL) !whole;
+    case E_LOCKED:
+    case E_TASK:
+    case E_TASK_OPEN:
+    case E_TASK_RESET:
+    case E_TASK_RESET_OPEN:
+    case E_TASK_BROKEN:
+        return (BOOL) (at == 0 && !whole);
+    case E_TASK_IDLE:
+    case E_HANDED:
+        return (BOOL) (at == 0);
+    }
+    return FALSE;
+}
+
+/* another task never writes into the first context's core, nor its commands */
+static struct Core core_was;
+static ULONG *cs_was;
+static void Other(void)
+{
+    running = &other.pr_Task;
+    memcpy(&core_was, &core, sizeof(core));
+    cs_was = K->cs.ptr;
+}
+static void Back(void)
+{
+    CHECK(memcmp(&core_was, &core, sizeof(core)) == 0);
+    CHECK(cs_was == K->cs.ptr);
+    running = &me.pr_Task;
+}
+
+static void Event(ULONG event)
+{
+    struct RenderInfo ri;
+    struct Seen_ *was;
+    LONG lock;
+
+    switch (event)
+    {
+    case E_NONE:
+        break;
+    case E_SCREEN:
+    case E_BITMAP:
+    case E_WINDOW:
+        MoreOpen(0, event == E_SCREEN ? O_SCREEN : event == E_BITMAP ? O_BITMAP : O_WINDOW);
+        MoreDraw(0, 1);
+        MoreDraw(0, 1);
+        MoreClose(0);
+        break;
+    case E_NOSWAP:
+        MoreOpen(0, O_SCREEN);
+        MoreDraw(0, 0);
+        MoreClose(0);
+        break;
+    case E_FLUSHED:
+        CHECK_INT(Card_Flush(K, FALSE), R2_OK);
+        MoreOpen(0, O_SCREEN);
+        MoreDraw(0, 1);
+        MoreClose(0);
+        break;
+    case E_FULL:                                /* (its buffer full: a flush in the middle) */
+        MoreOpen(0, O_BITMAP);
+        CHECK_INT(Card_Flush(K, FALSE), R2_OK);
+        MoreDraw(0, 1);
+        was = rec;
+        rec = NULL;                             /* (a draw more than alone, nothing in sight) */
+        Shot(&ctx, GL_QUADS, 5.0f, 5.0f, 6.0f, 6.0f, 0.0f, 0);
+        nested = K;
+        nested_n = 0;
+        CHECK_INT(Card_Flush(K, FALSE), R2_OK);
+        CHECK(nested_n != 0);
+        nested = NULL;
+        IdleWait();
+        rec = was;
+        MoreDraw(0, 1);
+        MoreClose(0);
+        break;
+    case E_UNDRAWN:
+        MoreOpen(0, O_SCREEN);
+        MoreClose(0);
+        break;
+    case E_REFUSED:
+        /* no mode of this size */
+        CHECK(MoreAsk(0, O_SCREEN, 1000, 1000) != CARD_OK);
+        break;
+    case E_REFUSED_THEN:
+        CHECK(MoreAsk(0, O_SCREEN, 1000, 1000) != CARD_OK);
+        Core_Enable(&core, GL_DITHER, 1);
+        Core_Enable(&core, GL_DITHER, 0);
+        CHECK_INT(Core_Validate(&core), R2_OK);
+        CHECK_INT(Card_Flush(K, FALSE), R2_OK);
+        MoreOpen(0, O_SCREEN);
+        MoreDraw(0, 1);
+        MoreClose(0);
+        break;
+    case E_TWO:
+    case E_TWO_BACK:
+        MoreOpen(0, O_SCREEN);
+        MoreDraw(0, 1);
+        MoreOpen(1, O_BITMAP);
+        MoreDraw(1, 1);
+        MoreDraw(0, 1);
+        MoreClose(event == E_TWO ? 0 : 1);
+        MoreDraw(event == E_TWO ? 1 : 0, 1);
+        MoreClose(event == E_TWO ? 1 : 0);
+        break;
+    case E_STAYS:
+        MoreOpen(0, O_BITMAP);
+        MoreDraw(0, 1);
+        break;
+    case E_BEGIN:
+        Core_Begin(&core, GL_TRIANGLES);
+        MoreOpen(0, O_SCREEN);
+        MoreDraw(0, 1);
+        MoreClose(0);
+        Core_End(&core);
+        break;
+    case E_LOCKED:                              /* (rglread.c Hook_MGLLockBack) */
+        lock = p96LockBitMap(K->b[CARD_TARGET].bm, (UBYTE *) &ri, sizeof(ri));
+        K->b[CARD_TARGET].lock = ctx.lb_lock = lock;
+        MoreOpen(0, O_SCREEN);
+        MoreDraw(0, 1);
+        MoreClose(0);
+        CHECK_INT(K->b[CARD_TARGET].lock, lock);        /* still the program's */
+        p96UnlockBitMap(K->b[CARD_TARGET].bm, lock);
+        K->b[CARD_TARGET].lock = ctx.lb_lock = 0;
+        break;
+    case E_TASK_IDLE:
+        CHECK_INT(Card_Flush(K, FALSE), R2_OK);
+        /* fall through */
+    case E_TASK:
+        Other();
+        MoreOpen(0, O_SCREEN);
+        MoreDraw(0, 1);
+        MoreClose(0);
+        Back();
+        break;
+    case E_TASK_FULL:
+        Other();
+        MoreOpen(0, O_SCREEN);
+        Back();
+        CHECK_INT(Card_WaitIdle(K), R2_OK);      /* (glFinish) */
+        Other();
+        MoreDraw(0, 1);
+        MoreClose(0);
+        Back();
+        break;
+    case E_TASK_FLUSH:                          /* (glFlush, glFinish behind one another) */
+        CHECK_INT(Card_Flush(K, FALSE), R2_OK);
+        Other();
+        MoreOpen(0, O_SCREEN);
+        MoreDraw(0, 1);
+        MoreClose(0);
+        Back();
+        CHECK_INT(Card_Flush(K, FALSE), R2_OK);
+        break;
+    case E_HANDED:                              /* (the first context's flushes come from another task) */
+        running = &other.pr_Task;
+        Core_Enable(&core, GL_DITHER, 1);
+        Core_Enable(&core, GL_DITHER, 0);
+        CHECK_INT(Core_Validate(&core), R2_OK);
+        CHECK_INT(Card_Flush(K, FALSE), R2_OK);
+        Other();
+        running = &me.pr_Task;
+        MoreOpen(0, O_SCREEN);
+        MoreDraw(0, 1);
+        MoreClose(0);
+        Back();
+        break;
+    case E_TASK_RESET:
+        stuck_next = 1;
+        resets = 0;
+        /* fall through */
+    case E_TASK_UNDRAWN:
+        Other();
+        MoreOpen(0, O_SCREEN);
+        MoreClose(0);
+        Back();
+        CHECK_INT(event == E_TASK_RESET ? resets : 1, 1);
+        break;
+    case E_TASK_RESET_OPEN:
+        stuck_next = 1;
+        resets = 0;
+        Other();
+        MoreOpen(0, O_BITMAP);
+        Back();
+        CHECK_INT(resets, 1);
+        break;
+    case E_TASK_BROKEN:
+        stuck_next = broken = 1;
+        resets = 0;
+        Other();
+        CHECK(MoreAsk(0, O_SCREEN, 80, 60) != CARD_OK);
+        Back();
+        broken = 0;
+        CHECK_INT(resets, 1);
+        break;
+    case E_TASK_OPEN:
+        Other();
+        MoreOpen(0, O_BITMAP);
+        MoreDraw(0, 1);
+        Back();
+        break;
+    }
+}
+
+/* a register that takes no part in this draw (s: the draw alone) */
+#define COMB_CONST(u) (R_PP_TXCBLEND_0 + (u) * R_PP_TXBLEND_STRIDE)
+static BOOL Constant(const struct Seen_ *s, ULONG n)        /* does a stage read PP_TFACTOR_n? */
+{
+    ULONG u, i, a, arg, sel;
+
+    for (u = 0; u < 8; u++)
+    {
+        if (u < 6 && !(s->reg[R_PP_CNTL / 4] & (R_TEX_BLEND_0_ENABLE << u)) && s->reg[R_PP_CNTL_X / 4] == 0)
+            continue;
+        for (a = 0; a < 2; a++)
+        {
+            sel = s->reg[(COMB_CONST(u) + 8 * a + 4) / 4];
+            for (i = 0; i < 3; i++)
+            {
+                arg = (s->reg[(COMB_CONST(u) + 8 * a) / 4] >> (5 * i)) & 31;
+                if (((arg == 8 || arg == 9) && ((sel >> R_TXC_TFACTOR_SEL_SHIFT) & 7) == n)
+                    || ((arg == 26 || arg == 27) && ((sel >> 4) & 7) == n))
+                    return TRUE;
+            }
+        }
+    }
+    return FALSE;
+}
+
+static BOOL Apart(const struct Seen_ *s, ULONG reg)
+{
+    ULONG u, pp;
+    BOOL clear;
+
+    if (reg == R_WAIT_UNTIL || reg == R_RB3D_DSTCACHE_CTLSTAT || reg == R_RB3D_ZCACHE_CTLSTAT || reg == R_SCRATCH_REG2
+        || reg == R_CRTC_GUI_TRIG_VLINE || reg == R_SE_TCL_STATE_FLUSH || reg == R_SE_TCL_VECTOR_INDX_REG
+        || reg == R_SE_TCL_VECTOR_DATA_REG || reg == R_SE_TCL_SCALAR_INDX_REG || reg == R_SE_TCL_SCALAR_DATA_REG
+        || reg == O_STIPPLE_ADDR || reg == O_STIPPLE_DATA)
+        return TRUE;                            /* no state */
+    if (reg == R_RB3D_COLOROFFSET)
+        return TRUE;                            /* one of three buffers: stray and the picture look after it */
+    clear = (BOOL) !(s->reg[R_SE_VAP_CNTL / 4] & R_VAP_TCL_ENABLE);
+    pp = s->reg[R_PP_CNTL / 4];
+    if (reg == R_PP_FOG_COLOR)
+        return (BOOL) !(pp & O_FOG_ON);
+    if (reg == R_RE_MISC)
+        return (BOOL) (clear || !(s->reg[R_RE_CNTL / 4] & O_STIPPLE_ON));
+    if (reg == R_RB3D_ROPCNTL)
+        return (BOOL) !(s->reg[R_RB3D_CNTL / 4] & O_ROP_ON);
+    if (reg == R_SE_TCL_UCP_VERT_BLEND_CTL)
+        return clear;
+    if (reg == 0x22d0 || reg == 0x22d4)         /* VAP_PVS_CNTL */
+        return (BOOL) !(s->reg[R_SE_VAP_CNTL / 4] & O_PROGRAM_ON);
+    if (reg >= R_PP_TFACTOR_0 && reg < R_PP_TFACTOR_0 + 8 * R_PP_TFACTOR_STRIDE)
+        return (BOOL) !Constant(s, (reg - R_PP_TFACTOR_0) / R_PP_TFACTOR_STRIDE);
+    /* a texture unit that is off, a combiner that is off */
+    for (u = 0; u < 6; u++)
+    {
+        if (!(pp & (R_TEX_0_ENABLE << u))
+            && ((reg >= R_PP_TXFILTER_0 + u * R_PP_TXUNIT_STRIDE && reg < R_PP_TXFILTER_0 + (u + 1) * R_PP_TXUNIT_STRIDE)
+                || reg == R_PP_TXOFFSET_0 + u * R_PP_TXOFFSET_STRIDE))
+            return TRUE;
+        if (!(pp & (R_TEX_BLEND_0_ENABLE << u)) && s->reg[R_PP_CNTL_X / 4] == 0
+            && reg >= R_PP_TXCBLEND_0 + u * R_PP_TXBLEND_STRIDE && reg < R_PP_TXCBLEND_0 + (u + 1) * R_PP_TXBLEND_STRIDE)
+            return TRUE;
+    }
+    return FALSE;
+}
+
+/* the chip's state at draw n of the frame, against the one alone */
+static ULONG Differs(ULONG n, const char *what)
+{
+    ULONG i, bad, x;
+
+    bad = 0;
+    for (i = 0; i < 0x8000 / 4; i++)
+        if (wrote[i] && (x = here[n].reg[i] ^ alone[n].reg[i]) != 0 && !Apart(&alone[n], i * 4))
+        {
+            /* RE_CNTL's stipple stays on for a clear behind a stippled draw, unless the whole
+             * state went between them */
+            if (i == R_RE_CNTL / 4 && x == O_STIPPLE_ON && !(alone[n].reg[R_SE_VAP_CNTL / 4] & R_VAP_TCL_ENABLE))
+                continue;
+            if (bad++ < 40 && verbose)
+                printf("    draw %lu, %s: register 0x%04lx = 0x%08lx, alone 0x%08lx\n", (unsigned long) n, what,
+                       (unsigned long) i * 4, (unsigned long) here[n].reg[i], (unsigned long) alone[n].reg[i]);
+        }
+    if (alone[n].reg[R_SE_VAP_CNTL / 4] & R_VAP_TCL_ENABLE)
+        for (i = 0; i < 0x200 * 4; i++)         /* matrices, lights, the program: what the context sent alone */
+            if (alone[n].vec[i] != g0_vec[i] && here[n].vec[i] != alone[n].vec[i] && bad++ < 40 && verbose)
+                printf("    draw %lu, %s: vector 0x%03lx.%lu = 0x%08lx, alone 0x%08lx\n", (unsigned long) n, what,
+                       (unsigned long) i / 4, (unsigned long) i & 3, (unsigned long) here[n].vec[i],
+                       (unsigned long) alone[n].vec[i]);
+    if ((alone[n].reg[R_RE_CNTL / 4] & O_STIPPLE_ON) && (alone[n].reg[R_SE_VAP_CNTL / 4] & R_VAP_TCL_ENABLE))
+        for (i = 0; i < 32; i++)
+            if (here[n].stip[i] != alone[n].stip[i] && bad++ < 40 && verbose)
+                printf("    draw %lu, %s: stipple row %lu = 0x%08lx, alone 0x%08lx\n", (unsigned long) n, what,
+                       (unsigned long) i, (unsigned long) here[n].stip[i], (unsigned long) alone[n].stip[i]);
+    return bad;
+}
+
+struct Pic { ULONG px[96 * 2 * 72 * 2]; ULONG n; };
+static struct Pic pic_alone[2], pic_here[2];
+static void Take(struct Pic *p, ULONG gpu, ULONG pitch, ULONG w, ULONG h)
+{
+    ULONG x, y;
+
+    p->n = 0;
+    for (y = 0; y < h; y++)
+        for (x = 0; x < w; x++)
+            p->px[p->n++] = Sim_Pixel(&sim, gpu, pitch, core.target.color_format, x, y);
+}
+static ULONG Unlike(const struct Pic *a, const struct Pic *b)
+{
+    ULONG i, n;
+
+    CHECK_INT(a->n, b->n);
+    for (i = n = 0; i < a->n && i < b->n; i++)
+        n += (a->px[i] != b->px[i]);
+    return n;
+}
+
+/* A program with this scene: two frames, the event in the third's middle
+ * (at 0, before its first command at 1), then one more. The third frame and
+ * the last are looked at in the buffer they were drawn into; the draws' state
+ * goes to seen. */
+static void Play(const struct Ask *a, ULONG scene, ULONG event, ULONG at, struct Seen_ *seen_, struct Pic *pic)
+{
+    ULONG n, i;
+
+    Set(a);
+    rnd_ = 1;                                   /* the chip as it was found: the same each time */
+    Garbage();
+    memcpy(g0_vec, sim.vecraw, sizeof(g0_vec));
+    OpenAt(64, 48);
+    Scene(&ctx, scene);
+    for (n = 0; n < 4; n++)
+    {
+        if (n == 2)
+        {
+            IdleWait();
+            stray = 0;
+            rec = seen_;
+            rec_n = 0;
+        }
+        if (n == 2 && at == 1)
+            Event(event);
+        Half_(&ctx, scene, 0);
+        if (n == 2 && at == 0)
+            Event(event);
+        Half_(&ctx, scene, 1);
+        if (n >= 2)
+        {
+            CHECK_INT(Card_WaitIdle(K), R2_OK);
+            Take(&pic[n - 2], core.target.color_gpu, core.target.color_pitch, core.target.width, core.target.height);
+        }
+        Rgl_SwitchDisplay(X);
+        CHECK_INT(K->lost, 0);
+    }
+    IdleWait();
+    rec = NULL;
+    for (i = 0; i < NMORE; i++)
+        if (more_on & (1UL << i))
+            MoreClose(i);
+    VProg_Free(&core);
+    Core31_Free(&core);
+    CHECK_INT(Core_GetError(&core), GL_NO_ERROR);
+    CloseIt();
+}
+
+/* the event in this scene, and what must be as if nobody had come */
+static void Meet(const struct Ask *a, ULONG scene, ULONG event, ULONG at)
+{
+    ULONG i, fails, bad, un, un2;
+    BOOL loses;
+
+    loses = Loses(event, at, (BOOL) (a->buffers == 2 && scene <= S_LIGHT));
+    fails = (ULONG) tk_fail;
+    Play(a, scene, event, at, here, pic_here);
+    CHECK_INT(stray, 0);
+    /* the frame the other one came in, and the one behind it */
+    un = Unlike(&pic_here[0], &pic_alone[0]);
+    un2 = Unlike(&pic_here[1], &pic_alone[1]);
+    if (!loses)
+        CHECK_INT(un, 0);
+    CHECK_INT(un2, 0);
+    /* the draws (a frame that lost some has fewer) */
+    CHECK(rec_n <= alone_n);
+    if (!loses)
+        CHECK_INT(rec_n, alone_n);
+    bad = 0;
+    if (rec_n == alone_n)
+        for (i = 0; i < rec_n; i++)
+            bad += Differs(i, event_name[event]);
+    CHECK_INT(bad, 0);
+    if ((ULONG) tk_fail != fails)
+        printf("  ... %s, %s, %s%s%s: %lu of %lu draws into other memory, pixels unlike %lu and %lu of %lu, registers %lu\n",
+               Name(a), scene_name[scene], event_name[event], at ? " (between frames)" : "",
+               garbage ? " and left garbage" : "", (unsigned long) stray, (unsigned long) rec_n, (unsigned long) un,
+               (unsigned long) un2, (unsigned long) pic_alone[0].n, (unsigned long) bad);
+}
+
+/* one closed, then the next: nothing may look into the first one's memory,
+ * which is freed */
+static void Behind_(const struct Ask *a)
+{
+    Set(a);
+    OpenAt(64, 48);
+    Half_(&ctx, S_PLAIN, 0);
+    Rgl_SwitchDisplay(X);
+    Half_(&ctx, S_PLAIN, 0);
+    CHECK_INT(Card_Flush(K, FALSE), R2_OK);
+    CHECK(Card_Alone == K);
+    CloseIt();
+    CHECK(Card_Alone == NULL);
+    memset(&ctx, 0xee, sizeof(ctx));
+    MoreOpen(0, O_SCREEN);
+    MoreDraw(0, 0);
+    MoreDraw(0, 0);
+    CHECK(Card_Alone == &more[0].rad);
+    MoreClose(0);
+    CHECK(Card_Alone == NULL);
+    memset(&ctx, 0, sizeof(ctx));
+}
+
+static void test_others(void)
+{
+    static const struct Ask on[] = { { 2, NULL, NULL }, { 3, NULL, NULL }, { 3, "csb", NULL }, { 3, "csbnowait", NULL },
+                                     { 2, NULL, "2x2" }, { 3, "csb", "1x2" } };
+    ULONG a, scene, event, at;
+
+    CHECK_INT(more_on, 0);
+    Programs();
+    memset(wrote, 0, sizeof(wrote));
+    for (a = 0; a < 2; a++)                     /* what each scene writes, for Garbage */
+        for (scene = 0; scene < NSCENE; scene++)
+            Play(&on[a], scene, E_NONE, 0, here, pic_here);
+    for (a = 0; a < sizeof(on) / sizeof(on[0]); a++)
+        for (scene = 0; scene < NSCENE; scene++)
+        {
+            if (a >= 3 && scene != S_PLAIN && scene != S_PROGRAM)
+                continue;
+            Play(&on[a], scene, E_NONE, 0, alone, pic_alone);
+            alone_n = rec_n;
+            CHECK_INT(stray, 0);
+            CHECK(alone_n >= 2 && alone_n <= NDRAW);
+            for (garbage = 0; garbage < 2; garbage++)
+                for (at = 0; at < 2; at++)
+                    for (event = 1; event < NEVENT; event++)
+                        if (garbage || scene == S_PLAIN)
+                            Meet(&on[a], scene, event, at);
+        }
+    Behind_(&on[0]);
+    Behind_(&on[2]);
+}
+
 /* --- all of it ------------------------------------------------------------------------------------------- */
 
 static int result;
@@ -2780,7 +3874,8 @@ static const struct { const char *name; void (*fn)(void); } all[] = {
     { "noroom", test_noroom }, { "nobuffers", test_nobuffers }, { "beam", test_beam }, { "messages", test_messages },
     { "busy", test_busy }, { "exit", test_exit }, { "behind", test_behind }, { "readback", test_readback },
     { "moved", test_moved }, { "checker", test_checker }, { "noscreen", test_noscreen }, { "held", test_held },
-    { "sync", test_sync }, { "finish", test_finish }, { "finish_not", test_finish_not }
+    { "sync", test_sync }, { "finish", test_finish }, { "finish_not", test_finish_not },
+    { "others", test_others }
 };
 static const char *only;                /* test_ssflip NAME: that one, and more of it told */
 

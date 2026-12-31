@@ -22,7 +22,7 @@ struct timerequest { struct IORequest tr_node; struct timeval_ tr_time; };
 #define UNIT_VBLANK     1UL
 #define TR_ADDREQUEST   9
 #define TIMERNAME       "timer.device"
-struct ExecBase { UWORD AttnFlags; };
+struct ExecBase { UWORD AttnFlags; struct Task *ThisTask; };
 extern struct ExecBase *SysBase;
 #define AFF_68060       0x80
 void InitSemaphore(struct SignalSemaphore *s);

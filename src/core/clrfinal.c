@@ -30,6 +30,9 @@
 #include "r200reg.h"
 #include "core31.h"
 
+/* core.h: another context's commands ran since this one's last flush */
+CoreGoneHook core_gone_hook = NULL;
+
 #define CLEAR_BITS (GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT \
                     | GL_ACCUM_BUFFER_BIT)
 
@@ -74,6 +77,8 @@ void Core_Clear(struct Core *c, ULONG mask)
         mask &= ~GL_COLOR_BUFFER_BIT;
     if (mask == 0 || CORE_SCISSOR_EMPTY(c))
         return;                     /* the scissor box limits clears too */
+    if (core_gone_hook != NULL)
+        core_gone_hook(c);
     CORE_ROOM(c, CORE_DRAW_DW);
     /* The client's state is validated here, but the clear draws none of
      * it: its own PP_CNTL has no alpha test and no texture, its RB3D_CNTL
@@ -192,5 +197,6 @@ void Core_ViewportFit(struct Core *c)
 }
 
 /* 2026-12-27: Core_Clear no longer computes the fog's group itself: the 156
- * bytes stay, and vpparam.c behind sits where 0.76 had it */
-const unsigned char Clear_Pad[156] = { 0x52 };
+ * bytes stay, and vpparam.c behind sits where 0.76 had it (156 until
+ * 2026-12-31: core_gone_hook, +16) */
+const unsigned char Clear_Pad[140] = { 0x52 };

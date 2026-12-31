@@ -1023,6 +1023,10 @@ void Core_TexViewMoved(struct Core *c, ULONG handle, ULONG gpu);
 /* --- Frame (frame.c) --------------------------------------------------------------- */
 
 void Core_Clear(struct Core *c, ULONG mask);
+/* Set by the back end while another context's commands ran since one's last
+ * flush: glClear asks it before it emits anything (lib/cardflip.c) */
+typedef void (*CoreGoneHook)(struct Core *c);
+extern CoreGoneHook core_gone_hook;
 /* A target 2048 rows high (clrfinal.c, r2emit.h R2E_COORD_MAX): the
  * viewport squeezed below the R200's 2048 rows; Core_CoordFit squeezes the
  * y scale and offset (s[0], s[1]) for a target of fb rows */

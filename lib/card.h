@@ -346,6 +346,20 @@ void Card_DcLine(struct Card *k, ULONG line);
  * context's open (k NULL: no card) -- cardwait.c, linked behind the hot code */
 void Card_ReadSwitches(struct Card *k);
 
+/* Several contexts, one Radeon (2026-12-31; cardflip.c, linked behind the
+ * hot code; all under card_sem). Card_Alone: the only card open, and the
+ * Radeon's state is the one its last commands left -- NULL whenever that is
+ * not so. Card_Task: the task that made that card's last flush. */
+struct Task;
+extern struct Card *Card_Alone;
+extern struct Task *Card_Task;
+#define CARD_OTHERS(k) ((BOOL) (Card_Alone != (k) || Card_Task != SysBase->ThisTask))
+void Card_Turn(struct Card *k);                 /* before k's flush */
+void Card_Ran(struct Card *k, ULONG users);     /* behind it; users: the cards open */
+void Card_Newcomer(void);                       /* a card is about to open */
+void Card_Came(struct Card *k);                 /* k opened */
+void Card_Left(struct Card *k);                 /* k closed, or it did not open */
+
 /* R4, cardview.c: the view a texture is made from (a struct RglBitMapView);
  * 0 = taken (gpu, pitch in bytes, CORE_VIEW_* format, handle 1..CARD_NVIEW) */
 LONG CardView_Open(struct Card *k, const void *view, ULONG w, ULONG h, ULONG rgba,
