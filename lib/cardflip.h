@@ -178,6 +178,8 @@ struct CardFlip
     ULONG csb_max;              /* the mode's DimensionInfo.MaxDepth, 0: not known */
     ULONG rows;                 /* bytes a row of the thirds or buffers (k->pitch is the */
                                 /* target's: supersampled the doubled back buffer's) */
+    /* 2026-12-31 */
+    ULONG finishes;             /* switches CardFlip_Finish made (the log) */
 };
 
 /* mglChooseNumberOfBuffers: the next screen context's wish (reset when a
@@ -241,8 +243,9 @@ void CardFlip_Present(struct Card *k);          /* rglss.c, then: */
 void CardFlip_PresentBase(struct Card *k);      /* cardflip.c */
 BOOL CardFlip_Held(struct Card *k);
 void CardFlip_After(struct Card *k);
-/* glFinish, after its flush, supersampled (rglss.c): the last frame shown,
- * though no flush may follow. Waits for the switch before it, 5 s at most */
+/* glFinish (rglss.c), the Radeon idle, in the same hold of card_sem: the frame
+ * presented last shown, though no flush may follow. Waits for the pan before
+ * it to be taken (a refresh), or for that switch, 5 s at most */
 void CardFlip_Finish(struct Card *k);
 /* Beam: in the lock, right before the frame's commands go into the ring.
  * Acts on Safe's preparation only: a flush that draws into a third a pan

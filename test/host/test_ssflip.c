@@ -270,6 +270,7 @@ static void ScanEnd(double t)
         changed++;
 }
 
+static void Blank(void);
 static void BeamStep(void)
 {
     double t;
@@ -289,6 +290,7 @@ static void BeamStep(void)
     crt.n++;
     crt.t0 = (double) crt.n * T_;
     ScanStart();
+    Blank();
 }
 
 static void Period(double us)           /* a mode with another refresh, no screen open */
@@ -305,6 +307,8 @@ static struct BitMap *BmAt(ULONG gpu);
 static BOOL OnScreen(struct BitMap *bm);
 static BOOL Unsafe(struct BitMap *bm, double t);
 static void Post(void);
+static void Above(void);
+static BOOL Preempts(void);
 static void Drew(struct Rgl *r);
 static void Wrote(ULONG reg, ULONG v);
 
@@ -422,10 +426,14 @@ static void CpStep(void)
     cp.t += 0.2;
 }
 
-/* everything up to t, in its order */
+/* everything up to t, in its order; a helper above the program comes in
+ * between */
 static void To(double t)
 {
     double c, b;
+
+    while (Preempts() && t - now > 101.0)
+        To(now + 100.0);
 
     if (cp.on && REG(R_CP_RB_WPTR) != cp.wptr)
     {
@@ -452,6 +460,7 @@ static void To(double t)
     REG(R_CRTC_OFFSET) = crt.reg;
     REG(R_RBBM_STATUS) = (cp.rptr != cp.wptr || cp.eng > now) ? R_RBBM_ACTIVE : 64UL;
     Post();
+    Above();
 }
 
 static BOOL Busy(void) { return (BOOL) ((cp.on && cp.rptr != cp.wptr) || cp.eng > now); }
@@ -466,6 +475,7 @@ static void IdleWait(void)              /* the 3D engine done: a Picasso96 lock,
         To((cp.eng > now && cp.eng < now + 50.0) ? cp.eng : now + 50.0);
     CHECK(!Busy());
 }
+static BOOL Yield(void);
 
 /* --- src/r200/r2cp.h ---------------------------------------------------------------------- */
 
@@ -743,6 +753,19 @@ static void Front(void)                 /* one opened or closed: who is in front
         crt.reg = crt.on_show = behind_reg;
     ibase.FirstScreen = f;
 }
+/* the Workbench in front, and the GL screen again: in the blank, as Intuition
+ * changes screens, what the GL screen shows from the next picture on */
+static void Behind(void)
+{
+    behind_reg = crt.reg;
+    ibase.FirstScreen = &wb;
+}
+static void InFront(void)
+{
+    while (crt.inside)
+        To(BeamNext());
+    Front();
+}
 static struct Screen *MoreScreen(ULONG id, ULONG w, ULONG h)
 {
     struct Screen *s;
@@ -887,9 +910,12 @@ void SetWindowTitles(struct Window *w, UBYTE *a, UBYTE *b) { (void) w; (void) a;
 
 /* the pan: Radeon.card waits for the engine and writes the offset */
 static ULONG pans;
+static LONG held;                       /* the card semaphore */
 void ScrollVPort(struct ViewPort *vp)
 {
     CHECK(scr != NULL && vp == &scr->ViewPort);
+    if (watch && K->flip->helper == NULL)
+        CHECK(held > 0);                /* no other context's flush comes in between */
     IdleWait();
     To(now + 300.0);
     *(ibase.FirstScreen == scr ? &crt.reg : &behind_reg) = FB + scr->RastPort.BitMap->off
@@ -1002,7 +1028,8 @@ ULONG ChangeScreenBuffer(struct Screen *s, struct ScreenBuffer *sb)
     {
         crt.reg = FB + sb->sb_BitMap->off;
         do
-            To(BeamNext());
+            if (!Yield())
+                To(BeamNext());
         while (crt.on_show != crt.reg || !crt.inside);
     }
     at = msg_never ? NEVER : now + (double) msg_late * T_;
@@ -1075,10 +1102,13 @@ struct Process *CreateNewProc(struct TagItem *t)
     makecontext(&uc_help, HelpMain, 0);
     help_live = 1;
     help_mask = ~0U;
-    sig_help = 1;                       /* it starts */
+    sig_help = 1U;                      /* it starts (with the program's next wait) */
     return &help;
 }
-/* the helper's turn: whenever the program waits (it runs one below it) */
+/* the helper's turn: whenever the program waits (it runs one below it), or
+ * (high, ChangeScreenBuffer's: one above) as soon as it has something to do */
+static ULONG help_high;
+#define SIG_BLANK 2U                    /* (this model's own) */
 static void Helper(void)
 {
     if (running != &me.pr_Task)
@@ -1088,6 +1118,25 @@ static void Helper(void)
         running = &help.pr_Task;
         swapcontext(&uc_test, &uc_help);
     }
+}
+/* a helper above the program sleeps until a blank has ended, the program
+ * runs meanwhile. FALSE: it is not that one */
+static BOOL Yield(void)
+{
+    if (!help_high || running != &help.pr_Task)
+        return FALSE;
+    sig_help &= ~SIG_BLANK;
+    help_mask = SIG_BLANK;
+    running = &me.pr_Task;
+    swapcontext(&uc_help, &uc_test);
+    return TRUE;
+}
+static void Blank(void) { sig_help |= SIG_BLANK; }
+static BOOL Preempts(void) { return (BOOL) (help_high && running == &me.pr_Task); }
+static void Above(void)
+{
+    if (Preempts())
+        Helper();
 }
 ULONG Wait(ULONG mask)
 {
@@ -1122,7 +1171,10 @@ ULONG Wait(ULONG mask)
 void Signal(struct Task *t, ULONG mask)
 {
     if (t == &help.pr_Task)
+    {
         sig_help |= mask;
+        Above();
+    }
     else
         sig_me |= mask;
 }
@@ -1215,7 +1267,6 @@ void CloseDevice(struct IORequest *r) { (void) r; }
 struct Library *OpenLibrary(const char *n, ULONG v) { (void) n; (void) v; return &p96lib; }
 void CloseLibrary(struct Library *l) { (void) l; }
 void InitSemaphore(struct SignalSemaphore *s) { (void) s; }
-static LONG held;
 void ObtainSemaphore(struct SignalSemaphore *s) { (void) s; held++; }
 void ReleaseSemaphore(struct SignalSemaphore *s) { (void) s; held--; CHECK(held >= 0); }
 void AddIntServer(ULONG n, struct Interrupt *i) { (void) n; (void) i; }
@@ -2419,6 +2470,372 @@ static void test_finish(void)
     msg_late = 0;
 }
 
+/*
+ * A program that has drawn its picture, shows it and then only waits (a pause
+ * menu, a title page): glFinish right after mglSwitchDisplay puts that picture
+ * on show, though nothing was drawn since. On the card the one before it
+ * stayed (GLBench's state.ssu.idle.ftof and .fdelay, 2026-12-31).
+ */
+
+/* n frames, glFinish, the pause: TRUE, the last one is on show. how: 0
+ * glFinish, 1 twice, 2 after a flush of the library's own that had nothing to
+ * draw, 3 with a pause before it. Then more frames, looked at as ever */
+static BOOL Idle(ULONG n, ULONG how, double phase, ULONG more)
+{
+    ULONG i, last, sw, fin;
+    BOOL ok, one;
+    double t;
+
+    To(now + phase);
+    last = frame_id;
+    for (i = 0; i < n; i++)
+    {
+        last = frame_id;
+        Frame((i + how) % 4);
+    }
+    if (how == 2)
+        CHECK_INT(Card_WaitIdle(K), R2_OK);
+    else if (how == 3)
+        Blanks(4);
+    one = (BOOL) (K->flip->mode == CARD_FLIP_PAN && K->flip->helper == NULL);
+    sw = K->flip->switches;
+    fin = K->flip->finishes;
+    Finish();
+    if (one)
+    {
+        /* the pan is made when glFinish returns, once, and counted */
+        CHECK_INT(K->flip->switches, sw + 1);
+        CHECK_INT(K->flip->finishes, fin + 1);
+        CHECK_INT(crt.reg, FB + K->b[CARD_SCREEN].bm->off + K->flip->sm.show * K->flip->panel);
+    }
+    CHECK_INT(K->flip->sm.kick, CARD_FLIP_NONE);
+    CHECK_INT(K->flip->sm.ready, CARD_FLIP_NONE);
+    if (how == 1)
+    {
+        sw = K->flip->asked;
+        t = now;
+        Finish();
+        CHECK_INT(K->flip->asked, sw);          /* the second has nothing to do ... */
+        CHECK(now - t < 300.0);                 /* ... and does not wait */
+    }
+    ok = OnShow(last, 3);
+    CHECK_INT(shown_id, last);
+    if (!ok && verbose)
+        printf("    %lu frames, way %lu, phase %.0f: %lu is on show, not %lu\n", (unsigned long) n, (unsigned long) how,
+               phase, (unsigned long) IdAt(crt.on_show, ScreenPitch()), (unsigned long) last);
+    /* the Radeon's next third is not the one on show */
+    CHECK(K->flip->sm.draw != K->flip->sm.show);
+    for (i = 0; i < more; i++)
+        Frame((i + how) % 4);
+    return ok;
+}
+
+static void test_idle(void)
+{
+    static const struct { double draw, resolve, part; ULONG late; } at[] = {
+        { 300.0, 1500.0, 200.0, 0 },  { 300.0, 1500.0, 200.0, 1 },   { 60.0, 400.0, 50.0, 0 },
+        { 60.0, 1500.0, 2500.0, 0 },  { 1500.0, 2000.0, 5200.0, 1 }, { 7000.0, 9000.0, 1000.0, 0 },
+        { 400.0, 1500.0, 12000.0, 0 }
+    };
+    static const ULONG len[] = { 1, 2, 3, 12, 5, 4, 11, 6 };
+    ULONG i, s, r, h, wrong, all_wrong, all_runs;
+    const struct Ask *a;
+
+    for (i = 0; i < NTHREE; i++)
+        for (h = 0; h < 2; h++)
+        {
+            a = &asks[three[i].ask];
+            if (h != 0 && a->flip == NULL)
+                continue;                   /* (the pan's helper runs below the program) */
+            all_wrong = all_runs = 0;
+            fin_max = fin_sum = 0.0;
+            fin_n = 0;
+            for (s = 0; s < sizeof(at) / sizeof(at[0]); s++)
+            {
+                if (a->flip == NULL && at[s].late != 0)
+                    continue;
+                env_pri = three[i].pri;
+                help_high = h;
+                Set(a);
+                OpenAt(48, 32);
+                cost_draw = at[s].draw;
+                cost_resolve = at[s].resolve;
+                build = at[s].part;
+                msg_late = at[s].late;
+                watch = 1;
+                wrong = 0;
+                for (r = 0; r < 16; r++)
+                    wrong += !Idle(len[r % 8], (r + r / 8 + s) % 4, (double) ((r * 5 + s * 3) % 16) * T_ / 16.0, r % 5);
+                Clean(Name(a));
+                if (env_pri == NULL)
+                    CHECK_INT(gaps, 0);
+                CHECK_INT(K->flip->on_shown, 0);
+                CHECK_INT(K->flip->safe_forced, 0);
+                CHECK_INT(K->flip->given_up, 0);
+                CHECK_INT(K->flip->sm.dropped, 0);
+                CHECK_INT(wrong, 0);
+                if (wrong != 0)
+                    printf("  ... %s, line %lu\n", Name(a), (unsigned long) s);
+                all_wrong += wrong;
+                all_runs += r;
+                CloseIt();
+                help_high = 0;
+            }
+            if (verbose || all_wrong != 0)
+                printf("  %s%s: in %lu of %lu runs another frame than the last on show after glFinish and a pause;"
+                       " glFinish %.1f ms, %.1f at most\n", Name(a),
+                       three[i].pri != NULL ? ", pan in the helper" : (h ? ", helper above" : ""),
+                       (unsigned long) all_wrong, (unsigned long) all_runs, fin_sum / fin_n / 1000.0, fin_max / 1000.0);
+        }
+    env_pri = NULL;
+    cost_draw = 300.0;
+    cost_resolve = 1500.0;
+    build = 200.0;
+    msg_late = 0;
+}
+
+/* glFinish that shows nothing: no pan, no switch asked for, none counted */
+static void Nothing(void)
+{
+    ULONG a, s, f;
+
+    a = K->flip->asked;
+    s = K->flip->switches;
+    f = K->flip->finishes;
+    Finish();
+    CHECK_INT(K->flip->asked, a);
+    CHECK_INT(K->flip->switches, s);
+    CHECK_INT(K->flip->finishes, f);
+}
+
+/* glFinish before the first present, in the middle of a frame, inside glBegin,
+ * between mglLockBack and mglUnlockDisplay, behind another screen, after
+ * another size, with mglEnableSync, and with a Radeon that takes too long */
+static void test_finish_edge(void)
+{
+    MGLLockInfo li;
+    ULONG i, last, sw, h;
+    double t;
+
+    for (i = 0; i < NTHREE; i++)
+        for (h = 0; h < 2; h++)
+        {
+            if (h != 0 && asks[three[i].ask].flip == NULL)
+                continue;
+            env_pri = three[i].pri;
+            help_high = h;
+            Set(&asks[three[i].ask]);
+            OpenAt(64, 48);
+            watch = 1;
+            /* before any present, nothing drawn and something drawn; the
+             * line a flush read that left before its kick is not taken up */
+            K->flip->a_valid = 1;
+            K->flip->a_line = 0;
+            K->flip->a_disp = 480;
+            t = now;
+            Nothing();
+            CHECK(now - t < 300.0);
+            K->flip->a_valid = 0;
+            Part(0);
+            Nothing();
+            Part(1);
+            Part(2);
+            CHECK_INT(shown_id, ~0U);
+            last = frame_id;
+            Swap_();
+            Finish();
+            CHECK(OnShow(last, 3));
+            /* the middle of a frame: the one before it is shown already, the
+             * half drawn one is not */
+            Frame(0);
+            last = frame_id;
+            Frame(1);
+            Part(0);
+            Finish();
+            CHECK(OnShow(last, 3));
+            Part(1);
+            Nothing();
+            CHECK(OnShow(last, 2));
+            Part(2);
+            /* inside glBegin, the Radeon idle: an error and nothing else */
+            last = frame_id;
+            Swap_();
+            CHECK_INT(Card_WaitIdle(K), R2_OK);
+            sw = K->flip->asked;
+            CHECK_INT(core.prim, CORE_NO_PRIM);
+            core.prim = GL_TRIANGLES;
+            Hook_GLFinish(X);
+            core.prim = CORE_NO_PRIM;
+            CHECK_INT(Core_GetError(&core), GL_INVALID_OPERATION);
+            CHECK_INT(K->flip->asked, sw);
+            CHECK(!OnShow(last, 3));
+            Finish();
+            CHECK(OnShow(last, 3));
+            /* inside a flush Card_WaitIdle does nothing: no pan either */
+            last = frame_id;
+            Frame(0);
+            CHECK(K->pending != 0);
+            K->in_flush = 1;
+            Nothing();
+            K->in_flush = 0;
+            Finish();
+            CHECK(OnShow(last, 3));
+            /* the program holds a Picasso96 lock */
+            last = frame_id;
+            Frame(2);
+            CHECK_INT(Hook_MGLLockBack(X, &li), GL_TRUE);
+            CHECK(ctx.lb_lock != 0);
+            Nothing();
+            Hook_MGLUnlockDisplay(X);
+            CHECK_INT(ctx.lb_lock, 0);
+            Finish();
+            CHECK(OnShow(last, 3));
+            /* behind another screen: no pan there; shown when in front again */
+            Frame(0);
+            last = frame_id;
+            Frame(0);
+            Behind();
+            pans = 0;
+            t = now;
+            Finish();
+            CHECK(now - t < 2.0 * T_ + 40000.0);
+            if (asks[three[i].ask].flip == NULL && env_pri == NULL)
+                CHECK_INT(pans, 0);
+            InFront();
+            Finish();
+            CHECK(OnShow(last, 3));
+            /* mglEnableSync does nothing to three buffers */
+            core.sync = (GLboolean) !core.sync;
+            Frame(0);
+            last = frame_id;
+            Frame(3);
+            Finish();
+            CHECK(OnShow(last, 3));
+            for (last = 0; last < 5; last++)
+                Frame(last % 4);
+            Clean(Name(&asks[three[i].ask]));
+            CHECK_INT(K->flip->on_shown, 0);
+            /* another size: nothing presented there yet */
+            watch = 0;
+            CHECK_INT(Rgl_ResizeContext(X, 80, 60), GL_TRUE);
+            W = 80;
+            H = 60;
+            Hook_GLViewport(X, 0, 0, 80, 60);
+            Reset();
+            shown_id = ~0U;
+            watch = 1;
+            Nothing();
+            last = frame_id;
+            Frame(1);
+            Finish();
+            CHECK(OnShow(last, 3));
+            for (last = 0; last < 5; last++)
+                Frame(last % 4);
+            Clean(Name(&asks[three[i].ask]));
+            CloseIt();
+            help_high = 0;
+        }
+    env_pri = NULL;
+}
+
+/* what glFinish after every present costs: no more than waiting for the Radeon
+ * there, which is what it did before (pan in the program's task, whose pans wait for each other) */
+static double Pace(BOOL finish, double draw, double resolve, double part)
+{
+    double t;
+    ULONG i;
+
+    OpenAt(48, 32);
+    do
+        To(BeamNext());
+    while (!crt.inside);
+    cost_draw = draw;
+    cost_resolve = resolve;
+    build = part;
+    t = 0.0;
+    for (i = 0; i < 80; i++)
+    {
+        if (i == 20)
+        {
+            t = now;
+            Reset();
+            shown_id = ~0U;
+            watch = 1;
+        }
+        Frame(0);
+        if (finish)
+            Finish();
+        else
+            CHECK_INT(Card_WaitIdle(K), R2_OK);
+    }
+    t = (now - t) / 60000.0;
+    Clean("pace");
+    CHECK_INT(gaps, 0);
+    CloseIt();
+    return t;
+}
+
+/* pans low in the picture, each a little higher than the last: none is held,
+ * and there is never a line-time pair to be had. glFinish does not wait for
+ * one there, time after time */
+static void Low(const struct Ask *a)
+{
+    ULONG i;
+    double t;
+
+    Set(a);
+    OpenAt(48, 32);
+    watch = 1;
+    for (i = 0; i < 16; i++)
+    {
+        Blanks(2);
+        while (!crt.inside)
+            To(BeamNext());
+        To(crt.t0 + PicTime() * (0.93 - 0.008 * (double) i) - 2500.0);
+        Frame(0);
+        t = now;
+        Finish();
+        CHECK(now - t < 3200.0);
+        CHECK(crt.inside && now - crt.t0 > PicTime() * 0.6);
+    }
+    Clean(Name(a));
+    CHECK_INT(K->flip->line_samples, 0);
+    CloseIt();
+}
+
+static void test_finish_pace(void)
+{
+    static const struct { double draw, resolve, part; } at[] = {
+        { 60.0, 400.0, 400.0 },     { 300.0, 1500.0, 4000.0 }, { 1000.0, 2000.0, 5200.0 },
+        { 1000.0, 1500.0, 9000.0 }, { 7000.0, 2500.0, 1000.0 }, { 5000.0, 7000.0, 8000.0 }
+    };
+    ULONG i, s;
+    double a, b;
+
+    for (i = 0; i < NASK; i++)
+    {
+        if (asks[i].buffers != 3 || asks[i].flip != NULL)
+            continue;
+        cost_draw = 100.0;
+        cost_resolve = 400.0;
+        build = 100.0;
+        Low(&asks[i]);
+        for (s = 0; s < sizeof(at) / sizeof(at[0]); s++)
+        {
+            Set(&asks[i]);
+            a = Pace(FALSE, at[s].draw, at[s].resolve, at[s].part);
+            b = Pace(TRUE, at[s].draw, at[s].resolve, at[s].part);
+            CHECK(b < a + 0.3);
+            if (verbose || b >= a + 0.3)
+                printf("  %s, line %lu: %.1f ms a frame with the wait alone, %.1f with glFinish\n", Name(&asks[i]),
+                       (unsigned long) s, a, b);
+        }
+    }
+    cost_draw = 300.0;
+    cost_resolve = 1500.0;
+    build = 200.0;
+}
+
 /* ... and where there is nothing to wait for, or nothing that comes */
 static void test_finish_not(void)
 {
@@ -2436,11 +2853,6 @@ static void test_finish_not(void)
         Frame(0);
         Frame(1);
         Frame(0);
-        /* nothing drawn since the present: the frame waits for a flush, as
-         * ever, and glFinish for nothing */
-        v = Verdicts();
-        Finish();
-        CHECK_INT(Verdicts(), v);
         last = (frame_id + IDS - 1) % IDS;
         Part(0);
         Finish();
@@ -2513,14 +2925,14 @@ static void test_behind(void)
         Set(&on[j]);
         OpenAt(64, 48);
         Go(&on[j], 6);
-        ibase.FirstScreen = &wb;
+        Behind();
         n = K->hidden;
         pans = 0;
         for (i = 0; i < 3; i++)
             Frame(i);
         CHECK_INT(K->hidden, n + 3);
         CHECK_INT(pans, 0);
-        ibase.FirstScreen = scr;
+        InFront();
         Frame(1);                       /* (the hidden frames' numbers are not missed) */
         Settle();
         Go(&on[j], 8);
@@ -3874,7 +4286,8 @@ static const struct { const char *name; void (*fn)(void); } all[] = {
     { "noroom", test_noroom }, { "nobuffers", test_nobuffers }, { "beam", test_beam }, { "messages", test_messages },
     { "busy", test_busy }, { "exit", test_exit }, { "behind", test_behind }, { "readback", test_readback },
     { "moved", test_moved }, { "checker", test_checker }, { "noscreen", test_noscreen }, { "held", test_held },
-    { "sync", test_sync }, { "finish", test_finish }, { "finish_not", test_finish_not },
+    { "sync", test_sync }, { "finish", test_finish }, { "idle", test_idle }, { "finish_edge", test_finish_edge },
+    { "finish_pace", test_finish_pace }, { "finish_not", test_finish_not },
     { "others", test_others }
 };
 static const char *only;                /* test_ssflip NAME: that one, and more of it told */

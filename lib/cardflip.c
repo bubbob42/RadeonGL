@@ -1844,6 +1844,8 @@ void CardFlip_LogBase(struct LogOut *f, struct Card *k)
         LogU(f, fl->sm.dropped);
         LogPut(f, ", frames drawn into the shown buffer ");
         LogU(f, fl->on_shown);
+        LogPut(f, ", put on show by glFinish ");
+        LogU(f, fl->finishes);
         LogPut(f, "\n  the helper's SafeMessage waits ");
         LogU(f, fl->hsafe_n);
         LogPut(f, " (us max ");
@@ -1903,6 +1905,8 @@ void CardFlip_LogBase(struct LogOut *f, struct Card *k)
     LogU(f, fl->sm.dropped);
     LogPut(f, ", frames drawn into the shown third ");
     LogU(f, fl->on_shown);
+    LogPut(f, ", put on show by glFinish ");
+    LogU(f, fl->finishes);
     if (fl->helper == NULL)
     {
         /* step R1 (2026-11-14) */
@@ -2001,10 +2005,32 @@ void CardFlip_LogBase(struct LogOut *f, struct Card *k)
 
 /* --- the flush ------------------------------------------------------------------------------ */
 
+/* Step R's pan: the Radeon has finished what was kicked, nothing is locked,
+ * no switch is out (the flush's start, glFinish) */
+static void PanReady(struct Card *k, struct CardFlip *f)
+{
+    ULONG to;
+
+    to = FlipSm_StartPan(&f->sm, TRUE);
+    if (to == NONE)
+        return;
+    if (IntuitionBase->FirstScreen == k->scr)
+    {
+        PanPace(k, f);
+        if (IntuitionBase->FirstScreen == k->scr)
+        {
+            PanNow(k, f, to);
+            return;
+        }                           /* (went behind while the pan waited) */
+    }
+    /* behind another screen: shown when it is in front again */
+    f->pan_hidden++;
+    FlipLine_Reset(&f->line);
+}
+
 void CardFlip_Safe(struct Card *k)
 {
     struct CardFlip *f;
-    ULONG to;
     BOOL into;
 
     f = k->flip;
@@ -2031,30 +2057,7 @@ void CardFlip_Safe(struct Card *k)
             WaitSafe(k, f);
     }
     else if ((f->sm.kick != NONE || f->sm.ready != NONE) && EngineIdle(k, f))
-    {
-        /* step R: the frame the last flush kicked, on the display now */
-        to = FlipSm_StartPan(&f->sm, TRUE);
-        if (to != NONE)
-        {
-            if (IntuitionBase->FirstScreen != k->scr)
-            {
-                /* behind another screen: shown when it is in front again */
-                f->pan_hidden++;
-                FlipLine_Reset(&f->line);
-            }
-            else
-            {
-                PanPace(k, f);
-                if (IntuitionBase->FirstScreen != k->scr)
-                {
-                    f->pan_hidden++;        /* went behind while the pan waited */
-                    FlipLine_Reset(&f->line);
-                }
-                else
-                    PanNow(k, f, to);
-            }
-        }
-    }
+        PanReady(k, f);             /* step R: the frame the last flush kicked, on the display now */
     /* the third drawn into, by the beam (cure B). The Radeon's wait goes
      * first in this flush's part of the ring with a resolve too, not right
      * in front of it: the engine is idle at the kick, so the CP is at the
@@ -2325,30 +2328,63 @@ void CardFlip_After(struct Card *k)
         f->on_shown++;
 }
 
-/* glFinish (2026-12-31, found by GLBench's state.ssu.csb on the card).
- * Supersampled, its flush finishes the last frame but waits for no switch
- * (CardFlip_Safe): with the one before still out, CardFlip_After asked for
- * nothing, and when no flush followed the last frame was never shown. So
- * glFinish, and no other flush, waits for that switch here as the next
- * present would, and as long at most, and asks again. (FlipSm_MustWait says
- * whether one is out: with a frame ready, the buffer it left is sm.draw, the
- * only one of the three that remains.) The Radeon is idle and nothing locked
- * by now. Panning in the GL task never has a switch out. */
+/* glFinish (2026-12-31, found by GLBench on the card, state.ssu.csb and
+ * state.ssu.idle): the frame presented last goes on show here, not at the next
+ * flush. A program that draws one picture and then only waits (a pause menu, a
+ * title page) has no next flush, and the picture before it stayed on show.
+ * The caller holds card_sem as around a flush, the Radeon is idle, nothing is
+ * locked: where CardFlip_Safe pans, so the same steps in the same order. The
+ * frame kicked last may not be settled yet: with nothing drawn since, there was
+ * no flush to do it.
+ *
+ * Panning in the GL task: the pan, held as ever until the last one's offset is
+ * taken (PanPace). The next flush finds nothing to show and so has no pan-to-
+ * kick pair for FlipLine. A program with a glFinish after every present would
+ * never give it one, and without a bound PanPace holds pans that a refresh
+ * measured lets go (test_ssflip: 32.8 ms a frame for 30.5). So a pair is taken
+ * here until there is a bound (FLIP_LINE_TRUST pairs), 3.2 ms apart: 48 lines
+ * of 64 us, the longest there are. Only after a pan in the upper half of the
+ * picture: the second reading is in the picture then, too, and the pair is
+ * good, or every glFinish could sleep here for nothing.
+ *
+ * The helper and ChangeScreenBuffer: the last switch waited for as the next
+ * present would, and as long at most, then CardFlip_After asks. (FlipSm_MustWait
+ * says whether one is out: with a frame ready, the buffer it left is sm.draw,
+ * the only one of the three that remains.) */
 void CardFlip_Finish(struct Card *k)
 {
     struct CardFlip *f;
+    ULONG n;
 
     f = k->flip;
-    if (k->lost != 0 || f->sm.ready == NONE)
+    if (k->lost != 0 || k->pending)
         return;
-    if (FlipSm_MustWait(&f->sm))
+    n = f->switches;
+    if (f->mode != CARD_FLIP_CSB && f->helper == NULL)
     {
-        if (f->mode == CARD_FLIP_CSB)
-            CsbWaitSafe(k, f);
-        else
-            WaitSafe(k, f);
+        f->a_valid = 0;
+        PanReady(k, f);
+        if (f->a_valid && f->a_line < f->a_disp / 2 && FlipLine_SafeUs(&f->line) == 0)
+        {
+            FlipSleep(k, 3200);
+            BeamSampleB(k, f);
+        }
     }
-    CardFlip_After(k);
+    else
+    {
+        FlipSm_Settled(&f->sm);
+        if (f->sm.ready == NONE)
+            return;
+        if (FlipSm_MustWait(&f->sm))
+        {
+            if (f->mode == CARD_FLIP_CSB)
+                CsbWaitSafe(k, f);
+            else
+                WaitSafe(k, f);
+        }
+        CardFlip_After(k);
+    }
+    f->finishes += f->switches - n;
 }
 
 /* --- several contexts, one Radeon (2026-12-31) ------------------------------------------------------
@@ -2523,8 +2559,8 @@ void Card_Left(struct Card *k)
 
 /* A filler, no code (2026-12-30): this object grew by 796 bytes for the depth
  * of a 32-bit screen, by 116 for supersampling with ChangeScreenBuffer, by 184
- * for glFinish and by 776 for several contexts (2026-12-31), and what is linked
- * behind it (vprog.o, rglprog.o, vpparam.o: the vertex program path) keeps its
- * 68060 cache sets, which repeat every 2 KB. tools/hot_layout.py warns when
- * this number is wrong. */
-const unsigned char CardFlip_Pad[2048 - 796 - 116 - 184 - 776] = { 0x52 };
+ * and 344 for glFinish and by 776 for several contexts (2026-12-31; the last two
+ * together 4 more), and what is linked behind it (vprog.o, rglprog.o,
+ * vpparam.o: the vertex program path) keeps its 68060 cache sets, which repeat
+ * every 2 KB. tools/hot_layout.py warns when this number is wrong. */
+const unsigned char CardFlip_Pad[2 * 2048 - 796 - 116 - 184 - 344 - 776 - 4] = { 0x52 };

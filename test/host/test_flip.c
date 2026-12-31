@@ -1005,6 +1005,8 @@ static long Pct(long a, long b)
 #define BX_NOMARK     3     /* Panned without the beam_left mark */
 #define BX_BET        4     /* design 3's bet: Choose always, the fence wait never gives up */
 #define BX_KICK       5     /* design 1's EngineIdle: the fence read only while sm.kick is set */
+#define BX_FINBUSY    6     /* glFinish pans without having waited for the Radeon */
+#define BX_FINMARK    7     /* ... or without the beam_left mark */
 
 #define BE_KICK       0     /* the flush kicks its commands */
 #define BE_HIDDEN     1     /* a present: the screen behind at card.c's step 1c */
@@ -1012,7 +1014,8 @@ static long Pct(long a, long b)
 #define BE_OFFBOARD   3     /* LockBm failed: SettleAlone, no CardFlip_Settled */
 #define BE_LOST       4     /* the context lost after CardFlip_Settled: the end */
 #define BE_EXITS      5
-#define BFS_EVENTS    (128 * BE_EXITS)
+#define BFS_FLUSHES   (128 * BE_EXITS)
+#define BFS_EVENTS    (BFS_FLUSHES + 2)     /* glFinish, in front and behind another screen */
 
 struct BfsState
 {
@@ -1292,6 +1295,50 @@ static BOOL BfsFlush(const struct BfsState *in, int ev, int variant, struct BfsS
     return (BOOL) (exitk != BE_LOST);
 }
 
+/* glFinish (2026-12-31), after the flush it makes (one of BfsFlush's):
+ * Card_WaitIdle, then CardFlip_Finish's pan, the third it leaves marked as
+ * ever. In front of the other screens nothing finished stays unshown */
+static void BfsFinish(const struct BfsState *in, int behind, int variant, struct BfsState *out, long *viol)
+{
+    struct BfsState s;
+    ULONG to;
+    ULONG old;
+    ULONG left;
+
+    s = *in;
+    s.sm.dropped = 0;
+    if (variant != BX_FINBUSY)
+        s.queued = NONE;
+    s.pending = (s.queued != NONE) ? 1UL : 0UL;
+    to = FlipSm_StartPan(&s.sm, TRUE);
+    if (to != NONE && !behind)
+    {
+        if (to >= FLIP_N || (s.whole & BfsBit(to)) == 0 || s.queued == to || to == s.sm.draw || s.reg >= FLIP_N
+            || s.rank[to] >= s.rank[s.reg])
+            viol[BV_TARGET]++;
+        if (s.queued != NONE)
+            viol[BV_BUSY]++;
+        old = s.reg;
+        s.reg = to;
+        left = FlipSm_Panned(&s.sm);
+        if (left != old)
+            viol[BV_SHOW]++;
+        s.owes |= BfsBit(left);
+        if (variant != BX_FINMARK)
+            s.beam_left |= BfsBit(left);
+    }
+    if (!behind && (s.sm.kick != NONE || s.sm.ready != NONE))
+        viol[BV_IDLE]++;
+    if (s.sm.leave != NONE)
+        viol[BV_LEAVE]++;
+    if (s.sm.show != s.reg)
+        viol[BV_SHOW]++;
+    if (s.sm.dropped != 0)
+        viol[BV_DROP]++;
+    s.sm.dropped = 0;
+    *out = s;
+}
+
 /* the search from FlipSm_Init; returns the states reached */
 static long BfsRun(int variant, long *viol)
 {
@@ -1328,12 +1375,15 @@ static long BfsRun(int variant, long *viol)
     {
         BfsFrom(&s, bfs_queue[head++]);
         for (ev = 0; ev < BFS_EVENTS; ev++)
-            if (BfsFlush(&s, ev, variant, &n, viol))
-            {
-                key = BfsKey(&n);
-                if (BfsAdd(key) && tail < BFS_SLOTS)
-                    bfs_queue[tail++] = key;
-            }
+        {
+            if (ev >= BFS_FLUSHES)
+                BfsFinish(&s, ev - BFS_FLUSHES, variant, &n, viol);
+            else if (!BfsFlush(&s, ev, variant, &n, viol))
+                continue;
+            key = BfsKey(&n);
+            if (BfsAdd(key) && tail < BFS_SLOTS)
+                bfs_queue[tail++] = key;
+        }
     }
     return (long) tail;
 }
@@ -1352,7 +1402,7 @@ static void TestStartPanBfs(void)
         "R1: sm.show is not the third ScrollVPort wrote last (I8)"
     };
     long viol[BV_N];
-    long neg[5];
+    long neg[7];
     long states;
     int i;
 
@@ -1384,10 +1434,19 @@ static void TestStartPanBfs(void)
     (void) BfsRun(BX_KICK, viol);
     neg[4] = viol[BV_BUSY];
     CHECK(neg[4] > 0, "the search sees no pan with our work on the engine");
+    regime = "R1 bookkeeping, breadth first: glFinish's pan on a busy engine";
+    (void) BfsRun(BX_FINBUSY, viol);
+    neg[5] = viol[BV_BUSY];
+    CHECK(neg[5] > 0, "the search sees no pan with our work on the engine");
+    regime = "R1 bookkeeping, breadth first: glFinish's pan without the beam_left mark";
+    (void) BfsRun(BX_FINMARK, viol);
+    neg[6] = viol[BV_OWES];
+    CHECK(neg[6] > 0, "the search sees no kick that owes a verdict");
     printf("test_flip: R1 bookkeeping, breadth first: %ld states x %d events, I1 I2 I3 I4 I5 I8 held; it finds "
            "Choose after a gave-up/hidden Safe (%ld), StartPan on a busy engine (%ld), Panned without the mark (%ld), "
-           "design 3's bet behind another screen (%ld), EngineIdle on sm.kick only (%ld pans on a busy engine)\n",
-           states, BFS_EVENTS, neg[0], neg[1], neg[2], neg[3], neg[4]);
+           "design 3's bet behind another screen (%ld), EngineIdle on sm.kick only (%ld pans on a busy engine), glFinish's pan on a busy engine "
+           "(%ld) and without the mark (%ld)\n",
+           states, BFS_EVENTS, neg[0], neg[1], neg[2], neg[3], neg[4], neg[5], neg[6]);
 }
 
 /* 2. The order in time: R1's flush, step by step as lib/cardflip.c and
@@ -1444,6 +1503,9 @@ static const struct BeamMode beam_mode_rb = { "1920x1080@50 RB", 1111.0, 1080.0,
 #define RX_RESOLVE   8192
 #define RX_WAITLATE  16384          /* the Radeon's wait right in front of the resolve, not first */
 #define RX_MIDWAIT   32768          /* every flush asks, as when the core draws into the third */
+/* glFinish now and then, after a present and in mid-frame (2026-12-31) */
+#define RX_FINISH    65536
+#define RX_FINBUSY   131072         /* ... that does not wait for the Radeon */
 #define R_OWN        FLIP_N
 
 static double r_low = 0.95;         /* RX_R2LOW's refresh, of the true one */
@@ -1552,6 +1614,10 @@ struct RStats
     long shared_by[6];          /* pans a blank took after the pan before, by how PanPace passed */
     long shared_latch[LATCHES]; /* ... by the latch model */
     long mid_waits;             /* waits in flushes that draw into no third */
+    long finishes;              /* glFinish calls */
+    long fin_pans;              /* ... that put a frame on show */
+    long fin_pairs;             /* ... that slept for a line-time pair */
+    long fin_old;               /* ... in front, right after a present, with an older frame on show */
     long over;                  /* waits past the blank the kick saw coming: a refresh for nothing */
     double stall, call_us, seconds;
     double pans_rate;           /* pans a refresh: the highest of the runs' means */
@@ -2085,10 +2151,9 @@ static void RBeamRef(struct RModel *m, struct RStats *st)
     m->beam_go = 1;
 }
 
-/* CardFlip_Beam: BeamSampleB (sample B and the reference taken at the
- * kick, only with the GL screen in front), then B's verdict. TRUE: the
- * Radeon waits for the blank */
-static BOOL RBeamKick(struct RModel *m, struct RStats *st)
+/* BeamSampleB: sample B and the reference taken at the kick, only with the
+ * GL screen in front */
+static void RSampleB(struct RModel *m, struct RStats *st)
 {
     ULONG crtc;
     ULONG disp;
@@ -2107,69 +2172,80 @@ static BOOL RBeamKick(struct RModel *m, struct RStats *st)
     int hid;
     double t;
 
-    RSync(m);
-    if (m->a_valid)
+    m->a_valid = 0;
+    hid = RHiddenAt(m, m->t);
+    if (hid && !(m->var & RX_NOFRONT))
+        st->front_skips++;      /* another screen in front: no sample, no late reference */
+    else
     {
-        /* BeamSampleB */
-        m->a_valid = 0;
-        hid = RHiddenAt(m, m->t);
-        if (hid && !(m->var & RX_NOFRONT))
-            st->front_skips++;      /* another screen in front: no sample, no late reference */
-        else
+        vb = RView(m, m->t);
+        RRead(m, m->t, &crtc, &disp, &line, &vtot, &htot);
+        t = m->t + Rand(1.0, 20.0);
+        if (Rand(0.0, 1.0) < m->preempt)
+            t += Rand(0.0, 2000.0);
+        m->t = t;
+        tb = RTicks(m, t);
+        key = (BOOL) (crtc == m->a_crtc && disp == m->a_disp && vtot == m->a_vtot && htot == m->a_htot);
+        if (!key)
+            st->key_skips++;
+        if (key && line < disp && m->a_line < disp)
         {
-            vb = RView(m, m->t);
-            RRead(m, m->t, &crtc, &disp, &line, &vtot, &htot);
-            t = m->t + Rand(1.0, 20.0);
-            if (Rand(0.0, 1.0) < m->preempt)
-                t += Rand(0.0, 2000.0);
-            m->t = t;
-            tb = RTicks(m, t);
-            key = (BOOL) (crtc == m->a_crtc && disp == m->a_disp && vtot == m->a_vtot && htot == m->a_htot);
-            if (!key)
-                st->key_skips++;
-            if (key && line < disp && m->a_line < disp)
+            us = EUs(tb - m->a_ticks);
+            lam = FlipLine_Lam(&m->line);
+            if (lam != 0 && m->line.crtc == crtc && m->line.disp == disp && m->line.vtot == vtot
+                && m->line.htot == htot && us < FLIP_LINE_US_MAX)
             {
-                us = EUs(tb - m->a_ticks);
-                lam = FlipLine_Lam(&m->line);
-                if (lam != 0 && m->line.crtc == crtc && m->line.disp == disp && m->line.vtot == vtot
-                    && m->line.htot == htot && us < FLIP_LINE_US_MAX)
-                {
-                    /* the line FlipLine predicts against the one read */
-                    pred = (ULONG) ((m->a_line + ((unsigned long) us * 256UL) / lam) % vtot);
-                    dl = (pred > line) ? pred - line : line - pred;
-                    if (dl > vtot / 2)
-                        dl = vtot - dl;
-                    st->pred[(dl <= 32) ? 0 : (dl <= 128) ? 1 : 2]++;
-                }
-                r = FlipLine_Sample(&m->line, crtc, disp, vtot, htot, m->a_line, line, us);
-                if (LineTook(r))
-                {
-                    st->samples++;
-                    if (vb != m->a_view)
-                        st->line_across++;
-                    if (hid)
-                        st->line_hidden++;
-                }
-                if (r >= 2)
-                    st->resets++;
+                /* the line FlipLine predicts against the one read */
+                pred = (ULONG) ((m->a_line + ((unsigned long) us * 256UL) / lam) % vtot);
+                dl = (pred > line) ? pred - line : line - pred;
+                if (dl > vtot / 2)
+                    dl = vtot - dl;
+                st->pred[(dl <= 32) ? 0 : (dl <= 128) ? 1 : 2]++;
             }
-            /* lib/cardflip.c returns before both on a line in the blank;
-             * RX_UPANY lets the reference through from there too */
-            if (key && (line < disp || (m->var & RX_UPANY)))
+            r = FlipLine_Sample(&m->line, crtc, disp, vtot, htot, m->a_line, line, us);
+            if (LineTook(r))
             {
-                d = m->last_left;
-                if (d < FLIP_N && !m->h_ok[d] && m->h_crtc[d] == crtc && m->h_disp[d] == disp
-                    && ((m->var & RX_UPANY) ? (line < vtot) : FlipBeam_RefOk(line, disp)))
-                {
-                    m->h_ok[d] = 1;
-                    m->h_line[d] = line;
-                    st->ref_kick++;
-                    if (vb != m->a_view)
-                        st->ref_across++;
-                }
+                st->samples++;
+                if (vb != m->a_view)
+                    st->line_across++;
+                if (hid)
+                    st->line_hidden++;
+            }
+            if (r >= 2)
+                st->resets++;
+        }
+        /* lib/cardflip.c returns before both on a line in the blank;
+         * RX_UPANY lets the reference through from there too */
+        if (key && (line < disp || (m->var & RX_UPANY)))
+        {
+            d = m->last_left;
+            if (d < FLIP_N && !m->h_ok[d] && m->h_crtc[d] == crtc && m->h_disp[d] == disp
+                && ((m->var & RX_UPANY) ? (line < vtot) : FlipBeam_RefOk(line, disp)))
+            {
+                m->h_ok[d] = 1;
+                m->h_line[d] = line;
+                st->ref_kick++;
+                if (vb != m->a_view)
+                    st->ref_across++;
             }
         }
     }
+}
+
+/* CardFlip_Beam: BeamSampleB, then B's verdict. TRUE: the Radeon waits for
+ * the blank */
+static BOOL RBeamKick(struct RModel *m, struct RStats *st)
+{
+    ULONG crtc;
+    ULONG disp;
+    ULONG line;
+    ULONG vtot;
+    ULONG htot;
+    ULONG us;
+
+    RSync(m);
+    if (m->a_valid)
+        RSampleB(m, st);
     if (!m->beam_go)
         return FALSE;
     m->beam_go = 0;
@@ -2212,6 +2288,62 @@ static void RMid(const struct RModel *m, struct RStats *st, double t_safe)
         st->ret_mid++;
 }
 
+/* PanReady: the engine idle, the frame ready put on show if in front */
+static void RPanReady(struct RModel *m, struct RStats *st)
+{
+    ULONG to;
+    int behind;
+
+    to = FlipSm_StartPan(&m->sm, TRUE);
+    behind = RHiddenAt(m, m->t);
+    if (to != NONE && behind)
+    {
+        st->pan_hidden++;
+        FlipLine_Reset(&m->line);
+    }
+    else if (to != NONE)
+    {
+        m->pace_why = 0;
+        if (!(m->var & RX_NOPACE))
+            RPace(m, st);
+        st->pace_by[m->pace_why]++;
+        RPanNow(m, st, to);
+    }
+    if (!behind && (m->sm.kick != NONE || m->sm.ready != NONE))
+        st->idle_bad++;
+}
+
+/* glFinish: Card_WaitIdle (its flush is one of RFlush's), CardFlip_Finish.
+ * frame: the one presented last, when nothing was drawn since; -1 */
+static void RFinish(struct RModel *m, struct RStats *st, long frame)
+{
+    long pans;
+
+    st->finishes++;
+    m->t += Rand(10.0, 100.0);
+    if (!(m->var & RX_FINBUSY))
+        RIdle(m);
+    RSync(m);
+    m->pending = 0;
+    pans = st->pans;
+    m->a_valid = 0;
+    RPanReady(m, st);
+    st->fin_pans += st->pans - pans;
+    if (m->a_valid && m->a_line < m->a_disp / 2 && FlipLine_SafeUs(&m->line) == 0)
+    {
+        st->fin_pairs++;
+        m->t += Rand(3200.0, 3500.0);
+        RSync(m);
+        RSampleB(m, st);
+    }
+    if (frame >= 0 && !RHiddenAt(m, m->t) && m->last_shown != frame)
+        st->fin_old++;
+    if (m->sm.leave != NONE)
+        st->leave_bad++;
+    if (m->sm.show != m->reg)
+        st->show_bad++;
+}
+
 /* one flush: card.c's CardFlush with lib/cardflip.c's R1 calls */
 static void RFlush(struct RModel *m, struct RStats *st, const struct RCfg *c, int present, long frame, double gpu)
 {
@@ -2220,7 +2352,6 @@ static void RFlush(struct RModel *m, struct RStats *st, const struct RCfg *c, in
     ULONG d;
     BOOL idle;
     BOOL wait;
-    int behind;
     double tcp;
     double ts;
     double ep;
@@ -2253,25 +2384,7 @@ static void RFlush(struct RModel *m, struct RStats *st, const struct RCfg *c, in
         idle = (m->var & RX_NOIDLE) ? TRUE : REngineIdle(m, st);
         RSync(m);
         if (idle)
-        {
-            to = FlipSm_StartPan(&m->sm, TRUE);
-            behind = RHiddenAt(m, m->t);
-            if (to != NONE && behind)
-            {
-                st->pan_hidden++;
-                FlipLine_Reset(&m->line);
-            }
-            else if (to != NONE)
-            {
-                m->pace_why = 0;
-                if (!(m->var & RX_NOPACE))
-                    RPace(m, st);
-                st->pace_by[m->pace_why]++;
-                RPanNow(m, st, to);
-            }
-            if (!behind && (m->sm.kick != NONE || m->sm.ready != NONE))
-                st->idle_bad++;
-        }
+            RPanReady(m, st);
     }
     if (m->sm.leave != NONE)
         st->leave_bad++;
@@ -2557,7 +2670,10 @@ static void RunR(const struct RCfg *c, int var, int mode, int latch, unsigned lo
                     g = Rand(110000.0, 200000.0);
                     st->spikes++;
                 }
+                x = (double) st->hidden_drops;
                 RFlush(&m, st, c, kind[k] == 2, f, g);
+                if ((var & RX_FINISH) && Rand(0.0, 1.0) < 0.4)
+                    RFinish(&m, st, (kind[k] == 2 && (double) st->hidden_drops == x) ? f : -1L);
             }
         }
     }
@@ -2722,6 +2838,41 @@ static void TestResolve(void)
     CHECK(st.mid_waits > 0, "the model sees no wait in mid-frame when every flush asks");
     printf("test_flip: supersampled, every flush asking: %ld waits in mid-frame\n", st.mid_waits);
     RunRegime(R_FAST, RX_NOB | RX_NOPACE | RX_RESOLVE, 2000, &st);
+    CHECK(st.tears > 0, "the model sees no tear without cure B");
+}
+
+/* glFinish now and then, after presents and in mid-frame: nothing of the
+ * above changes, and the frame presented last is on show when it returns */
+static void TestFinishR(void)
+{
+    static char name[200];
+    struct RStats st;
+    long resolve;
+    int ri;
+
+    for (resolve = 0; resolve <= RX_RESOLVE; resolve += RX_RESOLVE)
+        for (ri = 0; ri < R_REGIMES; ri++)
+        {
+            RunRegime(ri, RX_R2 | RX_FINISH | (int) resolve, 1000, &st);
+            sprintf(name, "glFinish now and then%s, %s", resolve ? ", supersampled" : "", r_regimes[ri].name);
+            regime = name;
+            RCheckAll(&st);
+            RCheckPace(&st, 0);
+            CHECK(st.fin_pans > 0, "glFinish put nothing on show");
+            CHECK(st.fin_old == 0, "glFinish after a present left an older frame on show");
+            CHECK(ri == R_SPIKE || ri == R_SPELL || st.dropped == 0, "a frame dropped");
+            /* the pairs only until there is a bound (3 good ones; one more
+             * for a failed line read), again after another size or screen */
+            CHECK(st.fin_pairs <= 5 * (st.runs + st.resizes + 2 * st.spells), "glFinish went on sleeping for pairs");
+            printf("test_flip: %-78s %ld calls, %ld showed a frame, %ld slept for a pair (%ld runs), tears %ld\n", name,
+                   st.finishes, st.fin_pans, st.fin_pairs, st.runs, st.tears);
+        }
+    regime = "glFinish that does not wait for the Radeon";
+    RunRegime(R_SLOW, RX_R2 | RX_FINISH | RX_FINBUSY, 1000, &st);
+    CHECK(st.busy > 0 && st.unfinished > 0, "the model sees no pan onto an unfinished third");
+    regime = "glFinish now and then, pans not held, no cure B";
+    RunRegime(R_FAST, RX_FINISH | RX_NOB | RX_NOPACE, 1000, &st);
+    CHECK(st.unseen > 0, "the model sees no frame never scanned out without PanPace");
     CHECK(st.tears > 0, "the model sees no tear without cure B");
 }
 
@@ -3547,6 +3698,7 @@ int main(void)
     TestFlipLine();
     TestStartPanBfs();
     TestRunR();
+    TestFinishR();
     printf("test_flip: %s (%d checks)\n", failures ? "FAILED" : "OK", checks);
     if (failures)
         printf("test_flip: %d of %d checks FAILED\n", failures, checks);

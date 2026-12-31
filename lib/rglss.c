@@ -284,16 +284,24 @@ void Rgl_SwitchDisplay(GLcontext context)
     r->rad.flip->swap = 0;
 }
 
-/* glFinish (rgl.c: a flush, the Radeon idle). Supersampled the last frame may
- * still have to be asked for (cardflip.c) */
+/* glFinish (rgl.c: a flush, the Radeon idle). With three buffers it puts the
+ * frame presented last on show, too (cardflip.c), with no other card's frame in
+ * between -- not inside glBegin, an error that does nothing, nor while the
+ * program holds mglLockBack's Picasso96 lock */
 void Hook_GLFinish(GLcontext context)
 {
     struct Rgl *r;
 
-    RglHook_GLFinish(context);
     r = (struct Rgl *) context;
-    if (r != NULL && CARD_RESOLVE(&r->rad))
-        CardFlip_Finish(&r->rad);
+    if (r == NULL || r->rad.flip_on == 0 || r->lb_lock != 0 || IN_BEGIN(&r->core))
+    {
+        RglHook_GLFinish(context);
+        return;
+    }
+    Card_Obtain();
+    RglHook_GLFinish(context);
+    CardFlip_Finish(&r->rad);
+    Card_Release();
 }
 
 /* The doubled back buffer filtered down (Core_Present: ssaa.c) into the
@@ -1004,8 +1012,8 @@ const GLubyte *SsHook_GLGetString(GLcontext context, GLenum name)
 
 /* A filler, no code: this object grew by 2056 bytes on the way to 0.77 and by
  * 788 on 2026-12-28 (supersampling with panning), lost 52 on 2026-12-30
- * (ChangeScreenBuffer too, the way without it gone) and grew by 44 on
+ * (ChangeScreenBuffer too, the way without it gone) and grew by 44 and 32 on
  * 2026-12-31 (glFinish), and what is linked behind it (rglprog.o, clrfinal.o,
  * vpparam.o: the vertex program path) keeps its 68060 cache sets, which repeat
  * every 2 KB. tools/hot_layout.py warns when this number is wrong. */
-const unsigned char Rglss_Pad[2048 - 8 - 788 + 52 - 44] = { 0x52 };
+const unsigned char Rglss_Pad[2048 - 8 - 788 + 52 - 44 - 32] = { 0x52 };
