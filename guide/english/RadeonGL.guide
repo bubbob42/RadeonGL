@@ -485,6 +485,20 @@ For programmers:
           a lock around each draw       2.0 ms         7.0 ms
           one lock around several       0.3 ms         0.5 ms
 
+@{b}The last picture before a pause@{ub} (since 0.81). With three buffers a
+finished frame goes on show when the next one is drawn. A program that
+draws one picture and then only waits (a title page, a pause menu) calls
+glFinish behind mglSwitchDisplay: it waits for the Radeon and shows that
+picture. Without the call the picture before it stays on the screen. Up
+to 0.80 glFinish did not help: there, draw and switch such a picture
+three times. Don't call glFinish after every second or third frame
+without such a reason, it can cost speed.
+
+@{b}The mouse pointer@{ub}. A program that keeps a screen of its own beside its
+GL screen makes the GL screen's window the active one before it sets a
+pointer (mglGetWindowHandle, ActivateWindow, SetWindowPointer). A pointer
+set in a window on a hidden screen does not reach the card.
+
 Several programs can draw through RadeonGL at the same time, each on a
 screen of its own, in a window or into a bitmap (see
 @{" Limits of this version " link Limits}).
@@ -1289,6 +1303,13 @@ was tested on real hardware.
       takes by itself, stays the fastest way without tearing (31.4). The
       extension GL_RGL_supersample_csb tells a program that the library
       can do it. See @{" Settings " link Settings}
+    * fixed: a program that opened a second GL screen and closed it again
+      drew its first one into video memory that was no longer its own,
+      mostly until its next mglSwitchDisplay. Its picture was missing for
+      that long, and what lay in that memory could be overwritten
+    * fixed: with three buffers glFinish did not show the last frame. A
+      program that draws one picture and then only waits calls it behind
+      mglSwitchDisplay. See @{" Which programs work " link Programs}
     * when ChangeScreenBuffer cannot be used, the log names the depth
       asked for and the most the mode allows
 

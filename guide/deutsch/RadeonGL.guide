@@ -521,6 +521,22 @@ Für Programmierer:
           eine Sperre je Aufruf         2,0 ms         7,0 ms
           eine Sperre um mehrere        0,3 ms         0,5 ms
 
+@{b}Das letzte Bild vor einer Pause@{ub} (seit 0.81). Mit drei Puffern wird
+ein fertiges Bild erst gezeigt, wenn das nächste gezeichnet wird. Ein
+Programm, das ein Bild zeichnet und dann nur wartet (eine Titelseite, ein
+Pausenmenü), ruft nach mglSwitchDisplay glFinish auf: Es wartet auf die
+Radeon und zeigt dieses Bild. Ohne den Aufruf bleibt das Bild davor auf
+dem Bildschirm. Bis 0.80 half glFinish nicht: Dort muss ein solches Bild
+dreimal gezeichnet und jedes Mal mit mglSwitchDisplay gezeigt werden.
+Rufen Sie glFinish nicht ohne einen solchen Grund nach jedem zweiten oder
+dritten Bild auf, das kann Tempo kosten.
+
+@{b}Der Mauszeiger@{ub}. Ein Programm, das neben seinem GL-Bildschirm noch
+einen eigenen offen hat, macht das Fenster des GL-Bildschirms zum aktiven,
+bevor es einen Zeiger setzt (mglGetWindowHandle, ActivateWindow,
+SetWindowPointer). Ein Zeiger, der in einem Fenster auf einem verdeckten
+Bildschirm gesetzt wird, kommt nicht auf der Karte an.
+
 Mehrere Programme können gleichzeitig über RadeonGL zeichnen, jedes auf
 einem eigenen Bildschirm, in einem Fenster oder in eine Bitmap (siehe
 @{" Grenzen dieser Version " link Limits}).
@@ -1403,6 +1419,15 @@ Hardware getestet.
       schnellste Weg ohne Risse (31,4). Die Erweiterung
       GL_RGL_supersample_csb sagt einem Programm, dass die Bibliothek das
       kann. Siehe @{" Einstellungen " link Settings}
+    * Behoben: Ein Programm, das einen zweiten GL-Bildschirm öffnete und
+      wieder schloss, zeichnete seinen ersten in Grafikspeicher, der ihm
+      nicht mehr gehörte, meist bis zum nächsten mglSwitchDisplay. So
+      lange fehlte sein Bild, und was in dem Speicher lag, konnte
+      überschrieben werden
+    * Behoben: Mit drei Puffern zeigte glFinish das letzte Bild nicht. Ein
+      Programm, das ein Bild zeichnet und dann nur wartet, ruft es nach
+      mglSwitchDisplay auf. Siehe
+      @{" Welche Programme laufen " link Programs}
     * Geht ChangeScreenBuffer nicht, nennt das Protokoll die verlangte
       Tiefe und die größte, die der Modus erlaubt
 

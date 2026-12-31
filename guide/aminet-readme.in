@@ -184,6 +184,9 @@ HISTORY
   - supersampling with three buffers goes with ChangeScreenBuffer, too
   - both show no tearing, but are slower than the copy they replace;
     panning stays the default and the fastest way
+  - fixed: after a second GL screen was closed, the first one drew into
+    video memory that was no longer its own
+  - fixed: with three buffers glFinish did not show the last frame
 
 0.80 (30.12.2026)
   - static vertex buffers (GL_STATIC_DRAW) are drawn from the card's memory
