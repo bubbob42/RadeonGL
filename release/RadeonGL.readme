@@ -2,14 +2,14 @@ Short:        minigl.library for R200 Radeons on P96
 Uploader:     marcus.gerards@googlemail.com (Marcus Gerards)
 Author:       marcus.gerards@googlemail.com (Marcus Gerards)
 Type:         driver/video
-Version:      0.80
+Version:      0.81
 Architecture: m68k-amigaos >= 3.1
 Distribution: Aminet
 Replaces:     driver/video/RadeonGL.lha
 Requires:     R200 Radeon, Picasso96 3.6+, 68020+ FPU
 Kurz:         minigl.library fuer R200-Radeons an P96
 
-RadeonGL 0.80  --  30.12.2026
+RadeonGL 0.81  --  31.12.2026
 
 
 WHAT IT IS
@@ -177,6 +177,13 @@ the package (the installed drawer's Licences, and Source/LICENSE).
 
 
 HISTORY
+
+0.81 (31.12.2026)
+  - fixed: RadeonGLFlip=csb (ChangeScreenBuffer) never worked on 32-bit
+    screens
+  - supersampling with three buffers goes with ChangeScreenBuffer, too
+  - both show no tearing, but are slower than the copy they replace;
+    panning stays the default and the fastest way
 
 0.80 (30.12.2026)
   - static vertex buffers (GL_STATIC_DRAW) are drawn from the card's memory

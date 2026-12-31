@@ -854,9 +854,10 @@ durchscheinen lässt, setzt der Einsteller mit Use so eine Vorgabe
     Intuition wechselt zwischen drei Bildschirmpuffern
     (ChangeScreenBuffer). csbnowait: dasselbe, ohne vor dem nächsten
     Wechsel auf die DispMessage des letzten zu warten. Laut dem Betreuer
-    von Picasso96 ist das nicht sicher, und in GLQuake war es nicht
-    schneller (21,6 und 17,0 Bilder pro Sekunde wie csb); es ist für
-    Tests da und wird nie von selbst gewählt. Ein Programm darf die
+    von Picasso96 ist das nicht sicher, und es bringt wenig (GLQuakes
+    demo1 bei 1280 x 720 mit Picasso96 3.7.1: 22,1 Bilder pro Sekunde
+    gegen 19,3 mit csb); es ist für Tests da und wird nie von selbst
+    gewählt. Ein Programm darf die
     Variable lokal für sich setzen und während des Laufs umschalten (so
     macht es GLQuakes Video Options > Display sync). Die Karte zeigt ein
     neues Drittel erst ab der nächsten vertikalen Austastlücke; seit 0.15
@@ -1385,6 +1386,25 @@ Hardware getestet.
 @prev Licences
 
 @{b}Versionen@{ub}
+
+0.81 (31.12.2026)
+    * ChangeScreenBuffer (RadeonGLFlip csb und csbnowait) geht auch auf
+      32-Bit-Bildschirmen. Bisher verlangte RadeonGL von Intuition die
+      Tiefe 32, mit den Alpha-Bits gezählt; Intuition lehnte den
+      Bildschirm ab, und das Bild wurde aus zwei Puffern kopiert.
+      ChangeScreenBuffer zeigt keine Risse, ist aber langsamer als diese
+      Kopie: GLQuakes demo1 bei 640 x 480 19,7 statt 33,8 Bilder/s
+    * Supersampling mit drei Puffern geht auch mit ChangeScreenBuffer:
+      Das fertige Bild wird in einen verborgenen Bildschirmpuffer
+      heruntergerechnet, den Intuition dann zeigt, ohne Risse. Bisher
+      wurde es auf den Bildschirm kopiert. Auch das ist langsamer als
+      die Kopie: GLQuakes demo1 bei 1280 x 720 mit 1x2 18 statt 32 Bilder/s.
+      Das Verschieben, das RadeonGL von sich aus nimmt, bleibt der
+      schnellste Weg ohne Risse (31,4). Die Erweiterung
+      GL_RGL_supersample_csb sagt einem Programm, dass die Bibliothek das
+      kann. Siehe @{" Einstellungen " link Settings}
+    * Geht ChangeScreenBuffer nicht, nennt das Protokoll die verlangte
+      Tiefe und die größte, die der Modus erlaubt
 
 0.80 (30.12.2026)
     * Vertex-Pufferobjekte, die mit GL_STATIC_DRAW gefüllt sind, werden

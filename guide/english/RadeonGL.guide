@@ -786,9 +786,10 @@ editor's Use sets a default over a saved value.
     moved to the next third (ScrollVPort). csb: Intuition switches
     between three screen buffers (ChangeScreenBuffer). csbnowait: the
     same without waiting for each switch's DispMessage before the next
-    one. Picasso96's maintainer says that is not safe, and in GLQuake it
-    was no faster (21.6 and 17.0 fps as csb); it is there for tests and
-    is never chosen for you. A program may set it for itself as a local
+    one. Picasso96's maintainer says that is not safe, and it gains
+    little (GLQuake's demo1 at 1280 x 720 with Picasso96 3.7.1: 22.1 fps
+    against csb's 19.3); it is there for tests and is never chosen for
+    you. A program may set it for itself as a local
     variable and switch while it runs (GLQuake's Video Options > Display
     sync does). The card shows a new third only from the next vertical
     blank on; since 0.15 the Radeon waits for that blank before it draws
@@ -1272,6 +1273,24 @@ was tested on real hardware.
 @prev Licences
 
 @{b}History@{ub}
+
+0.81 (31.12.2026)
+    * ChangeScreenBuffer (RadeonGLFlip csb and csbnowait) works on 32-bit
+      screens. Before, RadeonGL asked Intuition for a depth of 32 with
+      the alpha bits counted, Intuition refused the screen, and the frame
+      was copied from two buffers instead. ChangeScreenBuffer does not
+      tear, but it is slower than that copy: GLQuake's demo1 at 640 x 480
+      19.7 fps instead of 33.8
+    * supersampling with three buffers goes with ChangeScreenBuffer, too:
+      the finished picture is filtered into a hidden screen buffer, which
+      Intuition then shows, without tearing. Before, it was copied onto
+      the screen. This is slower than the copy, too: GLQuake's demo1 at
+      1280 x 720 with 1x2 18 fps instead of 32. Panning, which RadeonGL
+      takes by itself, stays the fastest way without tearing (31.4). The
+      extension GL_RGL_supersample_csb tells a program that the library
+      can do it. See @{" Settings " link Settings}
+    * when ChangeScreenBuffer cannot be used, the log names the depth
+      asked for and the most the mode allows
 
 0.80 (30.12.2026)
     * vertex buffer objects filled with GL_STATIC_DRAW are drawn from the

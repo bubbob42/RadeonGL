@@ -178,6 +178,13 @@ the package (the installed drawer's Licences, and Source/LICENSE).
 
 HISTORY
 
+0.81 (31.12.2026)
+  - fixed: RadeonGLFlip=csb (ChangeScreenBuffer) never worked on 32-bit
+    screens
+  - supersampling with three buffers goes with ChangeScreenBuffer, too
+  - both show no tearing, but are slower than the copy they replace;
+    panning stays the default and the fastest way
+
 0.80 (30.12.2026)
   - static vertex buffers (GL_STATIC_DRAW) are drawn from the card's memory
     (9750 coloured triangles a draw: 0.61 -> 23.5 million a second)
