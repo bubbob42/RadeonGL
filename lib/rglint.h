@@ -192,6 +192,7 @@ void Rglc_GetFloatvBase(struct Core *c, ULONG pname, float *out);               
 void Rglc_GetIntegervBase(struct Core *c, ULONG pname, LONG *out);                             /* rglcompat.c */
 void Rgl_ViewsAttachBase(struct Rgl *r);                                                       /* cardview.c */
 const GLubyte *RglHook_GLGetString(GLcontext context, GLenum name);                           /* rgl.c */
+void RglHook_GLFinish(GLcontext context);                                                      /* rgl.c */
 /* 2026-12-12, v31: rgl31.c holds the glGet slots now (the 31 names first);
  * these are what they were, renamed alone, so their objects keep their bytes */
 void RglHook_GLGetFloatv(GLcontext context, GLenum pname, GLfloat *params);                    /* rgl.c */

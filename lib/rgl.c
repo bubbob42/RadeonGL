@@ -1375,7 +1375,8 @@ GLenum Hook_GLGetError(GLcontext context) { (void) context; return rgl ? (GLenum
 /* glFlush: on the Radeon a frame's commands run at mglSwitchDisplay, which
  * a double-buffered context must reach before anything shows; the null
  * card hands its ring over. glFinish: everything so far run and finished
- * (a flush of its own on the Radeon). */
+ * (a flush of its own on the Radeon); rglss.c's hook calls it (2026-12-31:
+ * the name changed alone, this object keeps its bytes). */
 void Hook_GLFlush(GLcontext context)
 {
     (void) context;
@@ -1384,7 +1385,7 @@ void Hook_GLFlush(GLcontext context)
         R2Ring_Commit(&rgl->ring);
 }
 
-void Hook_GLFinish(GLcontext context)
+void RglHook_GLFinish(GLcontext context)
 {
     (void) context;
     GUARD;

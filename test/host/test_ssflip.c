@@ -16,6 +16,7 @@
  * in the flush that draws into the third. Asked of ChangeScreenBuffer: no
  * DBufInfo used again with a message out, none before the last switch's
  * DispMessage (csb), nothing drawn into a buffer before its SafeMessage.
+ * Asked of glFinish: three blanks later the last frame is on show.
  *
  * The library keeps pointers in longwords (tag lists): program, heap and
  * stack must lie below 4 GB (-no-pie, a stack of our own): Linux alone.
@@ -1993,6 +1994,31 @@ static void test_busy(void)
         }
 }
 
+/* the end when the last switch's messages never come */
+static void CloseNever(void)
+{
+    ULONG was, n;
+
+    was = freed;
+    rgl_list = NULL;
+    Core_Free(&core);
+    Card_Close(K);
+    CHECK(scr == NULL);
+    CHECK_INT(freed, was + 2);
+    CHECK_INT(due_n, 2);
+    CHECK_INT(vecs, vecs_before);
+    CHECK(port_used == 3 || port_used == 6);    /* the two of them, Card_Open's gone */
+    for (n = 0; n < NBM; n++)
+        CHECK_INT(bms[n].live, 0);
+    /* (this model's own tidying) */
+    for (n = 0; n < 3; n++)
+        sbs[n].sb_BitMap = NULL;
+    due_n = 0;
+    port_used = 0;
+    sig_free = 0x00ff0000UL;
+    msg_never = 0;
+}
+
 /* the end, or another size, with messages out: they are waited for; one that
  * never comes: its buffer is not freed, nor are the ports it may come to */
 static void test_exit(void)
@@ -2042,26 +2068,285 @@ static void test_exit(void)
         Begun();
         Delay(3);
         CHECK_INT(due_n, 2);
-        was = freed;
-        rgl_list = NULL;
-        Core_Free(&core);
-        Card_Close(K);
-        CHECK(scr == NULL);
-        CHECK_INT(freed, was + 2);
-        CHECK_INT(due_n, 2);
-        CHECK_INT(vecs, vecs_before);
-        CHECK(port_used == 3 || port_used == 6);    /* the two of them, Card_Open's gone */
-        for (n = 0; n < NBM; n++)
-            CHECK_INT(bms[n].live, 0);
-        /* (this model's own tidying) */
-        for (n = 0; n < 3; n++)
-            sbs[n].sb_BitMap = NULL;
-        due_n = 0;
-        port_used = 0;
-        sig_free = 0x00ff0000UL;
-        msg_never = 0;
+        CloseNever();
     }
     CHECK(out >= 6 * 8);                /* of 6 x 12 */
+}
+
+/* --- glFinish (2026-12-31) --------------------------------------------------------------------------- */
+
+/*
+ * A run of frames as a game draws them, nothing waited for; then the next
+ * one's glClear, glFinish and three WaitTOF: the last frame is on show, though
+ * no flush comes any more. On the card the one before it stayed there
+ * (GLBench's state.ssu.csb, 1 x 2 and 2 x 2): the last one was finished by
+ * glFinish's flush, but the switch before it was out still.
+ */
+
+/* n vertical blanks go by, as with WaitTOF; the helper has its turns */
+static void Blanks(ULONG n)
+{
+    for (; n != 0; n--)
+    {
+        while (!crt.inside)
+        {
+            Helper();
+            To(now + 100.0);
+        }
+        while (crt.inside)
+        {
+            Helper();
+            To(now + 100.0);
+        }
+    }
+}
+
+/* everything so far drawn, for the library itself (a texture changed, pixels
+ * read back): as Mid, no wait for a third */
+static ULONG outstanding;               /* ... asked while a switch was out */
+static void Hazard(void)
+{
+    ULONG v;
+
+    v = Verdicts();
+    if (CARD_RESOLVE(K) && K->flip->sm.leave != CARD_FLIP_NONE && K->flip->sm.leave == K->flip->sm.draw)
+        outstanding++;
+    CHECK_INT(Card_WaitIdle(K), R2_OK);
+    if (CARD_RESOLVE(K))
+        CHECK_INT(Verdicts(), v);
+}
+
+/* glFinish; panning in the program's task it waits for no beam. Its time */
+static double fin_max, fin_sum;
+static ULONG fin_n;
+static void Finish(void)
+{
+    double t;
+    ULONG v;
+
+    v = Verdicts();
+    t = now;
+    Hook_GLFinish(X);
+    CHECK_INT(Core_GetError(&core), GL_NO_ERROR);
+    CHECK_INT(K->lost, 0);
+    if (CARD_RESOLVE(K) && K->flip->mode == CARD_FLIP_PAN && K->flip->helper == NULL)
+        CHECK_INT(Verdicts(), v);
+    t = now - t;
+    fin_sum += t;
+    fin_n++;
+    if (t > fin_max)
+        fin_max = t;
+}
+
+/* frame id on show, blanks after a glFinish? */
+static BOOL OnShow(ULONG id, ULONG blanks)
+{
+    Blanks(blanks);
+    To(now + 1.0);
+    return Picture(crt.on_show, ScreenPitch(), id);
+}
+
+/* n frames, the next one begun, glFinish: TRUE, the last one is shown. how:
+ * 0 nothing in the frames' middle, 1 glFinish after the clear, 2 twice later,
+ * 3 the library's own flush after the clear; 4 added: that flush before the
+ * last glFinish too, which has nothing left to draw then. no: so many times
+ * Intuition refuses to show the last frame but one */
+static BOOL Run(ULONG n, ULONG how, double phase, ULONG no)
+{
+    ULONG i, last;
+    BOOL ok;
+
+    To(now + phase);
+    last = frame_id;
+    for (i = 0; i < n; i++)
+    {
+        last = frame_id;
+        To(now + build);
+        Part(0);
+        if ((how & 3) == 1)
+            Finish();
+        else if ((how & 3) == 3)
+            Hazard();
+        To(now + build);
+        Part(1);
+        if ((how & 3) == 2)
+            Finish();
+        To(now + build);
+        Part(2);
+        if ((how & 3) == 2)
+            Finish();
+        if (i + 1 == n)
+            refuse = no;
+        Swap_();
+    }
+    To(now + build);
+    Part(0);
+    if (how & 4)
+        Hazard();
+    Finish();
+    ok = OnShow(last, 3);
+    if (!ok && verbose)
+        printf("    %lu frames, way %lu, phase %.0f: %lu is on show, not %lu\n", (unsigned long) n, (unsigned long) how,
+               phase, (unsigned long) IdAt(crt.on_show, ScreenPitch()), (unsigned long) last);
+    /* the frame begun: finished and shown like any other */
+    Part(1);
+    Part(2);
+    Swap_();
+    return ok;
+}
+
+/* three buffers in every way, the pan in a helper too (pri) */
+static const struct { ULONG ask; const char *pri; } three[] = {
+    { 3, NULL }, { 4, NULL }, { 5, NULL }, { 3, "-1" }, { 4, "-1" }, { 5, "-1" },
+    { 6, NULL }, { 7, NULL }, { 8, NULL }, { 9, NULL }, { 10, NULL }, { 11, NULL }
+};
+#define NTHREE (sizeof(three) / sizeof(three[0]))
+
+static void test_finish(void)
+{
+    /* a pass, the resolve, the 68k's part of a frame, us; the messages so many
+     * refreshes late; so many refused switches */
+    static const struct { double draw, resolve, part; ULONG late, no; } at[] = {
+        { 300.0, 1500.0, 200.0, 0, 0 },    { 300.0, 1500.0, 200.0, 1, 0 },    { 300.0, 1500.0, 200.0, 3, 0 },
+        { 60.0, 400.0, 50.0, 1, 0 },       { 60.0, 400.0, 50.0, 1, 1 },       { 60.0, 400.0, 50.0, 0, 3 },
+        { 60.0, 1500.0, 2500.0, 1, 0 },    { 60.0, 1500.0, 2500.0, 0, 1 },
+        { 1500.0, 2000.0, 5200.0, 1, 0 },  { 1500.0, 2000.0, 5200.0, 2, 2 },  { 7000.0, 9000.0, 1000.0, 1, 0 },
+        { 7000.0, 9000.0, 1000.0, 3, 1 },  { 400.0, 1500.0, 12000.0, 1, 0 }
+    };
+    static const ULONG len[] = { 1, 2, 3, 12, 5, 4, 11, 6 };
+    ULONG i, s, r, wrong, all_wrong, all_runs;
+    const struct Ask *a;
+
+    outstanding = 0;
+    for (i = 0; i < NTHREE; i++)
+    {
+        a = &asks[three[i].ask];
+        all_wrong = all_runs = 0;
+        fin_max = fin_sum = 0.0;
+        fin_n = 0;
+        for (s = 0; s < sizeof(at) / sizeof(at[0]); s++)
+        {
+            if (a->flip == NULL && (at[s].late > 1 || at[s].no != 0))
+                continue;                   /* panning knows neither */
+            env_pri = three[i].pri;
+            Set(a);
+            OpenAt(48, 32);
+            cost_draw = at[s].draw;
+            cost_resolve = at[s].resolve;
+            build = at[s].part;
+            msg_late = at[s].late;
+            watch = 1;
+            wrong = 0;
+            for (r = 0; r < 8; r++)
+                wrong += !Run(len[r], (r + s) % 8, (double) ((r * 5 + s * 3) % 8) * T_ / 8.0, at[s].no);
+            Clean(Name(a));
+            if (env_pri == NULL)
+                CHECK_INT(gaps, 0);         /* (the helper's pans are not held back: test_beam) */
+            CHECK_INT(K->flip->on_shown, 0);
+            CHECK_INT(K->flip->safe_forced, 0);
+            CHECK_INT(K->flip->given_up, 0);
+            CHECK(K->flip->safe_waits <= K->presents);  /* a switch is waited for once */
+            CHECK_INT(wrong, 0);
+            if (wrong != 0)
+                printf("  ... %s, line %lu\n", Name(a), (unsigned long) s);
+            all_wrong += wrong;
+            all_runs += r;
+            CloseIt();
+        }
+        if (verbose || all_wrong != 0)
+            printf("  %s%s: in %lu of %lu runs another frame than the last on show after glFinish and three blanks;"
+                   " glFinish %.1f ms, %.1f at most\n", Name(a), three[i].pri != NULL ? ", pan in the helper" : "",
+                   (unsigned long) all_wrong, (unsigned long) all_runs, fin_sum / fin_n / 1000.0, fin_max / 1000.0);
+    }
+    CHECK(outstanding != 0);
+    env_pri = NULL;
+    cost_draw = 300.0;
+    cost_resolve = 1500.0;
+    build = 200.0;
+    msg_late = 0;
+}
+
+/* ... and where there is nothing to wait for, or nothing that comes */
+static void test_finish_not(void)
+{
+    ULONG i, v, last;
+    double t;
+
+    Hook_GLFinish(NULL);
+    cost_draw = 60.0;                       /* no wait for the Radeon in which the helper would run */
+    build = 2500.0;
+    for (i = 0; i < NASK; i++)
+    {
+        Set(&asks[i]);
+        OpenAt(48, 32);
+        msg_late = (asks[i].flip != NULL);
+        Frame(0);
+        Frame(1);
+        Frame(0);
+        /* nothing drawn since the present: the frame waits for a flush, as
+         * ever, and glFinish for nothing */
+        v = Verdicts();
+        Finish();
+        CHECK_INT(Verdicts(), v);
+        last = (frame_id + IDS - 1) % IDS;
+        Part(0);
+        Finish();
+        CHECK(OnShow(last, 3));             /* (two buffers: the copy has shown it) */
+        Part(1);
+        Part(2);
+        Swap_();
+        if (CARD_RESOLVE(K) && asks[i].flip != NULL)
+        {
+            /* the card lost: no wait either */
+            Frame(0);
+            To(now + build);
+            Part(0);
+            Hazard();
+            CHECK(K->flip->sm.ready != CARD_FLIP_NONE);
+            v = Verdicts();
+            K->lost = CARD_LOST_CP;
+            Hook_GLFinish(X);
+            K->lost = 0;
+            CHECK_INT(Verdicts(), v);
+            Finish();
+            CHECK_INT(K->flip->sm.ready, CARD_FLIP_NONE);
+            Part(1);
+            Part(2);
+            Swap_();
+            /* Intuition refuses for more than a second: that switch is given
+             * up, the last frame shown as soon as it takes one */
+            Frame(0);
+            Delay(3);                       /* (the switch before that one took) */
+            last = frame_id;
+            Draw_(0);
+            refuse = 60;
+            Swap_();
+            Part(0);
+            Finish();
+            CHECK_INT(K->flip->given_up, 1);
+            CHECK(OnShow(last, 3 + refuse));
+            CHECK_INT(refuse, 0);
+        }
+        msg_late = 0;
+        CloseIt();
+        if (asks[i].ss == NULL || asks[i].flip == NULL)
+            continue;
+        /* a message that never comes: 5 seconds, as the present */
+        Set(&asks[i]);
+        OpenAt(48, 32);
+        Frame(0);
+        msg_never = 1;
+        Frame(0);
+        To(now + build);
+        Part(0);
+        t = now;
+        Finish();
+        CHECK(now - t > 4.5e6 && now - t < 5.5e6);
+        CHECK_INT(K->flip->safe_forced, 1);
+        CloseNever();
+    }
+    cost_draw = 300.0;
+    build = 200.0;
 }
 
 /* behind another screen: no frame is drawn or shown, and it goes on after */
@@ -2495,7 +2780,7 @@ static const struct { const char *name; void (*fn)(void); } all[] = {
     { "noroom", test_noroom }, { "nobuffers", test_nobuffers }, { "beam", test_beam }, { "messages", test_messages },
     { "busy", test_busy }, { "exit", test_exit }, { "behind", test_behind }, { "readback", test_readback },
     { "moved", test_moved }, { "checker", test_checker }, { "noscreen", test_noscreen }, { "held", test_held },
-    { "sync", test_sync }
+    { "sync", test_sync }, { "finish", test_finish }, { "finish_not", test_finish_not }
 };
 static const char *only;                /* test_ssflip NAME: that one, and more of it told */
 

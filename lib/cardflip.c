@@ -2322,9 +2322,35 @@ void CardFlip_After(struct Card *k)
         f->on_shown++;
 }
 
+/* glFinish (2026-12-31, found by GLBench's state.ssu.csb on the card).
+ * Supersampled, its flush finishes the last frame but waits for no switch
+ * (CardFlip_Safe): with the one before still out, CardFlip_After asked for
+ * nothing, and when no flush followed the last frame was never shown. So
+ * glFinish, and no other flush, waits for that switch here as the next
+ * present would, and as long at most, and asks again. (FlipSm_MustWait says
+ * whether one is out: with a frame ready, the buffer it left is sm.draw, the
+ * only one of the three that remains.) The Radeon is idle and nothing locked
+ * by now. Panning in the GL task never has a switch out. */
+void CardFlip_Finish(struct Card *k)
+{
+    struct CardFlip *f;
+
+    f = k->flip;
+    if (k->lost != 0 || f->sm.ready == NONE)
+        return;
+    if (FlipSm_MustWait(&f->sm))
+    {
+        if (f->mode == CARD_FLIP_CSB)
+            CsbWaitSafe(k, f);
+        else
+            WaitSafe(k, f);
+    }
+    CardFlip_After(k);
+}
+
 /* A filler, no code (2026-12-30): this object grew by 796 bytes for the depth
- * of a 32-bit screen and by 116 for supersampling with ChangeScreenBuffer, and
- * what is linked behind it (vprog.o, rglprog.o, vpparam.o: the vertex program
- * path) keeps its 68060 cache sets, which repeat every 2 KB.
- * tools/hot_layout.py warns when this number is wrong. */
-const unsigned char CardFlip_Pad[2048 - 796 - 116] = { 0x52 };
+ * of a 32-bit screen, by 116 for supersampling with ChangeScreenBuffer and by
+ * 184 for glFinish, and what is linked behind it (vprog.o, rglprog.o,
+ * vpparam.o: the vertex program path) keeps its 68060 cache sets, which repeat
+ * every 2 KB. tools/hot_layout.py warns when this number is wrong. */
+const unsigned char CardFlip_Pad[2048 - 796 - 116 - 184] = { 0x52 };

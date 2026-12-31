@@ -284,6 +284,18 @@ void Rgl_SwitchDisplay(GLcontext context)
     r->rad.flip->swap = 0;
 }
 
+/* glFinish (rgl.c: a flush, the Radeon idle). Supersampled the last frame may
+ * still have to be asked for (cardflip.c) */
+void Hook_GLFinish(GLcontext context)
+{
+    struct Rgl *r;
+
+    RglHook_GLFinish(context);
+    r = (struct Rgl *) context;
+    if (r != NULL && CARD_RESOLVE(&r->rad))
+        CardFlip_Finish(&r->rad);
+}
+
 /* The doubled back buffer filtered down (Core_Present: ssaa.c) into the
  * third sm.draw, which neither is on the display nor waits to be. In one
  * piece: nobody shows the third yet, so there is no beam to stay ahead of,
@@ -991,9 +1003,9 @@ const GLubyte *SsHook_GLGetString(GLcontext context, GLenum name)
 }
 
 /* A filler, no code: this object grew by 2056 bytes on the way to 0.77 and by
- * 788 on 2026-12-28 (supersampling with panning), and lost 52 on 2026-12-30
- * (ChangeScreenBuffer too, the way without it gone), and what is linked behind
- * it (rglprog.o, clrfinal.o, vpparam.o: the vertex program path) keeps its
- * 68060 cache sets, which repeat every 2 KB. tools/hot_layout.py warns when
- * this number is wrong. */
-const unsigned char Rglss_Pad[2048 - 8 - 788 + 52] = { 0x52 };
+ * 788 on 2026-12-28 (supersampling with panning), lost 52 on 2026-12-30
+ * (ChangeScreenBuffer too, the way without it gone) and grew by 44 on
+ * 2026-12-31 (glFinish), and what is linked behind it (rglprog.o, clrfinal.o,
+ * vpparam.o: the vertex program path) keeps its 68060 cache sets, which repeat
+ * every 2 KB. tools/hot_layout.py warns when this number is wrong. */
+const unsigned char Rglss_Pad[2048 - 8 - 788 + 52 - 44] = { 0x52 };

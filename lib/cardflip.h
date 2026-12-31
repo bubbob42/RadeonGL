@@ -241,6 +241,9 @@ void CardFlip_Present(struct Card *k);          /* rglss.c, then: */
 void CardFlip_PresentBase(struct Card *k);      /* cardflip.c */
 BOOL CardFlip_Held(struct Card *k);
 void CardFlip_After(struct Card *k);
+/* glFinish, after its flush, supersampled (rglss.c): the last frame shown,
+ * though no flush may follow. Waits for the switch before it, 5 s at most */
+void CardFlip_Finish(struct Card *k);
 /* Beam: in the lock, right before the frame's commands go into the ring.
  * Acts on Safe's preparation only: a flush that draws into a third a pan
  * left while the beam has not been through a blank since puts the
