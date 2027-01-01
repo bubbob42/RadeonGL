@@ -187,6 +187,8 @@ HISTORY
   - fixed: after a second GL screen was closed, the first one drew into
     video memory that was no longer its own
   - fixed: with three buffers glFinish did not show the last frame
+  - fixed: with a full upload cache and much new geometry in a frame,
+    single objects could miss triangles (default settings, since 0.8)
 
 0.80 (30.12.2026)
   - static vertex buffers (GL_STATIC_DRAW) are drawn from the card's memory
