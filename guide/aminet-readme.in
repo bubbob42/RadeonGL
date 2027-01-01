@@ -110,13 +110,13 @@ All 275 functions of minigl.library 31.0 are there. Not yet:
 
 GLQUAKE BENCHMARKS
 
-GLQuake for R200 68k (game/shoot/GLQuakeR200, the RadeonGL edition of
-GLQuake for minigl.library, 1.9), its timedemos on the test machine
-(A4000D, 68060 at 50 MHz on a CyberStorm MK II, Mediator, Radeon 9200,
-AmigaOS 3.2, Picasso96 3.6), RadeonGL 0.28, command check off
-(RadeonGLCheck=0), two buffers, vertical sync off, each the mean of
-three runs at different load addresses (2 December 2026), frames a
-second:
+GLQuake Turbo (up to 1.11: GLQuake for R200 68k, game/shoot/GLQuakeR200;
+the RadeonGL edition of GLQuake for minigl.library), version 1.9, its
+timedemos on the test machine (A4000D, 68060 at 50 MHz on a CyberStorm
+MK II, Mediator, Radeon 9200, AmigaOS 3.2, Picasso96 3.6), RadeonGL
+0.28, command check off (RadeonGLCheck=0), two buffers, vertical sync
+off, each the mean of three runs at different load addresses (2 December
+2026), frames a second:
 
     Demo   320 x 240   640 x 480   1280 x 720
     demo1       34.8        33.8         34.2

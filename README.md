@@ -441,15 +441,15 @@ accepted without effect). Not there yet:
 
 ## GLQuake benchmarks
 
-[GLQuake for R200 68k](https://github.com/bubbob42/RadeonGL-GLQuake), the
-RadeonGL edition of GLQuake for `minigl.library` (a separate project and
-archive): its timedemos (all frames, no sound) on the test machine, an
-A4000D with a 68060 at 50 MHz on a CyberStorm MK II, Mediator, Radeon 9200,
-AmigaOS 3.2, Picasso96 3.6. GLQuake 1.9 and RadeonGL 0.28 (the release
-builds), the command check off (`RadeonGLCheck=0`, as GLQuake's start
-window sets it), two buffers, vertical sync off; 2 December 2026 after a
-fresh boot, each the mean of three runs at different load addresses.
-Frames a second:
+[GLQuake Turbo](https://github.com/bubbob42/GLQuakeTurbo) (up to 1.11:
+GLQuake for R200 68k), the RadeonGL edition of GLQuake for `minigl.library`
+(a separate project and archive): its timedemos (all frames, no sound) on
+the test machine, an A4000D with a 68060 at 50 MHz on a CyberStorm MK II,
+Mediator, Radeon 9200, AmigaOS 3.2, Picasso96 3.6. GLQuake 1.9 and RadeonGL
+0.28 (the release builds), the command check off (`RadeonGLCheck=0`, as
+GLQuake's start window sets it), two buffers, vertical sync off; 2 December
+2026 after a fresh boot, each the mean of three runs at different load
+addresses. Frames a second:
 
 | Demo | 320 x 240 | 640 x 480 | 1280 x 720 |
 |---|---:|---:|---:|
@@ -588,9 +588,10 @@ fetched from Aminet:
 | `gmake release-stage release-archive release-aminet release-drawer` | the release package: `dist/RadeonGL.lha`, the Aminet pair (copied to `release/`), `DEV:Release` |
 
 GLQuake, the program RadeonGL is measured with, is not part of this
-repository: its RadeonGL edition, **GLQuake for R200 68k**, lives in
-[bubbob42/RadeonGL-GLQuake](https://github.com/bubbob42/RadeonGL-GLQuake)
-(source, Installer, the binary release `GLQuakeR200.lha`). It uses RadeonGL's
+repository: its RadeonGL edition, **GLQuake Turbo**, lives in
+[bubbob42/GLQuakeTurbo](https://github.com/bubbob42/GLQuakeTurbo)
+(source, Installer, the binary releases; up to 1.11 they are called GLQuake
+for R200 68k, `GLQuakeR200.lha`). It uses RadeonGL's
 static-arrays extension and is the fastest way to play Quake on RadeonGL.
 To play the Aminet GLQuake on RadeonGL, or to run its benchmarks, see
 [`glquake-bench/`](glquake-bench): start scripts with sound and LAN, where
