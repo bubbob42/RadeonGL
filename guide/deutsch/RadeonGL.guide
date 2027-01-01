@@ -1429,6 +1429,12 @@ Hardware getestet.
       Programm, das ein Bild zeichnet und dann nur wartet, ruft es nach
       mglSwitchDisplay auf. Siehe
       @{" Welche Programme laufen " link Programs}
+    * Behoben: Gingen die Eckpunkte durch das Fast-RAM (RadeonGLDirect
+      nicht gesetzt, wie nach der Installation) und war der Upload-Cache
+      voll und konnte nicht wachsen, kamen manche neuen Eckpunkte nicht
+      auf der Karte an, wenn ein Bild etwa 1 MB davon brachte. Einzelnen
+      Objekten konnten Dreiecke fehlen, oder sie zeigten falsche. In jeder
+      Version seit 0.8. Siehe @{" Einstellungen " link Settings}
     * Geht ChangeScreenBuffer nicht, nennt das Protokoll die verlangte
       Tiefe und die größte, die der Modus erlaubt
 

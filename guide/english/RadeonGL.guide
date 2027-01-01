@@ -1310,6 +1310,12 @@ was tested on real hardware.
     * fixed: with three buffers glFinish did not show the last frame. A
       program that draws one picture and then only waits calls it behind
       mglSwitchDisplay. See @{" Which programs work " link Programs}
+    * fixed: with the vertices going through fast RAM (RadeonGLDirect not
+      set, as after the installation) and a full upload cache that could
+      not grow, some new vertices did not reach the card when a frame
+      brought about 1 MB of them. Single objects could miss triangles or
+      show wrong ones. In every version since 0.8. See
+      @{" Settings " link Settings}
     * when ChangeScreenBuffer cannot be used, the log names the depth
       asked for and the most the mode allows
 
