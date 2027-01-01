@@ -135,3 +135,23 @@ ULONG Core_UFull(struct Core *c, ULONG next)
         c->ufull_epoch = c->epoch;
     return 0xffffffffUL;
 }
+
+/* UDirty (array.c) with all its ranges in use. 2026-11-07: the last range
+ * stretched over the gap (the mirror and video RAM hold the same bytes
+ * there: copied again, unchanged) rather than the whole region over the bus.
+ * UAlloc passes over live entries, so a frame's ranges are no longer one
+ * run. 2027-01-01: stretched, never cut short: in a cache nearly full of
+ * what the frame draws the ring goes round within one flush (passing live
+ * entries, not writing them), pos then lies in a gap inside that range, and
+ * what was behind it stayed in the mirror (test_udirty_full, _round,
+ * test_ucache_mirror). */
+void Core_UDirtyFull(struct Core *c, ULONG pos, ULONG bytes)
+{
+    ULONG off;
+
+    off = c->udirty_off[CORE_UDIRTY - 1];
+    if (pos < off)
+        c->udirty_all = 1;
+    else if (pos + bytes - off > c->udirty_len[CORE_UDIRTY - 1])
+        c->udirty_len[CORE_UDIRTY - 1] = pos + bytes - off;
+}

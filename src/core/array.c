@@ -1054,20 +1054,15 @@ static void UDirty(struct Core *c, ULONG pos, ULONG bytes)
     }
     if (n == CORE_UDIRTY)
     {
-        /* 2026-11-07: the last range stretched over the gap (the mirror and
-         * video RAM hold the same bytes there: copied again, unchanged)
-         * rather than the whole region over the bus. UAlloc passes over
-         * live entries, so a frame's ranges are no longer one run. */
-        if (pos >= c->udirty_off[n - 1])
-            c->udirty_len[n - 1] = pos + bytes - c->udirty_off[n - 1];
-        else
-            c->udirty_all = 1;
+        Core_UDirtyFull(c, pos, bytes);     /* arraylit.c, behind the hot code */
         return;
     }
     c->udirty_off[n] = pos;
     c->udirty_len[n] = bytes;
     c->udirty_n = n + 1;
 }
+
+CORE_FILL_UNLIKELY(Array_Fill1, 4)      /* UDirty's rare part went to arraylit.c */
 
 /* Where to write what goes to heap offset off (pos: its place in the
  * cache region, ~0 for the stream): the mirror or the staging buffer when

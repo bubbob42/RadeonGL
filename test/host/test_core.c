@@ -5434,7 +5434,7 @@ static void test_ucache_grow_staged(void)
  * by a grow, a shrink or the staged copy, shows. */
 #define UP_BV   4000            /* vertices of a static block: 64,000 bytes */
 #define UP_SH   64              /* the next one starts so many further on: its own bytes */
-#define UP_NB   300
+#define UP_NB   560
 #define UP_NX   1200            /* ... and its indices, one further on each */
 #define UP_NV   300             /* vertices of a block of new data (a model): 7,200 bytes */
 #define UP_ND   1024
@@ -6096,6 +6096,172 @@ static void test_ucache_midway(void)
         UpStatic(b);
     UpFrame();
     UpEnd();
+}
+
+/* The staged copy has all its ranges in use, and a block goes to the mirror
+ * (until 2027-01-01 a block that ended inside the last range made that range
+ * END there, and what was behind it never reached video RAM). Where the
+ * block lies, and what the last range -- from 1 MB on, 2 MB long -- has to be
+ * then; before its start: all of the cache. */
+static void test_udirty_full(void)
+{
+    static const struct { ULONG pos, len, all; } at[] = {
+        { 0x200000UL, 0x200000UL, 0 },              /* in a gap inside it */
+        { 0x100000UL, 0x200000UL, 0 },              /* at its start */
+        { 0x300000UL - 66400, 0x200000UL, 0 },      /* ends where it ends */
+        { 0x300000UL - 32768, 0x200000UL - 32768 + 66400, 0 },
+        { 0x300000UL, 0x200000UL + 66400, 0 },      /* goes on from its end */
+        { 0x310000UL, 0x210000UL + 66400, 0 },
+        { 0x0e0000UL, 0x200000UL, 1 }               /* before it */
+    };
+    ULONG k, i, b, bad;
+
+    for (k = 0; k < sizeof(at) / sizeof(at[0]); k++)
+    {
+        UpStart(16UL << 20, 1);
+        memset(core.ushadow, 0x55, core.ucache_size);
+        UpStatic(0);
+        UpFrame();
+        CHECK_INT(core.udirty_n, 0);
+        for (i = 0; i < CORE_UDIRTY; i++)           /* new bytes in the mirror, not yet copied */
+        {
+            core.udirty_off[i] = (i == CORE_UDIRTY - 1) ? 0x100000UL : 0x20000UL + i * 0x4000UL;
+            core.udirty_len[i] = (i == CORE_UDIRTY - 1) ? 0x200000UL : 0x1000UL;
+            for (b = 0; b < core.udirty_len[i] / 4; b++)
+                core.ushadow[core.udirty_off[i] / 4 + b] ^= 0x01010101UL * (i + 1);
+        }
+        core.udirty_n = CORE_UDIRTY;
+        core.ucache_pos = at[k].pos;
+        UpStatic(1);
+        CHECK_INT(core.ucache_pos, at[k].pos + 66400);
+        CHECK_INT(core.udirty_n, CORE_UDIRTY);
+        CHECK_INT(core.udirty_all, at[k].all);
+        CHECK_INT(core.udirty_off[CORE_UDIRTY - 1], 0x100000UL);
+        CHECK_INT(core.udirty_len[CORE_UDIRTY - 1], at[k].len);
+        UpFrame();
+        bad = 0;
+        for (i = 0; i < core.ucache_size / 4; i++)
+            if (vram[core.ucache_off / 4 + i] != core.ushadow[i])
+                bad++;
+        CHECK_INT(bad, 0);
+        UpEnd();
+    }
+}
+
+/* The same by itself: 36 MB of static blocks in every frame, far more than a
+ * 16 MB heap's cache can grow to hold. The ring goes round within one flush,
+ * over what the frame has drawn already, and finds gaps in the last range.
+ * UpFrame draws what was written from video RAM. */
+static void test_udirty_round(void)
+{
+    ULONG f, b, full;
+
+    full = 0;
+    UpStart(16UL << 20, 1);
+    for (f = 0; f < 12; f++)
+    {
+        for (b = 0; b < UP_KB(36000); b++)
+        {
+            UpStatic(b);
+            full += (core.udirty_n == CORE_UDIRTY);
+        }
+        UpFrame();
+    }
+    CHECK(full != 0);
+    CHECK_INT(core.ucache_size, 12255232UL);
+    UpEnd();
+}
+
+/* What the mirror is for, as a property: after every flush each entry of the
+ * cache has the same bytes in video RAM as in the mirror. Blocks of many
+ * sizes, more and less than the cache holds in a frame, flushes in the middle
+ * of one, grows, shrinks for textures, and a size that is fixed. */
+static ULONG um_bad, um_checks, um_full;
+
+static void UmCheck(void)
+{
+    const struct CoreUEntry *e;
+    ULONG i;
+
+    um_checks++;
+    um_full += (core.udirty_n == CORE_UDIRTY);
+    HostFlushStaged();
+    for (i = 0; core.ucache_on && i < core.uq_n; i++)
+    {
+        e = &core.uq[(core.uq_head + i) & core.uq_mask];
+        if (memcmp(&vram[(core.ucache_off + e->pos) / 4], core.ushadow + e->pos / 4, e->bytes) != 0)
+            um_bad++;
+    }
+}
+
+static ULONG um_rnd;
+static ULONG UmRnd(ULONG n)
+{
+    um_rnd = (um_rnd * 1103515245UL + 12345UL) & 0xffffffffUL;
+    return (um_rnd >> 8) % n;
+}
+
+/* block b, of a size of its own: 300 to 4000 vertices, 4.8 to 64 KB */
+static void UmDraw(ULONG b)
+{
+    Core_VertexPointer(&core, 3, GL_FLOAT, 0, up_pos + b * UP_SH * 3);
+    Core_LockArrays(&core, 0, (LONG) (UP_NV + (b * 2654435761UL >> 7) % (UP_BV - UP_NV + 1)));
+    Core_DrawElements(&core, GL_TRIANGLES, 300 + (LONG) (b % 97) * 6, GL_UNSIGNED_SHORT, up_ix + b % 31);
+    Core_UnlockArrays(&core);
+}
+
+static void test_ucache_mirror(void)
+{
+    ULONG run, f, d, at, n, tex;
+
+    um_bad = um_checks = um_full = 0;
+    for (run = 0; run < 24; run++)
+    {
+        um_rnd = run * 7919 + 1;
+        UpStart(((run & 1) ? 30UL : 16UL) << 20, 1);
+        idle_hook = UmCheck;
+        if (run % 3 == 2)
+            Core_UCacheFix(&core, (4UL + run / 3) << 20);
+        at = 0;
+        tex = 0;
+        for (f = 0; f < 24; f++)
+        {
+            /* some of the last frames' blocks, here and there: they stay, and
+             * what is new goes into the gaps between them -- up to more than
+             * the whole cache in one flush */
+            n = UmRnd(3) ? UmRnd(90) : 0;
+            for (d = 0; d < n; d++)
+                UmDraw((at + UP_NB - UmRnd(200)) % UP_NB);
+            n = 20 + UmRnd(UP_NB);
+            for (d = 0; d < n; d++)
+            {
+                UmDraw((at + d) % UP_NB);
+                if (UmRnd(700) == 0)
+                    UmCheck();                      /* the command buffer full: a flush, no wait */
+            }
+            at = (at + n) % UP_NB;
+            if (run % 3 == 1 && UmRnd(6) == 0)
+            {
+                (void) UpTextures(10 + tex % 12, 2);    /* room from the cache */
+                tex += 2;
+            }
+            UmCheck();
+            CHECK(UcRingOrdered());
+            cs.ptr = stream;
+            Core_GpuIdle(&core);
+            core.ug_calm = UmRnd(2) ? 0 : core.ug_calm;
+            Core_UCacheFrame(&core);
+        }
+        up_n = up_from = 0;
+        idle_hook = NULL;
+        vram_now = NULL;
+        CHECK_INT(Core_GetError(&core), GL_NO_ERROR);
+        UgDefault();
+    }
+    printf("  the cache's mirror: %lu flushes, %lu with all the ranges in use\n", (unsigned long) um_checks,
+           (unsigned long) um_full);
+    CHECK_INT(um_bad, 0);
+    CHECK(um_full > 20);                    /* all the ranges were in use often enough */
 }
 
 /* A shrink with no fast RAM for two mirrors at a time: an empty cache, not
@@ -8680,6 +8846,9 @@ int main(void)
     test_ucache_textures();
     test_ucache_other_textures();
     test_ucache_midway();
+    test_udirty_full();
+    test_udirty_round();
+    test_ucache_mirror();
     test_ucache_less_poor();
     test_ucache_two_contexts();
     test_packfast();

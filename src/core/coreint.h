@@ -28,6 +28,7 @@ void  Vtx_Split(struct Core *c);
 /* The upload cache forgets everything (array.c). */
 void  UCache_Clear(struct Core *c);
 ULONG Core_UFull(struct Core *c, ULONG next);    /* arraylit.c: UAlloc found no room */
+void  Core_UDirtyFull(struct Core *c, ULONG pos, ULONG bytes);  /* arraylit.c: UDirty has no range left */
 /* ucgrow.c (late): the cache's sizes */
 #define UG_HEAP     1               /* a grow refused: no heap block that big */
 #define UG_FASTRAM  2               /* ... no fast RAM for the mirror or the tables */
@@ -150,9 +151,14 @@ ULONG Hw_Rare(struct Core *c, ULONG d);
     static void __attribute__((used, noinline)) name(void) { __asm__ volatile (".skip " #n); }
 #define CORE_FILL0(name) \
     static void __attribute__((used, noinline)) name(void) { }     /* two bytes */
+/* ... among the functions that GCC puts into .text.unlikely (array.c's small
+ * static ones, ULook and PackFast too): there CORE_FILL is in the wrong one */
+#define CORE_FILL_UNLIKELY(name, n) \
+    static void __attribute__((used, noinline, cold)) name(void) { __asm__ volatile (".skip " #n); }
 #else
 #define CORE_FILL(name, n)
 #define CORE_FILL0(name)
+#define CORE_FILL_UNLIKELY(name, n)
 #endif
 
 /* RB3D_PLANEMASK for glColorMask's bits in a colour format (hwstate.c). */

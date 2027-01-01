@@ -700,7 +700,7 @@ void Core_TexSubImage2DX(struct Core *c, ULONG target, LONG level, LONG x, LONG 
 /* --- The texture environment colour: GL_BLEND and RGBA GL_DECAL ----------------------- */
 
 /* Core_TexEnvfv: texfinal.c (2026-12-28). What is behind it here stays where it was */
-CORE_FILL(Compat_Fill0, 542)
+CORE_FILL(Compat_Fill0, 498)
 
 /* hwstate.c's EmitCombiner, for a stage s with GL_DECAL or GL_BLEND: the
  * colour and alpha blends into *cb and *ab (they hold the pass-through on
