@@ -1592,9 +1592,9 @@ void Card_VramEnd(struct Card *k)
  * until it returns TRUE: that id, else INVALID_ID. P96Base open.
  *
  * graphics.library's display database, not Picasso96's lists:
- * p96AllocModeListTagList stops at 256 modes (docs/p96-mode-list-256.md,
- * for Thor), which on the A4000D left out 1680 x 1050 to 1920 x 1440 -- the
- * Workbench's own 1920 x 1080 among them. The database has them all.
+ * p96AllocModeListTagList leaves out what is larger than 1600 x 1200 unless
+ * P96MA_MaxWidth and P96MA_MaxHeight are given (its autodoc; ours lacked them
+ * until 0.8, docs/p96-mode-list-256.md). The database has them all anyway.
  * MEASURED 2026-11-07: it also has a set of P96 ids $FFF01xxx, one 320 x 200
  * in each format, ahead of the real ones; p96OpenScreenTagList refuses them
  * and ModeNotAvailable says so (8192). Taken for 320 x 200 they made the GL

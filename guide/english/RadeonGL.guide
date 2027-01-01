@@ -1921,8 +1921,8 @@ was tested on real hardware.
     * GLQuake as fast as with 0.8
 
 0.8 (7.11.2026)
-    * every screen mode of the card: Picasso96's own list stops at 256
-      modes, and 1680 x 1050 to 1920 x 1440 were missing
+    * every screen mode of the card: 1680 x 1050 to 1920 x 1440 were
+      missing
     * programs switch the screen mode while they run
       (mglResizeContext), open a context in a chosen mode
       (mglCreateContextFromID), and hear why a mode was refused

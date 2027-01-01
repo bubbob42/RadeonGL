@@ -2107,8 +2107,8 @@ Hardware getestet.
     * GLQuake so schnell wie mit 0.8
 
 0.8 (7.11.2026)
-    * jeder Bildschirmmodus der Karte: Picasso96s eigene Liste endet nach
-      256 Modi, und 1680 x 1050 bis 1920 x 1440 fehlten
+    * jeder Bildschirmmodus der Karte: 1680 x 1050 bis 1920 x 1440
+      fehlten
     * Programme wechseln den Bildschirmmodus im Betrieb
       (mglResizeContext), öffnen einen Kontext in einem gewählten Modus
       (mglCreateContextFromID) und erfahren, warum ein Modus abgelehnt

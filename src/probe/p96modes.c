@@ -4,8 +4,8 @@
  * only. (2026-11-07: GLQuake's Video Modes page lists RadeonGL's 16-bit
  * modes; a size defined only for another depth is not among them.)
  *
- * Three lists: Picasso96's (p96AllocModeListTagList, which stops at 256
- * modes), the ids past it found by probing, and graphics.library's display
+ * Three lists: Picasso96's (p96AllocModeListTagList; without P96MA_MaxWidth
+ * and MaxHeight up to 1600 x 1200), the ids past it found by probing, and graphics.library's display
  * database in its own order with ModeNotAvailable (docs/p96-mode-list-256.md).
  *
  *   P96Modes [WIDTH/N] [HEIGHT/N] [MINWIDTH/N]
